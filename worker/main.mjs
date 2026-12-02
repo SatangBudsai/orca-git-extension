@@ -4923,8 +4923,22 @@ Click to open Git Control`
 
   // Reviews in the status bar, and a desktop notification when a new request arrives.
   let pendingUi = null
+  // url → when it was last seen. Kept across polls, not replaced: a search that fails for a while (GitHub's
+  // search rate limit, a host that is down) drops its merge requests from one poll's list, and they must not
+  // notify again as new when it answers again. Forgotten a day after they were last seen.
   let knownReviews = null
-  let knownStates = null // url → { state, ci } at the last poll (for "pipeline passed", "merged")
+  let knownStates = null // url → { state, ci, seen } (for "new", "pipeline passed", "merged")
+  const FORGET_AFTER = 24 * 3600_000
+  // Settings › Merge and pull request notifications: off, involved (the default: asked of me, assigned, mine)
+  // or all (also every new one in a repository open in Orca, whoever opened it)
+  const notifySetting = async () => {
+    try {
+      const v = (await orca.host.call('settings.get', {})).settings.notifyPullRequests
+      return ['off', 'involved', 'all'].includes(v) ? v : 'involved'
+    } catch {
+      return 'involved'
+    }
+  }
   let reviewsBusy = false
   async function pollReviews() {
     if (reviewsBusy || !orca.host.has('statusBar.update')) return
@@ -4956,21 +4970,26 @@ Click to open Git Control`
       // that is mine or asked of me, and mine merged. The first poll only learns what is there.
       const ref = (i) => `${i.repo.split('/').pop()} ${i.provider === 'github' ? '#' : '!'}${i.number}`
       const mineOrMe = (i) => i.roles.includes('mine') || (i.me && i.author === i.me) || i.roles.includes('review') || i.roles.includes('assigned')
-      const now = new Map(items.map((i) => [i.url, { state: i.state, ci: i.ci || null }]))
-      if (knownReviews && knownStates && orca.host.has('notifications.show')) {
+      const t = Date.now()
+      const now = new Map(items.map((i) => [i.url, { state: i.state, ci: i.ci || null, seen: t }]))
+      const notify = await notifySetting()
+      if (knownReviews && knownStates && notify !== 'off' && orca.host.has('notifications.show')) {
         const out = []
         for (const i of waiting.filter((x) => !knownReviews.has(x.url))) out.push({ title: i.roles.includes('review') ? 'Review requested' : 'Assigned to you', body: `${ref(i)}: ${i.title}` })
         for (const i of items) {
           const was = knownStates.get(i.url)
           const mine = i.roles.includes('mine') || (i.me && i.author === i.me)
-          if (!was && i.state === 'open' && i.inOrca && !mine && !urls.has(i.url)) out.push({ title: `New merge request · ${i.repo.split('/').pop()}`, body: `${ref(i)}: ${i.title} (${i.author})` })
+          // someone else's new one only with "all": a repository open in Orca may be an upstream project
+          if (notify === 'all' && !was && i.state === 'open' && i.inOrca && !mine && !urls.has(i.url)) out.push({ title: `New merge request · ${i.repo.split('/').pop()}`, body: `${ref(i)}: ${i.title} (${i.author})` })
           if (was && ['running', 'pending'].includes(was.ci) && ['passed', 'failed'].includes(i.ci) && mineOrMe(i)) out.push({ title: i.ci === 'failed' ? 'Pipeline failed' : 'Pipeline passed', body: `${ref(i)}: ${i.title}` })
           if (was?.state === 'open' && i.state === 'merged' && mine) out.push({ title: 'Merged', body: `${ref(i)}: ${i.title}` })
         }
         for (const n of out.slice(0, 5)) await orca.host.call('notifications.show', n).catch(() => {})
       }
-      knownReviews = urls
-      knownStates = now
+      // what this poll saw, on top of what earlier polls saw and this one did not (see FORGET_AFTER)
+      const keep = (m) => [...(m || [])].filter(([u, at]) => !now.has(u) && t - (at.seen ?? at) < FORGET_AFTER)
+      knownReviews = new Map([...keep(knownReviews), ...waiting.map((i) => [i.url, t])])
+      knownStates = new Map([...keep(knownStates), ...now])
     } catch (e) {
       orca.log(`reviews poll: ${e.message}`)
     } finally {

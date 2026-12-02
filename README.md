@@ -61,6 +61,10 @@ branch* and *Squash commits* (or **Merge when pipeline passes**), or the reason 
 
 When someone asks you to review or assigns you a merge request, Orca shows a notification, on your desktop and
 on your phone through Orca's app, and **MR/PR 3** in the status bar counts what waits for you (and **Overview** opens Repo Overview).
+You are also told when a pipeline of yours (or of one asked of you) finishes and when yours is merged.
+*Merge and pull request notifications* (Settings → Plugins → Git Control) chooses how much: **Involved** (the
+default: only these), **All** (also every new merge request in a repository open in Orca, whoever opened it,
+useful for your team's repositories, noisy for upstream projects you only cloned) or **Off**.
 
 ![Notifications for review requests on a phone and the desktop](assets/promo/notifications.png)
 
@@ -255,7 +259,7 @@ node github-ratelimit.mjs                         # GitHub searches shared, paus
 node pipelines-perf.mjs --check                   # Pipelines tab load time against a slow fake GitLab
 node tag-many.mjs                                 # tag several repos: newest tag, next version, already tagged
 node ai-review-local.mjs                          # Review with AI before a merge request or a commit
-node notify.mjs                                   # notifications: new MR, pipeline passed / failed, merged
+node notify.mjs                                   # notifications: review asked, new MR (setting), pipeline, merged, partial polls
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
 node screenshots.mjs <plugin folder> <out folder> # the screenshots above, on a made-up project

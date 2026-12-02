@@ -97,6 +97,23 @@
         "default": ""
       },
       {
+        "key": "notifyPullRequests",
+        "title": "Merge and pull request notifications",
+        "description": "Involved: review requests, assigned to you, and pipelines and merges of yours. All: also every new merge or pull request in a repository open in Orca, whoever opened it. Off: none.",
+        "type": "string",
+        "default": "involved",
+        "enum": [
+          "involved",
+          "all",
+          "off"
+        ],
+        "enumLabels": [
+          "Involved (mine, review requested, assigned)",
+          "All in repositories open in Orca",
+          "Off"
+        ]
+      },
+      {
         "key": "keepGraphOpen",
         "title": "Keep Git Control open in every project",
         "description": "When you switch projects while looking at Git Control, open that project's Git Control too. Off: Git Control opens only from the status bar.",

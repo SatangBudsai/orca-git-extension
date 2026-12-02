@@ -1,7 +1,9 @@
 // Notifications from the status bar poll: node tests/notify.mjs
-// A fake GitLab; one repository open in Orca. The first poll only learns what is there. Then: a new MR
-// in that repository by someone else, my MR's pipeline finishing (failed), and my other MR merged,
-// each notify once; nothing notifies twice. No request is made for notifications beyond the poll.
+// A fake GitLab; one repository open in Orca. The first poll only learns what is there. Then, with the
+// default setting (involved): my MR's pipeline finishing (failed), my other MR merged and a review asked of
+// me notify once; someone else's new MR does not. With "all" it does. A search that leaves MRs out for a
+// while (as a rate-limited one does) does not make them notify again when they are back. With "off",
+// nothing notifies. No request is made for notifications beyond the poll.
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,6 +23,8 @@ process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.ex
 const mr = (iid, author, extra = {}) => ({ iid, project_id: 5, title: `MR ${iid}`, author: { username: author }, state: 'opened', web_url: `http://x/group/proj/-/merge_requests/${iid}`, references: { full: `group/proj!${iid}` }, source_branch: 's' + iid, target_branch: 'main', updated_at: new Date().toISOString(), reviewers: [], assignees: [], head_pipeline: { status: 'running' }, ...extra })
 const db = { 1: mr(1, 'me'), 2: mr(2, 'me', { head_pipeline: { status: 'success' } }) }
 let requests = 0
+const hidden = new Set() // left out of every list, as when a search fails for a while
+let notify // Settings › notifyPullRequests (undefined: the default)
 const server = http.createServer((rq, rs) => {
   requests++
   const send = (code, obj, headers = {}) => (rs.writeHead(code, { 'Content-Type': 'application/json', ...headers }), rs.end(JSON.stringify(obj)))
@@ -32,7 +36,9 @@ const server = http.createServer((rq, rs) => {
     const state = u.searchParams.get('state') || 'opened'
     let l = list(state)
     if (u.searchParams.get('author_username')) l = l.filter((m) => m.author.username === u.searchParams.get('author_username'))
-    else if (u.searchParams.get('reviewer_username') || u.searchParams.get('assignee_username')) l = []
+    else if (u.searchParams.get('reviewer_username')) l = l.filter((m) => m.reviewers.some((r) => r.username === u.searchParams.get('reviewer_username')))
+    else if (u.searchParams.get('assignee_username')) l = []
+    l = l.filter((m) => !hidden.has(m.iid))
     return send(200, l, { 'x-total': String(l.length) })
   }
   let m = p.match(/^\/projects\/\d+\/merge_requests\/(\d+)$/)
@@ -66,6 +72,7 @@ const orca = {
       if (n === 'workspace.list' && wsAsks++ === 0) throw new Error('plugin is not enabled with current consent')
       if (n === 'workspace.list') return { workspaces: [{ id: 'w', kind: 'folder', name: 'proj', path: repo, hostId: 'local' }] }
       if (n === 'workspace.readContext') throw new Error('none')
+      if (n === 'settings.get') return { settings: notify === undefined ? {} : { notifyPullRequests: notify } }
       return {}
     }
   },
@@ -83,17 +90,43 @@ try {
   ok(notes.length === 0, 'nothing on the first poll', JSON.stringify(notes))
   ok(bar.at(-1) === 'MR/PR 2', 'the status bar counts every open one (mine too), not only those for me', JSON.stringify(bar))
   db[3] = mr(3, 'ann', { head_pipeline: { status: 'success' } }) // new, by someone else, in a repo open in Orca
+  db[4] = mr(4, 'bob', { reviewers: [{ username: 'me' }] }) // new, asked of me
   db[1].head_pipeline = { status: 'failed' } // my MR's pipeline finished
   db[2].state = 'merged' // my other MR merged
   db[2].merged_at = new Date().toISOString()
   await sleep(2500)
-  const titles = notes.map((n) => n.title)
-  ok(titles.some((t) => /^New merge request/.test(t)) && notes.some((n) => /!3/.test(n.body)), 'a new MR in a repo open in Orca', JSON.stringify(notes))
+  let titles = notes.map((n) => n.title)
+  ok(!titles.some((t) => /^New merge request/.test(t)), "by default, someone else's new MR is not notified", JSON.stringify(notes))
+  ok(notes.some((n) => n.title === 'Review requested' && /!4/.test(n.body)), 'a review asked of me', JSON.stringify(notes))
   ok(titles.includes('Pipeline failed') && notes.some((n) => n.title === 'Pipeline failed' && /!1/.test(n.body)), "my MR's pipeline failed", JSON.stringify(notes))
   ok(titles.includes('Merged') && notes.some((n) => n.title === 'Merged' && /!2/.test(n.body)), 'my MR merged', JSON.stringify(notes))
-  const n1 = notes.length
+  let n1 = notes.length
   await sleep(2000)
   ok(notes.length === n1, 'nothing twice', JSON.stringify(notes.slice(n1)))
+
+  notify = 'all'
+  await sleep(1500)
+  db[5] = mr(5, 'cat', { head_pipeline: { status: 'success' } })
+  await sleep(2500)
+  ok(notes.slice(n1).some((n) => /^New merge request/.test(n.title) && /!5/.test(n.body)), 'with "all", a new MR in a repo open in Orca', JSON.stringify(notes.slice(n1)))
+  ok(!notes.slice(n1).some((n) => /!3/.test(n.body)), 'one already known when the setting changed is not new', JSON.stringify(notes.slice(n1)))
+
+  // the searches leave them out for a few polls, then answer again: nothing is new
+  hidden.add(3).add(4).add(5)
+  await sleep(2500)
+  ok(bar.at(-1) === 'MR/PR 1', 'the left out ones are gone from this poll', JSON.stringify(bar.slice(-3)))
+  n1 = notes.length
+  hidden.clear()
+  await sleep(2500)
+  ok(notes.length === n1, 'back after a partial poll: no notification again', JSON.stringify(notes.slice(n1)))
+
+  notify = 'off'
+  await sleep(1500)
+  n1 = notes.length
+  db[6] = mr(6, 'dan', { reviewers: [{ username: 'me' }] })
+  db[1].head_pipeline = { status: 'running' }
+  await sleep(2500)
+  ok(notes.length === n1, 'with "off", nothing', JSON.stringify(notes.slice(n1)))
 } catch (e) {
   fails++
   console.log('CRASH', e.stack)
