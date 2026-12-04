@@ -90,6 +90,8 @@ const ICONS = {
   menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
   swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   rows: '<rect width="18" height="7" x="3" y="3" rx="1"/><rect width="18" height="7" x="3" y="14" rx="1"/>',
+  listFlat: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+  listTree: '<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>',
   keyboard: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M7 16h10"/>',
   branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
   refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
@@ -2897,19 +2899,87 @@ const HUNK_UNSTAGE = [{ label: t('Unstage'), icon: 'minus', args: { cached: true
 /* =========================================================================
    Changes
    ========================================================================= */
-function fileRow(f, { staged, onClick, actions }) {
+const treeIndent = (depth) => ({ paddingLeft: `${16 + depth * 16}px` })
+
+function fileRow(f, { staged, onClick, actions, depth }) {
   const letter = f.conflict ? 'U' : f.untracked ? '?' : staged ? f.x : f.y === '.' ? f.x : f.y
   const name = basename(f.path)
-  const dir = dirname(f.path)
+  const inTree = depth != null
+  const dir = inTree ? '' : dirname(f.path)
   return h(
     'div',
-    { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, 'data-path': f.path, 'data-staged': staged ? '1' : '0', onClick: (e) => (markSelected(e.currentTarget), onClick && onClick(e)) },
+    { class: 'item', style: inTree ? treeIndent(depth) : null, title: f.orig ? `${f.orig} → ${f.path}` : f.path, 'data-path': f.path, 'data-staged': staged ? '1' : '0', onClick: (e) => (markSelected(e.currentTarget), onClick && onClick(e)) },
+    inTree && h('span', { class: 'tree-twist' }),
     h('span', { class: `status-letter s-${letter}`, title: f.untracked ? t('Untracked') : '' }, f.untracked ? 'U' : letter),
     h('span', { class: 'file-name' }, name),
     dir && h('span', { class: 'file-dir grow' }, dir),
     !dir && h('span', { class: 'grow' }),
     h('div', { class: 'hover-actions', onClick: (e) => e.stopPropagation() }, actions)
   )
+}
+
+const collapsedDirs = new Set()
+
+function fileTree(files, { key, row, dirActions }) {
+  const newDir = () => ({ dirs: new Map(), files: [] })
+  const top = newDir()
+  for (const f of files) {
+    let node = top
+    for (const part of f.path.replace(/\/+$/, '').split('/').slice(0, -1)) {
+      if (!node.dirs.has(part)) node.dirs.set(part, newDir())
+      node = node.dirs.get(part)
+    }
+    node.files.push(f)
+  }
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true })
+  const filesUnder = (node) => [...node.files, ...[...node.dirs.values()].flatMap(filesUnder)]
+  const draw = (node, prefix, depth) => {
+    const out = []
+    for (const name of [...node.dirs.keys()].sort(byName)) {
+      let label = name
+      let dir = node.dirs.get(name)
+      while (!dir.files.length && dir.dirs.size === 1) {
+        const [next, only] = dir.dirs.entries().next().value
+        label += '/' + next
+        dir = only
+      }
+      const path = prefix + label
+      const id = `${state.repo}\0${key}\0${path}`
+      const closed = collapsedDirs.has(id)
+      const inside = filesUnder(dir)
+      const kids = h('div', { class: 'tree-kids', hidden: closed }, draw(dir, path + '/', depth + 1))
+      const toggle = () => {
+        const open = kids.hidden
+        kids.hidden = !open
+        if (open) collapsedDirs.delete(id)
+        else collapsedDirs.add(id)
+        head.classList.toggle('folded', !open)
+        head.setAttribute('aria-expanded', String(open))
+      }
+      const head = h(
+        'div',
+        {
+          class: `item tree-dir ${closed ? 'folded' : ''}`,
+          style: treeIndent(depth),
+          title: path,
+          role: 'button',
+          tabindex: 0,
+          'aria-expanded': String(!closed),
+          onClick: toggle,
+          onKeydown: (e) => e.target === head && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle())
+        },
+        h('span', { class: 'fold-chev' }, icon('down', 12)),
+        h('span', { class: 'tree-icon' }, icon('folder', 13)),
+        h('span', { class: 'file-name grow' }, label),
+        h('span', { class: 'meta-right mono' }, inside.length),
+        dirActions && h('div', { class: 'hover-actions', onClick: (e) => e.stopPropagation() }, dirActions(inside))
+      )
+      out.push(head, kids)
+    }
+    for (const f of [...node.files].sort((a, b) => byName(basename(a.path), basename(b.path)))) out.push(row(f, depth))
+    return out
+  }
+  return draw(top, '', 0)
 }
 
 async function viewChanges() {
@@ -3063,46 +3133,64 @@ async function viewChanges() {
     head.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(e)))
     return head
   }
+  const asTree = store.get('changesView', 'list') === 'tree'
+  const viewToggleHome = unstaged.length ? 'changes' : staged.length ? 'staged' : 'conflicts'
+  const viewToggle = (key) =>
+    key === viewToggleHome &&
+    iconBtn(asTree ? 'listFlat' : 'listTree', asTree ? t('View as list') : t('View as tree'), () => (store.set('changesView', asTree ? 'list' : 'tree'), renderView({ force: true })), { class: 'icon-btn view-toggle' })
+  const fileList = (key, files, row, dirActions) => {
+    if (folded[key]) return
+    append(root, asTree ? fileTree(files, { key, row, dirActions }) : files.map((f) => row(f)))
+  }
+  const paths = (list) => list.map((f) => f.path)
+
   if (conflicts.length) {
-    root.append(foldHead('conflicts', t('Conflicts'), h('span', { class: 'count' }, conflicts.length)))
-    if (!folded.conflicts) for (const f of conflicts)
-      root.append(
-        fileRow(f, {
-          onClick: () => resolveConflict(f.path),
-          actions: [
-            iconBtn('more', t('Resolve'), (e) =>
-              menu(e.currentTarget, [
-                { label: t('Accept current ({side})', { side: conflictSides().current }), icon: 'left', onClick: () => run('useSide', { file: f.path, side: 'ours' }) },
-                { label: t('Accept incoming ({side})', { side: conflictSides().incoming }), icon: 'right', onClick: () => run('useSide', { file: f.path, side: 'theirs' }) },
-                { label: t('Mark as resolved'), icon: 'check', onClick: () => run('stage', { files: [f.path] }) }
-              ])
-            )
-          ]
-        })
-      )
+    root.append(foldHead('conflicts', t('Conflicts'), h('span', { class: 'count' }, conflicts.length), h('div', { class: 'actions' }, viewToggle('conflicts'))))
+    fileList('conflicts', conflicts, (f, depth) =>
+      fileRow(f, {
+        depth,
+        onClick: () => resolveConflict(f.path),
+        actions: [
+          iconBtn('more', t('Resolve'), (e) =>
+            menu(e.currentTarget, [
+              { label: t('Accept current ({side})', { side: conflictSides().current }), icon: 'left', onClick: () => run('useSide', { file: f.path, side: 'ours' }) },
+              { label: t('Accept incoming ({side})', { side: conflictSides().incoming }), icon: 'right', onClick: () => run('useSide', { file: f.path, side: 'theirs' }) },
+              { label: t('Mark as resolved'), icon: 'check', onClick: () => run('stage', { files: [f.path] }) }
+            ])
+          )
+        ]
+      })
+    )
   }
 
   if (staged.length) {
     root.append(
-      foldHead('staged', t('Staged'), h('span', { class: 'count' }, staged.length), h('div', { class: 'actions' }, iconBtn('minus', t('Unstage all'), () => run('unstageAll', {}))))
+      foldHead('staged', t('Staged'), h('span', { class: 'count' }, staged.length), h('div', { class: 'actions' }, viewToggle('staged'), iconBtn('minus', t('Unstage all'), () => run('unstageAll', {}))))
     )
-    if (!folded.staged) for (const f of staged)
-      root.append(
+    fileList(
+      'staged',
+      staged,
+      (f, depth) =>
         fileRow(f, {
           staged: true,
+          depth,
           onClick: () => showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path] })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }),
           actions: [iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)), iconBtn('minus', t('Unstage'), () => run('unstage', { files: [f.path] }))]
-        })
-      )
+        }),
+      (inside) => [iconBtn('minus', t('Unstage'), () => run('unstage', { files: paths(inside) }))]
+    )
   }
 
   if (unstaged.length) {
     root.append(
-      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, iconBtn('undo', t('Discard all changes'), () => discard(unstaged)), iconBtn('plus', t('Stage all'), () => run('stage', { files: unstaged.map((f) => f.path) }))))
+      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, viewToggle('changes'), iconBtn('undo', t('Discard all changes'), () => discard(unstaged)), iconBtn('plus', t('Stage all'), () => run('stage', { files: paths(unstaged) }))))
     )
-    if (!folded.changes) for (const f of unstaged)
-      root.append(
+    fileList(
+      'changes',
+      unstaged,
+      (f, depth) =>
         fileRow(f, {
+          depth,
           onClick: () =>
             showDiff(
               f.path,
@@ -3116,8 +3204,9 @@ async function viewChanges() {
             iconBtn('undo', t('Discard changes'), () => discard([f])),
             iconBtn('plus', t('Stage'), () => run('stage', { files: [f.path] }))
           ]
-        })
-      )
+        }),
+      (inside) => [iconBtn('undo', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
+    )
   }
   if (!IN_TAB) return root
   // Full tab: the file list on the left, the selected file's diff on the right (↑/↓ to move).
@@ -3138,7 +3227,7 @@ function markSelected(row) {
 document.addEventListener('keydown', (e) => {
   if (state.tab !== 'changes' || !IN_TAB || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
   if (e.target.closest?.('input, textarea, select, .overlay, .menu')) return
-  const rows = [...document.querySelectorAll('#main .changes-list .item[data-path]')]
+  const rows = [...document.querySelectorAll('#main .changes-list .item[data-path]')].filter((r) => !r.closest('[hidden]'))
   if (!rows.length) return
   e.preventDefault()
   const i = rows.findIndex((r) => r.classList.contains('sel'))

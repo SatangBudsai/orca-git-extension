@@ -473,6 +473,8 @@
   "Nothing to show: the working tree is clean": "Nada que mostrar: el árbol de trabajo está limpio",
   "Show the files": "Mostrar los archivos",
   "Hide the files": "Ocultar los archivos",
+  "View as list": "Ver como lista",
+  "View as tree": "Ver como árbol",
   "Conflicts": "Conflictos",
   "Resolve": "Resolver",
   "Accept current ({side})": "Aceptar actual ({side})",

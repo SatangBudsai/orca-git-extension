@@ -473,6 +473,8 @@
   "Nothing to show: the working tree is clean": "表示するものはありません。作業ツリーはクリーンです",
   "Show the files": "ファイルを表示",
   "Hide the files": "ファイルを隠す",
+  "View as list": "リストとして表示",
+  "View as tree": "ツリーとして表示",
   "Conflicts": "競合",
   "Resolve": "解決",
   "Accept current ({side})": "現在の変更を採用 ({side})",
