@@ -1424,13 +1424,13 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
   try {
     // GitLab: an OAuth token works as Bearer; a personal access token only as PRIVATE-TOKEN. Remember
     // which one this host took, so every later request is one request, not a refused one and a retry.
-    const hostKey = `${where.protocol}://${where.host}`
-    const pat = where.kind === 'gitlab' && authStyle.get(hostKey) === 'pat'
-    if (where.kind === 'bitbucket') res = await bitbucketSend(send, hostKey, cred, cwd)
+    const styleKey = `${where.protocol}://${where.host}`
+    const pat = where.kind === 'gitlab' && authStyle.get(styleKey) === 'pat'
+    if (where.kind === 'bitbucket') res = await bitbucketSend(send, styleKey, cred, cwd)
     else res = await send(pat ? { 'PRIVATE-TOKEN': cred.token } : { Authorization: `Bearer ${cred.token}` })
     if (res.status === 401 && where.kind === 'gitlab') {
       res = await send(pat ? { Authorization: `Bearer ${cred.token}` } : { 'PRIVATE-TOKEN': cred.token })
-      if (res.status !== 401) authStyle.set(hostKey, pat ? 'bearer' : 'pat')
+      if (res.status !== 401) authStyle.set(styleKey, pat ? 'bearer' : 'pat')
     }
   } catch (e) {
     throw new GitError(`${where.host} could not be reached: ${e.cause?.message || e.message}`)
@@ -1447,7 +1447,7 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
     throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP ${res.status})${reset ? `; it lifts at ${new Date(reset).toLocaleTimeString()}` : ''}`), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
-    if (res.status === 401) credCache.delete(`${where.protocol}://${where.host}`)
+    if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
@@ -1474,7 +1474,7 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
  */
 async function bitbucketSend(send, hostKey, cred, cwd) {
   const basic = (u) => ({ Authorization: `Basic ${Buffer.from(`${u}:${cred.token}`).toString('base64')}` })
-  const conf = (k) => gitOnce(cwd || os.homedir(), ['config', '--get', k], { timeout: 8000, okCodes: [0, 1] }).then((o) => o.trim(), () => '')
+  const conf = (k) => gitOnce(cwd || (currentHost() ? null : os.homedir()), ['config', '--get', k], { timeout: 8000, okCodes: [0, 1] }).then((o) => o.trim(), () => '')
   const tried = new Set()
   const known = authStyle.get(hostKey) // 'basic' | 'bearer' | an email
   const attempt = async (key, headers) => {
@@ -1572,6 +1572,16 @@ const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * Everything the create dialog needs for one source and target. `target` absent: the checked-out
  * HEAD (as before), or with `defaultTarget` the default branch, or null when that is unknown.
  */
+/**
+ * The upstream of a branch as git records it: the remote, the branch's name there, and the local
+ * tracking ref. null when it has none, or tracks another local branch (remote ".").
+ */
+async function upstreamOf(repo, branch) {
+  const rows = (await git(repo, ['for-each-ref', '--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:short)', `refs/heads/${branch}`])).split('\n')
+  const [, remote, ref, tracking] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
+  return remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, name: ref.slice(11), tracking } : null
+}
+
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const head = await headInfo(repo)
   // the branch to merge: the given one, else the checked-out one
@@ -1579,21 +1589,22 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const oid = head.oid
   if (!branch) throw new GitError('Check out the branch you want to merge first (HEAD is detached)')
   if (/^-/.test(branch)) throw new GitError('bad branch name')
-  const upstream = (await git(repo, ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { okCodes: [0, 128] }).catch(() => '')).trim()
-  const remote = upstream.split('/')[0] || (await defaultRemote(repo))
+  const up = await upstreamOf(repo, branch)
+  const upstream = up?.tracking || ''
+  const remote = up?.remote || (await defaultRemote(repo))
   if (!remote) throw new GitError('This repository has no remote to open a merge request on')
   const where = await remoteWhere(repo, remote)
   if (!where) throw new GitError('Could not tell where the remote is hosted')
   const isRemoteBranch = async (n) => !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${n}`], { okCodes: [0, 1] })).trim()
   const defaultBranch = await defaultBranchOf(repo, remote)
-  const remoteSource = upstream ? upstream.slice(remote.length + 1) : branch
+  const remoteSource = up ? up.name : branch
   const prefix = `refs/remotes/${remote}/`
   const targets = (await git(repo, ['for-each-ref', '--format=%(refname)', prefix]))
     .split('\n')
     .map((n) => n.slice(prefix.length))
     .filter((n) => n && n !== 'HEAD' && n !== remoteSource)
     .sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a < b ? -1 : a > b ? 1 : 0))
-  if (!target) target = defaultTarget ? defaultBranch : 'HEAD'
+  if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
   // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
   const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
   const targetRef = targetName === null ? null : (await isRemoteBranch(targetName)) ? `${remote}/${targetName}` : targetName
@@ -1991,7 +2002,8 @@ const githubPullItem = (h, via, me) => (p) => ({
 async function defaultBranchOf(repo, remote) {
   const prefix = `refs/remotes/${remote}/`
   const head = (await git(repo, ['symbolic-ref', '-q', prefix + 'HEAD'], { okCodes: [0, 1] })).trim()
-  if (head.startsWith(prefix)) return head.slice(prefix.length)
+  const named = head.slice(prefix.length)
+  if (head.startsWith(prefix) && (await git(repo, ['rev-parse', '--verify', '-q', prefix + named], { okCodes: [0, 1] })).trim()) return named // it may name a branch that is gone
   for (const b of ['main', 'master']) if ((await git(repo, ['rev-parse', '--verify', '-q', prefix + b], { okCodes: [0, 1] })).trim()) return b
   return null
 }
@@ -2011,9 +2023,11 @@ async function openMrsFor(repo, where, via, source, { target } = {}) {
       : where.kind === 'bitbucket'
         ? `/repositories/${where.path}/pullrequests?pagelen=50&q=${enc(`source.branch.name="${bb(source)}" AND state="OPEN"${target ? ` AND destination.branch.name="${bb(target)}"` : ''}`)}&${BB_FIELDS}`
         : `/projects/${projectPath(where.path)}/merge_requests?state=opened&source_branch=${enc(source)}&per_page=100${target ? `&target_branch=${enc(target)}` : ''}`
+  // who is signed in only marks the person's own; it is waited for a moment, then left out
   const meP = get('/user').catch(() => null)
-  const list = await get(query).finally(() => meP) // no request of this lookup is left running when it answers
-  const me = await meP
+  const soon = () => Promise.race([meP, sleep(3000).then(() => null)])
+  const list = await get(query).then((r) => r, (e) => soon().then(() => Promise.reject(e)))
+  const me = await soon()
   const rows = where.kind === 'bitbucket' ? list?.values : list
   if (!Array.isArray(rows)) throw new GitError(`${where.host} answered without a list`)
   const item =
@@ -2035,10 +2049,10 @@ async function mrBranch(repo) {
   const { branch } = await headInfo(repo)
   const no = { eligible: false, kind: null, branch, source: null, defaultBranch: null, items: [], failed: false }
   if (!branch) return no
-  const upstream = (await git(repo, ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { okCodes: [0, 128] }).catch(() => '')).trim()
-  const remote = upstream.split('/')[0] || (await defaultRemote(repo))
+  const up = await upstreamOf(repo, branch)
+  const remote = up?.remote || (await defaultRemote(repo))
   if (!remote) return no
-  const source = upstream ? upstream.slice(remote.length + 1) : branch
+  const source = up ? up.name : branch
   const [where, defaultBranch] = await Promise.all([remoteWhere(repo, remote), defaultBranchOf(repo, remote)])
   if (!where || source === defaultBranch) return { ...no, kind: where?.kind || null, source, defaultBranch }
   let timer
@@ -3355,7 +3369,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
     const seen = new Set(items.map((i) => i.url))
     const watch = [...mergeJobs.values()].filter((j) => j.state === 'merged' && !seen.has(j.it.url) && Date.now() - j.at < 2 * 3600_000).slice(0, 10)
     await pool(watch, 4, async (j) => {
-      const ci = await reviewCi(j.it, 15_000).catch(() => null)
+      const ci = await onHost(j.host, () => reviewCi(j.it, 15_000)).catch(() => null) // where it was merged
       if (ci === 'running' || ci === 'pending') items.push({ ...j.it, roles: j.it.roles?.length ? j.it.roles : ['repo'], state: 'merged', recent: true, watched: true, mergedAt: j.at / 1000, ci })
     })
   }
