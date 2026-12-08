@@ -1123,7 +1123,10 @@ const stashRef = (r) => {
 // ---------- helpers for external CLIs ----------
 
 /** Run any program; resolves { code, stdout, stderr }. `shell` is needed for .cmd shims on Windows. */
-function runProc(bin, args, { cwd, input, timeout = 60_000, shell = false, env } = {}) {
+// Tests start a stand-in for gh and glab instead (the name shown to people stays gh or glab)
+const TOOL_BINS = { gh: process.env.GIT_CONTROL_GH_BIN || 'gh', glab: process.env.GIT_CONTROL_GLAB_BIN || 'glab' }
+function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env } = {}) {
+  const bin = TOOL_BINS[name] || name
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
   if (cwd && currentHost()) cwd = os.tmpdir()
@@ -1133,7 +1136,7 @@ function runProc(bin, args, { cwd, input, timeout = 60_000, shell = false, env }
     const out = []
     const err = []
     const timer = setTimeout(() => {
-      err.push(Buffer.from(`\n${bin} timed out after ${Math.round(timeout / 1000)} s`))
+      err.push(Buffer.from(`\n${name} timed out after ${Math.round(timeout / 1000)} s`))
       child.kill()
     }, timeout)
     child.stdout.on('data', (d) => out.push(d))
