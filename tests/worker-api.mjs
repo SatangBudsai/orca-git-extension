@@ -28,6 +28,12 @@ const ok = (cond, name, extra = '') => {
 const log = []
 let deny = false
 let emailOnly = false // bitbucket: an Atlassian API token, taken only with the account's email
+let branchMrs = [] // what the list-by-source-branch query answers (the service's own objects, see mrRaw)
+let createExists = false // creating answers "already exists"
+// the source and target branch names inside one of the service's own merge request objects
+const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
+/** The branchMrs of one source branch (and target, when asked), as the service filters them. */
+const branchList = (source, target) => branchMrs.filter((m) => BRANCHES[KIND](m)[0] === source && (!target || BRANCHES[KIND](m)[1] === target))
 const server = http.createServer((rq, rs) => {
   let body = ''
   rq.on('data', (d) => (body += d))
@@ -44,7 +50,12 @@ const server = http.createServer((rq, rs) => {
     const u = rq.url
     const B = `http://127.0.0.1:${port}`
     if (KIND === 'github') {
-      if (e.method === 'POST' && u === '/repos/o/r/pulls') return send(201, { html_url: `${B}/o/r/pull/7`, number: 7 })
+      if (e.method === 'POST' && u === '/repos/o/r/pulls') return createExists ? send(422, { message: 'Validation Failed', errors: [{ message: 'A pull request already exists for o:feature.' }] }) : send(201, { html_url: `${B}/o/r/pull/7`, number: 7 })
+      if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls?') && u.includes('head=')) {
+        const sp = new URL(u, B).searchParams
+        if (sp.get('state') !== 'open') return send(400, { message: 'bad query ' + u })
+        return send(200, branchList(sp.get('head').replace(/^o:/, ''), sp.get('base')))
+      }
       if (u === '/user') return send(200, { login: 'me' })
       if (u.startsWith('/search/issues')) {
         const q = decodeURIComponent(u.split('q=')[1])
@@ -70,6 +81,12 @@ const server = http.createServer((rq, rs) => {
       const path0 = u.split('?')[0]
       if (e.method === 'POST' && u === `${R}/pullrequests`) return send(201, { id: 5, links: { html: { href: html } } })
       if (u === `${P}/user`) return send(200, meU)
+      if (path0 === `${R}/pullrequests` && /source\.branch\.name/.test(u)) {
+        const sp = new URL(u, B).searchParams
+        const q = sp.get('q')
+        if (sp.get('pagelen') !== '50' || !/ AND state="OPEN"/.test(q) || !/\+values\.draft/.test(sp.get('fields') || '')) return send(400, { message: 'bad query ' + u })
+        return send(200, { values: branchList(q.match(/source\.branch\.name="([^"]*)"/)[1], q.match(/destination\.branch\.name="([^"]*)"/)?.[1]) })
+      }
       if (path0 === `${R}/pullrequests` || path0 === `${P}/pullrequests/${encodeURIComponent('{me-1}')}`) return send(200, { values: /state=MERGED/.test(u) ? [] : [pr] })
       if (path0.startsWith(`${P}/user/permissions/repositories`)) return send(200, { values: [{ permission: 'write' }] })
       if (u === `${R}/pullrequests/5`) return send(200, pr)
@@ -87,7 +104,12 @@ const server = http.createServer((rq, rs) => {
     } else {
       const P = '/api/v4'
       const mr = { web_url: `${B}/group/sub/proj/-/merge_requests/3`, iid: 3, project_id: 42, title: 'MR', references: { full: 'group/sub/proj!3' }, author: { username: 'me' }, updated_at: '2026-01-01T00:00:00Z' }
-      if (e.method === 'POST' && u === `${P}/projects/group%2Fsub%2Fproj/merge_requests`) return send(201, mr)
+      if (e.method === 'POST' && u === `${P}/projects/group%2Fsub%2Fproj/merge_requests`) return createExists ? send(409, { message: 'Another open merge request already exists for this source branch: !3' }) : send(201, mr)
+      if (e.method === 'GET' && u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`) && u.includes('source_branch=')) {
+        const sp = new URL(u, B).searchParams
+        if (sp.get('state') !== 'opened') return send(400, { message: 'bad query ' + u })
+        return send(200, branchList(sp.get('source_branch'), sp.get('target_branch')))
+      }
       if (u === `${P}/user`) return send(200, { username: 'me' })
       if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, [mr])
       if (u === `${P}/projects/42/merge_requests/3/changes`) return send(200, { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', changes: [{ old_path: 'a.txt', new_path: 'b.txt', diff: '@@ -1 +1 @@\n-a\n+b\n' }], diff_refs: { base_sha: 'b1', start_sha: 's1', head_sha: 'h1' } })
@@ -126,6 +148,14 @@ g(repo, 'commit', '-m', 'Add b')
 g(repo, 'push', '-u', 'origin', 'feature')
 const remotePath = { github: 'o/r', bitbucket: 'ws/repo' }[KIND] || 'group/sub/proj'
 g(repo, 'remote', 'set-url', 'origin', `http://127.0.0.1:${port}/${remotePath}.git`)
+
+/** One open merge request in the service's own shape, as its list query answers it. */
+const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft = false, created = '2026-02-01T00:00:00Z' }) => {
+  const B = `http://127.0.0.1:${port}`
+  if (KIND === 'github') return { html_url: `${B}/o/r/pull/${n}`, number: n, title: `PR ${n}`, state: 'open', user: { login: author }, created_at: created, updated_at: created, draft, head: { ref: source }, base: { ref: target, repo: { full_name: 'o/r' } } }
+  if (KIND === 'bitbucket') return { id: n, title: `PR ${n}`, state: 'OPEN', author: { uuid: author === 'me' ? '{me-1}' : '{dev-1}', nickname: author }, source: { branch: { name: source } }, destination: { branch: { name: target }, repository: { full_name: 'ws/repo' } }, links: { html: { href: `${B}/ws/repo/pull-requests/${n}` } }, created_on: created, updated_on: created, draft }
+  return { web_url: `${B}/group/sub/proj/-/merge_requests/${n}`, iid: n, project_id: 42, title: `MR ${n}`, state: 'opened', references: { full: `group/sub/proj!${n}` }, author: { username: author }, created_at: created, updated_at: created, draft, source_branch: source, target_branch: target }
+}
 
 // ---- worker with a fake Orca ----
 const handlers = {}
@@ -269,6 +299,65 @@ try {
     log.length = 0
     await op('pipelines', {}).catch(() => null)
     ok(log.some((x) => x.method === 'GET' && x.url.startsWith('/2.0/repositories/ws/repo/pipelines/?') && x.url.includes('target.branch=')), 'bitbucket pipelines asked of Bitbucket', JSON.stringify(log.map((x) => x.url)))
+  }
+  // the open merge requests of the checked-out branch
+  {
+    const lookup = (items) => ((branchMrs = items), call('mr.branch', { repo }))
+    const urls = () => log.map((x) => x.url)
+    // a second create answered "already exists": the one to the asked target is reported
+    branchMrs = [mrRaw({ n: 12, target: 'develop', created: '2026-03-01T00:00:00Z' }), mrRaw({ n: 11, target: 'main', created: '2026-02-01T00:00:00Z' })]
+    if (KIND !== 'bitbucket') {
+      createExists = true
+      const ex = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' }).catch((e) => e)
+      createExists = false
+      ok(ex?.created === false && ex.exists === true && ex.number === 11, 'mr.create finds the existing one', JSON.stringify(ex?.message || ex))
+    }
+    let r = await lookup([])
+    ok(r.eligible === true && r.failed === false && r.items.length === 0 && r.defaultBranch === 'main' && r.branch === 'feature' && r.source === 'feature' && r.kind === KIND, 'mr.branch none open', JSON.stringify(r))
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11, author: 'dev' })])
+    const it1 = r.items[0]
+    const asked = urls().find((x) => /source_branch=|head=|source\.branch\.name/.test(decodeURIComponent(x)))
+    ok(KIND === 'bitbucket' ? /pagelen=50/.test(asked) : /per_page=100/.test(asked), 'mr.branch asks for one full page', asked)
+    ok(r.items.length === 1 && it1.number === 11 && /^http/.test(it1.url) && it1.title && it1.source === 'feature' && it1.target === 'main' && it1.draft === false && it1.state === 'open' && it1.provider === KIND && it1.host === `127.0.0.1:${port}` && it1.protocol === 'http' && it1.via === 'git' && (KIND !== 'gitlab' || it1.projectId === 42) && JSON.stringify(it1.roles) === '["repo"]' && it1.me === 'me', 'mr.branch one open', JSON.stringify(r))
+    r = await lookup([mrRaw({ n: 11, author: 'me' })])
+    ok(JSON.stringify(r.items[0]?.roles) === '["repo","mine"]', 'mr.branch my own is marked mine', JSON.stringify(r.items))
+    r = await lookup([mrRaw({ n: 11, draft: true })])
+    ok(r.items.length === 1 && r.items[0].draft === true, 'mr.branch a draft', JSON.stringify(r.items))
+    r = await lookup([mrRaw({ n: 20, created: '2026-01-01T00:00:00Z' }), mrRaw({ n: 21, target: 'develop', created: '2026-03-01T00:00:00Z' })])
+    ok(r.items.map((x) => x.number).join() === '21,20', 'mr.branch newest first', JSON.stringify(r.items.map((x) => x.number)))
+    // a local branch with another name than its upstream: the upstream's name is asked
+    g(repo, 'switch', '-c', 'work')
+    g(repo, 'branch', '--set-upstream-to=origin/feature')
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11 })])
+    ok(r.branch === 'work' && r.source === 'feature' && r.items.length === 1 && !decodeURIComponent(urls().join(' ')).includes('work'), 'mr.branch upstream has another name', JSON.stringify([r.branch, r.source, urls()]))
+    // a name with a slash and non-ASCII characters is encoded in the query and shown as it is
+    const odd = 'feat/ünï'
+    g(repo, 'switch', '-c', odd, 'feature')
+    g(repo, 'update-ref', `refs/remotes/origin/${odd}`, 'HEAD')
+    g(repo, 'branch', `--set-upstream-to=origin/${odd}`)
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11, source: odd })])
+    ok(r.items.length === 1 && r.items[0].source === odd && urls().some((x) => x.includes(encodeURIComponent(odd))), 'mr.branch slash and non-ASCII name', JSON.stringify([urls(), r.items.map((x) => x.source)]))
+    // not signed in, or the service failed: the branch is still eligible
+    g(repo, 'switch', 'feature')
+    deny = true
+    r = await lookup([mrRaw({ n: 11 })])
+    deny = false
+    ok(r.eligible === true && r.kind === KIND && r.items.length === 0 && r.failed === true && r.branch === 'feature', 'mr.branch a failed lookup', JSON.stringify(r))
+    // nothing to ask: the default branch, a detached HEAD
+    g(repo, 'switch', 'main')
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11 })])
+    ok(r.eligible === false && r.items.length === 0 && log.length === 0, 'mr.branch default branch asks nothing', JSON.stringify([r, urls()]))
+    g(repo, 'switch', '--detach', 'feature')
+    r = await lookup([mrRaw({ n: 11 })])
+    ok(r.eligible === false && r.items.length === 0 && r.branch === null && log.length === 0, 'mr.branch detached HEAD asks nothing', JSON.stringify([r, urls()]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work', odd)
+    g(repo, 'update-ref', '-d', `refs/remotes/origin/${odd}`)
+    branchMrs = []
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name
