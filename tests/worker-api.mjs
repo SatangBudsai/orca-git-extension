@@ -1,5 +1,6 @@
 // Worker test against a fake GitHub/GitLab/Bitbucket Cloud API: node tests/worker-api.mjs github|gitlab|bitbucket
 import http from 'node:http'
+import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -376,6 +377,62 @@ try {
       ok(child.status === 0, 'mr.branch through the command-line tool', child.stdout + child.stderr)
     }
     await call('mr.branch', { repo }) // the checkouts above came within the short memory of the branch: later checks read the present one
+  }
+  // the create dialog's starting target, the target list and the source's name on the remote
+  {
+    const same = (a, b) => {
+      try {
+        assert.deepStrictEqual(a, b)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const web = `http://127.0.0.1:${port}/${remotePath}`
+    const oid = g(repo, 'rev-parse', 'HEAD')
+    // what mr.info answered before the dialog could start on the default branch (the tools differ per machine)
+    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
+    const old = async (a, ...want) => {
+      const { defaultBranch, remoteSource, targets, tools, ...rest } = await call('mr.info', a)
+      return same(rest, before(...want)) && tools
+    }
+    ok(await old({ repo }, 'HEAD', [], { title: 'Feature', body: '', draft: false }), 'mr.info without the flag is unchanged', 'no target')
+    ok(await old({ repo, target: 'main' }, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info with a target is unchanged')
+    // the default branch is the target to start on
+    g(repo, 'update-ref', 'refs/remotes/origin/develop', 'HEAD')
+    g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    let i = await call('mr.info', { repo, defaultTarget: true })
+    ok(i.target === 'main' && i.defaultBranch === 'main' && i.remoteSource === 'feature' && i.commits.length === 1, 'mr.info default target', JSON.stringify(i))
+    ok(same(i.targets, ['main', 'develop']), 'mr.info targets', JSON.stringify(i.targets))
+    // a remote branch really named origin/release can be chosen, else the remote's name in front is dropped
+    g(repo, 'update-ref', 'refs/remotes/origin/release', 'HEAD')
+    g(repo, 'update-ref', 'refs/remotes/origin/origin/release', 'HEAD')
+    i = await call('mr.info', { repo, target: 'origin/release' })
+    const asWritten = i.target
+    g(repo, 'update-ref', '-d', 'refs/remotes/origin/origin/release')
+    i = await call('mr.info', { repo, target: 'origin/release' })
+    ok(asWritten === 'origin/release' && i.target === 'release', 'mr.info a target is taken as written first', JSON.stringify([asWritten, i.target]))
+    for (const n of ['release', 'develop', 'HEAD']) g(repo, 'update-ref', '--no-deref', '-d', `refs/remotes/origin/${n}`)
+    // no HEAD reference, no main, no master: the default branch is unknown
+    const copy = path.join(W, 'copy')
+    fs.cpSync(repo, copy, { recursive: true })
+    for (const n of ['HEAD', 'main', 'master']) g(copy, 'update-ref', '--no-deref', '-d', `refs/remotes/origin/${n}`)
+    g(copy, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+    i = await call('mr.info', { repo: copy, defaultTarget: true })
+    ok(i.target === null && i.targetRef === null && i.defaultBranch === null && i.commits.length === 0 && i.reverse === 0 && i.targets.includes('trunk') && i.source === 'feature', 'mr.info unknown default', JSON.stringify(i))
+    // a local branch with another name than its upstream: the service and the web page get the upstream's name
+    g(repo, 'switch', '-c', 'work')
+    g(repo, 'branch', '--set-upstream-to=origin/feature')
+    i = await call('mr.info', { repo, target: 'main' })
+    log.length = 0
+    await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' })
+    const sent = log.find((x) => x.method === 'POST')?.body
+    const sentSource = KIND === 'github' ? sent?.head : KIND === 'bitbucket' ? sent?.source?.branch?.name : sent?.source_branch
+    const w = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '', web: true })
+    ok(i.source === 'work' && i.remoteSource === 'feature' && sentSource === 'feature' && /feature/.test(w.url) && !/work/.test(w.url), 'mr.create names the upstream branch', JSON.stringify([i.source, i.remoteSource, sentSource, w.url]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work')
+    await call('mr.info', { repo }) // the checkouts above came within the short memory of the branch
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name
