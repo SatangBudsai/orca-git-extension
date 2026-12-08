@@ -2758,6 +2758,7 @@ async function run(op, args, { success, refresh = true, quiet = false } = {}) {
   } finally {
     setBusy(-1)
     if (refresh) await refreshAll()
+    if (ok && (op === 'push' || op === 'tagPush' || args?.push)) loadBranchMr({ force: true }) // the merge request may exist now
     setWorking(op, false, ok)
     if (ok && before) toast(SYNC_NOTE[op](before, state.status || {}, success, args || {}))
     cmdNote(t0)
@@ -3780,6 +3781,7 @@ async function viewRepos() {
     if (err) rovState.errors.set(r.path, { op, message: String(err).split('\n')[0] })
     else rovState.errors.delete(r.path)
     await refreshOne(r)
+    if (!err && op === 'push' && state.repo && sameRepoPath(r.path, state.repo)) loadBranchMr({ force: true })
     if (!root.isConnected) return err
     paintRow(r)
     drawSummary()
@@ -8504,6 +8506,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       else finished(t('A {noun} for {branch} already exists', { noun, branch: info.source }), r.url, pushed, t('Open {noun}', { noun }))
       state.history.stale = true
       refreshAll()
+      loadBranchMr({ force: true })
     } catch (e) {
       linkBtn.disabled = createBtn.disabled = false
       drawButtons()
@@ -9156,6 +9159,7 @@ async function refreshReviewsAfterAction() {
   await new Promise((r) => setTimeout(r, 700))
   await loadReviews(true).catch(() => {})
   if (state.tab === 'reviews') renderView({ force: true })
+  loadBranchMr({ force: true }) // a merge, close or approval may have changed the branch's open merge requests
 }
 
 /** Merged ones grouped by day: Today, Yesterday, This week, then the month. */
@@ -9731,7 +9735,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
             (can || ci === 'running' || ci === 'pending') && h('div', { class: 'mrw-opts' }, h('label', { class: 'check' }, remove, t('Delete source branch')), h('label', { class: 'check' }, squash, t('Squash commits')))
           ),
           m.ready
-            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: async (e) => (await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), `${it.title}${squash.checked ? '\n' + t('Commits are squashed into one.') : ''}${remove.checked ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : ''}`, t('Merge'))) && act(e.currentTarget, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
+            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: async (e, btn = e.currentTarget) => (await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), `${it.title}${squash.checked ? '\n' + t('Commits are squashed into one.') : ''}${remove.checked ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : ''}`, t('Merge'))) && act(btn, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
             : m.canAuto && !m.autoSet
               ? h('button', { class: 'btn primary mrw-merge-btn', title: t('GitLab merges it as soon as the pipeline passes'), onClick: (e) => act(e.currentTarget, 'merge', { ...opts(), auto: true }, t('Setting…')) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
               : !m.autoSet && (ci === 'running' || ci === 'pending')
@@ -10952,7 +10956,7 @@ if (hasOrca) {
     // shown now: at once; hidden (another tab in front, Orca brings this one up next): when it shows
     window.orca.plugin?.on?.('ui.show', (ui = {}) => (isShown() ? applyUi(ui) : (queuedUi = ui)))
     // the status bar's ↻ checked MR / PR now: an open MR / PR tab reads the new list
-    window.orca.plugin?.on?.('reviews.changed', () => state.tab === 'reviews' && loadReviews(true, true).then(() => renderView({ force: true }), () => {}))
+    window.orca.plugin?.on?.('reviews.changed', () => (loadBranchMr({ force: true }), state.tab === 'reviews' && loadReviews(true, true).then(() => renderView({ force: true }), () => {})))
   } catch {}
   setTimeout(() => request('ui.pending', {}).then((p) => p && applyUi(p), () => {}), 800)
 }

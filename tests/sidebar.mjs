@@ -210,11 +210,14 @@ try {
   // ---------- the branch row: Create button and merge request pill ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const realResolve = handlers['repo.resolve']
-  const mr = { n: 0, answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false }
+  const mr = { n: 0, answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false, hold: null }
   handlers['mr.branch'] = async () => {
     mr.n++
     const answer = mr.answer
+    const held = mr.hold
+    mr.hold = null
     const branch = g('branch', '--show-current')
+    if (held) return await held.then(() => ({ branch, source: branch, defaultBranch: 'main', eligible: true, kind: 'gitlab', items: [] })) // one answer that comes last
     if (mr.delay) await sleep(mr.delay)
     if (mr.fail) throw new Error('lookup failed')
     return { branch, source: branch, defaultBranch: 'main', ...answer }
@@ -663,6 +666,100 @@ try {
     await closeDialog()
   })
   await page.screenshot({ path: path.join(SHOTS, 'side-dialog-target.png') })
+
+  // ---------- the row follows creates, merges, pushes and late answers ----------
+  const NONE = { eligible: true, kind: 'gitlab', items: [] }
+  const PILL = { eligible: true, kind: 'gitlab', items: [mrItem()] }
+  const confirmPress = (text) => until(() => page.evaluate((x) => { const b = [...document.querySelectorAll('.overlay .btn')].find((e) => e.textContent.trim() === x && !e.disabled); return b ? (b.click(), true) : false }, text), 'press ' + text)
+  /** `fn` starts something that must end in exactly one more lookup. */
+  const oneLookup = async (fn, what) => {
+    const before = mr.n
+    await fn()
+    await until(() => mr.n > before, 'a lookup after ' + what)
+    await sleep(1000)
+    if (mr.n !== before + 1) throw new Error(`${mr.n - before} lookups after ${what}, not one`)
+  }
+  await step('row: pill after create', async () => {
+    Object.assign(mr, { answer: NONE, delay: 0, fail: false })
+    handlers['mr.create'] = async (i) => (created.push(i), (mr.answer = PILL), { created: true, number: 12, url: 'https://gitlab.example.test/a/b/-/merge_requests/12' })
+    await openTargets()
+    await ask(NONE)
+    await rowIs((r) => r.button === 'Create MR', 'the button before')
+    await until(async () => !(await dlg()).create, 'create enabled')
+    created.length = 0
+    await dialogPress(/Create now/)
+    await until(() => created.length === 1, 'created')
+    await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill after the create')
+    await closeDialog()
+  })
+  await step('row: button after a merge from the sheet', async () => {
+    handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf({ merge: { ready: true } }))
+    handlers['reviews.act'] = async (i) => (rec.act.push(i), (mr.answer = NONE), { state: 'merged' })
+    Object.assign(mr, { answer: PILL })
+    await ask(PILL)
+    await rowIs((r) => r.pill === '!12', 'the pill')
+    reset()
+    await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
+    await until(() => page.$('.sheet .mrw-merge-btn'), 'merge button')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-merge-btn').click())
+    await confirmPress('Merge')
+    await until(() => rec.act.length === 1 && rec.act[0].action === 'merge', 'merged')
+    await rowIs((r) => r.button === 'Create MR' && r.pill === null, 'the button after the merge')
+    await closeSheets()
+  })
+  await step('row: late answer ignored', async () => {
+    mr.hold = new Promise((res) => (mr.release = res))
+    await ask(NONE) // the first lookup: its answer ("none") is held
+    await ask(PILL) // the second: answers first
+    await rowIs((r) => r.pill === '!12', 'the pill from the newer answer')
+    mr.release()
+    await sleep(600)
+    const r = await row()
+    if (r.pill !== '!12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
+  })
+  await step('row: lookup after push', async () => {
+    await oneLookup(async () => {
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="push"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Push'); return b ? (b.click(), true) : false }), 'Push in the menu')
+    }, 'the toolbar push')
+  })
+  await step('row: lookup after a push from the overview', async () => {
+    g('commit', '--allow-empty', '-qm', 'Ahead of the remote')
+    await page.evaluate(() => document.querySelector('#branchLine .rov-nav-btn').click())
+    await until(() => page.$('.rov-pick-all'), 'the overview is drawn')
+    await page.click('.rov-pick-all')
+    await until(() => page.$eval('.rov-push-all', (b) => !b.disabled), 'the overview offers Push')
+    await oneLookup(async () => {
+      await page.evaluate(() => document.querySelector('.rov-push-all').click())
+      await confirmPress('Push')
+    }, 'the overview push')
+    await page.evaluate(() => document.querySelector('#branchLine .rov-nav-btn').click())
+  })
+  await step('row: lookup after refresh', async () => {
+    await oneLookup(refresh, 'Refresh')
+  })
+  await step('row: one lookup per push', async () => {
+    g('tag', 'v1')
+    await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Branches')).click())
+    await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('v1'))), 'the tag is listed')
+    await oneLookup(async () => {
+      await page.evaluate(() => [...document.querySelectorAll('#main .item')].find((r) => r.textContent.includes('v1')).querySelector('[title="More"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Push tag'); return b ? (b.click(), true) : false }), 'Push tag in the menu')
+    }, 'Push tag')
+    await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+    await until(() => page.$('.commit-box textarea'), 'the commit box')
+    await page.type('.commit-box textarea', 'Change f1')
+    await oneLookup(async () => {
+      await page.click('.commit-box [title="More commit options"]')
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Commit & push'); return b ? (b.click(), true) : false }), 'Commit & push in the menu')
+      await confirmPress('Stage all & commit').catch(() => {})
+    }, 'Commit & push')
+  })
+  await step('row: plain polls do not ask again', async () => {
+    const before = mr.n
+    await sleep(9000)
+    if (mr.n !== before) throw new Error(`${mr.n - before} lookups from status polls within 5 minutes`)
+  })
 
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
 } catch (e) {
