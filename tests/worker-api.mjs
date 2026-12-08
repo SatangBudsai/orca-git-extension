@@ -2,16 +2,17 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 const KIND = process.argv[2]
+const CLI = process.argv[3] === 'cli' // the child process that checks the lookup through gh or glab (see the end of the checks)
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-api-' + KIND + '-'))
 fs.rmSync(W, { recursive: true, force: true })
 fs.mkdirSync(W, { recursive: true })
 const gcfg = path.join(W, 'global.gitconfig')
-fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[credential]\n\thelper = "!f() { echo username=u; echo password=TESTTOKEN; }; f"\n[init]\n\tdefaultBranch = main\n`)
+fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[credential]\n\thelper = ${CLI ? '' : '"!f() { echo username=u; echo password=TESTTOKEN; }; f"'}\n[init]\n\tdefaultBranch = main\n`)
 process.env.GIT_CONFIG_GLOBAL = gcfg
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
@@ -158,12 +159,24 @@ const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft =
 }
 
 // ---- worker with a fake Orca ----
+// the command-line tools are a stand-in that asks the fake service; the Git config above has no saved login
+const cliLog = path.join(W, 'cli.log')
+if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 const call = (n, a) => handlers[n](a)
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
+
+if (CLI) {
+  branchMrs = [mrRaw({ n: 11 })]
+  const r = await call('mr.branch', { repo }).catch((e) => ({ items: [], failed: e.message }))
+  const asked = fs.existsSync(cliLog) ? fs.readFileSync(cliLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'api') : []
+  ok(r.items.length === 1 && r.items[0].via === 'cli' && r.items[0].number === 11 && r.failed === false && asked.some((a) => a.at(-1).includes('feature') && /pulls|merge_requests/.test(a.at(-1))), 'mr.branch through the command-line tool', JSON.stringify([r, asked]))
+  console.log(`${KIND}: ${fails ? fails + ' failed' : 'all passed'}`)
+  process.exit(fails ? 1 : 0)
+}
 
 try {
   // mr.info
@@ -358,6 +371,10 @@ try {
     g(repo, 'branch', '-D', 'work', odd)
     g(repo, 'update-ref', '-d', `refs/remotes/origin/${odd}`)
     branchMrs = []
+    if (KIND !== 'bitbucket') {
+      const child = spawnSync(process.execPath, [path.join(ROOT, 'worker-api.mjs'), KIND, 'cli'], { encoding: 'utf8' })
+      ok(child.status === 0, 'mr.branch through the command-line tool', child.stdout + child.stderr)
+    }
     await call('mr.branch', { repo }) // the checkouts above came within the short memory of the branch: later checks read the present one
   }
   // SSH / enterprise remote parsing
