@@ -2028,5 +2028,6 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .mr-pill:hover { background: color-mix(in srgb, var(--mod) 28%, transparent); }
 .mr-pair-note { color: var(--mod); }
 .mr-pair-note[hidden] { display: none; }
-.mr-route .combo { flex: 0 1 240px; min-width: 120px; }
-.mr-route .combo > input { height: 28px; font-weight: 600; }
+.mr-target-ref { display: flex; align-items: center; gap: 6px; flex: 0 1 240px; min-width: 120px; }
+.mr-target-ref .combo { flex: 1; min-width: 0; }
+.mr-route .combo > input { height: 28px; min-height: 0; font-weight: 600; }

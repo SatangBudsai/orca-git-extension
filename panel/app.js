@@ -429,8 +429,9 @@ function dialog({ title, message, fields = [], ok = t('OK'), danger = false, can
  * (by value or detail); ↑ ↓ move, Enter or a click picks one, Esc closes the list (not the dialog).
  * A pick sets the value and sends a synthetic (untrusted) `input` event; typing sends trusted ones.
  * `allOnFocus`: focusing lists every item, even when the field already holds one of them.
+ * `showEmpty`: typing something that matches nothing shows the `empty` text instead of closing the list.
  */
-function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false } = {}) {
+function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false, showEmpty = false } = {}) {
   const list = h('div', { class: 'combo-list', role: 'listbox' })
   const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), list.hidden ? (input.focus(), show(true)) : hide()) }, icon('down', 12))
   const wrap = h('div', { class: 'combo' }, input, caret, list)
@@ -464,8 +465,9 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     const q = all ? '' : input.value.trim().toLowerCase()
     shown = items.filter((it) => !q || it.value.toLowerCase().includes(q) || (it.detail || '').toLowerCase().includes(q))
     // what was typed exactly: nothing left to suggest
-    if (!all && shown.length === 1 && shown[0].value === input.value.trim()) shown = []
-    if (!shown.length && q && !all) return hide()
+    const exact = !all && shown.length === 1 && shown[0].value === input.value.trim()
+    if (exact) shown = []
+    if (!shown.length && q && !all && (exact || !showEmpty)) return hide()
     active = shown.findIndex((it) => !it.disabled)
     list.hidden = false
     wrap.classList.add('open')
@@ -6285,7 +6287,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     setBusy(-1)
   }
   if (state.repo !== repo) return // the panel moved to another repository while this was asked
-  if (info.source === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
+  if ((info.remoteSource || info.source) === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
   if (!fromButton) {
     // Nothing to merge this way but commits the other way: the person meant the reverse (e.g. on main,
     // right-clicking a feature branch). Flip once, and say so.
@@ -6347,7 +6349,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   const createBtn = h('button', { type: 'button', class: 'btn primary' })
 
   // a pair with a target and something to merge can be created (not while another pair loads)
-  const hasPair = () => !loadingPair && !!info.target && info.commits.length > 0
+  const hasPair = () => !busy && !loadingPair && !!info.target && info.commits.length > 0
   const drawButtons = () => {
     clear(linkBtn).append(icon('open', 13), t('Open link'))
     linkBtn.title = t('Push, then open {service} with this filled in; press Create there. Nothing to install.', { service })
@@ -6375,7 +6377,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
             isBb && h('button', { type: 'button', class: 'btn sm', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
             !info.tools.installed && info.tools.canInstall && h('button', { type: 'button', class: 'btn sm', onClick: () => setup(isGh ? 'gh-install' : 'glab-install') }, icon('download', 12), t('1. Install {cli}', { cli: info.tools.cli })),
             h('button', { type: 'button', class: 'btn sm', disabled: !info.tools.installed, onClick: () => setup(isGh ? 'gh-login' : isBb ? 'bb-login' : 'glab-login') }, icon('user', 12), isBb ? t('Save it in Git') : info.tools.installed ? t('Sign in to {service}', { service }) : t('2. Sign in to {service}', { service })),
-            h('button', { type: 'button', class: 'btn sm', onClick: recheck }, icon('refresh', 12), t('Check again'))
+            h('button', { type: 'button', class: 'btn sm', disabled: busy, onClick: recheck }, icon('refresh', 12), t('Check again'))
           )
         )
       )
@@ -6392,10 +6394,13 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     if ((await loadPair(info.target ? { target: info.target } : { defaultTarget: true })) && info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
   }
 
+  let closed = false
   let busy = false // creating: Escape and the backdrop do nothing
   let sent = false // finished: nothing left to lose
   const original = { title: title.value, body: body.value }
   const close = () => {
+    closed = true
+    if (overlay.contains(document.activeElement)) document.activeElement.blur() // removing a focused field fires no blur: its open list would stay
     overlay.remove()
     document.removeEventListener('keydown', onKey)
   }
@@ -6423,33 +6428,37 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     )
   }
   async function submit(web) {
+    if (busy) return // one create at a time
     if (!web && !info.tools.via) {
       // first time: set the CLI up (or just sign in) in a terminal; "Check again" enables one click
       return setup(isBb ? 'bb-login' : info.tools.installed ? (isGh ? 'gh-login' : 'glab-login') : isGh ? 'gh-install' : 'glab-install')
     }
     if (!web && !title.value.trim()) return title.focus()
     const btn = web ? linkBtn : createBtn
+    const sent_ = { source: info.source, target: info.target, remote: info.remote } // what is created, whatever the dialog shows after
     busy = true
-    linkBtn.disabled = createBtn.disabled = true
+    targetInput.disabled = true
+    setPair(info)
     clear(btn).append(h('span', { class: 'spinner' }), info.needsPush ? t('Pushing…') : web ? t('Opening…') : t('Creating…'))
     try {
       const who = isBb ? { reviewers: reviewers.value(), removeSource: removeSource.checked } : { assignees: assignees.value(), reviewers: reviewers.value(), ...(!isGh ? { removeSource: removeSource.checked, squash: squash.checked } : {}) }
       store.set(peopleKey, { reviewers: who.reviewers, assignMe: (who.assignees || []).length > 0 })
-      const r = await request('mr.create', { repo, target: info.target, source: info.source, title: title.value, body: body.value, draft: draft.checked, web, ...who }, 120000)
+      const r = await request('mr.create', { repo, target: sent_.target, source: sent_.source, title: title.value, body: body.value, draft: draft.checked, web, ...who }, 120000)
       if (r.warning) toast(r.warning, 'error', 8000)
-      const pushed = r.pushed ? t('{branch} pushed to {remote}.', { branch: info.source, remote: info.remote }) + ' ' : ''
+      const pushed = r.pushed ? t('{branch} pushed to {remote}.', { branch: sent_.source, remote: sent_.remote }) + ' ' : ''
       if (web && r.opened) {
         close()
         toast(pushed + t('{service} is open in your browser: check the {noun} and press Create.', { service, noun }), 'ok', 6000)
       } else if (web) finished(t('Ready on {service}', { service }), r.url, pushed + t('Open the page and press Create.'), t('Open {service}', { service }))
-      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${info.source} → ${info.target}`, t('Open {noun}', { noun }))
-      else finished(t('A {noun} for {branch} already exists', { noun, branch: info.source }), r.url, pushed, t('Open {noun}', { noun }))
+      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${sent_.source} → ${sent_.target}`, t('Open {noun}', { noun }))
+      else finished(t('A {noun} for {branch} already exists', { noun, branch: sent_.source }), r.url, pushed, t('Open {noun}', { noun }))
       state.history.stale = true
       refreshAll()
       loadBranchMr({ force: true })
     } catch (e) {
-      linkBtn.disabled = createBtn.disabled = false
-      drawButtons()
+      busy = false
+      targetInput.disabled = false
+      setPair(info)
       if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.message))) {
         // the saved Git login may push but not create merge requests: fall back to the web page
         toast(e.message + ' ' + t('Opening {service} in your browser instead.', { service }), 'error', 7000)
@@ -6459,6 +6468,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       toast(e.message, 'error')
     } finally {
       busy = false
+      targetInput.disabled = false
     }
   }
   linkBtn.addEventListener('click', () => submit(true))
@@ -6467,9 +6477,30 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   // the target: a field with the remote's branches to choose from (the source is never one of them)
   const targetItems = []
   const targetInput = h('input', { type: 'text', class: 'mr-target', 'aria-label': t('Merge into'), placeholder: t('Choose a branch'), autocomplete: 'off', spellcheck: false })
-  const targetBox = combo(targetInput, targetItems, { empty: t('No branch by that name on the remote'), allOnFocus: true })
-  targetInput.addEventListener('input', (e) => !e.isTrusted && targetInput.value !== info.target && choose(targetInput.value))
-  targetInput.addEventListener('blur', () => (targetInput.value = info.target || '')) // typed text that is no choice goes back
+  const targetBox = combo(targetInput, targetItems, { empty: t('No branch by that name on the remote'), allOnFocus: true, showEmpty: true })
+  let requested = null // the target being loaded
+  /** A target was chosen (or typed in full): load it; the loaded one cancels a pending request. */
+  function pickTarget(name) {
+    if (busy || closed) return void (targetInput.value = info.target || '')
+    if (name === info.target) {
+      if (loadingPair) (pairSeq++, (loadingPair = false), setPair(info))
+      return
+    }
+    if (loadingPair && name === requested) return
+    choose(name)
+  }
+  targetInput.addEventListener('input', (e) => !e.isTrusted && pickTarget(targetInput.value))
+  // a branch typed in full is chosen on Enter or when the field is left; other text goes back to the target
+  const typedChoice = () => targetItems.some((i) => i.value === targetInput.value.trim()) && targetInput.value.trim()
+  targetInput.addEventListener('keydown', (e) => e.key === 'Enter' && typedChoice() && (e.preventDefault(), pickTarget(typedChoice())))
+  targetInput.addEventListener('blur', () => {
+    if (closed) return
+    const typed = typedChoice()
+    if (typed) pickTarget(typed)
+    else targetInput.value = (loadingPair ? requested : info.target) || ''
+  })
+  const swapTitle = () => (info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }))
+  const swapBtn = !fromButton && h('button', { type: 'button', class: 'icon-btn', onClick: () => info.reverse > 0 && !busy && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))
   const pairNote = h('div', { class: 'mr-note mr-pair-note', role: 'status' })
   /** Draws what depends on the pair: the target, the notice, and what may be pressed. */
   function setPair(next) {
@@ -6481,8 +6512,10 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     if (msg) pairNote.append(icon('alert', 12), msg)
     pairNote.hidden = !msg
     drawButtons()
-    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target || loadingPair
+    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target || loadingPair || (aiWriting && b.classList.contains('ai-write-btn'))
+    swapBtn && Object.assign(swapBtn, { disabled: loadingPair || busy || !(info.reverse > 0), title: swapTitle() })
   }
+  let aiWriting = false
   /**
    * Ask for another pair (a target chosen, or "Check again"). Only the newest request counts: an older
    * answer, or one that fails after a newer one was asked, changes nothing. Returns the pair, or null.
@@ -6490,8 +6523,10 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   let pairSeq = 0
   let loadingPair = false
   async function loadPair(query) {
+    if (busy) return null
     const mine = ++pairSeq
     loadingPair = true
+    requested = query.target || null
     setPair(info) // buttons off until the answer is in
     if (query.target) targetInput.value = query.target
     let next = null
@@ -6515,7 +6550,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   const form = h(
     'div',
     { class: 'mr-form' },
-    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), targetBox), !fromButton && h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
+    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'mr-target-ref' }, icon('branch', 10), targetBox), swapBtn),
     pairNote,
     info.needsPush && h('div', { class: 'dim mr-note' }, icon('push', 12), info.upstream ? t('{branch} has commits not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote }) : t('{branch} is not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote })),
     h(
@@ -6534,6 +6569,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
             title: t('Write the title and description from the whole branch with AI'),
             onClick: async (e) => {
               const b = e.currentTarget
+              const pair = `${info.source}\n${info.target}`
+              aiWriting = true
               b.disabled = true
               const t0 = Date.now()
               const tick = () => append(clear(b), [h('span', { class: 'ai-dots' }, h('i'), h('i'), h('i')), t('AI is writing… {n}s', { n: Math.floor((Date.now() - t0) / 1000) })])
@@ -6544,8 +6581,11 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
               title.readOnly = body.readOnly = true
               try {
                 const r = await request('ai.mrDescription', { repo, target: info.target, source: info.source, instructions: store.get('aiPrefs', {}).instructions || '' }, 118000)
-                if (r.title) title.value = r.title
-                if (r.body) body.value = r.body
+                if (pair === `${info.source}\n${info.target}`) {
+                  // an answer for another pair is dropped: it would overwrite what that pair's fields show
+                  if (r.title) title.value = r.title
+                  if (r.body) body.value = r.body
+                }
               } catch (err) {
                 toast(err.message, 'error')
               } finally {
@@ -6553,7 +6593,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
                 title.classList.remove('generating')
                 body.classList.remove('generating')
                 title.readOnly = body.readOnly = false
-                b.disabled = false
+                aiWriting = false
+                b.disabled = !info.target || loadingPair
                 append(clear(b), [icon('wand', 12), t('Write with AI')])
               }
             }
@@ -7097,9 +7138,9 @@ async function refreshReviewsAfterAction() {
   if (state.tab === 'reviews') renderView({ force: true })
   renderTabs()
   await new Promise((r) => setTimeout(r, 700))
+  loadBranchMr({ force: true }) // a merge, close or approval may have changed the branch's open merge requests; not behind the slow list
   await loadReviews(true).catch(() => {})
   if (state.tab === 'reviews') renderView({ force: true })
-  loadBranchMr({ force: true }) // a merge, close or approval may have changed the branch's open merge requests
 }
 
 /** Merged ones grouped by day: Today, Yesterday, This week, then the month. */
@@ -8138,8 +8179,9 @@ async function loadBranchMr({ force = false } = {}) {
   } catch {}
   if (m.seq !== seq) return // a newer lookup, a switch or a detached HEAD took over
   m.pending = false
-  m.at = Date.now() // also after a failure: the next try is after 5 minutes, not on the next poll
-  if (answer && key === branchMrKey() && answer.branch === branch) m.answer = answer
+  const ok = !!answer && key === branchMrKey() && answer.branch === branch
+  m.at = ok ? Date.now() : Date.now() - (BRANCH_MR_MS - 30000) // no answer: the next try is in 30 seconds, not on the next poll
+  if (ok) m.answer = answer
   renderHeader()
 }
 /** The Create button, the pill of the open merge request, or nothing while there is no answer (or no sense). */

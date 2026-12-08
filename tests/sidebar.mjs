@@ -50,6 +50,7 @@ try {
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
   let focusedRepo = repo
   let slowStatus = 0
+  let slowReviews = 0
   let rewrite = null // { from, to }: requests naming the locator `from` run on the local repository `to`, except the ones recorded as sent
   const RAW = new Set(['reviews.detail', 'reviews.act', 'reviews.queue'])
 
@@ -90,7 +91,7 @@ try {
   }
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     try {
-      if (name === 'reviews.list') return { out: fakeReviews }
+      if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       return { out: await handlers[name](input) }
@@ -219,7 +220,7 @@ try {
     const branch = g('branch', '--show-current')
     if (held) return await held.then(() => ({ branch, source: branch, defaultBranch: 'main', eligible: true, kind: 'gitlab', items: [] })) // one answer that comes last
     if (mr.delay) await sleep(mr.delay)
-    if (mr.fail) throw new Error('lookup failed')
+    if (mr.fail) throw ((mr.lastFail = branch), new Error('lookup failed'))
     return { branch, source: branch, defaultBranch: 'main', ...answer }
   }
   const row = () =>
@@ -236,6 +237,8 @@ try {
   /** A new answer for the branch the test repository is on, asked for by the toolbar's Refresh. */
   const ask = async (answer, { delay = 0, fail = false } = {}) => {
     Object.assign(mr, { answer, delay, fail })
+    const now = g('branch', '--show-current')
+    if (now) await rowIs((r) => r.branch === now, 'the row shows ' + now) // the status is in before the lookup is asked
     const before = mr.n
     await refresh()
     await until(() => mr.n > before, 'the lookup was asked')
@@ -495,7 +498,7 @@ try {
   })
   await step('dialog: other entry points unchanged', async () => {
     mi.calls.length = 0
-    mi.fn = (i) => (i.target === 'feature-x' ? infoOf({ source: 'main', target: 'feature-x', commits: ['Back'], reverse: 0 }) : infoOf({ commits: [], reverse: 3 }))
+    mi.fn = (i) => (i.target === 'feature-x' ? infoOf({ source: 'main', remoteSource: 'main', target: 'feature-x', commits: ['Back'], reverse: 0 }) : infoOf({ commits: [], reverse: 3 }))
     await page.keyboard.down('Control')
     await page.keyboard.press('Period')
     await page.keyboard.up('Control')
@@ -726,9 +729,12 @@ try {
   await step('row: lookup after a push from the overview', async () => {
     g('commit', '--allow-empty', '-qm', 'Ahead of the remote')
     await page.evaluate(() => document.querySelector('#branchLine .rov-nav-btn').click())
-    await until(() => page.$('.rov-pick-all'), 'the overview is drawn')
-    await page.click('.rov-pick-all')
-    await until(() => page.$eval('.rov-push-all', (b) => !b.disabled), 'the overview offers Push')
+    // tick every repository once the overview has loaded them (the Push command shows with a selection)
+    await until(async () => {
+      if (await page.$('.rov-push-all')) return page.$eval('.rov-push-all', (b) => !b.disabled)
+      await page.evaluate(() => { const c = document.querySelector('.rov-pick-all'); if (c && !c.checked) c.click() })
+      return false
+    }, 'the overview offers Push')
     await oneLookup(async () => {
       await page.evaluate(() => document.querySelector('.rov-push-all').click())
       await confirmPress('Push')
@@ -759,6 +765,156 @@ try {
     const before = mr.n
     await sleep(9000)
     if (mr.n !== before) throw new Error(`${mr.n - before} lookups from status polls within 5 minutes`)
+  })
+
+  // ---------- fixes after review ----------
+  const holdCreate = { p: null }
+  handlers['mr.create'] = async (i) => (created.push(i), holdCreate.p && (await holdCreate.p), { created: true, number: 12, url: 'https://gitlab.example.test/a/b/-/merge_requests/12' })
+  const aiHold = { p: null, calls: 0 }
+  handlers['ai.mrDescription'] = async () => (aiHold.calls++, aiHold.p && (await aiHold.p), { title: 'AI title', body: 'AI body' })
+  await step('dialog: no second create while creating', async () => {
+    await openTargets()
+    let release
+    holdCreate.p = new Promise((res) => (release = res))
+    created.length = 0
+    await until(async () => !(await dlg()).create, 'create enabled')
+    await dialogPress(/Create now/)
+    await until(() => created.length === 1, 'the first create')
+    await pickTarget('develop').catch(() => {})
+    await dialogPress(/Create now/)
+    await dialogPress(/Open link/)
+    await sleep(400)
+    const d = await dlg()
+    d.create = await page.$eval('.mr-form .buttons .btn.primary', (b) => b.disabled)
+    const input = await page.$eval('.mr-target', (e) => e.disabled)
+    if (created.length !== 1 || !d.create || !d.link || !input) throw new Error('a second create or enabled controls: ' + JSON.stringify({ n: created.length, d, input }))
+    release()
+    holdCreate.p = null
+    await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
+    const text = await page.$eval('.mr-dialog', (e) => e.textContent)
+    if (!text.includes('feature-x → main')) throw new Error('the result names another pair: ' + text.slice(0, 200))
+    await closeDialog()
+  })
+  await step('dialog: choosing the loaded target again cancels the pending one', async () => {
+    await openTargets()
+    let release
+    tg.holds.develop = new Promise((res) => (release = res))
+    await pickTarget('develop')
+    await until(() => mi.calls.some((c) => c.target === 'develop'), 'develop asked')
+    await pickTarget('main')
+    await until(async () => (await route())[1] === 'main' && !(await dlg()).create, 'main back, create enabled')
+    release()
+    await sleep(500)
+    const r = await route()
+    if (r[1] !== 'main' || (await field('.mr-title')) !== 'Add b') throw new Error('the cancelled answer won: ' + JSON.stringify(r))
+    await closeDialog()
+  })
+  await step('dialog: late AI answer for an old pair dropped', async () => {
+    await openTargets()
+    let release
+    aiHold.p = new Promise((res) => (release = res))
+    await dialogPress(/Write with AI/)
+    await until(() => aiHold.calls >= 1, 'AI asked')
+    await pickTarget('develop')
+    await until(async () => (await field('.mr-title')) === 'Feature x', 'develop shown')
+    if (!(await page.$eval('.ai-write-btn', (b) => b.disabled))) throw new Error('the AI button was re-enabled while it writes')
+    release()
+    aiHold.p = null
+    await sleep(500)
+    if ((await field('.mr-title')) !== 'Feature x') throw new Error('the old pair\'s text replaced the title: ' + (await field('.mr-title')))
+    await closeDialog()
+  })
+  await step('dialog: a branch tracking another name is not refused', async () => {
+    await openFromButton(infoOf({ source: 'main', remoteSource: 'feature-x', target: 'main' }))
+    await until(() => page.$('.mr-dialog'), 'the dialog opened')
+    await closeDialog()
+  })
+  await step('dialog: swap follows the target', async () => {
+    mi.calls.length = 0
+    mi.fn = async (i) => (i.target === 'develop' ? infoOf({ target: 'develop', reverse: 0 }) : infoOf({ reverse: 2 }))
+    await page.keyboard.down('Control')
+    await page.keyboard.press('Period')
+    await page.keyboard.up('Control')
+    await until(() => page.$('.overlay input'), 'command list')
+    await page.keyboard.type('Merge request')
+    await page.keyboard.press('Enter')
+    await until(() => page.$('.mr-dialog .mr-route .icon-btn'), 'the dialog')
+    if (await page.$eval('.mr-route .icon-btn', (b) => b.disabled)) throw new Error('swap should be on for main')
+    await pickTarget('develop')
+    await until(() => page.$eval('.mr-route .icon-btn', (b) => b.disabled && /Can't swap/.test(b.title)), 'swap off with its title for develop')
+    await closeDialog()
+  })
+  await step('dialog: the target field is not clipped', async () => {
+    await openTargets()
+    const bad = await page.$eval('.mr-target', (input) => {
+      const r = input.getBoundingClientRect()
+      const out = []
+      for (let e = input.parentElement; e && !e.classList.contains('mr-dialog'); e = e.parentElement) {
+        const cs = getComputedStyle(e)
+        if (cs.overflow === 'visible') continue
+        const b = e.getBoundingClientRect()
+        if (r.top < b.top - 0.5 || r.bottom > b.bottom + 0.5 || r.left < b.left - 0.5 || r.right > b.right + 0.5) out.push(`${e.className}: input ${Math.round(r.height)}px in ${Math.round(b.height)}px`)
+      }
+      return { out, h: r.height }
+    })
+    if (bad.out.length || bad.h < 24) throw new Error('clipped: ' + JSON.stringify(bad))
+    await page.screenshot({ path: path.join(SHOTS, 'side-dialog-target-field.png') })
+    await closeDialog()
+  })
+  await step('dialog: a typed branch name is chosen', async () => {
+    await openTargets()
+    await page.$eval('.mr-target', (e) => (e.focus(), e.select()))
+    await page.keyboard.type('develop')
+    await page.keyboard.press('Enter')
+    await until(async () => (await route())[1] === 'develop' && (await field('.mr-title')) === 'Feature x', 'develop chosen on Enter')
+    await page.$eval('.mr-target', (e) => (e.focus(), e.select()))
+    await page.keyboard.type('release')
+    await page.$eval('.mr-title', (e) => e.focus()) // leaving the field
+    await until(async () => (await route())[1] === 'release', 'release chosen on blur')
+    await page.$eval('.mr-target', (e) => (e.focus(), e.select()))
+    await page.keyboard.type('zzz')
+    await until(() => page.$$eval('.combo-list .combo-empty', (e) => e.some((x) => x.textContent.includes('No branch by that name'))), 'the no-match text')
+    await page.$eval('.mr-title', (e) => e.focus())
+    await until(async () => (await route())[1] === 'release', 'unknown text goes back')
+    await closeDialog()
+  })
+  await step('dialog: a backdrop click with the list open leaves nothing behind', async () => {
+    await openTargets()
+    await openList()
+    await page.mouse.click(2, 2)
+    await until(async () => !(await page.$('.mr-dialog')), 'dialog closed')
+    if (await page.$('body > .combo-list')) throw new Error('the target list stayed on the page')
+  })
+  await step('branch row: a failed lookup is tried again after 30 seconds', async () => {
+    g('switch', '-qc', 'feature-r')
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: true })
+    await rowIs((r) => r.branch === 'feature-r', 'on feature-r')
+    await until(() => mr.n > 0 && mr.lastFail === 'feature-r', 'the first lookup failed')
+    const before = mr.n
+    mr.fail = false
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await sleep(800)
+    if (mr.n !== before) throw new Error('asked again at once')
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 31 * 1000 })
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await rowIs((r) => r.button === 'Create MR', 'the button after the retry')
+    g('switch', '-q', 'feature-x')
+    await refresh()
+    await rowIs((r) => r.branch === 'feature-x', 'back on feature-x')
+  })
+  await step('row: the lookup after a merge does not wait for the list', async () => {
+    slowReviews = 4000
+    handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf({ merge: { ready: true } }))
+    handlers['reviews.act'] = async (i) => (rec.act.push(i), (mr.answer = { eligible: true, kind: 'gitlab', items: [] }), { state: 'merged' })
+    await ask({ eligible: true, kind: 'gitlab', items: [mrItem()] })
+    await rowIs((r) => r.pill === '!12', 'the pill')
+    await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
+    await until(() => page.$('.sheet .mrw-merge-btn'), 'merge button')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-merge-btn').click())
+    await confirmPress('Merge')
+    await until(async () => (await row()).button === 'Create MR', 'the button before the slow list answered', 3000)
+    slowReviews = 0
+    await closeSheets()
   })
 
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
