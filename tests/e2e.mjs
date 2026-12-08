@@ -874,6 +874,135 @@ await step('merge request: from main onto a feature branch flips to feature → 
   await page.keyboard.press('Escape')
 })
 
+// ---------- the branch row: Create button and merge request pill, in the full tab ----------
+const mrx = { n: 0, answer: null, delay: 0, hold: null }
+const NONE = { eligible: true, kind: 'gitlab', items: [] }
+const mrItem = () => ({ provider: 'gitlab', host: 'gitlab.example.test', url: 'https://gitlab.example.test/team/app/-/merge_requests/12', number: 12, projectId: 1, title: 'Feature x', repo: 'team/app', author: 'someone', source: 'full-x', target: 'main', draft: false, roles: ['repo'], me: 'dev', created: 1 })
+const PILL = { eligible: true, kind: 'gitlab', items: [mrItem()] }
+const mrDetail = () => ({ state: 'open', draft: false, title: 'Feature x', body: 'What changed', source: 'full-x', target: 'main', author: 'someone', created: Date.now() / 1000, url: mrItem().url, headSha: 'abc1234def', commits: [], comments: [], stats: { files: 1, add: 1, del: 0 }, approvals: { required: 1, given: 0 }, reviewers: [], assignees: [], labels: [], myApproved: false, canApprove: true, canUnapprove: false, merge: { ready: true } })
+const mrInfo = (over = {}) => ({ source: 'full-x', sourceRef: 'full-x', oid: 'abc1234', target: 'main', remote: 'origin', upstream: null, needsPush: false, reverse: 0, kind: 'gitlab', host: 'gitlab.example.test', path: 'team/app', web: 'https://gitlab.example.test/team/app', commits: ['Add b'], defaults: { title: 'Add b', body: '- Add b', draft: false }, tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: 'git' }, defaultBranch: 'main', remoteSource: 'full-x', targets: ['main', 'develop'], ...over })
+let mrxInfo = mrInfo()
+const mrxCalls = { act: [], create: [] }
+fakes['mr.branch'] = async () => {
+  mrx.n++
+  const answer = mrx.answer
+  const held = mrx.hold
+  mrx.hold = null
+  const branch = g('branch', '--show-current')
+  if (held) return await held.then(() => ({ branch, source: branch, defaultBranch: 'main', ...NONE }))
+  if (mrx.delay) await sleep(mrx.delay)
+  return { branch, source: branch, defaultBranch: 'main', ...answer }
+}
+fakes['mr.info'] = async () => mrxInfo
+fakes['mr.people'] = async () => ({ via: null, people: [] })
+fakes['mr.create'] = async (i) => (mrxCalls.create.push(i), (mrx.answer = PILL), { created: true, number: 12, url: mrItem().url })
+fakes['reviews.detail'] = async () => mrDetail()
+fakes['reviews.act'] = async (i) => (mrxCalls.act.push(i), (mrx.answer = NONE), { state: 'merged' })
+const branchRow = () =>
+  page.evaluate(() => ({
+    chip: !!document.querySelector('#branchLine .branch-chip'),
+    overview: !!document.querySelector('#branchLine .rov-nav-btn'),
+    button: document.querySelector('#branchLine .mr-create-btn')?.textContent.trim() ?? null,
+    pill: document.querySelector('#branchLine .mr-pill')?.textContent.replace(/\s+/g, ' ').trim() ?? null,
+    branch: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent ?? null,
+    errorToast: document.querySelector('#toasts .toast.error')?.textContent ?? null
+  }))
+const rowIs = (test, label) => until(async () => test(await branchRow()), label)
+const askAgain = async (answer, opts = {}) => {
+  Object.assign(mrx, { answer, delay: opts.delay || 0 })
+  const before = mrx.n
+  await refresh()
+  await until(() => mrx.n > before, 'the lookup was asked')
+}
+const closeAll = async () => {
+  await page.evaluate(() => document.querySelectorAll('.sheet-close').forEach((b) => b.click()))
+  await page.evaluate(() => [...document.querySelectorAll('.mr-dialog button')].find((b) => ['Cancel', 'Close'].includes(b.textContent.trim()))?.click())
+  await until(() => page.evaluate(() => !document.querySelector('.mr-dialog, .sheet')), 'dialogs and sheets closed')
+}
+await step('full tab: create button', async () => {
+  g('switch', '-qc', 'full-x')
+  await askAgain(NONE)
+  await rowIs((r) => r.branch === 'full-x' && r.button === 'Create MR' && r.pill === null, 'Create MR in the branch row')
+})
+await step('full tab: pill', async () => {
+  await askAgain(PILL)
+  await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill')
+  await shot('09-branch-row-pill')
+})
+await step('full tab: nothing while pending', async () => {
+  g('switch', '-qc', 'full-y')
+  await page.evaluate(() => document.querySelector('#toasts').replaceChildren()) // earlier steps' toasts
+  await askAgain(NONE, { delay: 2000 })
+  await sleep(300)
+  const r = await branchRow()
+  if (r.branch !== 'full-y' || !r.chip || !r.overview || r.button || r.pill || r.errorToast) throw new Error('the row waited or drew too early: ' + JSON.stringify(r))
+  await rowIs((x) => x.button === 'Create MR', 'the button after the answer')
+  g('switch', '-q', 'full-x')
+})
+await step('full tab: button opens the dialog', async () => {
+  mrxInfo = mrInfo()
+  await askAgain(NONE)
+  await rowIs((r) => r.branch === 'full-x' && r.button === 'Create MR', 'the button')
+  await page.$eval('#branchLine .mr-create-btn', (b) => b.click())
+  await until(() => exists('.mr-dialog'), 'the dialog')
+  const route = await page.$eval('.mr-route', (r) => `${r.querySelector('.ref-t').textContent} → ${r.querySelector('.mr-target').value}`)
+  if (route !== 'full-x → main') throw new Error('route ' + route)
+  await closeAll()
+})
+await step('full tab: empty pair opens disabled', async () => {
+  mrxInfo = mrInfo({ commits: [], reverse: 3 })
+  await page.$eval('#branchLine .mr-create-btn', (b) => b.click())
+  await until(() => exists('.mr-dialog'), 'the dialog')
+  const d = await page.$eval('.mr-dialog', (x) => ({ text: x.textContent, off: [...x.querySelectorAll('button')].filter((b) => /Create now|Open link/.test(b.textContent)).map((b) => b.disabled) }))
+  if (!d.text.includes('nothing to merge into main') || d.off.length !== 2 || d.off.includes(false)) throw new Error('dialog ' + JSON.stringify(d))
+  await closeAll()
+  mrxInfo = mrInfo()
+})
+await step('full tab: pill opens the sheet', async () => {
+  await askAgain(PILL)
+  await rowIs((r) => r.pill === '!12', 'the pill')
+  await page.$eval('#branchLine .mr-pill', (b) => b.click())
+  await until(() => page.evaluate(() => document.querySelector('.sheet .sheet-title')?.textContent.startsWith('!12') && !!document.querySelector('.sheet .mrd-head')), 'the sheet of !12')
+  await closeAll()
+})
+await step('full tab: pill after create', async () => {
+  await askAgain(NONE)
+  await rowIs((r) => r.button === 'Create MR', 'the button')
+  await page.$eval('#branchLine .mr-create-btn', (b) => b.click())
+  await until(() => exists('.mr-dialog'), 'the dialog')
+  await until(() => page.$$eval('.mr-dialog .btn', (b) => b.some((x) => x.textContent.includes('Create now') && !x.disabled)), 'create enabled')
+  await clickText('.mr-dialog .btn', 'Create now')
+  await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill after the create')
+  await closeAll()
+})
+await step('full tab: button after a merge from the sheet', async () => {
+  mrxCalls.act.length = 0
+  await page.$eval('#branchLine .mr-pill', (b) => b.click())
+  await until(() => exists('.sheet .mrw-merge-btn'), 'the merge button')
+  await page.$eval('.sheet .mrw-merge-btn', (b) => b.click())
+  await clickText('.overlay .btn', 'Merge')
+  await until(() => mrxCalls.act.length === 1, 'merged')
+  await rowIs((r) => r.button === 'Create MR' && r.pill === null, 'the button after the merge')
+  await closeAll()
+})
+await step('full tab: late answer ignored', async () => {
+  mrx.hold = new Promise((res) => (mrx.release = res))
+  await askAgain(NONE) // its answer ("none") is held
+  await askAgain(PILL)
+  await rowIs((r) => r.pill === '!12', 'the pill from the newer answer')
+  mrx.release()
+  await sleep(600)
+  const r = await branchRow()
+  if (r.pill !== '!12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
+  await shot('10-branch-row')
+})
+await step('full tab: back on main for the steps after', async () => {
+  g('switch', '-q', 'main')
+  await refresh()
+  await rowIs((r) => r.branch === 'main', 'on main')
+  for (const n of ['mr.branch', 'mr.info', 'mr.people', 'mr.create', 'reviews.detail', 'reviews.act']) delete fakes[n] // the later steps use the real worker
+})
+
 await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, all open', async () => {
   g('config', '--unset', 'gitcontrol.provider')
   g('remote', 'set-url', 'origin', 'https://gitlab2.example.test/team/app.git')
