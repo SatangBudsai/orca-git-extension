@@ -182,6 +182,11 @@ suggested as you type), and from a server's ⋯ menu search it again, change the
 Git runs on the server through your own `ssh`, so a server must log in with a key, without a password.
 When one cannot be reached, its row says why and what to do, step by step.
 
+Workspaces on a paired Orca server (a remote server Orca runs on another machine) are listed too, and
+**Follow focused workspace** finds them, when `ssh` has a way to that machine: the SSH host Orca deployed
+the server over, or the address it is paired at. Git hooks on a server run with your login shell's `PATH`,
+so what they call from a version manager (`pnpm`, `node`) is found.
+
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
 ↑ ↓ (or j k) move, Enter opens, / searches and Esc closes. **Ctrl+Z** undoes the last action.

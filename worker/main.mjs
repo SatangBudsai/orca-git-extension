@@ -184,10 +184,12 @@ async function listWorkspacesUncached(orca) {
   try {
     const { workspaces } = await orca.host.call('workspace.list', {})
     // This machine's workspaces, and those on SSH hosts (named by a locator; git runs there over ssh).
-    // A paired Orca server ("runtime:") runs its own plugins, so its workspaces are not listed here.
+    // A paired Orca server ("runtime:") is listed when ssh has a way to its machine, see runtimeHosts.
+    // Orca's list holds none of a paired server's workspaces, so those are asked from that server.
+    const runtimes = await runtimeHosts()
     const list = []
-    for (const w of workspaces) {
-      const host = sshTargetOf(w.hostId)
+    for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
+      const host = sshTargetOf(w.hostId, runtimes)
       if (host === undefined) continue
       list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
     }
@@ -218,8 +220,9 @@ async function listWorkspacesUncached(orca) {
 // imported from); when that is an address, the ~/.ssh/config alias that logs in to it.
 
 /** The SSH target id of an Orca host id; null for this machine; undefined for a host Git Control cannot reach. */
-function sshTargetOf(hostId) {
+function sshTargetOf(hostId, runtimes = {}) {
   if (!hostId || hostId === 'local') return null
+  if (hostId.startsWith('runtime:')) return runtimes[hostId.slice(8)]
   if (!hostId.startsWith('ssh:')) return undefined
   try {
     return decodeURIComponent(hostId.slice(4)) || undefined
@@ -240,6 +243,48 @@ function sshTargets() {
       }
     })
   )
+}
+/**
+ * Paired Orca servers that ssh can reach, { [environment id]: host }: the SSH target Orca deployed the
+ * server over, else the address it is paired at. The worker runs on the desktop for these too, and the
+ * plugin API cannot run a command there, so git goes over ssh as for any other server.
+ */
+function runtimeHosts() {
+  return onHost(null, () =>
+    memo('runtimeHosts', 60_000, async () => {
+      const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 }).catch(() => null)
+      const map = {}
+      try {
+        for (const e of JSON.parse(r?.stdout || '').result?.environments || []) {
+          const ep = e.endpoints?.find((x) => x.id === e.preferredEndpointId) || e.endpoints?.[0]
+          let addr = ''
+          try {
+            addr = new URL(ep.endpoint).hostname
+          } catch {}
+          // a loopback address is a tunnel on this machine, not where the server is
+          const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
+          if (e.id && host) map[e.id] = String(host)
+        }
+      } catch {}
+      return map
+    })
+  )
+}
+/** The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows. */
+async function runtimeWorkspaces(runtimes) {
+  const lists = await Promise.all(
+    Object.keys(runtimes).map(async (env) => {
+      const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 10_000 }).catch(() => null)
+      try {
+        return (JSON.parse(r?.stdout || '').result?.worktrees || [])
+          .filter((w) => w.id && w.path && !w.isArchived)
+          .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
+      } catch {
+        return [] // a server that does not answer has no workspaces for now
+      }
+    })
+  )
+  return lists.flat()
 }
 async function hostLabel(host) {
   return (await sshTargets()).find((t) => t.id === host)?.name || host
@@ -450,7 +495,8 @@ function forgetFocusCaches() {
   termCache = null
   wsCache = null
 }
-function terminalWorktreesUncached() {
+async function terminalWorktreesUncached() {
+  const runtimes = await runtimeHosts()
   return new Promise((resolve) => {
     const child = /\.mjs$/.test(ORCA_BIN) ? spawn(process.execPath, [ORCA_BIN, 'terminal', 'list', '--json'], { windowsHide: true, env: BASE_ENV }) : spawn(ORCA_BIN, ['terminal', 'list', '--json'], { windowsHide: true, env: BASE_ENV })
     const out = []
@@ -463,7 +509,7 @@ function terminalWorktreesUncached() {
       try {
         const list = JSON.parse(Buffer.concat(out).toString('utf8')).result?.terminals || []
         for (const t of list) {
-          const host = sshTargetOf(t.executionHostId)
+          const host = sshTargetOf(t.executionHostId, runtimes)
           if (t.handle && t.worktreePath && host !== undefined) map[t.handle] = host ? locator(host, t.worktreePath) : t.worktreePath
         }
       } catch {}
@@ -4695,6 +4741,8 @@ export default function activate(orca) {
         const map = await terminalWorktrees()
         focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
       }
+      // A paired server's workspace has no terminal Orca lists here: its id names it.
+      if (!focused && ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
       // Otherwise match by name and branch, but only when that is unambiguous.
       if (!focused) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)

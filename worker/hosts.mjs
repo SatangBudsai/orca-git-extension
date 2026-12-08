@@ -289,13 +289,29 @@ function connect(dest) {
   return p
 }
 
+// A command over ssh gets sshd's bare PATH, not the person's: what their Git hooks call (pnpm, a node
+// from a version manager) would be missing. A login shell is asked for its PATH once per host; only the
+// PATH is taken, between markers, so whatever a profile prints never ends up in a command's output.
+const loginPaths = new Map()
+function loginPath(dest) {
+  let p = loginPaths.get(dest)
+  if (!p) {
+    const ask = `"$SHELL" -l -c ${shq('printf "\\n<gc-path>%s</gc-path>\\n" "$PATH"')}`
+    p = collect(SSH_BIN, [...sshBaseArgs(), dest, ask], { timeout: 20_000, what: 'ssh' }).then((r) => r.out.toString('utf8').match(/<gc-path>([^\n]+)<\/gc-path>/)?.[1] || '')
+    loginPaths.set(dest, p)
+    p.then((v) => v || loginPaths.delete(dest)) // no answer: the command runs as before, and it is asked again
+  }
+  return p
+}
+
 /** Run a shell command line on `host`; resolves like `collect`. */
 export async function remote(host, cmd, opts = {}) {
   const dest = sshDestination(await resolveDestination(host))
   await connect(dest)
+  const lp = await loginPath(dest)
   const release = await slot(dest)
   try {
-    const r = await collect(SSH_BIN, [...sshBaseArgs(), dest, cmd], { ...opts, env: undefined, cwd: undefined })
+    const r = await collect(SSH_BIN, [...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], { ...opts, env: undefined, cwd: undefined })
     if (r.code === 255 && !r.killedFor) {
       connecting.delete(dest) // the connection dropped: open it again next time
       throw unreachable(dest, r.err)

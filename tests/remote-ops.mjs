@@ -23,7 +23,17 @@ process.env.FAKE_SSH_LOG = sshLog
 process.env.FAKE_SSH_HOME = path.join(W, 'home')
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
+// the server's login shell: its profile prints a greeting and adds a folder to PATH, as a version manager does
+if (process.platform !== 'win32') {
+  process.env.SHELL = path.join(W, 'login-shell')
+  fs.writeFileSync(process.env.SHELL, '#!/bin/sh\n[ "$1" = -l ] && { echo "Welcome to the server"; PATH="/login/only/bin:$PATH"; shift; }\nexec sh "$@"\n', { mode: 0o755 })
+}
 process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
+// a paired Orca server deployed over the SSH target tgt-1, and one behind a loopback tunnel only
+process.env.FAKE_ORCA_ENVS = JSON.stringify([
+  { id: 'env-1', name: 'paired', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.1:55059/' }], orcadDeployment: { sshTargetId: 'tgt-1' } },
+  { id: 'env-2', name: 'tunnel', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.9:6768' }] }
+])
 // the server's home folder, with a project 3 levels down
 fs.mkdirSync(path.join(W, 'home', 'github', 'team', 'proj'), { recursive: true })
 execFileSync('git', ['init', '-q', path.join(W, 'home', 'github', 'team', 'proj')])
@@ -59,6 +69,13 @@ commit('a.txt', '2\n', 'two')
 // a server speaks POSIX paths: on Windows the test's "server" folders are /c/Users/… (Git's sh reads those)
 const sp = (p) => (process.platform === 'win32' ? '/' + p[0].toLowerCase() + p.slice(2).replace(/\\/g, '/') : p)
 const HOST = 'tgt-1' // the Orca SSH target id
+// the paired server's own workspaces: Orca's workspace.list has none of them
+process.env.FAKE_ORCA_WORKTREES = JSON.stringify({
+  'env-1': [
+    { id: 'ws-paired', displayName: 'paired', path: sp(repo), branch: 'refs/heads/main' },
+    { id: 'ws-old', displayName: 'old', path: '/gone', isArchived: true }
+  ]
+})
 const loc = (p) => `ssh://${HOST}${sp(p)}`
 const R = loc(repo)
 const QNAME = process.platform === 'win32' ? "new file 'q' & co.txt" : 'new file "q".txt' // needs quoting either way
@@ -77,13 +94,14 @@ const orca = {
         return {
           workspaces: [
             { id: 'ws-remote', kind: 'folder', name: 'remote', path: sp(repo), branch: 'main', hostId: `ssh:${encodeURIComponent(HOST)}` },
-            { id: 'ws-runtime', kind: 'folder', name: 'paired', path: '/elsewhere', branch: null, hostId: 'runtime:abc' }
+            { id: 'ws-runtime', kind: 'folder', name: 'paired', path: '/elsewhere', branch: null, hostId: 'runtime:abc' },
+            { id: 'ws-tunnel', kind: 'folder', name: 'tunnel', path: sp(repo), branch: 'main', hostId: 'runtime:env-2' }
           ],
           truncated: false
         }
       if (m === 'settings.get') return { settings: {} }
       if (m === 'editor.open') return opened.push(p), { opened: true }
-      if (m === 'workspace.readContext') return null
+      if (m === 'workspace.readContext') return { workspaceId: 'ws-paired', displayName: 'paired', branch: 'x', terminals: [] }
       return {}
     }
   },
@@ -96,9 +114,12 @@ const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
 try {
-  // workspaces: the SSH one is listed by locator, the paired-runtime one is not
-  const { workspaces } = await handlers['repo.resolve']({})
-  ok(workspaces.length === 1 && workspaces[0].path === R && workspaces[0].host === HOST, 'remote workspace listed by locator', JSON.stringify(workspaces))
+  // workspaces: the SSH one is listed by locator; a paired Orca server's too when ssh has a way to it
+  // (the SSH target it was deployed over), and not when it has none (a loopback address, or unknown)
+  const { workspaces, focused } = await handlers['repo.resolve']({})
+  ok(focused === R && workspaces[1].branch === 'main', 'the focused paired-server workspace is found by its id', `${focused} ${workspaces[1]?.branch}`)
+  ok(workspaces.length === 2 && workspaces.every((w) => w.path === R && w.host === HOST), 'remote and paired-server workspaces listed by locator', JSON.stringify(workspaces))
+  ok(workspaces[1].id === 'ws-paired' && workspaces[1].repoName === path.basename(repo), 'paired-server workspace read over ssh', JSON.stringify(workspaces[1]))
   ok(workspaces[0].repoName === path.basename(repo), 'remote workspace repo name read over ssh', workspaces[0].repoName)
   ok(dests().every((d) => d === HOST), 'ssh reaches the host by the name Orca shows', dests().join(','))
 
@@ -108,10 +129,15 @@ try {
   ok(st.toplevel === R, 'status toplevel is a locator', st.toplevel)
   ok(st.branch === 'main' && st.files.some((f) => f.path === QNAME && f.untracked), 'status over ssh', JSON.stringify(st.files))
 
-  // stage + commit with an awkward message
+  // stage + commit with an awkward message; the pre-commit hook notes the PATH it ran with
+  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nprintf %s "$PATH" > "$(git rev-parse --git-dir)/hook-path"\n', { mode: 0o755 })
   await op('stage', { files: [QNAME] })
   await op('commit', { message: `it's "quoted" $HOME \`x\`` }).catch(async () => g(repo, 'commit', '-m', `it's "quoted" $HOME \`x\``))
   ok(g(repo, 'log', '-1', '--format=%s') === `it's "quoted" $HOME \`x\``, 'commit message passes the remote shell untouched', g(repo, 'log', '-1', '--format=%s'))
+  if (process.platform !== 'win32') {
+    const hookPath = fs.readFileSync(path.join(repo, '.git', 'hook-path'), 'utf8')
+    ok(hookPath.split(':').includes('/login/only/bin'), "a Git hook on the host runs with the login shell's PATH", hookPath)
+  }
 
   // log and diff
   const log = await op('log', { limit: 10 })
