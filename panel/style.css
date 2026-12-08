@@ -2023,3 +2023,6 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .tm-fetching { display: flex; align-items: center; gap: 6px; }
 .tm-fetch-note { font-size: 12px; }
 .tm-branch .combo > input.tm-row-branch { width: 100%; max-width: none; }
+/* the branch row's merge request pill is a button: same look as a pill, a hand cursor, the page's focus ring */
+.mr-pill { border: 0; font: inherit; font-size: 11px; font-weight: 600; height: 22px; gap: 4px; cursor: pointer; white-space: nowrap; color: var(--mod); background: color-mix(in srgb, var(--mod) 16%, transparent); }
+.mr-pill:hover { background: color-mix(in srgb, var(--mod) 28%, transparent); }

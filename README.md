@@ -59,6 +59,8 @@ pipeline, the approvals with **Approve** on the right (or **Revoke**), then **Me
 branch* and *Squash commits* (or **Merge when pipeline passes**), or the reason it cannot be merged yet.
 **Explain**, **AI review**, **Comment** and **Request changes** are at the bottom.
 
+On a branch that is not the default branch, the branch row has a **Create MR** (**Create PR** on GitHub and Bitbucket) button next to Repo Overview that opens the create dialog for the current branch; once the branch has an open merge request, a pill with its number (and **Draft**) takes its place and opens that merge request's page.
+
 ![A merge request's detail page with description, reviewers, approvals and activity](assets/screenshots/merge-request.png)
 
 When someone asks you to review or assigns you a merge request, Orca shows a notification, on your desktop and

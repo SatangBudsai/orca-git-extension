@@ -204,6 +204,133 @@ try {
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('scrolls sideways')
     await page.screenshot({ path: path.join(SHOTS, 'side-reviews.png') })
   })
+  // ---------- the branch row: Create button and merge request pill ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const mr = { n: 0, answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false }
+  handlers['mr.branch'] = async () => {
+    mr.n++
+    const answer = mr.answer
+    const branch = g('branch', '--show-current')
+    if (mr.delay) await sleep(mr.delay)
+    if (mr.fail) throw new Error('lookup failed')
+    return { branch, source: branch, defaultBranch: 'main', ...answer }
+  }
+  const row = () =>
+    page.evaluate(() => ({
+      chip: !!document.querySelector('#branchLine .branch-chip'),
+      overview: !!document.querySelector('#branchLine .rov-nav-btn'),
+      button: document.querySelector('#branchLine .mr-create-btn')?.textContent.trim() ?? null,
+      afterOverview: document.querySelector('#branchLine .rov-nav-btn')?.nextElementSibling?.classList.contains('mr-create-btn') || false,
+      pill: document.querySelector('#branchLine .mr-pill')?.textContent.replace(/\s+/g, ' ').trim() ?? null,
+      branch: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent ?? null,
+      toast: [...document.querySelectorAll('#toasts .toast')].filter((e) => !/^Refreshed/.test(e.textContent)).length // the Refresh button's own tick does not count
+    }))
+  const refresh = () => page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+  /** A new answer for the branch the test repository is on, asked for by the toolbar's Refresh. */
+  const ask = async (answer, { delay = 0, fail = false } = {}) => {
+    Object.assign(mr, { answer, delay, fail })
+    const before = mr.n
+    await refresh()
+    await until(() => mr.n > before, 'the lookup was asked')
+  }
+  const rowIs = (test, label) => until(async () => test(await row()), label)
+  await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+  g('switch', '-qc', 'feature-x')
+  g('push', '-qu', 'origin', 'feature-x')
+  await step('branch row: create button', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [] })
+    await rowIs((r) => r.branch === 'feature-x' && r.button === 'Create MR', 'Create MR on GitLab')
+    if (!(await row()).afterOverview) throw new Error('the button is not right after Repo Overview')
+    await ask({ eligible: true, kind: 'github', items: [] })
+    await rowIs((r) => r.button === 'Create PR', 'Create PR on GitHub')
+    await ask({ eligible: true, kind: 'gitlab', defaultBranch: null, items: [] })
+    await rowIs((r) => r.button === 'Create MR', 'the button when the default branch is unknown')
+  })
+  await step('branch row: pill', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
+    await rowIs((r) => r.pill === '!12' && r.button === null, 'pill !12 and no button')
+  })
+  await step('branch row: draft pill', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: true, title: 'Feature x' }] })
+    await rowIs((r) => r.pill === '!12 Draft', 'pill with Draft')
+  })
+  await step('branch row: +N', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 15, title: 'b' }, { provider: 'gitlab', number: 12, title: 'a' }] })
+    await rowIs((r) => r.pill === '!15 +1', 'pill !15 +1')
+  })
+  await step('branch row: nothing while pending', async () => {
+    g('switch', '-qc', 'feature-y')
+    await ask({ eligible: true, kind: 'gitlab', items: [] }, { delay: 2000 })
+    await sleep(300)
+    const r = await row()
+    if (r.branch !== 'feature-y' || !r.chip || !r.overview || r.button || r.pill || r.toast) throw new Error('the row waited or drew too early: ' + JSON.stringify(r))
+    await rowIs((x) => x.button === 'Create MR', 'the button after the answer')
+    g('switch', '-q', 'feature-x')
+    await refresh()
+    await rowIs((x) => x.branch === 'feature-x', 'back on feature-x')
+  })
+  await step('branch row: button when the lookup fails', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [], failed: true })
+    await rowIs((r) => r.button === 'Create MR', 'the button after failed: true')
+    if ((await row()).toast) throw new Error('a toast was shown')
+    await ask({ eligible: false, kind: 'gitlab', items: [], failed: true })
+    await rowIs((r) => r.button === null && r.pill === null, 'nothing when not eligible and failed')
+    g('switch', '-qc', 'feature-z')
+    await ask({ eligible: true, kind: 'gitlab', items: [] }, { fail: true })
+    await sleep(500)
+    const r = await row()
+    if (r.branch !== 'feature-z' || r.button || r.pill || r.toast) throw new Error('the rejected request drew something: ' + JSON.stringify(r))
+    g('switch', '-q', 'feature-x')
+    mr.fail = false
+  })
+  await step('branch row: nothing when not eligible', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [] })
+    await rowIs((r) => r.button === 'Create MR', 'button first')
+    await ask({ eligible: false, items: [] })
+    await rowIs((r) => r.button === null && r.pill === null, 'neither element')
+  })
+  await step('branch row: follows a switch made outside', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, title: 'a' }] })
+    await rowIs((r) => r.pill === '!12', 'pill for feature-x')
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false })
+    g('switch', '-qc', 'other')
+    await rowIs((r) => r.branch === 'other' && r.button === 'Create MR' && r.pill === null, 'other with the button, after the poll')
+    // an answer for another branch than the one shown is not drawn
+    mr.answer = { eligible: true, kind: 'gitlab', items: [], branch: 'somewhere-else' }
+    g('switch', '-qc', 'third')
+    await rowIs((r) => r.branch === 'third', 'on third')
+    await sleep(500)
+    const r = await row()
+    if (r.button || r.pill) throw new Error('an answer for another branch was drawn: ' + JSON.stringify(r))
+    g('switch', '-q', 'feature-x')
+  })
+  await step('branch row: asks again after 5 minutes', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [] })
+    await rowIs((r) => r.branch === 'feature-x' && r.button === 'Create MR', 'settled')
+    await sleep(500)
+    let before = mr.n
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await sleep(800)
+    if (mr.n !== before) throw new Error('asked again without 5 minutes passing')
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 6 * 60 * 1000 })
+    before = mr.n
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await until(() => mr.n === before + 1, 'one more lookup after 6 minutes')
+    await sleep(500)
+    if (mr.n !== before + 1) throw new Error('more than one lookup: ' + (mr.n - before))
+  })
+  await step('branch row: asks again after a detached HEAD', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, title: 'a' }] })
+    await rowIs((r) => r.pill === '!12', 'pill')
+    g('switch', '-q', '--detach')
+    await rowIs((r) => r.button === null && r.pill === null, 'nothing on a detached HEAD')
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false })
+    const before = mr.n
+    g('switch', '-q', 'feature-x')
+    await rowIs((r) => r.branch === 'feature-x' && r.button === 'Create MR' && r.pill === null, 'the button, not the old pill')
+    if (mr.n <= before) throw new Error('no new lookup after the detached HEAD')
+  })
+  await page.screenshot({ path: path.join(SHOTS, 'side-branch-row.png') })
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
 } catch (e) {
   results.push([false, 'crash'])

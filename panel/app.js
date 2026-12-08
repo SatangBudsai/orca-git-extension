@@ -252,7 +252,8 @@ const state = {
   configScope: store.get('configScope', 'global'),
   commitDraft: '',
   amend: false,
-  sheets: []
+  sheets: [],
+  branchMr: { key: '', at: 0, seq: 0, pending: false, answer: null } // the open merge requests of the checked-out branch (the branch row's button or pill)
 }
 
 /* =========================================================================
@@ -2029,6 +2030,7 @@ function renderHeader() {
     h('button', { class: `rov-nav-btn ${state.tab === 'repos' ? 'on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 12), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
+    branchMrChip(),
     ciBadge()
   ])
 }
@@ -2234,6 +2236,7 @@ async function refreshAll(full = false) {
         state.loadingRepo = false
       }
     } else state.status = null
+    loadBranchMr({ force: full })
     if (full) state.history.stale = true // reload quietly instead of emptying the list
     if (full) state.ci = null // an explicit Refresh asks CI again too
     await renderAll()
@@ -2281,6 +2284,7 @@ async function pollStatus(force) {
       renderTabs()
       if ((!state.sheets.length || force) && (state.tab === 'changes' || headMoved)) renderView()
     }
+    loadBranchMr()
   } catch {}
 }
 
@@ -8046,6 +8050,56 @@ function ciBadge() {
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null
   const label = { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci.state]
   return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha }) }, ciIcon(ci.state), label)
+}
+/**
+ * The branch row's lookup: the open merge requests of the checked-out branch, asked of the worker in the
+ * background (never a spinner, a toast or a wait). The answer is kept for 5 minutes; an older request that
+ * lands after a newer one, or for another branch, is dropped.
+ */
+const BRANCH_MR_MS = 5 * 60 * 1000
+const branchMrKey = () => (state.repo && state.status?.branch ? `${state.repo}|${state.status.branch}` : '')
+async function loadBranchMr({ force = false } = {}) {
+  const m = state.branchMr
+  const key = branchMrKey()
+  if (!key) {
+    Object.assign(m, { key: '', answer: null, pending: false, seq: m.seq + 1 })
+    return
+  }
+  const same = key === m.key
+  if (same && !force && (m.pending || Date.now() - m.at < BRANCH_MR_MS)) return
+  const seq = m.seq + 1
+  const { repo } = state
+  const { branch } = state.status
+  Object.assign(m, { key, seq, pending: true, ...(same ? {} : { answer: null, at: 0 }) })
+  let answer = null
+  try {
+    answer = await request('mr.branch', { repo }, 30000)
+  } catch {}
+  if (m.seq !== seq) return // a newer lookup, a switch or a detached HEAD took over
+  m.pending = false
+  m.at = Date.now() // also after a failure: the next try is after 5 minutes, not on the next poll
+  if (answer && key === branchMrKey() && answer.branch === branch) m.answer = answer
+  renderHeader()
+}
+/** The Create button, the pill of the open merge request, or nothing while there is no answer (or no sense). */
+function branchMrChip() {
+  const { answer, key } = state.branchMr
+  if (!answer?.eligible || key !== branchMrKey()) return null
+  const [first] = answer.items || []
+  if (first)
+    return h(
+      'button',
+      { class: 'pill mr-pill', title: t('Open {ref}: {title}', { ref: mrRef(first), title: first.title || '' }), onClick: () => openBranchMr(first) },
+      mrRef(first),
+      first.draft && h('span', null, ' ' + t('Draft')),
+      answer.items.length > 1 && h('span', { class: 'dim' }, ` +${answer.items.length - 1}`)
+    )
+  const noun = answer.kind === 'gitlab' ? t('merge request') : t('pull request')
+  return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog() }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
+}
+/** The pill opens the merge request's detail sheet. */
+function openBranchMr(item) {
+  return reviewDetailSheet(item)
 }
 let ciLoading = false
 async function loadCi() {
