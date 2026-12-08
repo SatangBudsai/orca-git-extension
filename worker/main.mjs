@@ -3518,8 +3518,9 @@ function queueMerges(items, { approve = true } = {}) {
     if (cur && !['merged', 'failed'].includes(cur.state)) continue // already queued
     // the options chosen when it was queued (delete source branch, squash); none: the MR's own
     const options = it.options && typeof it.options === 'object' ? { squash: it.options.squash === undefined ? undefined : !!it.options.squash, removeSource: it.options.removeSource === undefined ? undefined : !!it.options.removeSource } : null
-    const clean = { ...it, ci: undefined, action: undefined, options: undefined }
-    mergeJobs.set(it.url, { it: clean, options, approve: approve && !!it.wantApprove, state: 'queued', note: 'Waiting for its turn', at: Date.now() })
+    const clean = { ...it, ci: undefined, action: undefined, options: undefined, locator: undefined }
+    // the machine of this request: its job runs there even when it joins a queue another machine started
+    mergeJobs.set(it.url, { it: clean, host: currentHost(), options, approve: approve && !!it.wantApprove, state: 'queued', note: 'Waiting for its turn', at: Date.now() })
   }
   for (const lane of new Set(items.map(laneOf))) if (!mergeLanes.has(lane)) runLane(lane)
   return mergeQueueState()
@@ -3546,7 +3547,7 @@ async function runLane(lane) {
       const job = [...mergeJobs.values()].find((j) => j.state === 'queued' && laneOf(j.it) === lane)
       if (!job) break
       try {
-        await runMergeJob(job)
+        await onHost(job.host, () => runMergeJob(job))
       } catch (e) {
         Object.assign(job, { state: 'failed', note: 'Not merged', error: e?.message || String(e), at: Date.now() })
       }
