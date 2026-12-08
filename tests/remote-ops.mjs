@@ -3,6 +3,7 @@
 // the remote command line with sh on this machine, so quoting, the remote file helpers and the
 // routing are all exercised without a server. Run: node tests/remote-ops.mjs
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -330,6 +331,70 @@ try {
   await handlers['servers.remove']({ id: 'office-alias' })
   const after = await handlers['servers.repos']({})
   ok(!after.servers.some((x) => x.id === 'office-alias') && !after.repos.length, 'removed server and its projects are gone', JSON.stringify(after))
+
+  // a merge request of a repository on a server: its detail, line comments and queued merges use the
+  // sign-in saved on that server, which the desktop does not have
+  {
+    const tokens = new Set(['server-token'])
+    const seen = [] // each request of the stand-in service: { method, path, token }
+    let release
+    let gate = Promise.resolve() // the merge of merge request 4 waits for it
+    const service = http.createServer((rq, rs) => {
+      rq.resume()
+      rq.on('end', async () => {
+        const token = rq.headers['private-token'] || String(rq.headers.authorization || '').replace(/^Bearer /, '')
+        const p = rq.url.replace(/^\/api\/v4/, '')
+        seen.push({ method: rq.method, path: p, token })
+        const send = (code, obj) => (rs.writeHead(code, { 'Content-Type': 'application/json' }), rs.end(JSON.stringify(obj)))
+        if (!tokens.has(token)) return send(401, { message: '401 Unauthorized' })
+        const n = +p.match(/\/merge_requests\/(\d+)/)?.[1]
+        if (p === '/user') return send(200, { username: 'me' })
+        if (rq.method === 'PUT' && p.endsWith('/merge')) {
+          if (n === 4) await gate
+          merged.add(n)
+          return send(200, { state: 'merged' })
+        }
+        if (rq.method === 'POST') return send(201, { id: 'x' })
+        if (/\/merge_requests\/\d+$/.test(p)) return send(200, { title: `Server MR ${n}`, state: merged.has(n) ? 'merged' : 'opened', detailed_merge_status: 'mergeable', author: { username: 'dev' }, source_branch: 'feature', target_branch: 'main', sha: 'abc', iid: n })
+        if (p.endsWith('/approvals')) return send(200, { approvals_required: 0, approved_by: [] })
+        if (p.endsWith('/changes')) return send(200, { changes: [{ old_path: 'a', new_path: 'a', diff: '@@ -1 +1 @@\n-x\n+y\n' }], diff_refs: { base_sha: 'b', start_sha: 's', head_sha: 'h' } })
+        send(200, [])
+      })
+    })
+    const merged = new Set()
+    await new Promise((r) => service.listen(0, '127.0.0.1', r))
+    const host = `127.0.0.1:${service.address().port}`
+    const item = (number) => ({ provider: 'gitlab', host, protocol: 'http', number, projectId: 42, repo: 'group/proj', title: `Server MR ${number}`, url: `http://${host}/group/proj/-/merge_requests/${number}` })
+    const until = async (f) => {
+      for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 50))
+      return f()
+    }
+    const puts = (n) => seen.filter((x) => x.method === 'PUT' && x.path.endsWith(`/merge_requests/${n}/merge`)).map((x) => x.token)
+    // from here on the server has its own Git config with a login for the service; the desktop's has none
+    fs.writeFileSync(path.join(W, 'home', '.gitconfig'), `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[credential "http://${host}"]\n\thelper = "!f() { echo username=u; echo password=server-token; }; f"\n`)
+    try {
+      const d = await handlers['reviews.detail']({ ...item(3), locator: R }).catch((e) => e)
+      ok(d?.title === 'Server MR 3' && seen.some((x) => x.token === 'server-token' && x.path.endsWith('/merge_requests/3')), "detail of a merge request uses the server's sign-in", d?.message || JSON.stringify(seen))
+      const lc = await handlers['reviews.lineComment']({ item: item(3), locator: R, path: 'a', line: 1, side: 'new', body: 'x' }).catch((e) => e)
+      ok(lc?.ok && seen.some((x) => x.method === 'POST' && x.path.endsWith('/merge_requests/3/discussions') && x.token === 'server-token'), "line comment uses the server's sign-in", lc?.message || JSON.stringify(seen))
+      // two merge requests of one project queued from two machines: each is merged with the sign-in of the machine that queued it
+      fs.appendFileSync(gcfg, `[credential "http://${host}"]\n\thelper = "!f() { echo username=u; echo password=desktop-token; }; f"\n`)
+      tokens.add('desktop-token')
+      gate = new Promise((r) => (release = r))
+      await handlers['reviews.queue']({ items: [item(4)], approve: false })
+      const held = await until(() => puts(4).length > 0)
+      await handlers['reviews.queue']({ items: [item(3)], approve: false, locator: R })
+      release()
+      const both = await until(() => puts(3).length > 0 && puts(4).length > 0)
+      ok(held && both && puts(3).every((t) => t === 'server-token') && puts(4).every((t) => t === 'desktop-token'), "queued merge uses the server's sign-in", JSON.stringify([held, puts(3), puts(4)]))
+      // the same request without the locator runs on this machine, with its own sign-in
+      const before = seen.length
+      const here = await handlers['reviews.detail'](item(3)).catch((e) => e)
+      ok(here?.title === 'Server MR 3' && seen.length > before && !seen.slice(before).some((x) => x.token === 'server-token'), 'a request without a locator runs on this computer', here?.message || JSON.stringify(seen.slice(before)))
+    } finally {
+      service.close()
+    }
+  }
 
   // a local repository still runs locally
   const local = path.join(W, 'local')
