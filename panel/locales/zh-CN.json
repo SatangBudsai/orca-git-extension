@@ -473,6 +473,8 @@
   "Nothing to show: the working tree is clean": "没有可显示的内容：工作树干净",
   "Show the files": "显示文件",
   "Hide the files": "隐藏文件",
+  "View as list": "以列表形式查看",
+  "View as tree": "以树形式查看",
   "Conflicts": "冲突",
   "Resolve": "解决",
   "Accept current ({side})": "接受当前（{side}）",

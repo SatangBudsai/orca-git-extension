@@ -473,6 +473,8 @@
   "Nothing to show: the working tree is clean": "ไม่มีอะไรให้แสดง: working tree สะอาด",
   "Show the files": "แสดงไฟล์",
   "Hide the files": "ซ่อนไฟล์",
+  "View as list": "ดูเป็นรายการ",
+  "View as tree": "ดูเป็นแบบต้นไม้",
   "Conflicts": "Conflict",
   "Resolve": "แก้",
   "Accept current ({side})": "รับฝั่งปัจจุบัน ({side})",
