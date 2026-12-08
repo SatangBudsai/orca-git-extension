@@ -2026,3 +2026,5 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 /* the branch row's merge request pill is a button: same look as a pill, a hand cursor, the page's focus ring */
 .mr-pill { border: 0; font: inherit; font-size: 11px; font-weight: 600; height: 22px; gap: 4px; cursor: pointer; white-space: nowrap; color: var(--mod); background: color-mix(in srgb, var(--mod) 16%, transparent); }
 .mr-pill:hover { background: color-mix(in srgb, var(--mod) 28%, transparent); }
+.mr-pair-note { color: var(--mod); }
+.mr-pair-note[hidden] { display: none; }

@@ -425,6 +425,116 @@ try {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back on the local repository')
   })
   await page.screenshot({ path: path.join(SHOTS, 'side-pill-sheet.png') })
+
+  // ---------- the dialog opened from the button ----------
+  const mi = { calls: [], fn: null }
+  const created = []
+  handlers['mr.info'] = async (i) => (mi.calls.push(i), mi.fn(i))
+  handlers['mr.people'] = async () => ({ via: null, people: [] })
+  handlers['mr.create'] = async (i) => (created.push(i), { created: true, number: 12, url: 'https://gitlab.example.test/a/b/-/merge_requests/12' })
+  const infoOf = (over = {}) => ({ source: 'feature-x', sourceRef: 'feature-x', oid: 'abc1234', target: 'main', remote: 'origin', upstream: 'origin/feature-x', needsPush: false, reverse: 0, kind: 'gitlab', host: 'gitlab.example.test', path: 'a/b', web: 'https://gitlab.example.test/a/b', commits: ['Add b'], defaults: { title: 'Add b', body: '- Add b', draft: false }, tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: 'git' }, defaultBranch: 'main', remoteSource: 'feature-x', targets: ['main', 'develop', 'release'], ...over })
+  const route = () =>
+    page.evaluate(() => {
+      const r = document.querySelector('.mr-dialog .mr-route')
+      if (!r) return null
+      const refs = [...r.querySelectorAll('.ref-t')].map((e) => e.textContent)
+      const tgt = r.querySelector('.mr-target')
+      return [refs[0], tgt ? tgt.value ?? tgt.textContent : refs[1]]
+    })
+  const dlg = () =>
+    page.evaluate(() => {
+      const d = document.querySelector('.mr-dialog')
+      if (!d) return null
+      const btn = (re) => [...d.querySelectorAll('button')].find((b) => re.test(b.textContent))
+      return { notice: d.querySelector('.mr-pair-note')?.textContent || '', create: btn(/Create now|Set up/)?.disabled, link: btn(/Open link/)?.disabled, ai: btn(/Write with AI/)?.disabled, review: btn(/Review with AI first/)?.disabled }
+    })
+  const closeDialog = async () => {
+    await page.evaluate(() => [...document.querySelectorAll('.mr-dialog button')].find((b) => b.textContent.trim() === 'Cancel')?.click())
+    await until(async () => !(await page.$('.mr-dialog')), 'dialog closed')
+  }
+  const openFromButton = async (answer) => {
+    mi.fn = typeof answer === 'function' ? answer : () => answer
+    mi.calls.length = 0
+    created.length = 0
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false })
+    await ask(mr.answer)
+    await rowIs((r) => r.button === 'Create MR', 'the button')
+    await page.evaluate(() => document.querySelector('#branchLine .mr-create-btn').click())
+  }
+  await step('dialog: opens from the button', async () => {
+    await openFromButton(infoOf())
+    await until(() => page.$('.mr-dialog'), 'dialog')
+    const r = await route()
+    if (r[0] !== 'feature-x' || r[1] !== 'main') throw new Error('route ' + JSON.stringify(r))
+    if (mi.calls[0].defaultTarget !== true || 'target' in mi.calls[0]) throw new Error('mr.info got ' + JSON.stringify(mi.calls[0]))
+    if (created.length) throw new Error('something was created')
+    await closeDialog()
+  })
+  await step('dialog: empty pair opens disabled', async () => {
+    await openFromButton(infoOf({ commits: [], reverse: 3 }))
+    await until(() => page.$('.mr-dialog'), 'dialog')
+    const r = await route()
+    const d = await dlg()
+    if (r[0] !== 'feature-x' || r[1] !== 'main') throw new Error('route ' + JSON.stringify(r))
+    if (!d.notice.includes('nothing to merge into main') || !d.create || !d.link) throw new Error('dialog ' + JSON.stringify(d))
+    await sleep(300)
+    if (mi.calls.length !== 1) throw new Error('mr.info was asked ' + mi.calls.length + ' times')
+    await closeDialog()
+  })
+  await step('dialog: unknown default asks for a target', async () => {
+    await openFromButton(infoOf({ target: null, targetRef: null, defaultBranch: null, commits: [], reverse: 0, defaults: undefined, targets: ['trunk'] }))
+    await until(() => page.$('.mr-dialog'), 'dialog')
+    const r = await route()
+    const d = await dlg()
+    if (r[0] !== 'feature-x' || !/Choose a branch/.test(r[1])) throw new Error('route ' + JSON.stringify(r))
+    if (!d.notice.includes('Choose the branch to merge into.') || !d.create || !d.link || !d.ai || !d.review) throw new Error('dialog ' + JSON.stringify(d))
+    await closeDialog()
+  })
+  await step('dialog: other entry points unchanged', async () => {
+    mi.calls.length = 0
+    mi.fn = (i) => (i.target === 'feature-x' ? infoOf({ source: 'main', target: 'feature-x', commits: ['Back'], reverse: 0 }) : infoOf({ commits: [], reverse: 3 }))
+    await page.keyboard.down('Control')
+    await page.keyboard.press('Period')
+    await page.keyboard.up('Control')
+    await until(() => page.$('.overlay input'), 'command list')
+    await page.keyboard.type('Merge request')
+    await page.keyboard.press('Enter')
+    await until(() => page.$('.mr-dialog') && mi.calls.length >= 2, 'the flipped dialog')
+    if ('defaultTarget' in mi.calls[0] || mi.calls[1].target !== 'feature-x' || mi.calls[1].source !== 'main') throw new Error('calls ' + JSON.stringify(mi.calls))
+    const r = await route()
+    if (r[0] !== 'main' || r[1] !== 'feature-x') throw new Error('route ' + JSON.stringify(r))
+    await closeDialog()
+  })
+  await step('dialog: answer for another repository dropped', async () => {
+    let release
+    const held = new Promise((res) => (release = res))
+    await openFromButton(async () => (await held, infoOf()))
+    await until(() => mi.calls.length === 1, 'mr.info asked')
+    focusedRepo = repo2
+    await refresh()
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'the panel moved to the other repository')
+    release()
+    await sleep(700)
+    if ((await page.$('.mr-dialog')) || created.length) throw new Error('a dialog opened for the old repository')
+    focusedRepo = repo
+    await refresh()
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back on app')
+    await rowIs((r) => r.branch === 'feature-x', 'on feature-x again')
+  })
+  await step('dialog: check again keeps an unknown default', async () => {
+    const answer = infoOf({ target: null, targetRef: null, defaultBranch: null, commits: [], reverse: 0, targets: ['trunk'], tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: null } })
+    await openFromButton(answer)
+    await until(() => page.$('.mr-dialog'), 'dialog')
+    mi.calls.length = 0
+    await page.evaluate(() => [...document.querySelectorAll('.mr-dialog button')].find((b) => /Check again/.test(b.textContent)).click())
+    await until(() => mi.calls.length === 1, 'asked again')
+    const c = mi.calls[0]
+    if (c.defaultTarget !== true || c.target === 'HEAD' || c.target) throw new Error('recheck sent ' + JSON.stringify(c))
+    await sleep(300)
+    const r = await route()
+    if (!/Choose a branch/.test(r[1])) throw new Error('route ' + JSON.stringify(r))
+    await closeDialog()
+  })
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
 } catch (e) {
   results.push([false, 'crash'])

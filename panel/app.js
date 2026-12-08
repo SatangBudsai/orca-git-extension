@@ -6263,30 +6263,38 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
   }
 }
 
-async function mergeRequestDialog(target, source, swapped) {
+/**
+ * The create dialog. From the branch row's button (`fromButton`) it starts on the default branch and
+ * always opens: an empty pair or an unknown default is shown in the dialog, never flipped or refused.
+ * Every other entry point flips once or says there is nothing to merge, as it always did.
+ */
+async function mergeRequestDialog(target, source, swapped, { fromButton = false } = {}) {
   closeOverlays()
+  const repo = state.repo // the repository this dialog is for, whatever the panel shows by the time it opens
   let info
   setBusy(1)
   try {
-    info = await request('mr.info', { repo: state.repo, target, source }, 30000)
+    info = await request('mr.info', { repo, target, source, ...(fromButton && !target ? { defaultTarget: true } : {}) }, 30000)
   } catch (e) {
     return toast(e.message, 'error')
   } finally {
     setBusy(-1)
   }
+  if (state.repo !== repo) return // the panel moved to another repository while this was asked
   if (info.source === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
-  // Nothing to merge this way but commits the other way: the person meant the reverse (e.g. on main,
-  // right-clicking a feature branch). Flip once, and say so.
-  if (!info.commits.length && info.reverse > 0 && !swapped) {
-    toast(t('{source} has nothing new for {target}, so this is {target} → {source} instead.', { source: info.source, target: info.target }), 'ok', 5000)
-    return mergeRequestDialog(info.source, info.target, true)
+  if (!fromButton) {
+    // Nothing to merge this way but commits the other way: the person meant the reverse (e.g. on main,
+    // right-clicking a feature branch). Flip once, and say so.
+    if (!info.commits.length && info.reverse > 0 && !swapped) {
+      toast(t('{source} has nothing new for {target}, so this is {target} → {source} instead.', { source: info.source, target: info.target }), 'ok', 5000)
+      return mergeRequestDialog(info.source, info.target, true)
+    }
+    if (!info.commits.length) return toast(t('{source} and {target} have the same commits: there is nothing to merge.', { source: info.source, target: info.target }), 'error')
   }
-  if (!info.commits.length) return toast(t('{source} and {target} have the same commits: there is nothing to merge.', { source: info.source, target: info.target }), 'error')
   const isGh = info.kind === 'github'
   const isBb = info.kind === 'bitbucket' // pull requests; reviewers only (no assignees), no squash when it is opened
   const noun = isGh || isBb ? t('pull request') : t('merge request')
   const service = isGh ? 'GitHub' : isBb ? 'Bitbucket' : info.host
-  const repo = state.repo
   const humanize = (b) => b.replace(/^[\w-]+\//, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
   const title = h('input', { type: 'text' })
@@ -6333,12 +6341,15 @@ async function mergeRequestDialog(target, source, swapped) {
   const linkBtn = h('button', { type: 'button', class: 'btn' })
   const createBtn = h('button', { type: 'button', class: 'btn primary' })
 
+  // a pair with a target and something to merge can be created
+  const hasPair = () => !!info.target && info.commits.length > 0
   const drawButtons = () => {
     clear(linkBtn).append(icon('open', 13), t('Open link'))
     linkBtn.title = t('Push, then open {service} with this filled in; press Create there. Nothing to install.', { service })
     const can = !!info.tools.via
     clear(createBtn).append(icon('merge', 13), can ? t('Create now') : t('Set up & create'))
     createBtn.title = can ? t('Push and create the {noun} on {service} right here', { noun, service }) : t('Needs {cli}, set up once', { cli: info.tools.cli })
+    linkBtn.disabled = createBtn.disabled = !hasPair()
     clear(note)
     if (can)
       note.append(
@@ -6374,8 +6385,7 @@ async function mergeRequestDialog(target, source, swapped) {
   }
   async function recheck() {
     try {
-      info = await request('mr.info', { repo, target, source: info.source }, 30000)
-      drawButtons()
+      setPair(await request('mr.info', { repo, source: info.source, ...(info.target ? { target: info.target } : { defaultTarget: true }) }, 30000))
       if (info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
     } catch (e) {
       toast(e.message, 'error')
@@ -6453,10 +6463,25 @@ async function mergeRequestDialog(target, source, swapped) {
   linkBtn.addEventListener('click', () => submit(true))
   createBtn.addEventListener('click', () => submit(false))
 
+  const targetText = h('span', { class: 'ref-t' })
+  const pairNote = h('div', { class: 'mr-note mr-pair-note', role: 'status' })
+  /** Draws what depends on the pair: the target, the notice, and what may be pressed. */
+  function setPair(next) {
+    info = next
+    targetText.textContent = info.target || t('Choose a branch')
+    targetText.classList.toggle('dim', !info.target)
+    clear(pairNote)
+    const msg = !info.target ? t('Choose the branch to merge into.') : info.commits.length ? '' : t('{source} has nothing to merge into {target}.', { source: info.source, target: info.target })
+    if (msg) pairNote.append(icon('alert', 12), msg)
+    pairNote.hidden = !msg
+    drawButtons()
+    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target
+  }
   const form = h(
     'div',
     { class: 'mr-form' },
-    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.target)), h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
+    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), targetText), !fromButton && h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
+    pairNote,
     info.needsPush && h('div', { class: 'dim mr-note' }, icon('push', 12), info.upstream ? t('{branch} has commits not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote }) : t('{branch} is not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote })),
     h(
       'div',
@@ -6470,7 +6495,7 @@ async function mergeRequestDialog(target, source, swapped) {
           'button',
           {
             type: 'button',
-            class: 'btn sm',
+            class: 'btn sm ai-write-btn',
             title: t('Write the title and description from the whole branch with AI'),
             onClick: async (e) => {
               const b = e.currentTarget
@@ -6511,7 +6536,7 @@ async function mergeRequestDialog(target, source, swapped) {
     note,
     h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: close }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
   )
-  drawButtons()
+  setPair(info)
   const box = h('div', { class: 'dialog mr-dialog', role: 'dialog' }, h('h3', null, isGh || isBb ? t('New pull request') : t('New merge request')), form)
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && softClose() }, box)
   mountOverlay(overlay, close)
@@ -8095,7 +8120,7 @@ function branchMrChip() {
       answer.items.length > 1 && h('span', { class: 'dim' }, ` +${answer.items.length - 1}`)
     )
   const noun = answer.kind === 'gitlab' ? t('merge request') : t('pull request')
-  return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog() }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
+  return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog(undefined, undefined, false, { fromButton: true }) }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
 }
 /**
  * The pill opens the merge request's detail sheet. On a repository of another machine the item names it
