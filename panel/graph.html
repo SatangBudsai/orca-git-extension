@@ -7363,7 +7363,7 @@ async function explainSheet(target) {
     clear(body).append(h('div', { class: 'explain-wait' }, h('span', { class: 'ai-dots' }, h('i'), h('i'), h('i')), status))
     const stop = aiTicker(status, 'AI', target.item ? t('the merge request') : t('the commit'))
     try {
-      const r = await request('ai.explain', target.item ? { item: { ...target.item, ci: undefined } } : { repo: state.repo, hash: target.hash }, 118000)
+      const r = await request('ai.explain', target.item ? { item: { ...target.item, ci: undefined }, locator: target.item.locator } : { repo: state.repo, hash: target.hash }, 118000)
       stop()
       if (!sheet.el.isConnected) return
       clear(body).append(
@@ -8987,7 +8987,7 @@ async function mergeOptionsDialog(list, { title, message, ok }) {
 async function queueMerge(list, approve, options) {
   let r
   try {
-    r = await request('reviews.queue', { approve, items: list.map((it) => ({ ...it, ci: undefined, options, wantApprove: approve && !isMine(it) && !it.myApproved })) }, 30000)
+    r = await request('reviews.queue', { approve, locator: list[0]?.locator, items: list.map((it) => ({ ...it, ci: undefined, options, wantApprove: approve && !isMine(it) && !it.myApproved })) }, 30000)
   } catch (e) {
     return toast(e.message, 'error')
   }
@@ -9510,7 +9510,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
   }
   if (!sheet.el.isConnected) return
   const own = isOwnMr(it)
-  const localRepo = !!(state.status && state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))
+  const localRepo = !!(state.status && (it.inOpenRepo || (state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))))
   const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open')
 
   const head = h(
@@ -10160,9 +10160,14 @@ function branchMrChip() {
   const noun = answer.kind === 'gitlab' ? t('merge request') : t('pull request')
   return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog() }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
 }
-/** The pill opens the merge request's detail sheet. */
+/**
+ * The pill opens the merge request's detail sheet. On a repository of another machine the item names it
+ * (`locator`), so the sheet's requests run there, with the sign-in found there.
+ */
 function openBranchMr(item) {
-  return reviewDetailSheet(item)
+  const it = isRemotePath(state.repo) ? { ...item, locator: state.repo } : { ...item }
+  Object.defineProperty(it, 'inOpenRepo', { value: true }) // not enumerable: never sent to the worker
+  return reviewDetailSheet(it)
 }
 let ciLoading = false
 async function loadCi() {
@@ -10871,7 +10876,7 @@ async function reviewDiffSheet(it) {
       const r = await dialog({ title: t('Comment on {file}:{line}', { file: basename(file), line }), message: text.slice(0, 200), fields: [{ key: 'body', label: t('Comment'), type: 'textarea' }], ok: t('Comment') })
       if (!r?.body.trim()) return
       try {
-        await request('reviews.lineComment', { item: it, path: file, line, side, body: r.body }, 90000)
+        await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body }, 90000)
         toast(t('Comment posted'))
       } catch (e) {
         toast(e.message, 'error')

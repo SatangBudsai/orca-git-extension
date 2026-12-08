@@ -50,6 +50,8 @@ try {
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
   let focusedRepo = repo
   let slowStatus = 0
+  let rewrite = null // { from, to }: requests naming the locator `from` run on the local repository `to`, except the ones recorded as sent
+  const RAW = new Set(['reviews.detail', 'reviews.act', 'reviews.queue'])
 
   const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
@@ -90,6 +92,7 @@ try {
     try {
       if (name === 'reviews.list') return { out: fakeReviews }
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
+      if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       return { out: await handlers[name](input) }
     } catch (e) {
       return { error: e.message }
@@ -206,6 +209,7 @@ try {
   })
   // ---------- the branch row: Create button and merge request pill ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const realResolve = handlers['repo.resolve']
   const mr = { n: 0, answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false }
   handlers['mr.branch'] = async () => {
     mr.n++
@@ -331,6 +335,96 @@ try {
     if (mr.n <= before) throw new Error('no new lookup after the detached HEAD')
   })
   await page.screenshot({ path: path.join(SHOTS, 'side-branch-row.png') })
+
+  // ---------- the pill opens a working detail sheet ----------
+  const { locator } = await import(pathToFileURL(path.join(PLUGIN, 'worker/hosts.mjs')).href)
+  const rec = { detail: [], act: [], queue: [] }
+  const detailOf = (over = {}) => ({ state: 'open', draft: false, title: 'Feature x', body: 'What changed', source: 'feature-x', target: 'main', author: 'someone', created: Date.now() / 1000, url: 'https://gitlab.example.test/a/b/-/merge_requests/12', headSha: 'abc1234def', commits: [], comments: [], stats: { files: 1, add: 1, del: 0 }, approvals: { required: 1, given: 0 }, reviewers: [], assignees: [], labels: [], myApproved: false, canApprove: true, canUnapprove: false, merge: { ready: false, canAuto: false, ci: 'running', reason: 'The pipeline is running' }, ...over })
+  handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf())
+  handlers['reviews.act'] = async (i) => (rec.act.push(i), { state: 'open' })
+  handlers['reviews.queue'] = async (i) => (rec.queue.push(i), { jobs: [] })
+  const mrItem = (over = {}) => ({ provider: 'gitlab', host: 'gitlab.example.test', url: 'https://gitlab.example.test/a/b/-/merge_requests/12', number: 12, projectId: 1, title: 'Feature x', repo: 'a/b', author: 'someone', source: 'feature-x', target: 'main', draft: false, roles: ['repo'], me: 'dev', created: 1, ...over })
+  const closeSheets = () => page.evaluate(() => document.querySelectorAll('.sheet-close').forEach((b) => b.click()))
+  const reset = () => Object.assign(rec, { detail: [], act: [], queue: [] })
+  const pressPill = async (item) => {
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [item] }, delay: 0, fail: false })
+    await ask(mr.answer)
+    await rowIs((r) => r.pill === '!12', 'the pill')
+    reset()
+    await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
+  }
+  await step('pill: opens the detail sheet', async () => {
+    await pressPill(mrItem())
+    await until(() => page.$eval('.sheet .sheet-title', (e) => e.textContent.startsWith('!12')), 'sheet titled !12')
+    await until(() => rec.detail.length >= 1 && page.$('.sheet .mrd-head'), 'detail loaded')
+    if (rec.detail[0].number !== 12) throw new Error('detail got ' + JSON.stringify(rec.detail[0]))
+    await closeSheets()
+  })
+  await step('pill: approve works without the list', async () => {
+    await page.evaluate(() => localStorage.clear())
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await rowIs((r) => r.pill === '!12', 'the pill after a fresh page')
+    const errs = errors.length
+    reset()
+    await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
+    await until(() => page.$('.sheet .mrw-approve'), 'approve button')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-approve').click())
+    await until(() => rec.act.length === 1, 'one approve')
+    await sleep(1500)
+    if (errors.length !== errs || (await page.$('#toasts .toast.error'))) throw new Error('an error showed: ' + errors.slice(errs).join(' | '))
+    if (rec.act[0].action !== 'approve' || rec.act[0].number !== 12) throw new Error('act got ' + JSON.stringify(rec.act[0]))
+    await closeSheets()
+  })
+  await step('pill: own merge request offers the author\'s actions', async () => {
+    const bar = async (item) => {
+      await pressPill(item)
+      await until(() => page.$('.sheet .mrd-bar'), 'decision bar')
+      const out = await page.$eval('.sheet .mrd-bar', (b) => ({ text: b.textContent, buttons: [...b.querySelectorAll('button')].map((x) => x.textContent.trim()) }))
+      await closeSheets()
+      return out
+    }
+    const own = await bar(mrItem({ roles: ['repo', 'mine'] }))
+    const other = await bar(mrItem({ roles: ['repo'] }))
+    if (!own.text.includes('Your own merge request') || own.buttons.includes('Request changes') || !own.buttons.includes('Comment')) throw new Error('own: ' + JSON.stringify(own))
+    if (other.text.includes('Your own') || !other.buttons.includes('Request changes')) throw new Error('other: ' + JSON.stringify(other))
+  })
+  await step('pill: queued merge works', async () => {
+    await pressPill(mrItem())
+    await until(() => page.$('.sheet .mrw-merge-btn'), 'merge button')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-merge-btn').click())
+    await until(() => rec.queue.length === 1, 'one queued merge')
+    if (rec.queue[0].items?.[0]?.number !== 12) throw new Error('queue got ' + JSON.stringify(rec.queue[0]))
+    await closeSheets()
+  })
+  await step('pill: requests carry the locator', async () => {
+    const LOC = locator('test-host', repo)
+    handlers['repo.resolve'] = async () => ({ focused: LOC, workspaces: [{ name: 'main', branch: 'main', path: LOC, repoName: 'app', main: true }] })
+    rewrite = { from: LOC, to: repo }
+    focusedRepo = repo
+    await page.evaluate(() => localStorage.clear())
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'the server repository is shown')
+    Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [mrItem()] }, delay: 0, fail: false })
+    await ask(mr.answer)
+    await rowIs((r) => r.pill === '!12', 'the pill on the server repository')
+    reset()
+    await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
+    await until(() => page.$('.sheet .mrw-approve') && page.$('.sheet .mrw-merge-btn'), 'sheet buttons')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-merge-btn').click())
+    await until(() => rec.queue.length === 1, 'queued')
+    await page.evaluate(() => document.querySelector('.sheet .mrw-approve').click())
+    await until(() => rec.act.length === 1, 'approved')
+    for (const [name, list] of [['reviews.detail', rec.detail], ['reviews.queue', rec.queue], ['reviews.act', rec.act]]) {
+      if (!list.length || list.some((i) => i.locator !== LOC)) throw new Error(`${name} did not carry the locator: ` + JSON.stringify(list.map((i) => i.locator)))
+    }
+    await closeSheets()
+    rewrite = null
+    handlers['repo.resolve'] = realResolve
+    await page.evaluate(() => localStorage.clear())
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back on the local repository')
+  })
+  await page.screenshot({ path: path.join(SHOTS, 'side-pill-sheet.png') })
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
 } catch (e) {
   results.push([false, 'crash'])
