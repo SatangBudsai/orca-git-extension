@@ -1948,6 +1948,92 @@ async function githubAddPeople(w, via, number, assignees, reviewers, cwd) {
 }
 
 /** Create the merge request with the REST API and the saved Git login. */
+/** The item the pull request tab shows for one GitHub pull request, from the REST list. */
+const githubPullItem = (h, via, me) => (p) => ({
+  state: p.merged_at ? 'merged' : p.state === 'closed' ? 'closed' : 'open',
+  provider: 'github',
+  host: h.host,
+  protocol: h.protocol,
+  via,
+  me,
+  url: p.html_url,
+  number: p.number,
+  title: p.title,
+  repo: p.base?.repo?.full_name || '',
+  author: p.user?.login || '',
+  source: p.head?.ref,
+  target: p.base?.ref,
+  updated: Date.parse(p.updated_at) / 1000,
+  created: Date.parse(p.created_at) / 1000 || 0,
+  draft: !!p.draft,
+  labels: (p.labels || []).map((l) => l.name).filter(Boolean),
+  comments: null,
+  noAssignee: Array.isArray(p.assignees) ? !p.assignees.length : undefined
+})
+
+/** The branch the remote's HEAD names here, else main, else master; null when none of them is known locally. */
+async function defaultBranchOf(repo, remote) {
+  const prefix = `refs/remotes/${remote}/`
+  const head = (await git(repo, ['symbolic-ref', '-q', prefix + 'HEAD'], { okCodes: [0, 1] })).trim()
+  if (head.startsWith(prefix)) return head.slice(prefix.length)
+  for (const b of ['main', 'master']) if ((await git(repo, ['rev-parse', '--verify', '-q', prefix + b], { okCodes: [0, 1] })).trim()) return b
+  return null
+}
+
+/**
+ * The open merge requests whose source is this branch (and target, when given), newest first, in
+ * the shape of the merge request tab's items. Rejects when the service cannot be asked.
+ */
+async function openMrsFor(repo, where, via, source, { target } = {}) {
+  const enc = encodeURIComponent
+  const get = (p) => forgeCall(where, via, 'GET', p, undefined, repo)
+  const bb = (v) => String(v).replace(/["\\]/g, '\\$&') // inside a Bitbucket query string
+  // shortcut: first page only (100, Bitbucket 50) of one source branch's open merge requests, follow the next link if a repository ever exceeds it
+  const query =
+    where.kind === 'github'
+      ? `/repos/${where.path}/pulls?state=open&head=${enc(`${where.path.split('/')[0]}:${source}`)}&per_page=100${target ? `&base=${enc(target)}` : ''}`
+      : where.kind === 'bitbucket'
+        ? `/repositories/${where.path}/pullrequests?pagelen=50&q=${enc(`source.branch.name="${bb(source)}" AND state="OPEN"${target ? ` AND destination.branch.name="${bb(target)}"` : ''}`)}&${BB_FIELDS}`
+        : `/projects/${projectPath(where.path)}/merge_requests?state=opened&source_branch=${enc(source)}&per_page=100${target ? `&target_branch=${enc(target)}` : ''}`
+  const meP = get('/user').catch(() => null)
+  const list = await get(query).finally(() => meP) // no request of this lookup is left running when it answers
+  const me = await meP
+  const rows = where.kind === 'bitbucket' ? list?.values : list
+  if (!Array.isArray(rows)) throw new GitError(`${where.host} answered without a list`)
+  const item =
+    where.kind === 'github' ? githubPullItem(where, via, me?.login || '') : where.kind === 'bitbucket' ? bitbucketItem(where, via, me?.uuid ? me : null) : gitlabItem(where, via, me?.username || '')
+  return rows
+    .map(item)
+    .map((it) => ({ ...it, roles: it.me && it.author === it.me ? ['repo', 'mine'] : ['repo'] }))
+    .sort((a, b) => b.created - a.created)
+}
+
+const LOOKUP_MS = 20_000
+/**
+ * What the branch row needs: whether the checked-out branch can have a merge request, the default
+ * branch, and its open merge requests. Finding the sign-in and asking the service share 20 seconds;
+ * when they run out or fail the answer has no items and `failed`, never an error.
+ */
+async function mrBranch(repo) {
+  shortMemo.delete(hostKey('head|' + repo)) // a checkout a moment ago must show
+  const { branch } = await headInfo(repo)
+  const no = { eligible: false, kind: null, branch, source: null, defaultBranch: null, items: [], failed: false }
+  if (!branch) return no
+  const upstream = (await git(repo, ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { okCodes: [0, 128] }).catch(() => '')).trim()
+  const remote = upstream.split('/')[0] || (await defaultRemote(repo))
+  if (!remote) return no
+  const source = upstream ? upstream.slice(remote.length + 1) : branch
+  const [where, defaultBranch] = await Promise.all([remoteWhere(repo, remote), defaultBranchOf(repo, remote)])
+  if (!where || source === defaultBranch) return { ...no, kind: where?.kind || null, source, defaultBranch }
+  let timer
+  const found = viaFor(where, repo)
+    .then((via) => via && openMrsFor(repo, where, via, source))
+    .catch(() => null)
+  const items = await Promise.race([found, new Promise((res) => (timer = setTimeout(res, LOOKUP_MS, null)))])
+  clearTimeout(timer)
+  return { eligible: true, kind: where.kind, branch, source, defaultBranch, items: items || [], failed: !items }
+}
+
 async function mrCreateApi(repo, info, { title, body, draft, assignees = [], reviewers = [], removeSource, squash }) {
   if (info.kind === 'bitbucket') {
     // Bitbucket refuses the author as a reviewer
@@ -1967,10 +2053,9 @@ async function mrCreateApi(repo, info, { title, body, draft, assignees = [], rev
       return { created: true, url: pr.html_url, number: pr.number, ...(warn ? { warning: warn } : {}) }
     } catch (e) {
       if (e.status !== 422 || !/already exists/i.test(e.message)) throw e
-      const owner = info.path.split('/')[0]
-      const [pr] = (await forgeApi(info, 'GET', `${base}?state=open&head=${encodeURIComponent(`${owner}:${info.source}`)}`, { cwd: repo })) || []
+      const [pr] = await openMrsFor(repo, info, 'git', info.source, { target: info.target })
       if (!pr) throw e
-      return { created: false, exists: true, url: pr.html_url, number: pr.number }
+      return { created: false, exists: true, url: pr.url, number: pr.number }
     }
   }
   const base = `/projects/${projectPath(info.path)}/merge_requests`
@@ -1996,10 +2081,9 @@ async function mrCreateApi(repo, info, { title, body, draft, assignees = [], rev
     return { created: true, url: mr.web_url, number: mr.iid }
   } catch (e) {
     if (e.status !== 409 && !/already exists/i.test(e.message)) throw e
-    const q = `?state=opened&source_branch=${encodeURIComponent(info.source)}&target_branch=${encodeURIComponent(info.target)}`
-    const [mr] = (await forgeApi(info, 'GET', base + q, { cwd: repo })) || []
+    const [mr] = await openMrsFor(repo, info, 'git', info.source, { target: info.target })
     if (!mr) throw e
-    return { created: false, exists: true, url: mr.web_url, number: mr.iid }
+    return { created: false, exists: true, url: mr.url, number: mr.number }
   }
 }
 
@@ -2299,6 +2383,33 @@ function gitlabGet(h, via, apiPath) {
   return forgeApi(h, 'GET', '/' + apiPath)
 }
 
+/** The item the merge request tab shows for one GitLab merge request. */
+const gitlabItem = (h, via, me) => (m) => ({
+  state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
+  mergedAt: m.merged_at ? Date.parse(m.merged_at) / 1000 : null,
+  provider: 'gitlab',
+  host: h.host,
+  protocol: h.protocol,
+  via,
+  me,
+  url: m.web_url,
+  number: m.iid,
+  projectId: m.project_id,
+  title: m.title,
+  repo: m.references?.full?.replace(/!\d+$/, '') || '',
+  author: m.author?.username || '',
+  source: m.source_branch,
+  target: m.target_branch,
+  updated: Date.parse(m.updated_at) / 1000,
+  created: Date.parse(m.created_at) / 1000 || 0,
+  draft: !!(m.draft || m.work_in_progress),
+  labels: (m.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
+  comments: m.user_notes_count ?? null,
+  conflicts: !!m.has_conflicts,
+  noReviewer: Array.isArray(m.reviewers) && !m.reviewers.length,
+  noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
+})
+
 async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged: merged_ = mergedOnly, others = [] } = {}) {
   const me = await gitlabGet(h, via, 'user')
   if (!me?.username) throw new GitError(`${via === 'cli' ? 'glab is' : 'the saved Git login is'} not signed in to ${h.host}`)
@@ -2345,30 +2456,7 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
     recent = await Promise.all([r12(`${q}&reviewer_username=${u}`), r12(`${q}&assignee_username=${u}`), r12(`${q}&author_username=${u}`)])
     if (here && via === 'git') mergedTotal = await forgeApi(h, 'GET', '/' + here.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=1'), { total: true }).then((x) => x.total, () => null)
   }
-  const list = collect([[rev, 'review'], [asg, 'assigned'], [mine, 'mine'], [repo, 'repo'], [dRev, 'review'], [dAsg, 'assigned'], [dMine, 'mine'], [dRepo, 'repo'], [recent[0], 'review'], [recent[1], 'assigned'], [recent[2], 'mine'], ...othersLists.map((l) => [l, 'repo'])], (m) => ({
-    state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
-    mergedAt: m.merged_at ? Date.parse(m.merged_at) / 1000 : null,
-    provider: 'gitlab',
-    host: h.host,
-    protocol: h.protocol,
-    via,
-    me: me.username,
-    url: m.web_url,
-    number: m.iid,
-    projectId: m.project_id,
-    title: m.title,
-    repo: m.references?.full?.replace(/!\d+$/, '') || '',
-    author: m.author?.username || '',
-    source: m.source_branch,
-    target: m.target_branch,
-    updated: Date.parse(m.updated_at) / 1000,
-    draft: !!(m.draft || m.work_in_progress),
-    labels: (m.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
-    comments: m.user_notes_count ?? null,
-    conflicts: !!m.has_conflicts,
-    noReviewer: Array.isArray(m.reviewers) && !m.reviewers.length,
-    noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
-  }))
+  const list = collect([[rev, 'review'], [asg, 'assigned'], [mine, 'mine'], [repo, 'repo'], [dRev, 'review'], [dAsg, 'assigned'], [dMine, 'mine'], [dRepo, 'repo'], [recent[0], 'review'], [recent[1], 'assigned'], [recent[2], 'mine'], ...othersLists.map((l) => [l, 'repo'])], gitlabItem(h, via, me.username))
   for (const it of list) if (it.state === 'merged' && it.mergedAt && Date.now() / 1000 - it.mergedAt < 12 * 3600) it.recent = true
   return Object.assign(withMore(more || othersMore, list), { mergedTotal })
 }
@@ -2425,6 +2513,36 @@ function bbVotes(pr, me) {
   }
   const approved = [...state.values()].filter((x) => x.state === 'approved').length
   return { people: state, approved, myApproved: !!me && state.get(me.uuid)?.state === 'approved' }
+}
+
+/** The item the pull request tab shows for one Bitbucket pull request. */
+const bitbucketItem = (h, via, me) => (p) => {
+  const v = bbVotes(p, me)
+  return {
+    state: bbState(p.state),
+    mergedAt: p.state === 'MERGED' ? Date.parse(p.updated_on) / 1000 : null,
+    provider: 'bitbucket',
+    host: h.host,
+    protocol: h.protocol,
+    via,
+    me: me ? bbWho(me) : '',
+    url: p.links?.html?.href || '',
+    number: p.id,
+    title: p.title || '',
+    repo: p.destination?.repository?.full_name || '',
+    author: bbWho(p.author),
+    source: p.source?.branch?.name,
+    target: p.destination?.branch?.name,
+    updated: Date.parse(p.updated_on) / 1000,
+    created: Date.parse(p.created_on) / 1000 || 0,
+    draft: !!p.draft,
+    labels: [],
+    comments: p.comment_count ?? null,
+    noReviewer: Array.isArray(p.reviewers) ? !p.reviewers.length : undefined,
+    myApproved: v.myApproved,
+    approvedCount: v.approved,
+    approvalsRequired: null
+  }
 }
 
 /**
@@ -2484,33 +2602,7 @@ async function bitbucketInbox(h, where, via, { page = 1, mergedOnly = false, mer
     [me ? all.filter((p) => p.author?.uuid === me.uuid) : [], 'mine'],
     [me ? all.filter((p) => (p.reviewers || []).some((r) => r?.uuid === me.uuid)) : [], 'review']
   ]
-  return Object.assign(withMore(more, collect(lists, (p) => {
-    const v = bbVotes(p, me)
-    return {
-      state: bbState(p.state),
-      mergedAt: p.state === 'MERGED' ? Date.parse(p.updated_on) / 1000 : null,
-      provider: 'bitbucket',
-      host: h.host,
-      protocol: h.protocol,
-      via,
-      me: me ? bbWho(me) : '',
-      url: p.links?.html?.href || '',
-      number: p.id,
-      title: p.title || '',
-      repo: p.destination?.repository?.full_name || '',
-      author: bbWho(p.author),
-      source: p.source?.branch?.name,
-      target: p.destination?.branch?.name,
-      updated: Date.parse(p.updated_on) / 1000,
-      draft: !!p.draft,
-      labels: [],
-      comments: p.comment_count ?? null,
-      noReviewer: Array.isArray(p.reviewers) ? !p.reviewers.length : undefined,
-      myApproved: v.myApproved,
-      approvedCount: v.approved,
-      approvalsRequired: null
-    }
-  })), { warnings })
+  return Object.assign(withMore(more, collect(lists, bitbucketItem(h, via, me))), { warnings })
 }
 
 /** One Bitbucket pull request in full, in the shape of reviewDetail. */
@@ -4960,6 +5052,7 @@ Click to open Git Control`
   orca.panels.handle('ai.resolve', async ({ repo } = {}) => aiResolve(orca, req(repo, 'repo'), await agentSetting()))
   orca.panels.handle('repo.ignoreGraphFiles', async ({ repo } = {}) => ignoreGraphFiles(req(repo, 'repo')).then(() => ({ ok: true })))
   orca.panels.handle('mr.info', async ({ repo, target, source } = {}) => mrInfo(req(repo, 'repo'), target || 'HEAD', source))
+  orca.panels.handle('mr.branch', ({ repo } = {}) => mrBranch(req(repo, 'repo')))
   orca.panels.handle('mr.create', async (input = {}) => {
     shortMemo.clear()
     return mrCreate(req(input.repo, 'repo'), input)

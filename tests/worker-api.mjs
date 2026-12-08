@@ -358,6 +358,7 @@ try {
     g(repo, 'branch', '-D', 'work', odd)
     g(repo, 'update-ref', '-d', `refs/remotes/origin/${odd}`)
     branchMrs = []
+    await call('mr.branch', { repo }) // the checkouts above came within the short memory of the branch: later checks read the present one
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name
