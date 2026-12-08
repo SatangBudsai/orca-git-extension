@@ -32,6 +32,7 @@ let deny = false
 let emailOnly = false // bitbucket: an Atlassian API token, taken only with the account's email
 let branchMrs = [] // what the list-by-source-branch query answers (the service's own objects, see mrRaw)
 let createExists = false // creating answers "already exists"
+let holdUser = false // the call that says who is signed in never answers
 // the source and target branch names inside one of the service's own merge request objects
 const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
 /** The branchMrs of one source branch (and target, when asked), as the service filters them. */
@@ -49,6 +50,7 @@ const server = http.createServer((rq, rs) => {
     // gitlab: only PRIVATE-TOKEN works (tests the fallback); bitbucket: only Basic user:token (an app password)
     const authed = KIND === 'github' ? e.auth === 'Bearer TESTTOKEN' : KIND === 'bitbucket' ? e.auth === 'Basic ' + Buffer.from((emailOnly ? 't@e' : 'u') + ':TESTTOKEN').toString('base64') : e.pt === 'TESTTOKEN'
     if (deny || !authed) return send(401, { message: 'Bad credentials' })
+    if (holdUser && /\/user$/.test(rq.url.split('?')[0])) return
     const u = rq.url
     const B = `http://127.0.0.1:${port}`
     if (KIND === 'github') {
@@ -433,6 +435,52 @@ try {
     g(repo, 'switch', 'feature')
     g(repo, 'branch', '-D', 'work')
     await call('mr.info', { repo }) // the checkouts above came within the short memory of the branch
+  }
+  // the upstream and the default branch as git says them, and a slow identity call
+  {
+    const lookup = (items) => ((branchMrs = items), call('mr.branch', { repo }))
+    // a branch that tracks another local branch has no upstream on a remote
+    g(repo, 'switch', '-c', 'lt', '--track', 'main')
+    const lr = await lookup([]).catch((e) => e)
+    const li = await call('mr.info', { repo, target: 'main' }).catch((e) => e)
+    ok(lr.eligible === true && lr.source === 'lt' && li.source === 'lt' && li.remoteSource === 'lt' && li.upstream === null, 'a branch tracking a local branch has no upstream', JSON.stringify([lr.message || lr, li.message || li.remoteSource]))
+    // a fetch mapping that renames the branch: the upstream's name on the remote is the one asked
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/feature:refs/remotes/origin/renamed')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'update-ref', 'refs/remotes/origin/renamed', 'HEAD')
+    g(repo, 'switch', '-c', 'ren', 'feature')
+    g(repo, 'config', 'branch.ren.remote', 'origin')
+    g(repo, 'config', 'branch.ren.merge', 'refs/heads/feature')
+    const rr = await lookup([mrRaw({ n: 11 })])
+    const ri = await call('mr.info', { repo, target: 'main' })
+    ok(rr.source === 'feature' && rr.items.length === 1 && ri.remoteSource === 'feature', 'the upstream is named as the remote names it', JSON.stringify([rr.source, ri.remoteSource]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'lt', 'ren')
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'update-ref', '-d', 'refs/remotes/origin/renamed')
+    // the source's name on the remote is the default branch: it is not offered as its own target
+    g(repo, 'switch', '-c', 'work2', 'feature')
+    g(repo, 'branch', '--set-upstream-to=origin/main')
+    const di = await call('mr.info', { repo, defaultTarget: true })
+    ok(di.remoteSource === 'main' && di.target === null && !di.targets.includes('main'), 'mr.info the default branch is not the source', JSON.stringify([di.remoteSource, di.target]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work2')
+    // the remote's HEAD names a branch that is gone
+    const dang = path.join(W, 'dangling')
+    fs.cpSync(repo, dang, { recursive: true })
+    g(dang, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone')
+    const dg = await call('mr.info', { repo: dang, defaultTarget: true })
+    ok(dg.defaultBranch === 'main' && dg.target === 'main', 'a default branch that is gone falls back to main', JSON.stringify([dg.defaultBranch, dg.target]))
+    // the list is not held up by a slow identity call
+    holdUser = true
+    const t0 = Date.now()
+    const slow = await lookup([mrRaw({ n: 11 })])
+    holdUser = false
+    ok(slow.failed === false && slow.items.length === 1 && Date.now() - t0 < 10_000, 'mr.branch does not wait for a slow identity call', JSON.stringify([slow.failed, slow.items.length, Date.now() - t0]))
+    branchMrs = []
+    await call('mr.branch', { repo })
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name

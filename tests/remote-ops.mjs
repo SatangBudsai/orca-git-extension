@@ -391,6 +391,13 @@ try {
       const before = seen.length
       const here = await handlers['reviews.detail'](item(3)).catch((e) => e)
       ok(here?.title === 'Server MR 3' && seen.length > before && !seen.slice(before).some((x) => x.token === 'server-token'), 'a request without a locator runs on this computer', here?.message || JSON.stringify(seen.slice(before)))
+      // the server's login changes: a refused token is looked up again, not kept
+      fs.writeFileSync(path.join(W, 'home', '.gitconfig'), fs.readFileSync(path.join(W, 'home', '.gitconfig'), 'utf8').replace('server-token', 'server-token-2'))
+      tokens.delete('server-token')
+      tokens.add('server-token-2')
+      await handlers['reviews.detail']({ ...item(3), locator: R }).catch(() => null) // refused with the old token
+      const again = await handlers['reviews.detail']({ ...item(3), locator: R }).catch((e) => e)
+      ok(again?.title === 'Server MR 3', 'a refused saved login is asked for again', again?.message)
     } finally {
       service.close()
     }
