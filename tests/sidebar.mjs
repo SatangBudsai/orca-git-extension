@@ -439,7 +439,7 @@ try {
       if (!r) return null
       const refs = [...r.querySelectorAll('.ref-t')].map((e) => e.textContent)
       const tgt = r.querySelector('.mr-target')
-      return [refs[0], tgt ? tgt.value ?? tgt.textContent : refs[1]]
+      return [refs[0], tgt ? tgt.value || tgt.placeholder : refs[1]]
     })
   const dlg = () =>
     page.evaluate(() => {
@@ -449,7 +449,7 @@ try {
       return { notice: d.querySelector('.mr-pair-note')?.textContent || '', create: btn(/Create now|Set up/)?.disabled, link: btn(/Open link/)?.disabled, ai: btn(/Write with AI/)?.disabled, review: btn(/Review with AI first/)?.disabled }
     })
   const closeDialog = async () => {
-    await page.evaluate(() => [...document.querySelectorAll('.mr-dialog button')].find((b) => b.textContent.trim() === 'Cancel')?.click())
+    await page.evaluate(() => [...document.querySelectorAll('.mr-dialog button')].find((b) => ['Cancel', 'Close'].includes(b.textContent.trim()))?.click())
     await until(async () => !(await page.$('.mr-dialog')), 'dialog closed')
   }
   const openFromButton = async (answer) => {
@@ -535,6 +535,135 @@ try {
     if (!/Choose a branch/.test(r[1])) throw new Error('route ' + JSON.stringify(r))
     await closeDialog()
   })
+  // ---------- the target field ----------
+  const tg = { delays: {}, holds: {}, signed: true }
+  const TARGETS = { main: ['Add b'], develop: ['A', 'B'], release: ['R'] }
+  const TITLES = { main: 'Add b', develop: 'Feature x', release: 'Rel' }
+  const byTarget = async (i) => {
+    const name = i.target || 'main'
+    if (tg.holds[name]) {
+      const h = tg.holds[name]
+      delete tg.holds[name]
+      await h
+    }
+    if (tg.delays[name]) await sleep(tg.delays[name])
+    const commits = TARGETS[name]
+    return infoOf({ target: name, commits, defaults: { title: TITLES[name], body: commits.map((c) => `- ${c}`).join('\n'), draft: false }, reverse: 0, tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: tg.signed ? 'git' : null } })
+  }
+  const field = (sel) => page.$eval(sel, (e) => e.value)
+  const listed = () => page.$$eval('.combo-item .combo-value', (e) => e.map((x) => x.textContent))
+  const openList = async () => {
+    await page.click('.mr-route .combo-caret')
+    await until(async () => (await listed()).length > 0, 'the target list')
+  }
+  const pickTarget = async (name) => {
+    await openList()
+    await page.evaluate((n) => [...document.querySelectorAll('.combo-item')].find((e) => e.querySelector('.combo-value').textContent === n).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })), name)
+  }
+  const openTargets = async () => {
+    Object.assign(tg, { delays: {}, holds: {}, signed: true })
+    await openFromButton(byTarget)
+    await until(() => page.$('.mr-dialog .mr-target'), 'the dialog with its target field')
+  }
+  const dialogPress = (re) => page.evaluate((src) => [...document.querySelectorAll('.mr-dialog button')].find((b) => new RegExp(src).test(b.textContent))?.click(), re.source)
+  await step('dialog: target list', async () => {
+    await openTargets()
+    await openList()
+    const l = await listed()
+    if (l.join() !== 'main,develop,release') throw new Error('list ' + l.join())
+    await page.keyboard.press('Escape')
+    await closeDialog()
+  })
+  await step('dialog: changing the target', async () => {
+    await openTargets()
+    await pickTarget('develop')
+    await until(async () => (await route())[1] === 'develop' && (await field('.mr-title')) === 'Feature x', 'develop with its default title')
+    const r = await route()
+    if (r[0] !== 'feature-x') throw new Error('route ' + JSON.stringify(r))
+    await until(async () => !(await dlg()).create, 'create enabled')
+    await dialogPress(/Create now/)
+    await until(() => created.length === 1, 'created')
+    if (created[0].target !== 'develop') throw new Error('created ' + JSON.stringify(created[0]))
+    await closeDialog()
+  })
+  await step('dialog: edited title survives', async () => {
+    await openTargets()
+    await page.$eval('.mr-title', (e) => (e.focus(), e.select()))
+    await page.keyboard.type('My title')
+    await pickTarget('develop')
+    await until(async () => (await route())[1] === 'develop' && (await page.$eval('.mr-dialog textarea', (e) => e.value)) === '- A\n- B', 'the untouched description follows the pair')
+    if ((await field('.mr-title')) !== 'My title') throw new Error('title became ' + (await field('.mr-title')))
+    await page.keyboard.press('Escape')
+    await until(() => page.$$eval('.overlay', (o) => o.length >= 2), 'the discard question for the edited title')
+    await page.keyboard.press('Escape')
+    await closeDialog()
+  })
+  await step('dialog: no create while the target loads', async () => {
+    await openTargets()
+    tg.delays.develop = 1000
+    await pickTarget('develop')
+    await sleep(200)
+    const d = await dlg()
+    if (!d.create || !d.link) throw new Error('create buttons enabled while loading: ' + JSON.stringify(d))
+    await dialogPress(/Create now/)
+    await sleep(300)
+    if (created.length) throw new Error('created while the target loaded')
+    await until(async () => (await route())[1] === 'develop' && !(await dlg()).create, 'enabled after the answer')
+    await closeDialog()
+  })
+  await step('dialog: late target answer ignored', async () => {
+    await openTargets()
+    let release
+    tg.holds.develop = new Promise((res) => (release = res))
+    await pickTarget('develop')
+    await until(() => mi.calls.some((c) => c.target === 'develop'), 'develop asked')
+    await pickTarget('release')
+    await until(async () => (await field('.mr-title')) === 'Rel', 'release shown')
+    release()
+    await sleep(500)
+    const r = await route()
+    if (r[1] !== 'release' || (await field('.mr-title')) !== 'Rel') throw new Error('late answer replaced the pair: ' + JSON.stringify(r))
+    await closeDialog()
+  })
+  await step('dialog: closes without asking after a target change', async () => {
+    await openTargets()
+    await pickTarget('develop')
+    await until(async () => (await field('.mr-title')) === 'Feature x', 'develop shown')
+    await page.keyboard.press('Escape')
+    await until(async () => !(await page.$('.mr-dialog')), 'closed without a question')
+    await openTargets()
+    await page.click('.mr-title')
+    await page.keyboard.type('x')
+    await page.keyboard.press('Escape')
+    await until(() => page.$$eval('.overlay', (o) => o.length >= 2), 'asks about the typed title')
+    await page.keyboard.press('Escape')
+    await closeDialog()
+  })
+  await step('dialog: late check-again answer ignored', async () => {
+    Object.assign(tg, { delays: {}, holds: {}, signed: false })
+    await openFromButton(byTarget)
+    await until(() => page.$('.mr-dialog .mr-target'), 'dialog')
+    let release
+    tg.signed = true
+    tg.holds.main = new Promise((res) => (release = res))
+    mi.calls.length = 0
+    await dialogPress(/Check again/)
+    await until(() => mi.calls.length === 1, 'check again asked')
+    await pickTarget('develop')
+    await until(async () => (await field('.mr-title')) === 'Feature x', 'develop shown')
+    release()
+    await sleep(500)
+    const r = await route()
+    if (r[1] !== 'develop') throw new Error('the late answer replaced the pair: ' + JSON.stringify(r))
+    created.length = 0
+    await until(async () => !(await dlg()).create, 'create enabled after signing in')
+    await dialogPress(/Create now/)
+    await until(() => created.length === 1, 'created')
+    if (created[0].target !== 'develop') throw new Error('created ' + JSON.stringify(created[0]))
+    await closeDialog()
+  })
+  await page.screenshot({ path: path.join(SHOTS, 'side-dialog-target.png') })
+
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
 } catch (e) {
   results.push([false, 'crash'])

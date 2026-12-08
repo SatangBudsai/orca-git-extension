@@ -2028,3 +2028,5 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .mr-pill:hover { background: color-mix(in srgb, var(--mod) 28%, transparent); }
 .mr-pair-note { color: var(--mod); }
 .mr-pair-note[hidden] { display: none; }
+.mr-route .combo { flex: 0 1 240px; min-width: 120px; }
+.mr-route .combo > input { height: 28px; font-weight: 600; }

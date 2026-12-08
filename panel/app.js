@@ -427,8 +427,10 @@ function dialog({ title, message, fields = [], ok = t('OK'), danger = false, can
 /**
  * A text field with suggestions below it: { value, detail?, disabled?, badge? }. Typing filters them
  * (by value or detail); ↑ ↓ move, Enter or a click picks one, Esc closes the list (not the dialog).
+ * A pick sets the value and sends a synthetic (untrusted) `input` event; typing sends trusted ones.
+ * `allOnFocus`: focusing lists every item, even when the field already holds one of them.
  */
-function combo(input, items, { empty = t('No match: type the host or user@host') } = {}) {
+function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false } = {}) {
   const list = h('div', { class: 'combo-list', role: 'listbox' })
   const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), list.hidden ? (input.focus(), show(true)) : hide()) }, icon('down', 12))
   const wrap = h('div', { class: 'combo' }, input, caret, list)
@@ -498,7 +500,7 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     draw()
   }
   input.addEventListener('input', (e) => e.isTrusted && show())
-  input.addEventListener('focus', () => show(!input.value.trim()))
+  input.addEventListener('focus', () => show(allOnFocus || !input.value.trim()))
   input.addEventListener('blur', hide)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') (e.preventDefault(), list.hidden ? show(true) : move(1))
@@ -6297,10 +6299,11 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   const service = isGh ? 'GitHub' : isBb ? 'Bitbucket' : info.host
   const humanize = (b) => b.replace(/^[\w-]+\//, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
-  const title = h('input', { type: 'text' })
-  title.value = info.defaults?.title ?? (info.commits.length === 1 ? info.commits[0] : humanize(info.source))
+  const defaultsOf = (i) => ({ title: i.defaults?.title ?? (i.commits.length === 1 ? i.commits[0] : humanize(i.source)), body: i.defaults?.body ?? i.commits.map((c) => `- ${c}`).join('\n') })
+  const title = h('input', { type: 'text', class: 'mr-title' })
   const body = h('textarea', { rows: 8, placeholder: t('What changed and why') })
-  body.value = info.defaults?.body ?? info.commits.map((c) => `- ${c}`).join('\n')
+  ;({ title: title.value, body: body.value } = defaultsOf(info))
+  const filled = { title: title.value, body: body.value } // the defaults last put in the fields: a field that differs was edited
   const draft = h('input', { type: 'checkbox' })
   draft.checked = !!info.defaults?.draft
   // People and merge options, as on the service's own form. Members load in the background.
@@ -6341,8 +6344,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   const linkBtn = h('button', { type: 'button', class: 'btn' })
   const createBtn = h('button', { type: 'button', class: 'btn primary' })
 
-  // a pair with a target and something to merge can be created
-  const hasPair = () => !!info.target && info.commits.length > 0
+  // a pair with a target and something to merge can be created (not while another pair loads)
+  const hasPair = () => !loadingPair && !!info.target && info.commits.length > 0
   const drawButtons = () => {
     clear(linkBtn).append(icon('open', 13), t('Open link'))
     linkBtn.title = t('Push, then open {service} with this filled in; press Create there. Nothing to install.', { service })
@@ -6384,12 +6387,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     }
   }
   async function recheck() {
-    try {
-      setPair(await request('mr.info', { repo, source: info.source, ...(info.target ? { target: info.target } : { defaultTarget: true }) }, 30000))
-      if (info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    if ((await loadPair(info.target ? { target: info.target } : { defaultTarget: true })) && info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
   }
 
   let busy = false // creating: Escape and the backdrop do nothing
@@ -6463,24 +6461,58 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   linkBtn.addEventListener('click', () => submit(true))
   createBtn.addEventListener('click', () => submit(false))
 
-  const targetText = h('span', { class: 'ref-t' })
+  // the target: a field with the remote's branches to choose from (the source is never one of them)
+  const targetItems = []
+  const targetInput = h('input', { type: 'text', class: 'mr-target', 'aria-label': t('Merge into'), placeholder: t('Choose a branch'), autocomplete: 'off', spellcheck: false })
+  const targetBox = combo(targetInput, targetItems, { empty: t('No branch by that name on the remote'), allOnFocus: true })
+  targetInput.addEventListener('input', (e) => !e.isTrusted && targetInput.value !== info.target && choose(targetInput.value))
+  targetInput.addEventListener('blur', () => (targetInput.value = info.target || '')) // typed text that is no choice goes back
   const pairNote = h('div', { class: 'mr-note mr-pair-note', role: 'status' })
   /** Draws what depends on the pair: the target, the notice, and what may be pressed. */
   function setPair(next) {
     info = next
-    targetText.textContent = info.target || t('Choose a branch')
-    targetText.classList.toggle('dim', !info.target)
+    targetInput.value = info.target || ''
+    targetItems.splice(0, targetItems.length, ...(info.targets || []).map((value) => ({ value })))
     clear(pairNote)
     const msg = !info.target ? t('Choose the branch to merge into.') : info.commits.length ? '' : t('{source} has nothing to merge into {target}.', { source: info.source, target: info.target })
     if (msg) pairNote.append(icon('alert', 12), msg)
     pairNote.hidden = !msg
     drawButtons()
-    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target
+    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target || loadingPair
   }
+  /**
+   * Ask for another pair (a target chosen, or "Check again"). Only the newest request counts: an older
+   * answer, or one that fails after a newer one was asked, changes nothing. Returns the pair, or null.
+   */
+  let pairSeq = 0
+  let loadingPair = false
+  async function loadPair(query) {
+    const mine = ++pairSeq
+    loadingPair = true
+    setPair(info) // buttons off until the answer is in
+    if (query.target) targetInput.value = query.target
+    let next = null
+    try {
+      next = await request('mr.info', { repo, source: info.source, ...query }, 30000)
+    } catch (e) {
+      if (mine === pairSeq) toast(e.message, 'error')
+    }
+    if (mine !== pairSeq) return null
+    loadingPair = false
+    if (!next) return setPair(info), null
+    // what the person has not changed follows the pair; their own text stays
+    const was = { title: title.value !== filled.title, body: body.value !== filled.body }
+    setPair(next)
+    const d = defaultsOf(next)
+    if (!was.title) title.value = original.title = filled.title = d.title
+    if (!was.body) body.value = original.body = filled.body = d.body
+    return next
+  }
+  const choose = (name) => loadPair({ target: name })
   const form = h(
     'div',
     { class: 'mr-form' },
-    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), targetText), !fromButton && h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
+    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), targetBox), !fromButton && h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
     pairNote,
     info.needsPush && h('div', { class: 'dim mr-note' }, icon('push', 12), info.upstream ? t('{branch} has commits not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote }) : t('{branch} is not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote })),
     h(
