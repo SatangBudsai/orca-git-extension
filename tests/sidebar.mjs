@@ -280,9 +280,11 @@ try {
     await rowIs((x) => x.branch === 'feature-x', 'back on feature-x')
   })
   await step('branch row: button when the lookup fails', async () => {
+    g('switch', '-qc', 'feature-f1') // no earlier answer for it: a failed one is drawn
     await ask({ eligible: true, kind: 'gitlab', items: [], failed: true })
     await rowIs((r) => r.button === 'Create MR', 'the button after failed: true')
     if ((await row()).toast) throw new Error('a toast was shown')
+    g('switch', '-qc', 'feature-f2')
     await ask({ eligible: false, kind: 'gitlab', items: [], failed: true })
     await rowIs((r) => r.button === null && r.pill === null, 'nothing when not eligible and failed')
     g('switch', '-qc', 'feature-z')
@@ -292,6 +294,22 @@ try {
     if (r.branch !== 'feature-z' || r.button || r.pill || r.toast) throw new Error('the rejected request drew something: ' + JSON.stringify(r))
     g('switch', '-q', 'feature-x')
     mr.fail = false
+  })
+  await step('branch row: a failed lookup keeps the pill', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
+    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await ask({ eligible: true, kind: 'gitlab', items: [], failed: true })
+    await sleep(500)
+    const r = await row()
+    if (r.pill !== '!12' || r.button) throw new Error('the failed answer replaced the pill: ' + JSON.stringify(r))
+    let before = mr.n
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await sleep(800)
+    if (mr.n !== before) throw new Error('asked again at once')
+    mr.answer = { eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] }
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 31 * 1000 })
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await until(() => mr.n > before, 'asked again after 31 seconds')
   })
   await step('branch row: nothing when not eligible', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [] })
@@ -834,19 +852,63 @@ try {
     if (r[1] !== 'main' || (await field('.mr-title')) !== 'Add b') throw new Error('the cancelled answer won: ' + JSON.stringify(r))
     await closeDialog()
   })
-  await step('dialog: late AI answer for an old pair dropped', async () => {
+  await step('dialog: the target cannot change while the AI writes', async () => {
     await openTargets()
     let release
     aiHold.p = new Promise((res) => (release = res))
     await dialogPress(/Write with AI/)
     await until(() => aiHold.calls >= 1, 'AI asked')
-    await pickTarget('develop')
-    await until(async () => (await field('.mr-title')) === 'Feature x', 'develop shown')
-    if (!(await page.$eval('.ai-write-btn', (b) => b.disabled))) throw new Error('the AI button was re-enabled while it writes')
+    if (!(await page.$eval('.mr-target', (e) => e.disabled))) throw new Error('the target field is enabled while the AI writes')
     release()
     aiHold.p = null
-    await sleep(500)
-    if ((await field('.mr-title')) !== 'Feature x') throw new Error('the old pair\'s text replaced the title: ' + (await field('.mr-title')))
+    await until(async () => (await field('.mr-title')) === 'AI title', 'the AI text is in')
+    if (await page.$eval('.mr-target', (e) => e.disabled)) throw new Error('the target field stayed disabled after the AI wrote')
+    await closeDialog()
+  })
+  await step('dialog: the caret opens nothing on a disabled target', async () => {
+    await openTargets()
+    let release
+    holdCreate.p = new Promise((res) => (release = res))
+    await until(async () => !(await dlg()).create, 'create enabled')
+    await dialogPress(/Create now/)
+    await until(async () => (await page.$eval('.mr-target', (e) => e.disabled)) && created.length > 0, 'creating')
+    await page.$eval('.mr-route .combo-caret', (e) => e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })))
+    await sleep(200)
+    const open = await page.$$eval('.combo-list', (l) => l.filter((e) => !e.hidden).length)
+    if (open) throw new Error('a list opened under a disabled field')
+    release()
+    holdCreate.p = null
+    await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
+    await closeDialog()
+  })
+  await step('dialog: Cancel does nothing while creating', async () => {
+    await openTargets()
+    let release
+    holdCreate.p = new Promise((res) => (release = res))
+    created.length = 0
+    await until(async () => !(await dlg()).create, 'create enabled')
+    await dialogPress(/Create now/)
+    await until(() => created.length === 1, 'creating')
+    await dialogPress(/^Cancel$/)
+    await sleep(300)
+    const still = !!(await page.$('.mr-dialog'))
+    release()
+    holdCreate.p = null
+    if (!still) throw new Error('Cancel closed the dialog while the create was pending')
+    await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
+    await closeDialog()
+  })
+  await step('dialog: Enter on a name picks that name, not a longer match', async () => {
+    Object.assign(tg, { delays: {}, holds: {}, signed: true })
+    await openFromButton(async (i) => ({ ...(await byTarget(i)), targets: ['main', 'pre-release', 'release'] }))
+    await until(() => page.$('.mr-dialog .mr-target'), 'the dialog with its target field')
+    mi.calls.length = 0
+    await page.$eval('.mr-target', (e) => (e.focus(), e.select()))
+    await page.keyboard.type('release')
+    await page.keyboard.press('Enter')
+    await sleep(300)
+    const asked = mi.calls.map((c) => c.target)
+    if (!asked.includes('release') || asked.includes('pre-release')) throw new Error('asked for ' + asked.join())
     await closeDialog()
   })
   await step('dialog: a branch tracking another name is not refused', async () => {

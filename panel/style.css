@@ -1979,6 +1979,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .combo-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: var(--r-xs); cursor: pointer; font-size: 13px; }
 .combo-item.active { background: var(--hover); }
 .combo-item.disabled { cursor: default; opacity: .5; }
+.combo-value:only-child { max-width: 100%; }
 .combo-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); font-weight: 500; }
 .combo-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); font-size: 12px; text-align: right; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
 .combo-item .pill { flex: none; }

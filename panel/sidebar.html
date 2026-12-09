@@ -1987,6 +1987,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .combo-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: var(--r-xs); cursor: pointer; font-size: 13px; }
 .combo-item.active { background: var(--hover); }
 .combo-item.disabled { cursor: default; opacity: .5; }
+.combo-value:only-child { max-width: 100%; }
 .combo-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); font-weight: 500; }
 .combo-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); font-size: 12px; text-align: right; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
 .combo-item .pill { flex: none; }
@@ -2494,7 +2495,7 @@ function dialog({ title, message, fields = [], ok = t('OK'), danger = false, can
  */
 function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false, showEmpty = false } = {}) {
   const list = h('div', { class: 'combo-list', role: 'listbox' })
-  const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), list.hidden ? (input.focus(), show(true)) : hide()) }, icon('down', 12))
+  const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), input.disabled || (list.hidden ? (input.focus(), show(true)) : hide())) }, icon('down', 12))
   const wrap = h('div', { class: 'combo' }, input, caret, list)
   input.setAttribute('role', 'combobox')
   input.setAttribute('aria-autocomplete', 'list')
@@ -2529,7 +2530,10 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     const exact = !all && shown.length === 1 && shown[0].value === input.value.trim()
     if (exact) shown = []
     if (!shown.length && q && !all && (exact || !showEmpty)) return hide()
-    active = shown.findIndex((it) => !it.disabled)
+    // the exact name wins over a longer match that comes first
+    const typed = input.value.trim()
+    active = all ? -1 : shown.findIndex((it) => !it.disabled && it.value === typed)
+    if (active < 0) active = shown.findIndex((it) => !it.disabled)
     list.hidden = false
     wrap.classList.add('open')
     // drawn on top of the page, not inside its row: rows below and scrolling tables can't cover or clip it
@@ -8542,7 +8546,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   let requested = null // the target being loaded
   /** A target was chosen (or typed in full): load it; the loaded one cancels a pending request. */
   function pickTarget(name) {
-    if (busy || closed) return void (targetInput.value = info.target || '')
+    if (busy || closed || aiWriting) return void (targetInput.value = info.target || '')
     if (name === info.target) {
       if (loadingPair) (pairSeq++, (loadingPair = false), setPair(info))
       return
@@ -8632,6 +8636,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
               const b = e.currentTarget
               const pair = `${info.source}\n${info.target}`
               aiWriting = true
+              targetInput.disabled = true // the pair stays what the AI is asked about
               b.disabled = true
               const t0 = Date.now()
               const tick = () => append(clear(b), [h('span', { class: 'ai-dots' }, h('i'), h('i'), h('i')), t('AI is writing… {n}s', { n: Math.floor((Date.now() - t0) / 1000) })])
@@ -8655,6 +8660,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
                 body.classList.remove('generating')
                 title.readOnly = body.readOnly = false
                 aiWriting = false
+                targetInput.disabled = busy
                 b.disabled = !info.target || loadingPair
                 append(clear(b), [icon('wand', 12), t('Write with AI')])
               }
@@ -8671,7 +8677,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     gitlabOpts,
     h('label', { class: 'check' }, draft, t('Draft (Create now only)')),
     note,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: close }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
+    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
   )
   setPair(info)
   const box = h('div', { class: 'dialog mr-dialog', role: 'dialog' }, h('h3', null, isGh || isBb ? t('New pull request') : t('New merge request')), form)
@@ -10241,8 +10247,8 @@ async function loadBranchMr({ force = false } = {}) {
   if (m.seq !== seq) return // a newer lookup, a switch or a detached HEAD took over
   m.pending = false
   const ok = !!answer && key === branchMrKey() && answer.branch === branch
-  m.at = ok ? Date.now() : Date.now() - (BRANCH_MR_MS - 30000) // no answer: the next try is in 30 seconds, not on the next poll
-  if (ok) m.answer = answer
+  m.at = ok && !answer.failed ? Date.now() : Date.now() - (BRANCH_MR_MS - 30000) // no answer: the next try is in 30 seconds, not on the next poll
+  if (ok && !(answer.failed && m.answer)) m.answer = answer // a failed lookup does not replace what is known
   renderHeader()
 }
 /** The Create button, the pill of the open merge request, or nothing while there is no answer (or no sense). */
