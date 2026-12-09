@@ -795,6 +795,31 @@ try {
     if (!text.includes('feature-x → main')) throw new Error('the result names another pair: ' + text.slice(0, 200))
     await closeDialog()
   })
+  await step('dialog: the browser fallback keeps the dialog locked', async () => {
+    await openTargets()
+    let release
+    const calls = []
+    const saved = handlers['mr.create']
+    handlers['mr.create'] = async (i) => {
+      calls.push(i)
+      if (calls.length === 1) throw new Error('The saved git login cannot create merge requests.')
+      await new Promise((res) => (release = res))
+      return { created: false, opened: true }
+    }
+    try {
+      await until(async () => !(await dlg()).create, 'create enabled')
+      await dialogPress(/Create now/)
+      await until(() => calls.length === 2, 'the web create')
+      await sleep(400)
+      const locked = await page.evaluate(() => ({ input: document.querySelector('.mr-target').disabled, btns: [...document.querySelectorAll('.mr-form .buttons .btn')].filter((b) => /Create now|Opening/.test(b.textContent)).map((b) => b.disabled) }))
+      if (calls.length !== 2 || !calls[1].web || !locked.input || locked.btns.length !== 2 || locked.btns.some((x) => !x)) throw new Error('the dialog unlocked during the web create: ' + JSON.stringify({ n: calls.length, locked }))
+    } finally {
+      release?.()
+      handlers['mr.create'] = saved
+    }
+    await sleep(300)
+    await closeDialog().catch(() => {})
+  })
   await step('dialog: choosing the loaded target again cancels the pending one', async () => {
     await openTargets()
     let release

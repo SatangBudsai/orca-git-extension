@@ -6440,6 +6440,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     targetInput.disabled = true
     setPair(info)
     clear(btn).append(h('span', { class: 'spinner' }), info.needsPush ? t('Pushing…') : web ? t('Opening…') : t('Creating…'))
+    let fallback = false
     try {
       const who = isBb ? { reviewers: reviewers.value(), removeSource: removeSource.checked } : { assignees: assignees.value(), reviewers: reviewers.value(), ...(!isGh ? { removeSource: removeSource.checked, squash: squash.checked } : {}) }
       store.set(peopleKey, { reviewers: who.reviewers, assignMe: (who.assignees || []).length > 0 })
@@ -6462,14 +6463,13 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.message))) {
         // the saved Git login may push but not create merge requests: fall back to the web page
         toast(e.message + ' ' + t('Opening {service} in your browser instead.', { service }), 'error', 7000)
-        busy = false
-        return submit(true)
-      }
-      toast(e.message, 'error')
+        fallback = true // started after the finally below, so it is not unlocked under the web create
+      } else toast(e.message, 'error')
     } finally {
       busy = false
       targetInput.disabled = false
     }
+    if (fallback) return submit(true)
   }
   linkBtn.addEventListener('click', () => submit(true))
   createBtn.addEventListener('click', () => submit(false))
