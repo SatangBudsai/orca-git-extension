@@ -898,6 +898,20 @@ try {
     await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
     await closeDialog()
   })
+  await step('dialog: Open merge request shows it in the panel', async () => {
+    await openTargets()
+    created.length = 0
+    const before = mr.answer
+    mr.answer = PILL // the lookup lists the one just created
+    await until(async () => !(await dlg()).create, 'create enabled')
+    await dialogPress(/Create now/)
+    await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
+    await dialogPress(/Open merge request/)
+    await until(() => page.$eval('.sheet .sheet-title', (e) => e.textContent.startsWith('!12')).catch(() => false), 'its sheet, titled !12')
+    if (await page.$('.mr-dialog')) throw new Error('the dialog stayed open')
+    await closeSheets()
+    mr.answer = before
+  })
   await step('dialog: Enter on a name picks that name, not a longer match', async () => {
     Object.assign(tg, { delays: {}, holds: {}, signed: true })
     await openFromButton(async (i) => ({ ...(await byTarget(i)), targets: ['main', 'pre-release', 'release'] }))

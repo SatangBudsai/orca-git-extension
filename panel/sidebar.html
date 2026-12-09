@@ -8478,7 +8478,16 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     close()
   }
   const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && (e.preventDefault(), softClose())
-  const finished = (headline, url, sub, openLabel) => {
+  // a created (or existing) one opens here, in its detail sheet, when the branch row's lookup lists it;
+  // else, and for the web page that still waits for Create, the link opens in the browser
+  const openCreated = async (url) => {
+    close()
+    await loadBranchMr({ force: true })
+    const same = (u) => String(u || '').replace(/\/+$/, '') === url.replace(/\/+$/, '')
+    const it = (state.branchMr.answer?.items || []).find((i) => same(i.url))
+    return it ? openBranchMr(it) : openLink(url)
+  }
+  const finished = (headline, url, sub, openLabel, inPanel = false) => {
     sent = true
     clear(form).append(
       h('div', { class: 'mr-done' }, icon('check', 22), h('div', null, h('div', { class: 'mr-done-title' }, headline), sub && h('div', { class: 'dim' }, sub))),
@@ -8488,7 +8497,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
         h('button', { type: 'button', class: 'btn', onClick: () => copy(url) }, icon('copy', 13), t('Copy link')),
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'btn', onClick: close }, t('Close')),
-        h('button', { type: 'button', class: 'btn primary', onClick: () => openLink(url) }, icon('open', 13), openLabel)
+        h('button', { type: 'button', class: 'btn primary', onClick: () => (inPanel ? openCreated(url) : openLink(url)) }, icon(inPanel ? 'merge' : 'open', 13), openLabel)
       )
     )
   }
@@ -8516,8 +8525,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
         close()
         toast(pushed + t('{service} is open in your browser: check the {noun} and press Create.', { service, noun }), 'ok', 6000)
       } else if (web) finished(t('Ready on {service}', { service }), r.url, pushed + t('Open the page and press Create.'), t('Open {service}', { service }))
-      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${sent_.source} → ${sent_.target}`, t('Open {noun}', { noun }))
-      else finished(t('A {noun} for {branch} already exists', { noun, branch: sent_.source }), r.url, pushed, t('Open {noun}', { noun }))
+      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${sent_.source} → ${sent_.target}`, t('Open {noun}', { noun }), true)
+      else finished(t('A {noun} for {branch} already exists', { noun, branch: sent_.source }), r.url, pushed, t('Open {noun}', { noun }), true)
       state.history.stale = true
       refreshAll()
       loadBranchMr({ force: true })
