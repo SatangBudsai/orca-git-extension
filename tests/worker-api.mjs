@@ -343,6 +343,12 @@ try {
       else Object.assign(fork, { source_project_id: 99, target_project_id: 42 })
       r = await lookup([fork, mrRaw({ n: 11 })])
       ok(r.items.length === 1 && r.items[0].number === 11, 'mr.branch leaves out a fork\'s request', JSON.stringify(r.items.map((x) => x.number)))
+      // a fork that was deleted since leaves a request without a source project: not this branch's either
+      const gone = mrRaw({ n: 14, created: '2026-05-01T00:00:00Z' })
+      if (KIND === 'bitbucket') gone.source.repository = null
+      else Object.assign(gone, { source_project_id: null, target_project_id: 42 })
+      r = await lookup([gone, mrRaw({ n: 11 })])
+      ok(r.items.length === 1 && r.items[0].number === 11, 'mr.branch leaves out a deleted fork\'s request', JSON.stringify(r.items.map((x) => x.number)))
     }
     r = await lookup([mrRaw({ n: 11, author: 'me' })])
     ok(JSON.stringify(r.items[0]?.roles) === '["repo","mine"]', 'mr.branch my own is marked mine', JSON.stringify(r.items))
@@ -454,9 +460,47 @@ try {
     g(repo, 'switch', '-c', 'based', '--track', 'origin/main')
     const bi = await call('mr.info', { repo, target: 'main' }).catch((e) => ({ err: e.message }))
     const bb = await call('mr.branch', { repo })
-    ok(bi.remoteSource === 'based' && bi.needsPush === true && bb.eligible === true && bb.source === 'based', 'a branch tracking the default branch is published under its own name', JSON.stringify([bi.remoteSource || bi.err, bi.needsPush, bb.eligible, bb.source]))
+    ok(bi.remoteSource === 'based' && bi.needsPush === true && bi.setUpstream === true && bb.eligible === true && bb.source === 'based', 'a branch tracking the default branch is published under its own name', JSON.stringify([bi.remoteSource || bi.err, bi.needsPush, bb.eligible, bb.source]))
     g(repo, 'switch', 'feature')
     g(repo, 'branch', '-D', 'based')
+    // a branch whose plain `git push` already goes where it is published keeps its upstream
+    const kept = await call('mr.info', { repo, target: 'main' })
+    ok(kept.remoteSource === 'feature' && kept.setUpstream === false, 'a same-named upstream is kept', JSON.stringify([kept.remoteSource, kept.setUpstream]))
+    // a remote whose default branch is not known here: another name is not taken on trust (it may be that default branch)
+    g(repo, 'remote', 'add', 'alt', g(repo, 'remote', 'get-url', 'origin'))
+    g(repo, 'update-ref', 'refs/remotes/alt/trunk', 'HEAD')
+    g(repo, 'switch', '-c', 'unk', '--track', 'alt/trunk')
+    g(repo, 'config', 'push.default', 'upstream')
+    const unk = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    ok(unk.source === 'unk', 'an unknown default branch: the branch goes under its own name', JSON.stringify([unk.source, unk.err]))
+    g(repo, 'config', '--unset', 'push.default')
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'unk')
+    // a separate push remote: a plain `git push` goes there under the branch's name, so the upstream it pulls from is kept
+    g(repo, 'config', 'branch.feature.pushRemote', 'alt')
+    const tri = await call('mr.info', { repo }).catch((e) => ({ err: e.message }))
+    ok(tri.remote === 'alt' && tri.remoteSource === 'feature' && tri.setUpstream === false, 'a separate push remote keeps the upstream', JSON.stringify([tri.remote, tri.remoteSource, tri.setUpstream, tri.err]))
+    g(repo, 'config', '--unset', 'branch.feature.pushRemote')
+    g(repo, 'remote', 'remove', 'alt')
+    // a push remote from the person's own Git settings that this repository does not have
+    g(repo, 'config', 'remote.pushDefault', 'ghost')
+    const gh = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    const ghi = await call('mr.info', { repo, target: 'main' }).catch((e) => ({ err: e.message }))
+    ok(!gh.err && gh.source === 'feature' && ghi.remote === 'origin', 'a push remote that is not here is passed over', JSON.stringify([gh.err, gh.source, ghi.remote, ghi.err]))
+    g(repo, 'config', '--unset', 'remote.pushDefault')
+    // a push mapping names the branch on the remote; the fetch mapping only names its copy here
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/published:refs/remotes/origin/stored')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'config', 'remote.origin.push', 'refs/heads/pr:refs/heads/published')
+    g(repo, 'switch', '-c', 'pr', '--no-track')
+    const pr = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    ok(pr.source === 'published', 'a push mapping names the branch on the remote', JSON.stringify([pr.source, pr.err]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'pr')
+    g(repo, 'config', '--unset', 'remote.origin.push')
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
     await call('mr.info', { repo }) // the checkouts above came within the short memory of the branch
   }
   // the upstream and the default branch as git says them, and a slow identity call

@@ -1572,34 +1572,38 @@ const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * Where a branch is published: Git's own push destination (`@{push}`), so the dialog pushes where a
  * plain `git push` would. The upstream is only what the branch pulls from: `git switch -c feature
  * origin/main` tracks main as its base, and pushing there would put the work straight into main.
- * - Git names a destination (the usual same-named upstream, or any upstream with push.default=upstream): that one.
- * - Git names none (another upstream name with the default push.default, no upstream, a separate push
- *   remote): the branch's own name, on the push remote, else the upstream's, else the default remote.
- * - Never the remote's default branch under another name, whatever push.default says.
- * `tracking` is the local copy of that remote branch ('' when there is none yet), `hasUpstream` whether
- * the branch pulls from anywhere.
+ * - Git names a destination (the usual same-named upstream, any upstream with push.default=upstream,
+ *   a push mapping): that one, by its name on the remote, not by the name of its copy here.
+ * - Git names none (another upstream name with the default push.default, no upstream): the branch's
+ *   own name, on the push remote, else the upstream's, else the default remote.
+ * - Another name than the branch's is taken only when the remote's default branch is known and is not it.
+ * `tracking` is the local copy of that remote branch ('' when there is none yet). `setUpstream`: a plain
+ * `git push` would not go to this same place, so the push sets the upstream and the panel's Push works after it.
  */
 async function publishedAt(repo, branch) {
-  const format = ['refname', 'upstream', 'upstream:remotename', 'upstream:remoteref', 'upstream:short', 'upstream:track,nobracket', 'push', 'push:remotename'].map((f) => `%(${f})`).join('%09')
+  const format = ['refname', 'upstream', 'upstream:remotename', 'upstream:remoteref', 'push', 'push:remotename', 'push:remoteref'].map((f) => `%(${f})`).join('%09')
   const rows = (await git(repo, ['for-each-ref', `--format=${format}`, `refs/heads/${branch}`])).split('\n')
-  const [, up = '', upRemote = '', upRef = '', upShort = '', upTrack = '', push = '', pushRemote = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
-  const onRemote = !!upRemote && upRemote !== '.' && upRef.startsWith('refs/heads/')
-  const remote = (pushRemote && pushRemote !== '.' ? pushRemote : onRemote ? upRemote : '') || (await defaultRemote(repo))
-  if (!remote) return { remote: null, name: branch, tracking: '', hasUpstream: !!up, defaultBranch: null }
+  const [, up = '', upRemote = '', upRef = '', push = '', pushRemote = '', pushRef = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
+  // a remote Git names may not exist here (remote.pushDefault from the person's own settings)
+  const remotes = (await git(repo, ['remote'])).split(/\s+/).filter(Boolean)
+  const onRemote = remotes.includes(upRemote) && upRef.startsWith('refs/heads/')
+  const pushTo = remotes.includes(pushRemote) ? pushRemote : ''
+  const remote = pushTo || (onRemote ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] || null)
+  if (!remote) return { remote: null, name: branch, tracking: '', setUpstream: true, defaultBranch: null }
   const defaultBranch = await defaultBranchOf(repo, remote)
-  const own = async () => {
-    const ref = `refs/remotes/${remote}/${branch}`
-    const there = (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
-    return { remote, name: branch, tracking: there ? `${remote}/${branch}` : '', hasUpstream: !!up, defaultBranch }
-  }
+  const under = `refs/remotes/${remote}/`
   let name = branch
-  let tracking = null
-  if (push && onRemote && push === up && remote === upRemote) (name = upRef.slice(11)), (tracking = upTrack === 'gone' ? '' : upShort) // as the remote names it, whatever the fetch mapping calls it here
-  else if (push.startsWith(`refs/remotes/${remote}/`)) name = push.slice(`refs/remotes/${remote}/`.length)
-  if (name === branch && tracking === null) return own()
-  if (name !== branch && name === defaultBranch) return own()
-  if (tracking === null) tracking = (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${name}`], { okCodes: [0, 1] })).trim() ? `${remote}/${name}` : ''
-  return { remote, name, tracking, hasUpstream: !!up, defaultBranch }
+  let ref = '' // the local copy of the destination, where Git names it
+  let agreed = false // a plain `git push` goes to this same place
+  // (Git leaves the push remote's name empty when nothing sets it: the copy here says which remote it is)
+  if (pushRef.startsWith('refs/heads/') && (pushTo || push.startsWith(under))) (name = pushRef.slice(11)), (ref = push), (agreed = true)
+  else if (push && onRemote && push === up && remote === upRemote) (name = upRef.slice(11)), (ref = push), (agreed = true)
+  else if (push.startsWith(under)) (ref = push), (agreed = true) // push.default current or matching: under its own name
+  else if (!push && pushTo && pushTo !== upRemote) agreed = true // a separate push remote: under its own name there
+  if (name !== branch && (!defaultBranch || name === defaultBranch)) (name = branch), (ref = ''), (agreed = false)
+  if (!ref.startsWith('refs/remotes/')) ref = under + name
+  const there = (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
+  return { remote, name, tracking: there ? ref.slice(13) : '', setUpstream: !up || !agreed, defaultBranch }
 }
 
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
@@ -1649,7 +1653,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   // via: how "Create now" will create it: 'cli' (gh/glab), 'git' (the saved Git login), or null (web page only)
   // Bitbucket: no CLI to install; its "sign in" step saves a token in Git (cli names what to set up)
   const tools = { cli: setupName(where.kind), installed: cli ? inst : true, signedIn, gitLogin, canInstall: cli ? install : false, via: signedIn ? 'cli' : gitLogin ? 'git' : null }
-  return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), setUpstream: !dest.hasUpstream, reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
+  return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), setUpstream: dest.setUpstream, reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
 }
 
 /** The service's own "new merge request" page, prefilled: works with nothing installed. */
@@ -2052,8 +2056,8 @@ async function openMrsFor(repo, where, via, source, { target } = {}) {
   // the query matches the branch's name only: a request from a fork with a branch of that name is not this branch's
   const ours = (r) =>
     where.kind === 'bitbucket'
-      ? !r.source?.repository?.full_name || r.source.repository.full_name.toLowerCase() === where.path.toLowerCase()
-      : where.kind !== 'gitlab' || r.source_project_id == null || r.source_project_id === (r.target_project_id ?? r.project_id)
+      ? r.source?.repository === undefined || r.source.repository?.full_name?.toLowerCase() === where.path.toLowerCase()
+      : where.kind !== 'gitlab' || r.source_project_id === undefined || r.source_project_id === (r.target_project_id ?? r.project_id)
   const item =
     where.kind === 'github' ? githubPullItem(where, via, me?.login || '') : where.kind === 'bitbucket' ? bitbucketItem(where, via, me?.uuid ? me : null) : gitlabItem(where, via, me?.username || '')
   return rows
@@ -2159,7 +2163,7 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   const via = info.tools.via
   if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
   if (!web && !title) throw new GitError('A title is required')
-  // -u only for a branch that pulls from nowhere: one that tracks its base keeps doing so
+  // -u where a plain `git push` would not reach this branch afterwards (see publishedAt)
   if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `${info.source}:${info.remoteSource}`], net)
   if (web) {
     const url = mrWebUrl(info, { title, body, ...extra })
