@@ -43,6 +43,12 @@ process.env.FAKE_ORCA_ENVS = JSON.stringify([
   { id: 'env-1', name: 'paired', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.1:55059/' }], orcadDeployment: { sshTargetId: 'tgt-1' } },
   { id: 'env-2', name: 'tunnel', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.9:6768' }] }
 ])
+// each time a paired server is asked for its workspaces; while ORCA_SLOW exists, it answers that late
+const orcaLog = path.join(W, 'orca.log')
+fs.writeFileSync(orcaLog, '')
+process.env.FAKE_ORCA_LOG = orcaLog
+const orcaSlow = path.join(W, 'orca-slow')
+process.env.FAKE_ORCA_SLOW = orcaSlow
 // the server's home folder, with a project 3 levels down
 fs.mkdirSync(path.join(W, 'home', 'github', 'team', 'proj'), { recursive: true })
 execFileSync('git', ['init', '-q', path.join(W, 'home', 'github', 'team', 'proj')])
@@ -345,6 +351,28 @@ try {
     delete process.env.FAKE_NO_LOGIN_PATH
     ok(logins() - before === 1 && outs.every((o) => o === 'hi'), 'a login shell without an answer is asked once; commands still run', `${logins() - before} ${outs}`)
   }
+
+  // A paired server is asked once a minute, however many changes are made meanwhile; a slow one never
+  // holds up the list after its first answer. Last in the test: the clock is moved on, not waited for.
+  const asks = () => fs.readFileSync(orcaLog, 'utf8').split('\n').filter((l) => l === 'worktree list env-1').length
+  const realNow = Date.now
+  const at = (ms) => (Date.now = () => realNow() + ms) // the worker runs in this process: its caches see this clock
+  const asked = asks()
+  fs.writeFileSync(path.join(repo, 'later.txt'), 'x\n')
+  await op('stage', { files: ['later.txt'] }) // a change: the short-lived answers are dropped
+  at(15_000) // the 10 s workspace list is over, the minute is not
+  const soon = await handlers['repo.resolve']({})
+  ok(asks() === asked && soon.workspaces.some((w) => w.id === 'ws-paired'), 'a change to a repository does not ask the paired server again within the minute', `asked ${asks() - asked} more`)
+  fs.writeFileSync(orcaSlow, '4000')
+  at(5 * 60_000)
+  const t0 = performance.now()
+  const slow = await handlers['repo.resolve']({})
+  const took = Math.round(performance.now() - t0)
+  ok(took < 3000 && slow.workspaces.length === soon.workspaces.length, 'a slow paired server does not hold up the list: its last list shows at once', `${took} ms, ${slow.workspaces.length} workspaces`)
+  for (let k = 0; k < 30 && asks() === asked; k++) await new Promise((r) => setTimeout(r, 100))
+  ok(asks() === asked + 1, 'and it is asked again in the background', `asked ${asks() - asked} more`)
+  Date.now = realNow
+  fs.rmSync(orcaSlow)
 } catch (e) {
   fails++
   console.log('FAIL (crash)', e.stack)

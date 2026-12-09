@@ -191,8 +191,8 @@ async function listWorkspacesUncached(orca) {
     const seen = new Set() // should Orca's own list ever hold a paired server's rows, each shows once
     for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
       const host = sshTargetOf(w.hostId, runtimes)
-      if (host === undefined || seen.has(w.id)) continue
-      seen.add(w.id)
+      if (host === undefined || (w.id && seen.has(w.id))) continue
+      if (w.id) seen.add(w.id)
       list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
     }
     // Orca names a workspace after its branch; the repository's name comes from its shared git folder
@@ -247,57 +247,66 @@ function sshTargets() {
   )
 }
 /**
+ * An answer that only changes with Orca's own setup (paired servers and their workspaces), kept apart
+ * from `memo`, whose answers every change to a repository clears: Orca's CLI takes a moment to answer
+ * (~0.4 s), and a paired server that is off or slow must not hold up opening Git Control. It is asked
+ * at most once every `ms`; once there is an answer (or a failed ask), the last answer is given at once
+ * while the next is asked for in the background. Only the very first is waited for.
+ */
+function lasting(ms, ask) {
+  let value
+  let has = false
+  let at = 0
+  let pending = null
+  return () => {
+    if (!pending && Date.now() - at >= ms) {
+      at = Date.now() // asked again `ms` later, whether it answered or not
+      pending = Promise.resolve()
+        .then(ask)
+        .then((v) => (value = v), () => {}) // a failed ask keeps the last answer
+        .finally(() => ((has = true), (pending = null)))
+    }
+    return has ? value : pending.then(() => value)
+  }
+}
+/**
  * Paired Orca servers that ssh can reach, { [environment id]: host }: the SSH target Orca deployed the
  * server over, else the address it is paired at. The worker runs on the desktop for these too, and the
  * plugin API cannot run a command there, so git goes over ssh as for any other server.
  */
-function runtimeHosts() {
-  return onHost(null, () =>
-    memo('runtimeHosts', 60_000, async () => {
-      const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 }).catch(() => null)
-      const map = {}
-      try {
-        for (const e of JSON.parse(r?.stdout || '').result?.environments || []) {
-          const ep = e.endpoints?.find((x) => x.id === e.preferredEndpointId) || e.endpoints?.[0]
-          let addr = ''
-          try {
-            addr = new URL(ep.endpoint).hostname
-          } catch {}
-          // a loopback address is a tunnel on this machine, not where the server is
-          const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
-          if (e.id && host) map[e.id] = String(host)
-        }
-      } catch {}
-      return map
-    })
-  )
-}
-/**
- * The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows. Each server is asked
- * at most once a minute, and one that does not answer keeps its last list: a server that is off or slow
- * must not hold up opening Git Control.
- */
-const lastRuntimeWorkspaces = new Map() // environment id -> rows
-async function runtimeWorkspaces(runtimes) {
-  const lists = await Promise.all(
-    Object.keys(runtimes).map((env) =>
-      onHost(null, () =>
-        memo('runtimeWorkspaces|' + env, 60_000, async () => {
-          const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 5000 }).catch(() => null)
-          try {
-            const rows = JSON.parse(r?.stdout || '')
-              .result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
-              .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
-            lastRuntimeWorkspaces.set(env, rows)
-            return rows
-          } catch {
-            return lastRuntimeWorkspaces.get(env) || [] // no answer: what it had last
-          }
-        })
-      )
+const pairedServers = lasting(60_000, async () => {
+  const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 })
+  const map = {}
+  for (const e of JSON.parse(r.stdout || '').result?.environments || []) {
+    const ep = e.endpoints?.find((x) => x.id === e.preferredEndpointId) || e.endpoints?.[0]
+    let addr = ''
+    try {
+      addr = new URL(ep.endpoint).hostname
+    } catch {}
+    // a loopback address is a tunnel on this machine, not where the server is
+    const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
+    if (e.id && host) map[e.id] = String(host)
+  }
+  return map
+})
+const runtimeHosts = async () => (await pairedServers()) || {}
+/** The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows (5 s at most per server). */
+const runtimeLists = new Map() // environment id -> its lasting list
+function runtimeWorkspacesOf(env) {
+  if (!runtimeLists.has(env))
+    runtimeLists.set(
+      env,
+      lasting(60_000, async () => {
+        const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 5000 })
+        return JSON.parse(r.stdout || '')
+          .result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
+          .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
+      })
     )
-  )
-  return lists.flat()
+  return runtimeLists.get(env)()
+}
+async function runtimeWorkspaces(runtimes) {
+  return (await Promise.all(Object.keys(runtimes).map(async (env) => (await runtimeWorkspacesOf(env)) || []))).flat()
 }
 async function hostLabel(host) {
   return (await sshTargets()).find((t) => t.id === host)?.name || host
