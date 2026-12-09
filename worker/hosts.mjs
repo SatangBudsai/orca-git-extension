@@ -290,17 +290,21 @@ function connect(dest) {
 }
 
 // A command over ssh gets sshd's bare PATH, not the person's: what their Git hooks call (pnpm, a node
-// from a version manager) would be missing. A login shell is asked for its PATH once per host; only the
-// PATH is taken, between markers, so whatever a profile prints never ends up in a command's output.
-const loginPaths = new Map()
+// from a version manager) would be missing. A login shell is asked for its PATH; only the PATH is taken,
+// between markers, so whatever a profile prints never ends up in a command's output. The shell is
+// interactive too (-i): nvm and `pnpm setup` write to ~/.bashrc / ~/.zshrc, which a login shell alone
+// does not read (or leaves at once). No tty, so stdin is empty and what the rc files complain about is dropped.
+// The answer is kept 30 minutes (a tool installed later is found without a restart); no answer (a shell
+// that takes no -l -i, a profile that hangs) is kept 5 minutes, so it is not asked before every command.
+const loginPaths = new Map() // dest -> { at, p, ms }
 function loginPath(dest) {
-  let p = loginPaths.get(dest)
-  if (!p) {
-    const ask = `"$SHELL" -l -c ${shq('printf "\\n<gc-path>%s</gc-path>\\n" "$PATH"')}`
-    p = collect(SSH_BIN, [...sshBaseArgs(), dest, ask], { timeout: 20_000, what: 'ssh' }).then((r) => r.out.toString('utf8').match(/<gc-path>([^\n]+)<\/gc-path>/)?.[1] || '')
-    loginPaths.set(dest, p)
-    p.then((v) => v || loginPaths.delete(dest)) // no answer: the command runs as before, and it is asked again
-  }
+  const hit = loginPaths.get(dest)
+  if (hit && Date.now() - hit.at < hit.ms) return hit.p
+  const ask = `"$SHELL" -l -i -c ${shq('printf "\\n<gc-path>%s</gc-path>\\n" "$PATH"')} </dev/null 2>/dev/null`
+  const p = collect(SSH_BIN, [...sshBaseArgs(), dest, ask], { timeout: 8000, what: 'ssh' }).then((r) => r.out.toString('utf8').match(/<gc-path>([^\n]+)<\/gc-path>/)?.[1] || '', () => '')
+  const entry = { at: Date.now(), p, ms: 30 * 60_000 }
+  loginPaths.set(dest, entry)
+  p.then((v) => v || (entry.ms = 5 * 60_000))
   return p
 }
 

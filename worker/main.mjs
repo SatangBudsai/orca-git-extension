@@ -188,9 +188,11 @@ async function listWorkspacesUncached(orca) {
     // Orca's list holds none of a paired server's workspaces, so those are asked from that server.
     const runtimes = await runtimeHosts()
     const list = []
+    const seen = new Set() // should Orca's own list ever hold a paired server's rows, each shows once
     for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
       const host = sshTargetOf(w.hostId, runtimes)
-      if (host === undefined) continue
+      if (host === undefined || seen.has(w.id)) continue
+      seen.add(w.id)
       list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
     }
     // Orca names a workspace after its branch; the repository's name comes from its shared git folder
@@ -270,19 +272,30 @@ function runtimeHosts() {
     })
   )
 }
-/** The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows. */
+/**
+ * The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows. Each server is asked
+ * at most once a minute, and one that does not answer keeps its last list: a server that is off or slow
+ * must not hold up opening Git Control.
+ */
+const lastRuntimeWorkspaces = new Map() // environment id -> rows
 async function runtimeWorkspaces(runtimes) {
   const lists = await Promise.all(
-    Object.keys(runtimes).map(async (env) => {
-      const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 10_000 }).catch(() => null)
-      try {
-        return (JSON.parse(r?.stdout || '').result?.worktrees || [])
-          .filter((w) => w.id && w.path && !w.isArchived)
-          .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
-      } catch {
-        return [] // a server that does not answer has no workspaces for now
-      }
-    })
+    Object.keys(runtimes).map((env) =>
+      onHost(null, () =>
+        memo('runtimeWorkspaces|' + env, 60_000, async () => {
+          const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 5000 }).catch(() => null)
+          try {
+            const rows = JSON.parse(r?.stdout || '')
+              .result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
+              .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
+            lastRuntimeWorkspaces.set(env, rows)
+            return rows
+          } catch {
+            return lastRuntimeWorkspaces.get(env) || [] // no answer: what it had last
+          }
+        })
+      )
+    )
   )
   return lists.flat()
 }
@@ -496,15 +509,16 @@ function forgetFocusCaches() {
   wsCache = null
 }
 async function terminalWorktreesUncached() {
-  const runtimes = await runtimeHosts()
+  const runtimesP = runtimeHosts() // not waited for here: the two CLI calls run side by side
   return new Promise((resolve) => {
     const child = /\.mjs$/.test(ORCA_BIN) ? spawn(process.execPath, [ORCA_BIN, 'terminal', 'list', '--json'], { windowsHide: true, env: BASE_ENV }) : spawn(ORCA_BIN, ['terminal', 'list', '--json'], { windowsHide: true, env: BASE_ENV })
     const out = []
     const timer = setTimeout(() => child.kill(), 5000)
     child.stdout.on('data', (d) => out.push(d))
     child.on('error', () => resolve({}))
-    child.on('close', () => {
+    child.on('close', async () => {
       clearTimeout(timer)
+      const runtimes = await runtimesP
       const map = {}
       try {
         const list = JSON.parse(Buffer.concat(out).toString('utf8')).result?.terminals || []

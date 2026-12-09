@@ -23,10 +23,19 @@ process.env.FAKE_SSH_LOG = sshLog
 process.env.FAKE_SSH_HOME = path.join(W, 'home')
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
-// the server's login shell: its profile prints a greeting and adds a folder to PATH, as a version manager does
+// the server's login shell: its profile prints a greeting and adds a folder to PATH; its rc file, read only
+// by an interactive shell (-i), adds another, as nvm and `pnpm setup` do. Each login is noted in
+// FAKE_SHELL_LOG, and with FAKE_NO_LOGIN_PATH it answers nothing (a shell that takes no such flags).
+const shellLog = path.join(W, 'shell.log')
+fs.writeFileSync(shellLog, '')
+process.env.FAKE_SHELL_LOG = shellLog
 if (process.platform !== 'win32') {
   process.env.SHELL = path.join(W, 'login-shell')
-  fs.writeFileSync(process.env.SHELL, '#!/bin/sh\n[ "$1" = -l ] && { echo "Welcome to the server"; PATH="/login/only/bin:$PATH"; shift; }\nexec sh "$@"\n', { mode: 0o755 })
+  fs.writeFileSync(
+    process.env.SHELL,
+    '#!/bin/sh\n[ "$1" = -l ] && { echo login >> "$FAKE_SHELL_LOG"; [ -n "$FAKE_NO_LOGIN_PATH" ] && exit 0; echo "Welcome to the server"; PATH="/login/only/bin:$PATH"; shift; }\n[ "$1" = -i ] && { PATH="/rc/only/bin:$PATH"; shift; }\nexec sh "$@"\n',
+    { mode: 0o755 }
+  )
 }
 process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
 // a paired Orca server deployed over the SSH target tgt-1, and one behind a loopback tunnel only
@@ -95,6 +104,8 @@ const orca = {
           workspaces: [
             { id: 'ws-remote', kind: 'folder', name: 'remote', path: sp(repo), branch: 'main', hostId: `ssh:${encodeURIComponent(HOST)}` },
             { id: 'ws-runtime', kind: 'folder', name: 'paired', path: '/elsewhere', branch: null, hostId: 'runtime:abc' },
+            // a paired server's row in Orca's own list too: it must not show twice
+            { id: 'ws-paired', kind: 'worktree', name: 'paired', path: sp(repo), branch: 'main', hostId: 'runtime:env-1' },
             { id: 'ws-tunnel', kind: 'folder', name: 'tunnel', path: sp(repo), branch: 'main', hostId: 'runtime:env-2' }
           ],
           truncated: false
@@ -137,6 +148,7 @@ try {
   if (process.platform !== 'win32') {
     const hookPath = fs.readFileSync(path.join(repo, '.git', 'hook-path'), 'utf8')
     ok(hookPath.split(':').includes('/login/only/bin'), "a Git hook on the host runs with the login shell's PATH", hookPath)
+    ok(hookPath.split(':').includes('/rc/only/bin'), 'that PATH has what the shell\'s rc file adds (nvm, pnpm setup)', hookPath)
   }
 
   // log and diff
@@ -321,6 +333,18 @@ try {
   ok(path.resolve(lst.toplevel) === path.resolve(local) && dests().length === n, 'local repository untouched by ssh', lst.toplevel)
   g(local, 'commit', '-q', '--allow-empty', '-m', 'init')
   if (canSymlink) await linkGuard(local, local, 'on this computer')
+
+  // a login shell that gives no PATH is asked once, not before every command
+  if (process.platform !== 'win32') {
+    const { remote } = await import(pathToFileURL(path.resolve(ROOT, '../worker/hosts.mjs')).href)
+    const logins = () => fs.readFileSync(shellLog, 'utf8').split('\n').filter(Boolean).length
+    process.env.FAKE_NO_LOGIN_PATH = '1'
+    const before = logins()
+    const outs = []
+    for (let k = 0; k < 3; k++) outs.push((await remote('quiet-host', 'echo hi')).out.toString().trim())
+    delete process.env.FAKE_NO_LOGIN_PATH
+    ok(logins() - before === 1 && outs.every((o) => o === 'hi'), 'a login shell without an answer is asked once; commands still run', `${logins() - before} ${outs}`)
+  }
 } catch (e) {
   fails++
   console.log('FAIL (crash)', e.stack)
