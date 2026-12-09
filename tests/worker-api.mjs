@@ -336,17 +336,27 @@ try {
     const asked = urls().find((x) => /source_branch=|head=|source\.branch\.name/.test(decodeURIComponent(x)))
     ok(KIND === 'bitbucket' ? /pagelen=50/.test(asked) : /per_page=100/.test(asked), 'mr.branch asks for one full page', asked)
     ok(r.items.length === 1 && it1.number === 11 && /^http/.test(it1.url) && it1.title && it1.source === 'feature' && it1.target === 'main' && it1.draft === false && it1.state === 'open' && it1.provider === KIND && it1.host === `127.0.0.1:${port}` && it1.protocol === 'http' && it1.via === 'git' && (KIND !== 'gitlab' || it1.projectId === 42) && JSON.stringify(it1.roles) === '["repo"]' && it1.me === 'me', 'mr.branch one open', JSON.stringify(r))
+    // one from a fork whose branch has the same name is not this branch's (GitHub's query names the owner)
+    if (KIND !== 'github') {
+      const fork = mrRaw({ n: 13, created: '2026-04-01T00:00:00Z' })
+      if (KIND === 'bitbucket') fork.source.repository = { full_name: 'someone/repo' }
+      else Object.assign(fork, { source_project_id: 99, target_project_id: 42 })
+      r = await lookup([fork, mrRaw({ n: 11 })])
+      ok(r.items.length === 1 && r.items[0].number === 11, 'mr.branch leaves out a fork\'s request', JSON.stringify(r.items.map((x) => x.number)))
+    }
     r = await lookup([mrRaw({ n: 11, author: 'me' })])
     ok(JSON.stringify(r.items[0]?.roles) === '["repo","mine"]', 'mr.branch my own is marked mine', JSON.stringify(r.items))
     r = await lookup([mrRaw({ n: 11, draft: true })])
     ok(r.items.length === 1 && r.items[0].draft === true, 'mr.branch a draft', JSON.stringify(r.items))
     r = await lookup([mrRaw({ n: 20, created: '2026-01-01T00:00:00Z' }), mrRaw({ n: 21, target: 'develop', created: '2026-03-01T00:00:00Z' })])
     ok(r.items.map((x) => x.number).join() === '21,20', 'mr.branch newest first', JSON.stringify(r.items.map((x) => x.number)))
-    // a local branch with another name than its upstream: the upstream's name is asked
+    // a local branch with another name than its upstream, for someone whose git pushes to the upstream: the upstream's name is asked
     g(repo, 'switch', '-c', 'work')
     g(repo, 'branch', '--set-upstream-to=origin/feature')
+    g(repo, 'config', 'push.default', 'upstream')
     log.length = 0
     r = await lookup([mrRaw({ n: 11 })])
+    g(repo, 'config', '--unset', 'push.default')
     ok(r.branch === 'work' && r.source === 'feature' && r.items.length === 1 && !decodeURIComponent(urls().join(' ')).includes('work'), 'mr.branch upstream has another name', JSON.stringify([r.branch, r.source, urls()]))
     // a name with a slash and non-ASCII characters is encoded in the query and shown as it is
     const odd = 'feat/ünï'
@@ -395,7 +405,7 @@ try {
     // what mr.info answered before the dialog could start on the default branch (the tools differ per machine)
     const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
     const old = async (a, ...want) => {
-      const { defaultBranch, remoteSource, targets, tools, ...rest } = await call('mr.info', a)
+      const { defaultBranch, remoteSource, setUpstream, targets, tools, ...rest } = await call('mr.info', a)
       return same(rest, before(...want)) && tools
     }
     ok(await old({ repo }, 'HEAD', [], { title: 'Feature', body: '', draft: false }), 'mr.info without the flag is unchanged', 'no target')
@@ -423,8 +433,12 @@ try {
     i = await call('mr.info', { repo: copy, defaultTarget: true })
     ok(i.target === null && i.targetRef === null && i.defaultBranch === null && i.commits.length === 0 && i.reverse === 0 && i.targets.includes('trunk') && i.source === 'feature', 'mr.info unknown default', JSON.stringify(i))
     // a local branch with another name than its upstream: the service and the web page get the upstream's name
+    // (only for someone whose git pushes to the upstream: with git's default it is published as "work", checked below)
     g(repo, 'switch', '-c', 'work')
     g(repo, 'branch', '--set-upstream-to=origin/feature')
+    const plain = await call('mr.info', { repo, target: 'main' })
+    ok(plain.remoteSource === 'work' && plain.needsPush === true && plain.upstream === null, 'git\'s default: another upstream name is a base, the branch goes under its own name', JSON.stringify([plain.remoteSource, plain.needsPush, plain.upstream]))
+    g(repo, 'config', 'push.default', 'upstream')
     i = await call('mr.info', { repo, target: 'main' })
     log.length = 0
     await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' })
@@ -432,8 +446,17 @@ try {
     const sentSource = KIND === 'github' ? sent?.head : KIND === 'bitbucket' ? sent?.source?.branch?.name : sent?.source_branch
     const w = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '', web: true })
     ok(i.source === 'work' && i.remoteSource === 'feature' && sentSource === 'feature' && /feature/.test(w.url) && !/work/.test(w.url), 'mr.create names the upstream branch', JSON.stringify([i.source, i.remoteSource, sentSource, w.url]))
+    g(repo, 'config', '--unset', 'push.default')
     g(repo, 'switch', 'feature')
     g(repo, 'branch', '-D', 'work')
+    // a branch started from the default branch tracks it: that is its base, not where it is published
+    // (the push is `<local>:<remoteSource>`, so naming it main would push the work into main)
+    g(repo, 'switch', '-c', 'based', '--track', 'origin/main')
+    const bi = await call('mr.info', { repo, target: 'main' }).catch((e) => ({ err: e.message }))
+    const bb = await call('mr.branch', { repo })
+    ok(bi.remoteSource === 'based' && bi.needsPush === true && bb.eligible === true && bb.source === 'based', 'a branch tracking the default branch is published under its own name', JSON.stringify([bi.remoteSource || bi.err, bi.needsPush, bb.eligible, bb.source]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'based')
     await call('mr.info', { repo }) // the checkouts above came within the short memory of the branch
   }
   // the upstream and the default branch as git says them, and a slow identity call
@@ -449,6 +472,7 @@ try {
     g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/feature:refs/remotes/origin/renamed')
     g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
     g(repo, 'update-ref', 'refs/remotes/origin/renamed', 'HEAD')
+    g(repo, 'config', 'push.default', 'upstream') // git is told to push to the upstream
     g(repo, 'switch', '-c', 'ren', 'feature')
     g(repo, 'config', 'branch.ren.remote', 'origin')
     g(repo, 'config', 'branch.ren.merge', 'refs/heads/feature')
@@ -460,11 +484,12 @@ try {
     g(repo, 'config', '--unset-all', 'remote.origin.fetch')
     g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
     g(repo, 'update-ref', '-d', 'refs/remotes/origin/renamed')
-    // the source's name on the remote is the default branch: it is not offered as its own target
+    // a branch that tracks the default branch under another name was started from it: main is its target, not its name
     g(repo, 'switch', '-c', 'work2', 'feature')
     g(repo, 'branch', '--set-upstream-to=origin/main')
     const di = await call('mr.info', { repo, defaultTarget: true })
-    ok(di.remoteSource === 'main' && di.target === null && !di.targets.includes('main'), 'mr.info the default branch is not the source', JSON.stringify([di.remoteSource, di.target]))
+    ok(di.remoteSource === 'work2' && di.target === 'main' && di.targets.includes('main'), 'mr.info a tracked default branch is the target, not the source', JSON.stringify([di.remoteSource, di.target]))
+    g(repo, 'config', '--unset', 'push.default')
     g(repo, 'switch', 'feature')
     g(repo, 'branch', '-D', 'work2')
     // the remote's HEAD names a branch that is gone

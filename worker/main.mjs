@@ -1569,17 +1569,37 @@ async function mrTemplate(repo, kind, { targetRef, where } = {}) {
 const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * Everything the create dialog needs for one source and target. `target` absent: the checked-out
- * HEAD (as before), or with `defaultTarget` the default branch, or null when that is unknown.
+ * Where a branch is published: Git's own push destination (`@{push}`), so the dialog pushes where a
+ * plain `git push` would. The upstream is only what the branch pulls from: `git switch -c feature
+ * origin/main` tracks main as its base, and pushing there would put the work straight into main.
+ * - Git names a destination (the usual same-named upstream, or any upstream with push.default=upstream): that one.
+ * - Git names none (another upstream name with the default push.default, no upstream, a separate push
+ *   remote): the branch's own name, on the push remote, else the upstream's, else the default remote.
+ * - Never the remote's default branch under another name, whatever push.default says.
+ * `tracking` is the local copy of that remote branch ('' when there is none yet), `hasUpstream` whether
+ * the branch pulls from anywhere.
  */
-/**
- * The upstream of a branch as git records it: the remote, the branch's name there, and the local
- * tracking ref. null when it has none, or tracks another local branch (remote ".").
- */
-async function upstreamOf(repo, branch) {
-  const rows = (await git(repo, ['for-each-ref', '--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:short)%09%(upstream:track,nobracket)', `refs/heads/${branch}`])).split('\n')
-  const [, remote, ref, tracking, track] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
-  return remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, name: ref.slice(11), tracking: track === 'gone' ? '' : tracking } : null
+async function publishedAt(repo, branch) {
+  const format = ['refname', 'upstream', 'upstream:remotename', 'upstream:remoteref', 'upstream:short', 'upstream:track,nobracket', 'push', 'push:remotename'].map((f) => `%(${f})`).join('%09')
+  const rows = (await git(repo, ['for-each-ref', `--format=${format}`, `refs/heads/${branch}`])).split('\n')
+  const [, up = '', upRemote = '', upRef = '', upShort = '', upTrack = '', push = '', pushRemote = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
+  const onRemote = !!upRemote && upRemote !== '.' && upRef.startsWith('refs/heads/')
+  const remote = (pushRemote && pushRemote !== '.' ? pushRemote : onRemote ? upRemote : '') || (await defaultRemote(repo))
+  if (!remote) return { remote: null, name: branch, tracking: '', hasUpstream: !!up, defaultBranch: null }
+  const defaultBranch = await defaultBranchOf(repo, remote)
+  const own = async () => {
+    const ref = `refs/remotes/${remote}/${branch}`
+    const there = (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
+    return { remote, name: branch, tracking: there ? `${remote}/${branch}` : '', hasUpstream: !!up, defaultBranch }
+  }
+  let name = branch
+  let tracking = null
+  if (push && onRemote && push === up && remote === upRemote) (name = upRef.slice(11)), (tracking = upTrack === 'gone' ? '' : upShort) // as the remote names it, whatever the fetch mapping calls it here
+  else if (push.startsWith(`refs/remotes/${remote}/`)) name = push.slice(`refs/remotes/${remote}/`.length)
+  if (name === branch && tracking === null) return own()
+  if (name !== branch && name === defaultBranch) return own()
+  if (tracking === null) tracking = (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${name}`], { okCodes: [0, 1] })).trim() ? `${remote}/${name}` : ''
+  return { remote, name, tracking, hasUpstream: !!up, defaultBranch }
 }
 
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
@@ -1589,15 +1609,14 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const oid = head.oid
   if (!branch) throw new GitError('Check out the branch you want to merge first (HEAD is detached)')
   if (/^-/.test(branch)) throw new GitError('bad branch name')
-  const up = await upstreamOf(repo, branch)
-  const upstream = up?.tracking || ''
-  const remote = up?.remote || (await defaultRemote(repo))
+  const dest = await publishedAt(repo, branch)
+  const { remote, defaultBranch } = dest
   if (!remote) throw new GitError('This repository has no remote to open a merge request on')
   const where = await remoteWhere(repo, remote)
   if (!where) throw new GitError('Could not tell where the remote is hosted')
   const isRemoteBranch = async (n) => !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${n}`], { okCodes: [0, 1] })).trim()
-  const defaultBranch = await defaultBranchOf(repo, remote)
-  const remoteSource = up ? up.name : branch
+  const upstream = dest.tracking
+  const remoteSource = dest.name
   const prefix = `refs/remotes/${remote}/`
   const targets = (await git(repo, ['for-each-ref', '--format=%(refname)', prefix]))
     .split('\n')
@@ -1630,7 +1649,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   // via: how "Create now" will create it: 'cli' (gh/glab), 'git' (the saved Git login), or null (web page only)
   // Bitbucket: no CLI to install; its "sign in" step saves a token in Git (cli names what to set up)
   const tools = { cli: setupName(where.kind), installed: cli ? inst : true, signedIn, gitLogin, canInstall: cli ? install : false, via: signedIn ? 'cli' : gitLogin ? 'git' : null }
-  return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
+  return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), setUpstream: !dest.hasUpstream, reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
 }
 
 /** The service's own "new merge request" page, prefilled: works with nothing installed. */
@@ -2030,9 +2049,15 @@ async function openMrsFor(repo, where, via, source, { target } = {}) {
   const me = await soon()
   const rows = where.kind === 'bitbucket' ? list?.values : list
   if (!Array.isArray(rows)) throw new GitError(`${where.host} answered without a list`)
+  // the query matches the branch's name only: a request from a fork with a branch of that name is not this branch's
+  const ours = (r) =>
+    where.kind === 'bitbucket'
+      ? !r.source?.repository?.full_name || r.source.repository.full_name.toLowerCase() === where.path.toLowerCase()
+      : where.kind !== 'gitlab' || r.source_project_id == null || r.source_project_id === (r.target_project_id ?? r.project_id)
   const item =
     where.kind === 'github' ? githubPullItem(where, via, me?.login || '') : where.kind === 'bitbucket' ? bitbucketItem(where, via, me?.uuid ? me : null) : gitlabItem(where, via, me?.username || '')
   return rows
+    .filter(ours)
     .map(item)
     .map((it) => ({ ...it, roles: it.me && it.author === it.me ? ['repo', 'mine'] : ['repo'] }))
     .sort((a, b) => b.created - a.created)
@@ -2049,11 +2074,9 @@ async function mrBranch(repo) {
   const { branch } = await headInfo(repo)
   const no = { eligible: false, kind: null, branch, source: null, defaultBranch: null, items: [], failed: false }
   if (!branch) return no
-  const up = await upstreamOf(repo, branch)
-  const remote = up?.remote || (await defaultRemote(repo))
+  const { remote, name: source, defaultBranch } = await publishedAt(repo, branch)
   if (!remote) return no
-  const source = up ? up.name : branch
-  const [where, defaultBranch] = await Promise.all([remoteWhere(repo, remote), defaultBranchOf(repo, remote)])
+  const where = await remoteWhere(repo, remote)
   if (!where || source === defaultBranch) return { ...no, kind: where?.kind || null, source, defaultBranch }
   let timer
   let noLogin = false // not signed in is no reason to ask again soon
@@ -2136,7 +2159,8 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   const via = info.tools.via
   if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
   if (!web && !title) throw new GitError('A title is required')
-  if (info.needsPush) await git(repo, ['push', '-u', info.remote, `${info.source}:${info.remoteSource}`], net)
+  // -u only for a branch that pulls from nowhere: one that tracks its base keeps doing so
+  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `${info.source}:${info.remoteSource}`], net)
   if (web) {
     const url = mrWebUrl(info, { title, body, ...extra })
     return { url, opened: await openInBrowser(url), pushed: info.needsPush }
