@@ -329,7 +329,7 @@ try {
       ok(ex?.created === false && ex.exists === true && ex.number === 11, 'mr.create finds the existing one', JSON.stringify(ex?.message || ex))
     }
     let r = await lookup([])
-    ok(r.eligible === true && r.failed === false && r.items.length === 0 && r.defaultBranch === 'main' && r.branch === 'feature' && r.source === 'feature' && r.kind === KIND, 'mr.branch none open', JSON.stringify(r))
+    ok(r.eligible === true && r.failed === false && r.items.length === 0 && r.defaultBranch === 'main' && r.branch === 'feature' && r.source === 'feature' && r.kind === KIND && /\/.+/.test(r.project) && r.noLogin === false, 'mr.branch none open', JSON.stringify(r))
     log.length = 0
     r = await lookup([mrRaw({ n: 11, author: 'dev' })])
     const it1 = r.items[0]
@@ -361,7 +361,7 @@ try {
     deny = true
     r = await lookup([mrRaw({ n: 11 })])
     deny = false
-    ok(r.eligible === true && r.kind === KIND && r.items.length === 0 && r.failed === true && r.branch === 'feature', 'mr.branch a failed lookup', JSON.stringify(r))
+    ok(r.eligible === true && r.kind === KIND && r.items.length === 0 && r.failed === true && r.noLogin === false && r.branch === 'feature', 'mr.branch a failed lookup', JSON.stringify(r))
     // nothing to ask: the default branch, a detached HEAD
     g(repo, 'switch', 'main')
     log.length = 0

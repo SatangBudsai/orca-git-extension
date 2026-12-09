@@ -2056,12 +2056,13 @@ async function mrBranch(repo) {
   const [where, defaultBranch] = await Promise.all([remoteWhere(repo, remote), defaultBranchOf(repo, remote)])
   if (!where || source === defaultBranch) return { ...no, kind: where?.kind || null, source, defaultBranch }
   let timer
+  let noLogin = false // not signed in is no reason to ask again soon
   const found = viaFor(where, repo)
-    .then((via) => via && openMrsFor(repo, where, via, source))
+    .then((via) => (via ? openMrsFor(repo, where, via, source) : ((noLogin = true), null)))
     .catch(() => null)
   const items = await Promise.race([found, new Promise((res) => (timer = setTimeout(res, LOOKUP_MS, null)))])
   clearTimeout(timer)
-  return { eligible: true, kind: where.kind, branch, source, defaultBranch, items: items || [], failed: !items }
+  return { eligible: true, kind: where.kind, project: `${where.host}/${where.path}`, branch, source, defaultBranch, items: items || [], failed: !items, noLogin }
 }
 
 async function mrCreateApi(repo, info, { title, body, draft, assignees = [], reviewers = [], removeSource, squash }) {

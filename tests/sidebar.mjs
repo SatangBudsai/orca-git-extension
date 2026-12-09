@@ -311,6 +311,24 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await until(() => mr.n > before, 'asked again after 31 seconds')
   })
+  await step('branch row: a failed lookup for another project drops the pill', async () => {
+    const item = { provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }
+    await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/a/b', items: [item] })
+    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/other/c', items: [], failed: true })
+    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button, not the old project\'s pill')
+  })
+  await step('branch row: not signed in drops the pill and is not asked again soon', async () => {
+    await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
+    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await ask({ eligible: true, kind: 'gitlab', items: [], failed: true, noLogin: true })
+    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button after signing out')
+    const before = mr.n
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 31 * 1000 })
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await sleep(800)
+    if (mr.n !== before) throw new Error('asked again after 30 seconds without a sign-in')
+  })
   await step('branch row: nothing when not eligible', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [] })
     await rowIs((r) => r.button === 'Create MR', 'button first')
@@ -865,6 +883,27 @@ try {
     if (await page.$eval('.mr-target', (e) => e.disabled)) throw new Error('the target field stayed disabled after the AI wrote')
     await closeDialog()
   })
+  await step('dialog: a failed create keeps the target locked while the AI writes', async () => {
+    await openTargets()
+    let release
+    aiHold.p = new Promise((res) => (release = res))
+    const calls = aiHold.calls
+    await dialogPress(/Write with AI/)
+    await until(() => aiHold.calls > calls, 'AI asked')
+    const saved = handlers['mr.create']
+    let failed = 0
+    handlers['mr.create'] = async () => { failed++; throw new Error('create refused') }
+    await dialogPress(/Create now/)
+    await until(() => failed === 1, 'the create failed')
+    await sleep(300)
+    const enabled = !(await page.$eval('.mr-target', (e) => e.disabled))
+    handlers['mr.create'] = saved
+    release()
+    aiHold.p = null
+    if (enabled) throw new Error('the target field is enabled while the AI writes')
+    await until(async () => !(await page.$eval('.mr-target', (e) => e.disabled)), 'the target field is back after the AI wrote')
+    await closeDialog()
+  })
   await step('dialog: the caret opens nothing on a disabled target', async () => {
     await openTargets()
     let release
@@ -906,9 +945,12 @@ try {
     await until(async () => !(await dlg()).create, 'create enabled')
     await dialogPress(/Create now/)
     await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
+    await rowIs((r) => r.pill === '!12', 'the row knows it')
+    const asked = mr.n
     await dialogPress(/Open merge request/)
     await until(() => page.$eval('.sheet .sheet-title', (e) => e.textContent.startsWith('!12')).catch(() => false), 'its sheet, titled !12')
     if (await page.$('.mr-dialog')) throw new Error('the dialog stayed open')
+    if (mr.n !== asked) throw new Error('asked the service again for a merge request the row already lists')
     await closeSheets()
     mr.answer = before
   })
