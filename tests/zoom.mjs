@@ -165,6 +165,15 @@ await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await sleep(12
 const tr = await page.$eval('.tip', (t) => { const r = t.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, on: t.classList.contains('on') } }).catch(() => null)
 check(tr && tr.on && Math.abs(tr.x + tr.w / 2 - (bb.x + bb.width / 2)) < 20 && Math.abs(tr.y - (bb.y + bb.height)) < 30, 'tooltip under its button', JSON.stringify({ bb, tr }))
 await page.screenshot({ path: path.join(SHOTS, 'zoom-150-tip.png') })
+// a column edge dragged in the graph's header stays under the pointer
+const gripAt = () => page.$eval('.graph-head .col-author .col-grip', (e) => { const b = e.getBoundingClientRect(); return b.x + b.width / 2 })
+const gy = await page.$eval('.graph-head', (e) => { const b = e.getBoundingClientRect(); return b.y + b.height / 2 })
+const gx = await gripAt()
+await page.mouse.move(gx, gy); await page.mouse.down(); await page.mouse.move(gx - 45, gy, { steps: 5 }); await page.mouse.move(gx - 90, gy, { steps: 5 }); await page.mouse.up()
+const gx2 = await gripAt()
+check(Math.abs(gx2 - (gx - 90)) < 3, 'column edge follows the pointer at 150%', JSON.stringify({ from: gx, to: gx2, wanted: gx - 90 }))
+await page.mouse.click(gx2, gy, { count: 2 }) // back to its usual width
+check(Math.abs((await gripAt()) - gx) < 3, 'double-click puts the column back', await gripAt())
 // remembered after reload
 await page.reload({ waitUntil: 'domcontentloaded' }); await until(() => page.$$eval('.commit-row', (r) => r.length >= 3), 'graph rows again')
 check((await zoomOf()) === '1.5', 'zoom kept after reload', await zoomOf())

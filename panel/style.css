@@ -284,9 +284,26 @@ nav.tabs::-webkit-scrollbar { display: none; }
 .commit-subject { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .commit-subject .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); }
 .commit-meta { font-size: 11px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.col-author { width: 160px; flex: none; display: flex; align-items: center; color: var(--t2); font-size: 12px; overflow: hidden; }
-.col-date { width: 150px; flex: none; display: flex; align-items: center; color: var(--t2); font-size: 12px; white-space: nowrap; }
-.col-hash { width: 64px; flex: none; display: flex; align-items: center; color: var(--t3); }
+/* column widths: --col-* when dragged in the header (app.js), otherwise these; the graph fits its lanes */
+.col-graph { width: var(--col-graph, var(--graph-auto, 8px)); flex: none; display: flex; overflow: hidden; }
+.col-graph > svg { flex: none; }
+.col-author { width: var(--col-author, 160px); flex: none; display: flex; align-items: center; color: var(--t2); font-size: 12px; overflow: hidden; }
+.col-date { width: var(--col-date, 150px); flex: none; display: flex; align-items: center; color: var(--t2); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.col-hash { width: var(--col-hash, 64px); flex: none; display: flex; align-items: center; color: var(--t3); overflow: hidden; }
+/* the column titles stay pinned above the rows; the line in each gap drags to resize */
+.graph-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: stretch; gap: 12px; height: 26px; padding: 0 16px 0 4px; background: var(--bg); border-bottom: 1px solid var(--line); color: var(--t3); font-size: 11px; font-weight: 600; user-select: none; }
+.graph-head > div { position: relative; display: flex; align-items: center; overflow: visible; color: var(--t3); font-size: 11px; }
+.graph-head > .commit-text { flex-direction: row; justify-content: flex-start; }
+.graph-head .ellipsis { min-width: 0; }
+.graph-head > .col-graph > .ellipsis { padding-left: 5px; }
+.col-grip { position: absolute; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 1; touch-action: none; }
+.col-grip.r { right: -10px; }
+.col-grip.l { left: -10px; }
+.col-grip::after { content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; border-radius: 1px; background: var(--line-hi); }
+.col-grip:hover::after, .col-grip:active::after { left: 3px; width: 3px; top: 3px; bottom: 3px; background: var(--ren); }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+.graph-head + .date-float-wrap { top: 30px; }
+.graph-head ~ div .commit-row { scroll-margin-top: 30px; }
 @media (max-width: 900px) { .col-author, .col-date { display: none; } }
 .load-more { display: flex; margin: 8px auto 16px; }
 
@@ -967,7 +984,7 @@ mark.hit { background: color-mix(in srgb, var(--mod) 38%, transparent); color: v
 .kbd-help kbd { justify-self: start; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line-hi); border-bottom-width: 2px; background: var(--card); font: 11.5px var(--mono, ui-monospace, monospace); color: var(--t1); }
 /* docked: the message gets the room; the date moves into the row's tooltip and the pane */
 .sheet-host.docked .col-date { display: none; }
-.sheet-host.docked .col-author { width: 110px; }
+.sheet-host.docked .col-author { width: var(--col-author, 110px); }
 
 /* ---------- labels never run under the message or the next column ---------- */
 .commit-text { overflow: hidden; }

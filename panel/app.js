@@ -3366,6 +3366,71 @@ function graphSvg(row, width, merge, head) {
 /** Graph column width for a set of rows. */
 const graphWidth = (rows) => 9 + Math.min(MAX_LANES, Math.max(1, ...rows.map((r) => r.lanes))) * LANE_W
 
+/* ---------- graph columns: the header's edges drag to resize (remembered), a double-click resets ---------- */
+// The smallest each column may get. The message takes what is left, and always keeps some room.
+const GRAPH_COL_MIN = { graph: 24, author: 48, date: 64, hash: 44 }
+const MESSAGE_MIN = 120
+/** Widths the user chose live in CSS variables on the page, so a drag never rebuilds the rows. */
+function applyGraphCols() {
+  const w = store.get('graphCols', {})
+  for (const k of Object.keys(GRAPH_COL_MIN)) {
+    if (w[k] > 0) document.documentElement.style.setProperty(`--col-${k}`, `${w[k]}px`)
+    else document.documentElement.style.removeProperty(`--col-${k}`)
+  }
+}
+if (IN_TAB) applyGraphCols()
+/** A resize handle on a header cell's edge: right of the graph, left of the columns after the message. */
+function colGrip(key, leftEdge) {
+  const grip = h('div', { class: `col-grip ${leftEdge ? 'l' : 'r'}`, title: t('Drag to resize, double-click to reset') })
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const cell = grip.parentElement
+    const msg = cell.parentElement.querySelector('.commit-text')
+    const start = cell.offsetWidth
+    const most = start + Math.max(0, (msg ? msg.offsetWidth : 0) - MESSAGE_MIN)
+    const x0 = e.clientX
+    grip.setPointerCapture(e.pointerId)
+    document.body.classList.add('col-resizing')
+    const move = (ev) => {
+      const d = ((ev.clientX - x0) / ZOOM) * (leftEdge ? -1 : 1)
+      document.documentElement.style.setProperty(`--col-${key}`, `${Math.round(Math.max(GRAPH_COL_MIN[key], Math.min(start + d, most)))}px`)
+    }
+    grip.addEventListener('pointermove', move)
+    grip.addEventListener(
+      'lostpointercapture',
+      () => {
+        grip.removeEventListener('pointermove', move)
+        document.body.classList.remove('col-resizing')
+        if (cell.offsetWidth !== start) store.set('graphCols', { ...store.get('graphCols', {}), [key]: cell.offsetWidth })
+      },
+      { once: true }
+    )
+  })
+  grip.addEventListener('dblclick', (e) => {
+    e.stopPropagation()
+    const w = store.get('graphCols', {})
+    delete w[key]
+    store.set('graphCols', w)
+    applyGraphCols() // the graph goes back to fitting its lanes, the others to their usual width
+  })
+  return grip
+}
+/** The graph's column titles, pinned while the list scrolls; their edges resize the columns. */
+function graphHead(hasGraph) {
+  const label = (text) => h('span', { class: 'ellipsis' }, text)
+  return h(
+    'div',
+    { class: 'graph-head' },
+    h('div', { class: 'col-graph' }, hasGraph && [label(t('Graph')), colGrip('graph', false)]),
+    h('div', { class: 'commit-text' }, label(t('Message'))),
+    h('div', { class: 'col-author' }, colGrip('author', true), label(t('Author'))),
+    h('div', { class: 'col-date' }, colGrip('date', true), label(t('Date'))),
+    h('div', { class: 'col-hash' }, colGrip('hash', true), label(t('Commit')))
+  )
+}
+
 /** Ref labels. With a lane, branch labels take that lane's colour, as in VS Code's Git Graph. */
 function refPills(refs, lane) {
   const out = []
@@ -3668,6 +3733,10 @@ async function viewHistory() {
   const rows = H.search ? null : layoutGraph(H.commits)
   if (rows) rows.forEach((r, i) => laneOfCommit.set(H.commits[i].hash, r.color))
   const width = rows ? graphWidth(rows) + 4 : 8
+  // the graph column fits its lanes unless a width was chosen; a search has no graph, only a margin
+  root.style.setProperty('--graph-auto', `${width}px`)
+  if (!rows) root.style.setProperty('--col-graph', '8px')
+  if (IN_TAB) root.querySelector('.date-float-wrap')?.before(graphHead(!!rows))
   const list = h('div')
   const frag = document.createDocumentFragment()
   const names = state.localNames ? [...state.localNames].sort().join(' ') : '' // branch names cannot hold spaces
@@ -3708,7 +3777,7 @@ async function viewHistory() {
     const row = h(
         'div',
         { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
-        rows ? graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> '))) : h('span', { style: { width: '8px' } }),
+        h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
               h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(c.refs, rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
@@ -8969,7 +9038,8 @@ function updateDateFloat() {
   if (!chip || state.tab !== 'history') return
   const main = $('#main')
   const bar = main.querySelector('.history-bar')
-  const topY = Math.max(bar ? bar.getBoundingClientRect().bottom : 0, main.getBoundingClientRect().top) + 2
+  const head = main.querySelector('.graph-head') // pinned over the rows while scrolling
+  const topY = Math.max(bar ? bar.getBoundingClientRect().bottom : 0, head ? head.getBoundingClientRect().bottom : 0, main.getBoundingClientRect().top) + 2
   let first = null
   for (const r of main.querySelectorAll('.commit-row[data-time]')) {
     if (r.getBoundingClientRect().bottom > topY) {

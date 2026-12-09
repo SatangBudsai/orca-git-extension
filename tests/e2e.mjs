@@ -232,6 +232,60 @@ await step('opens the graph with every branch and marks the checked-out one', as
   await shot('01-graph')
 })
 
+await step('graph columns: a header edge drags to resize, kept after reopening, double-click resets', async () => {
+  await until(() => exists('.graph-head .col-grip'), 'column titles with resize handles')
+  const widths = () => page.$eval('.commit-row', (r) => Object.fromEntries(['col-graph', 'commit-text', 'col-author', 'col-date', 'col-hash'].map((c) => [c, Math.round(r.querySelector('.' + c).getBoundingClientRect().width)])))
+  const gripAt = (col) => page.$eval(`.graph-head .${col} .col-grip`, (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } })
+  async function drag(col, dx) {
+    const p = await gripAt(col)
+    await page.mouse.move(p.x, p.y)
+    await page.mouse.down()
+    await page.mouse.move(p.x + dx / 2, p.y, { steps: 4 })
+    await page.mouse.move(p.x + dx, p.y, { steps: 4 })
+    await page.mouse.up()
+  }
+  const aligned = () =>
+    page.evaluate(() => ['col-graph', 'commit-text', 'col-author', 'col-date', 'col-hash'].every((c) => Math.abs(document.querySelector('.graph-head .' + c).getBoundingClientRect().left - document.querySelector('.commit-row .' + c).getBoundingClientRect().left) < 1.5))
+  const w0 = await widths()
+  if (!(await aligned())) throw new Error('column titles do not line up with the rows')
+  await drag('col-graph', 70) // the graph's right edge: right widens it
+  await drag('col-author', -60) // the author's left edge: left widens it
+  await drag('col-hash', -30)
+  const w1 = await widths()
+  if (Math.abs(w1['col-graph'] - w0['col-graph'] - 70) > 2) throw new Error(`graph ${w0['col-graph']} → ${w1['col-graph']}, wanted +70`)
+  if (Math.abs(w1['col-author'] - w0['col-author'] - 60) > 2) throw new Error(`author ${w0['col-author']} → ${w1['col-author']}, wanted +60`)
+  if (Math.abs(w1['col-hash'] - w0['col-hash'] - 30) > 2) throw new Error(`hash ${w0['col-hash']} → ${w1['col-hash']}, wanted +30`)
+  if (w1['col-date'] !== w0['col-date']) throw new Error('the date column moved with the author')
+  if (!(w1['commit-text'] < w0['commit-text'])) throw new Error('the message did not give up the room')
+  if (!(await aligned())) throw new Error('column titles and rows drift apart after resizing')
+  if (await exists('.overlay, .sheet')) throw new Error('dragging a header edge opened something')
+  // the message always keeps some room, however far a column is dragged
+  await drag('col-author', -2000)
+  const w2 = await widths()
+  if (w2['commit-text'] < 110) throw new Error(`the message was squeezed to ${w2['commit-text']}px`)
+  await drag('col-author', 2000 - 60) // back near where it was
+  await shot('01b-columns-resized')
+  const kept = await widths()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await until(() => page.$$eval('.commit-row', (r) => r.length >= 5), 'graph rows after reopening')
+  const w3 = await widths()
+  for (const c of ['col-graph', 'col-author', 'col-hash']) if (Math.abs(w3[c] - kept[c]) > 1) throw new Error(`${c} was ${kept[c]}px, ${w3[c]}px after reopening`)
+  // a double-click on an edge puts that column back (the graph fits its lanes again)
+  for (const col of ['col-graph', 'col-author', 'col-hash']) {
+    const p = await gripAt(col)
+    await page.mouse.click(p.x, p.y, { count: 2 })
+  }
+  const w4 = await widths()
+  for (const c of ['col-graph', 'col-author', 'col-hash']) if (Math.abs(w4[c] - w0[c]) > 1) throw new Error(`double-click left ${c} at ${w4[c]}px, not ${w0[c]}px`)
+  // a search has no graph: its column shrinks to a margin and has no handle
+  await fill('.graph-search', 'Add b')
+  await until(() => page.$eval('.commit-row .col-graph', (e) => e.getBoundingClientRect().width < 10), 'search rows without the graph column')
+  if (await exists('.graph-head .col-graph .col-grip')) throw new Error('the graph handle stays while searching')
+  if (!(await aligned())) throw new Error('titles and search results do not line up')
+  await fill('.graph-search', '')
+  await until(() => exists('.graph-head .col-graph .col-grip'), 'graph handle back after the search')
+})
+
 await step('split view: a commit opens docked beside the graph; arrows follow; Esc closes', async () => {
   await clickText('.commit-row', 'Add b')
   await until(() => page.$eval('.sheet.dock', (e) => e.textContent.includes('b.txt')).catch(() => false), 'docked details list b.txt')
