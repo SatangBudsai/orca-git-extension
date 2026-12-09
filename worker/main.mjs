@@ -1577,9 +1577,9 @@ const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * tracking ref. null when it has none, or tracks another local branch (remote ".").
  */
 async function upstreamOf(repo, branch) {
-  const rows = (await git(repo, ['for-each-ref', '--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:short)', `refs/heads/${branch}`])).split('\n')
-  const [, remote, ref, tracking] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
-  return remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, name: ref.slice(11), tracking } : null
+  const rows = (await git(repo, ['for-each-ref', '--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:short)%09%(upstream:track,nobracket)', `refs/heads/${branch}`])).split('\n')
+  const [, remote, ref, tracking, track] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
+  return remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, name: ref.slice(11), tracking: track === 'gone' ? '' : tracking } : null
 }
 
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
@@ -1623,7 +1623,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     })
   const commits = full.map((c) => c.subject)
   const defaults = await mrDefaults(repo, branch, full, where.kind, { targetRef, where })
-  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '0')).trim() : null
+  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
   // commits the other way round (target has, source lacks): the person likely meant the reverse
   const reverse = targetRef === null ? 0 : +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
   const [inst, signedIn, gitLogin, install] = await toolsP

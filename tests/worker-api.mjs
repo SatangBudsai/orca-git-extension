@@ -473,6 +473,20 @@ try {
     g(dang, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone')
     const dg = await call('mr.info', { repo: dang, defaultTarget: true })
     ok(dg.defaultBranch === 'main' && dg.target === 'main', 'a default branch that is gone falls back to main', JSON.stringify([dg.defaultBranch, dg.target]))
+    // an upstream deleted on the remote and pruned: git still names it, but the branch has to be pushed
+    const pr = path.join(W, 'pruned')
+    fs.cpSync(repo, pr, { recursive: true })
+    g(pr, 'remote', 'set-url', 'origin', bare)
+    g(pr, 'switch', '-c', 'gone-up')
+    g(pr, 'push', '-u', 'origin', 'gone-up')
+    g(bare, 'branch', '-D', 'gone-up')
+    g(pr, 'fetch', '--prune', 'origin')
+    fs.writeFileSync(path.join(pr, 'gone.txt'), 'x')
+    g(pr, 'add', '.')
+    g(pr, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'More')
+    g(pr, 'remote', 'set-url', 'origin', `http://127.0.0.1:${port}/${remotePath}.git`)
+    const pi = await call('mr.info', { repo: pr, target: 'main' })
+    ok(pi.needsPush === true && pi.remoteSource === 'gone-up', 'mr.info a deleted upstream needs a push', JSON.stringify([pi.needsPush, pi.upstream, pi.remoteSource]))
     // the list is not held up by a slow identity call
     holdUser = true
     const t0 = Date.now()
