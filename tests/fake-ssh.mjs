@@ -1,7 +1,8 @@
 // A stand-in for ssh in tests, on Windows, macOS and Linux (the worker runs a .mjs stand-in with Node):
 //   ssh -G <name>                  where a name goes (office-alias is the ~/.ssh/config alias of 127.0.0.9)
 //   ssh [options] <dest> <command> runs <command> with a POSIX shell, as if logged in on <dest>
-// It logs each destination to FAKE_SSH_LOG, uses FAKE_SSH_HOME as the server's home, and refuses
+// It logs each destination to FAKE_SSH_LOG, uses FAKE_SSH_HOME as the server's home (its .gitconfig, when
+// it has one, replaces the desktop's GIT_CONFIG_GLOBAL for the command), and refuses
 // "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git).
 import fs from 'node:fs'
 import path from 'node:path'
@@ -44,7 +45,10 @@ function posixShell() {
   for (const p of [path.join(root, 'bin', 'sh.exe'), path.join(root, 'usr', 'bin', 'sh.exe')]) if (fs.existsSync(p)) return p
   return 'sh'
 }
-const env = { ...process.env, HOME: (homes && homes[dest]) || process.env.FAKE_SSH_HOME || process.env.HOME }
+const home = (homes && homes[dest]) || process.env.FAKE_SSH_HOME || process.env.HOME
+const env = { ...process.env, HOME: home }
+// a real server does not see the desktop's Git settings: a server home with a .gitconfig has its own
+if (fs.existsSync(path.join(home, '.gitconfig'))) delete env.GIT_CONFIG_GLOBAL
 if (process.platform !== 'win32') {
   const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
   process.exit(r.status ?? 1)

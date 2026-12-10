@@ -1123,7 +1123,10 @@ const stashRef = (r) => {
 // ---------- helpers for external CLIs ----------
 
 /** Run any program; resolves { code, stdout, stderr }. `shell` is needed for .cmd shims on Windows. */
-function runProc(bin, args, { cwd, input, timeout = 60_000, shell = false, env } = {}) {
+// Tests start a stand-in for gh and glab instead (the name shown to people stays gh or glab)
+const TOOL_BINS = { gh: process.env.GIT_CONTROL_GH_BIN || 'gh', glab: process.env.GIT_CONTROL_GLAB_BIN || 'glab' }
+function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env } = {}) {
+  const bin = TOOL_BINS[name] || name
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
   if (cwd && currentHost()) cwd = os.tmpdir()
@@ -1133,7 +1136,7 @@ function runProc(bin, args, { cwd, input, timeout = 60_000, shell = false, env }
     const out = []
     const err = []
     const timer = setTimeout(() => {
-      err.push(Buffer.from(`\n${bin} timed out after ${Math.round(timeout / 1000)} s`))
+      err.push(Buffer.from(`\n${name} timed out after ${Math.round(timeout / 1000)} s`))
       child.kill()
     }, timeout)
     child.stdout.on('data', (d) => out.push(d))
@@ -1421,13 +1424,13 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
   try {
     // GitLab: an OAuth token works as Bearer; a personal access token only as PRIVATE-TOKEN. Remember
     // which one this host took, so every later request is one request, not a refused one and a retry.
-    const hostKey = `${where.protocol}://${where.host}`
-    const pat = where.kind === 'gitlab' && authStyle.get(hostKey) === 'pat'
-    if (where.kind === 'bitbucket') res = await bitbucketSend(send, hostKey, cred, cwd)
+    const styleKey = `${where.protocol}://${where.host}`
+    const pat = where.kind === 'gitlab' && authStyle.get(styleKey) === 'pat'
+    if (where.kind === 'bitbucket') res = await bitbucketSend(send, styleKey, cred, cwd)
     else res = await send(pat ? { 'PRIVATE-TOKEN': cred.token } : { Authorization: `Bearer ${cred.token}` })
     if (res.status === 401 && where.kind === 'gitlab') {
       res = await send(pat ? { Authorization: `Bearer ${cred.token}` } : { 'PRIVATE-TOKEN': cred.token })
-      if (res.status !== 401) authStyle.set(hostKey, pat ? 'bearer' : 'pat')
+      if (res.status !== 401) authStyle.set(styleKey, pat ? 'bearer' : 'pat')
     }
   } catch (e) {
     throw new GitError(`${where.host} could not be reached: ${e.cause?.message || e.message}`)
@@ -1444,7 +1447,7 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
     throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP ${res.status})${reset ? `; it lifts at ${new Date(reset).toLocaleTimeString()}` : ''}`), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
-    if (res.status === 401) credCache.delete(`${where.protocol}://${where.host}`)
+    if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
@@ -1471,7 +1474,7 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
  */
 async function bitbucketSend(send, hostKey, cred, cwd) {
   const basic = (u) => ({ Authorization: `Basic ${Buffer.from(`${u}:${cred.token}`).toString('base64')}` })
-  const conf = (k) => gitOnce(cwd || os.homedir(), ['config', '--get', k], { timeout: 8000, okCodes: [0, 1] }).then((o) => o.trim(), () => '')
+  const conf = (k) => gitOnce(cwd || (currentHost() ? null : os.homedir()), ['config', '--get', k], { timeout: 8000, okCodes: [0, 1] }).then((o) => o.trim(), () => '')
   const tried = new Set()
   const known = authStyle.get(hostKey) // 'basic' | 'bearer' | an email
   const attempt = async (key, headers) => {
@@ -1565,28 +1568,75 @@ async function mrTemplate(repo, kind, { targetRef, where } = {}) {
 
 const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-async function mrInfo(repo, target, source) {
+/**
+ * Where a branch is published: Git's own push destination (`@{push}`), so the dialog pushes where a
+ * plain `git push` would. The upstream is only what the branch pulls from: `git switch -c feature
+ * origin/main` tracks main as its base, and pushing there would put the work straight into main.
+ * - Git names a destination (the usual same-named upstream, any upstream with push.default=upstream,
+ *   a push mapping): that one, by its name on the remote, not by the name of its copy here.
+ * - Git names none (another upstream name with the default push.default, no upstream): the branch's
+ *   own name, on the push remote, else the upstream's, else the default remote.
+ * - Another name than the branch's is taken only when the remote's default branch is known and is not it.
+ * `tracking` is the local copy of that remote branch ('' when there is none yet). `setUpstream`: a plain
+ * `git push` would not go to this same place, so the push sets the upstream and the panel's Push works after it.
+ */
+async function publishedAt(repo, branch) {
+  const format = ['refname', 'upstream', 'upstream:remotename', 'upstream:remoteref', 'push', 'push:remotename', 'push:remoteref'].map((f) => `%(${f})`).join('%09')
+  const rows = (await git(repo, ['for-each-ref', `--format=${format}`, `refs/heads/${branch}`])).split('\n')
+  const [, up = '', upRemote = '', upRef = '', push = '', pushRemote = '', pushRef = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
+  // a remote Git names may not exist here (remote.pushDefault from the person's own settings)
+  const remotes = (await git(repo, ['remote'])).split(/\s+/).filter(Boolean)
+  const onRemote = remotes.includes(upRemote) && upRef.startsWith('refs/heads/')
+  const pushTo = remotes.includes(pushRemote) ? pushRemote : ''
+  const remote = pushTo || (onRemote ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] || null)
+  if (!remote) return { remote: null, name: branch, tracking: '', setUpstream: true, defaultBranch: null }
+  const defaultBranch = await defaultBranchOf(repo, remote)
+  const under = `refs/remotes/${remote}/`
+  let name = branch
+  let ref = '' // the local copy of the destination, where Git names it
+  let agreed = false // a plain `git push` goes to this same place
+  // (Git leaves the push remote's name empty when nothing sets it: the copy here says which remote it is)
+  if (pushRef.startsWith('refs/heads/') && (pushTo || push.startsWith(under))) (name = pushRef.slice(11)), (ref = push), (agreed = true)
+  else if (push && onRemote && push === up && remote === upRemote) (name = upRef.slice(11)), (ref = push), (agreed = true)
+  else if (push.startsWith(under)) (ref = push), (agreed = true) // push.default current or matching: under its own name
+  else if (!push && pushTo && pushTo !== upRemote) agreed = true // a separate push remote: under its own name there
+  if (name !== branch && (!defaultBranch || name === defaultBranch)) (name = branch), (ref = ''), (agreed = false)
+  if (!ref.startsWith('refs/remotes/')) ref = under + name
+  const there = (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
+  return { remote, name, tracking: there ? ref.slice(13) : '', setUpstream: !up || !agreed, defaultBranch }
+}
+
+async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const head = await headInfo(repo)
   // the branch to merge: the given one, else the checked-out one
   const branch = source ? String(source).replace(/^(refs\/heads\/)/, '') : head.branch
   const oid = head.oid
   if (!branch) throw new GitError('Check out the branch you want to merge first (HEAD is detached)')
   if (/^-/.test(branch)) throw new GitError('bad branch name')
-  const upstream = (await git(repo, ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { okCodes: [0, 128] }).catch(() => '')).trim()
-  const remote = upstream.split('/')[0] || (await defaultRemote(repo))
+  const dest = await publishedAt(repo, branch)
+  const { remote, defaultBranch } = dest
   if (!remote) throw new GitError('This repository has no remote to open a merge request on')
   const where = await remoteWhere(repo, remote)
   if (!where) throw new GitError('Could not tell where the remote is hosted')
-  const targetName = String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
-  const targetRef = (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${targetName}`], { okCodes: [0, 1] })).trim()
-    ? `${remote}/${targetName}`
-    : targetName
+  const isRemoteBranch = async (n) => !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${n}`], { okCodes: [0, 1] })).trim()
+  const upstream = dest.tracking
+  const remoteSource = dest.name
+  const prefix = `refs/remotes/${remote}/`
+  const targets = (await git(repo, ['for-each-ref', '--format=%(refname)', prefix]))
+    .split('\n')
+    .map((n) => n.slice(prefix.length))
+    .filter((n) => n && n !== 'HEAD' && n !== remoteSource)
+    .sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a < b ? -1 : a > b ? 1 : 0))
+  if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
+  // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
+  const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
+  const targetRef = targetName === null ? null : (await isRemoteBranch(targetName)) ? `${remote}/${targetName}` : targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
   const sourceRef = hasLocal ? branch : `${remote}/${branch}`
   const cli = cliFor(where.kind)
   const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall()])
-  const full = (await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
+  const full = (targetRef === null ? '' : await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
     .split('\x1e')
     .map((r) => r.trim())
     .filter(Boolean)
@@ -1596,14 +1646,14 @@ async function mrInfo(repo, target, source) {
     })
   const commits = full.map((c) => c.subject)
   const defaults = await mrDefaults(repo, branch, full, where.kind, { targetRef, where })
-  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '0')).trim() : null
+  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
   // commits the other way round (target has, source lacks): the person likely meant the reverse
-  const reverse = +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
+  const reverse = targetRef === null ? 0 : +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
   const [inst, signedIn, gitLogin, install] = await toolsP
   // via: how "Create now" will create it: 'cli' (gh/glab), 'git' (the saved Git login), or null (web page only)
   // Bitbucket: no CLI to install; its "sign in" step saves a token in Git (cli names what to set up)
   const tools = { cli: setupName(where.kind), installed: cli ? inst : true, signedIn, gitLogin, canInstall: cli ? install : false, via: signedIn ? 'cli' : gitLogin ? 'git' : null }
-  return { source: branch, sourceRef, oid, target: targetName, remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), reverse, ...where, commits, defaults, tools }
+  return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), setUpstream: dest.setUpstream, reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
 }
 
 /** The service's own "new merge request" page, prefilled: works with nothing installed. */
@@ -1612,12 +1662,12 @@ function mrWebUrl(info, { title, body, assignees = [], reviewers = [], removeSou
   // pairs, so a key can repeat (GitLab's assignee_ids[])
   const q = (pairs) => pairs.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
   // Bitbucket's form takes the branches only
-  if (info.kind === 'bitbucket') return `${info.web}/pull-requests/new?${q([['source', info.source], ['dest', info.target]])}`
+  if (info.kind === 'bitbucket') return `${info.web}/pull-requests/new?${q([['source', info.remoteSource], ['dest', info.target]])}`
   if (info.kind === 'github')
     // GitHub's compare page takes assignees but not reviewers
-    return `${info.web}/compare/${seg(info.target)}...${seg(info.source)}?${q([['expand', '1'], ['title', title], ['body', body], ['assignees', assignees.map((a) => a.username).join(',')]])}`
+    return `${info.web}/compare/${seg(info.target)}...${seg(info.remoteSource)}?${q([['expand', '1'], ['title', title], ['body', body], ['assignees', assignees.map((a) => a.username).join(',')]])}`
   return `${info.web}/-/merge_requests/new?${q([
-    ['merge_request[source_branch]', info.source],
+    ['merge_request[source_branch]', info.remoteSource],
     ['merge_request[target_branch]', info.target],
     ['merge_request[title]', title],
     ['merge_request[description]', body],
@@ -1948,6 +1998,100 @@ async function githubAddPeople(w, via, number, assignees, reviewers, cwd) {
 }
 
 /** Create the merge request with the REST API and the saved Git login. */
+/** The item the pull request tab shows for one GitHub pull request, from the REST list. */
+const githubPullItem = (h, via, me) => (p) => ({
+  state: p.merged_at ? 'merged' : p.state === 'closed' ? 'closed' : 'open',
+  provider: 'github',
+  host: h.host,
+  protocol: h.protocol,
+  via,
+  me,
+  url: p.html_url,
+  number: p.number,
+  title: p.title,
+  repo: p.base?.repo?.full_name || '',
+  author: p.user?.login || '',
+  source: p.head?.ref,
+  target: p.base?.ref,
+  updated: Date.parse(p.updated_at) / 1000,
+  created: Date.parse(p.created_at) / 1000 || 0,
+  draft: !!p.draft,
+  labels: (p.labels || []).map((l) => l.name).filter(Boolean),
+  comments: null,
+  noAssignee: Array.isArray(p.assignees) ? !p.assignees.length : undefined
+})
+
+/** The branch the remote's HEAD names here, else main, else master; null when none of them is known locally. */
+async function defaultBranchOf(repo, remote) {
+  const prefix = `refs/remotes/${remote}/`
+  const head = (await git(repo, ['symbolic-ref', '-q', prefix + 'HEAD'], { okCodes: [0, 1] })).trim()
+  const named = head.slice(prefix.length)
+  if (head.startsWith(prefix) && (await git(repo, ['rev-parse', '--verify', '-q', prefix + named], { okCodes: [0, 1] })).trim()) return named // it may name a branch that is gone
+  for (const b of ['main', 'master']) if ((await git(repo, ['rev-parse', '--verify', '-q', prefix + b], { okCodes: [0, 1] })).trim()) return b
+  return null
+}
+
+/**
+ * The open merge requests whose source is this branch (and target, when given), newest first, in
+ * the shape of the merge request tab's items. Rejects when the service cannot be asked.
+ */
+async function openMrsFor(repo, where, via, source, { target } = {}) {
+  const enc = encodeURIComponent
+  const get = (p) => forgeCall(where, via, 'GET', p, undefined, repo)
+  const bb = (v) => String(v).replace(/["\\]/g, '\\$&') // inside a Bitbucket query string
+  // shortcut: first page only (100, Bitbucket 50) of one source branch's open merge requests, follow the next link if a repository ever exceeds it
+  const query =
+    where.kind === 'github'
+      ? `/repos/${where.path}/pulls?state=open&head=${enc(`${where.path.split('/')[0]}:${source}`)}&per_page=100${target ? `&base=${enc(target)}` : ''}`
+      : where.kind === 'bitbucket'
+        ? `/repositories/${where.path}/pullrequests?pagelen=50&q=${enc(`source.branch.name="${bb(source)}" AND state="OPEN"${target ? ` AND destination.branch.name="${bb(target)}"` : ''}`)}&${BB_FIELDS}`
+        : `/projects/${projectPath(where.path)}/merge_requests?state=opened&source_branch=${enc(source)}&per_page=100${target ? `&target_branch=${enc(target)}` : ''}`
+  // who is signed in only marks the person's own; it is waited for a moment, then left out
+  const meP = get('/user').catch(() => null)
+  const soon = () => Promise.race([meP, sleep(3000).then(() => null)])
+  const list = await get(query).then((r) => r, (e) => soon().then(() => Promise.reject(e)))
+  const me = await soon()
+  const rows = where.kind === 'bitbucket' ? list?.values : list
+  if (!Array.isArray(rows)) throw new GitError(`${where.host} answered without a list`)
+  // the query matches the branch's name only: a request from a fork with a branch of that name is not this branch's
+  const ours = (r) =>
+    where.kind === 'bitbucket'
+      ? r.source?.repository === undefined || r.source.repository?.full_name?.toLowerCase() === where.path.toLowerCase()
+      : where.kind !== 'gitlab' || r.source_project_id === undefined || r.source_project_id === (r.target_project_id ?? r.project_id)
+  const item =
+    where.kind === 'github' ? githubPullItem(where, via, me?.login || '') : where.kind === 'bitbucket' ? bitbucketItem(where, via, me?.uuid ? me : null) : gitlabItem(where, via, me?.username || '')
+  return rows
+    .filter(ours)
+    .map(item)
+    .map((it) => ({ ...it, roles: it.me && it.author === it.me ? ['repo', 'mine'] : ['repo'] }))
+    .sort((a, b) => b.created - a.created)
+}
+
+const LOOKUP_MS = 20_000
+/**
+ * What the branch row needs: whether the checked-out branch can have a merge request, the default
+ * branch, and its open merge requests. Finding the sign-in and asking the service share 20 seconds;
+ * when they run out or fail the answer has no items and `failed`, never an error.
+ */
+async function mrBranch(repo) {
+  shortMemo.delete(hostKey('head|' + repo)) // a checkout a moment ago must show
+  const { branch } = await headInfo(repo)
+  const no = { eligible: false, kind: null, branch, source: null, defaultBranch: null, items: [], failed: false }
+  if (!branch) return no
+  const { remote, name: source, defaultBranch } = await publishedAt(repo, branch)
+  if (!remote) return no
+  const where = await remoteWhere(repo, remote)
+  if (!where || source === defaultBranch) return { ...no, kind: where?.kind || null, source, defaultBranch }
+  let timer
+  let noLogin = false // not signed in is no reason to ask again soon
+  const found = viaFor(where, repo)
+    .then((via) => (via ? openMrsFor(repo, where, via, source) : ((noLogin = true), null)))
+    .catch(() => null)
+  const items = await Promise.race([found, new Promise((res) => (timer = setTimeout(res, LOOKUP_MS, null)))])
+  clearTimeout(timer)
+  return { eligible: true, kind: where.kind, project: `${where.host}/${where.path}`, branch, source, defaultBranch, items: items || [], failed: !items, noLogin }
+}
+
 async function mrCreateApi(repo, info, { title, body, draft, assignees = [], reviewers = [], removeSource, squash }) {
   if (info.kind === 'bitbucket') {
     // Bitbucket refuses the author as a reviewer
@@ -1955,22 +2099,21 @@ async function mrCreateApi(repo, info, { title, body, draft, assignees = [], rev
     const rv = reviewers.filter((r) => BB_UUID.test(String(r.id)) && r.id !== me?.uuid).map((r) => ({ uuid: r.id }))
     const pr = await forgeApi(info, 'POST', `/repositories/${info.path}/pullrequests`, {
       cwd: repo,
-      body: { title, description: body, source: { branch: { name: info.source } }, destination: { branch: { name: info.target } }, ...(rv.length ? { reviewers: rv } : {}), ...(draft ? { draft: true } : {}), ...(removeSource !== undefined ? { close_source_branch: !!removeSource } : {}) }
+      body: { title, description: body, source: { branch: { name: info.remoteSource } }, destination: { branch: { name: info.target } }, ...(rv.length ? { reviewers: rv } : {}), ...(draft ? { draft: true } : {}), ...(removeSource !== undefined ? { close_source_branch: !!removeSource } : {}) }
     })
     return { created: true, url: pr?.links?.html?.href || `${info.web}/pull-requests/${pr?.id}`, number: pr?.id }
   }
   if (info.kind === 'github') {
     const base = `/repos/${info.path}/pulls`
     try {
-      const pr = await forgeApi(info, 'POST', base, { cwd: repo, body: { title, body, head: info.source, base: info.target, draft: !!draft } })
+      const pr = await forgeApi(info, 'POST', base, { cwd: repo, body: { title, body, head: info.remoteSource, base: info.target, draft: !!draft } })
       const warn = await githubAddPeople(info, 'git', pr.number, assignees, reviewers, repo)
       return { created: true, url: pr.html_url, number: pr.number, ...(warn ? { warning: warn } : {}) }
     } catch (e) {
       if (e.status !== 422 || !/already exists/i.test(e.message)) throw e
-      const owner = info.path.split('/')[0]
-      const [pr] = (await forgeApi(info, 'GET', `${base}?state=open&head=${encodeURIComponent(`${owner}:${info.source}`)}`, { cwd: repo })) || []
+      const [pr] = await openMrsFor(repo, info, 'git', info.remoteSource, { target: info.target })
       if (!pr) throw e
-      return { created: false, exists: true, url: pr.html_url, number: pr.number }
+      return { created: false, exists: true, url: pr.url, number: pr.number }
     }
   }
   const base = `/projects/${projectPath(info.path)}/merge_requests`
@@ -1979,7 +2122,7 @@ async function mrCreateApi(repo, info, { title, body, draft, assignees = [], rev
     const mr = await forgeApi(info, 'POST', base, {
       cwd: repo,
       body: {
-        source_branch: info.source,
+        source_branch: info.remoteSource,
         target_branch: info.target,
         title: t,
         description: body,
@@ -1996,10 +2139,9 @@ async function mrCreateApi(repo, info, { title, body, draft, assignees = [], rev
     return { created: true, url: mr.web_url, number: mr.iid }
   } catch (e) {
     if (e.status !== 409 && !/already exists/i.test(e.message)) throw e
-    const q = `?state=opened&source_branch=${encodeURIComponent(info.source)}&target_branch=${encodeURIComponent(info.target)}`
-    const [mr] = (await forgeApi(info, 'GET', base + q, { cwd: repo })) || []
+    const [mr] = await openMrsFor(repo, info, 'git', info.remoteSource, { target: info.target })
     if (!mr) throw e
-    return { created: false, exists: true, url: mr.web_url, number: mr.iid }
+    return { created: false, exists: true, url: mr.url, number: mr.number }
   }
 }
 
@@ -2015,13 +2157,14 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   squash = squash === undefined ? undefined : !!squash
   const extra = { assignees, reviewers, removeSource, squash }
   const info = await mrInfo(repo, req(target, 'target branch'), source)
-  if (info.source === info.target) throw new GitError('Pick a different branch to merge into')
+  if (info.remoteSource === info.target) throw new GitError('Pick a different branch to merge into')
   title = String(title || '').trim()
   body = String(body || '')
   const via = info.tools.via
   if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
   if (!web && !title) throw new GitError('A title is required')
-  if (info.needsPush) await git(repo, ['push', '-u', info.remote, info.source], net)
+  // -u where a plain `git push` would not reach this branch afterwards (see publishedAt)
+  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `${info.source}:${info.remoteSource}`], net)
   if (web) {
     const url = mrWebUrl(info, { title, body, ...extra })
     return { url, opened: await openInBrowser(url), pushed: info.needsPush }
@@ -2031,8 +2174,8 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   const repoFlag = currentHost() ? ['--repo', `${info.host}/${info.path}`] : []
   const r =
     info.kind === 'github'
-      ? await runProc('gh', ['pr', 'create', ...repoFlag, '--base', info.target, '--head', info.source, '--title', title, '--body', body, ...(draft ? ['--draft'] : []), ...(assignees.length ? ['--assignee', assignees.map((a) => a.username).join(',')] : []), ...(reviewers.length ? ['--reviewer', reviewers.map((r) => r.username).join(',')] : [])], { cwd: repo, timeout: 90_000 })
-      : await runProc('glab', ['mr', 'create', ...repoFlag, '--source-branch', info.source, '--target-branch', info.target, '--title', title, '--description', body, '--yes', ...(draft ? ['--draft'] : []), ...(assignees.length ? ['--assignee', assignees.map((a) => a.username).join(',')] : []), ...(reviewers.length ? ['--reviewer', reviewers.map((r) => r.username).join(',')] : []), ...(removeSource ? ['--remove-source-branch'] : []), ...(squash ? ['--squash-before-merge'] : [])], { cwd: repo, timeout: 90_000 })
+      ? await runProc('gh', ['pr', 'create', ...repoFlag, '--base', info.target, '--head', info.remoteSource, '--title', title, '--body', body, ...(draft ? ['--draft'] : []), ...(assignees.length ? ['--assignee', assignees.map((a) => a.username).join(',')] : []), ...(reviewers.length ? ['--reviewer', reviewers.map((r) => r.username).join(',')] : [])], { cwd: repo, timeout: 90_000 })
+      : await runProc('glab', ['mr', 'create', ...repoFlag, '--source-branch', info.remoteSource, '--target-branch', info.target, '--title', title, '--description', body, '--yes', ...(draft ? ['--draft'] : []), ...(assignees.length ? ['--assignee', assignees.map((a) => a.username).join(',')] : []), ...(reviewers.length ? ['--reviewer', reviewers.map((r) => r.username).join(',')] : []), ...(removeSource ? ['--remove-source-branch'] : []), ...(squash ? ['--squash-before-merge'] : [])], { cwd: repo, timeout: 90_000 })
   const all = r.stdout + '\n' + r.stderr
   const url = all.match(/https?:\/\/\S+\/(?:pull|merge_requests)\/\d+/)?.[0]
   const number = url ? +url.match(/(\d+)$/)[1] : undefined
@@ -2299,6 +2442,33 @@ function gitlabGet(h, via, apiPath) {
   return forgeApi(h, 'GET', '/' + apiPath)
 }
 
+/** The item the merge request tab shows for one GitLab merge request. */
+const gitlabItem = (h, via, me) => (m) => ({
+  state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
+  mergedAt: m.merged_at ? Date.parse(m.merged_at) / 1000 : null,
+  provider: 'gitlab',
+  host: h.host,
+  protocol: h.protocol,
+  via,
+  me,
+  url: m.web_url,
+  number: m.iid,
+  projectId: m.project_id,
+  title: m.title,
+  repo: m.references?.full?.replace(/!\d+$/, '') || '',
+  author: m.author?.username || '',
+  source: m.source_branch,
+  target: m.target_branch,
+  updated: Date.parse(m.updated_at) / 1000,
+  created: Date.parse(m.created_at) / 1000 || 0,
+  draft: !!(m.draft || m.work_in_progress),
+  labels: (m.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
+  comments: m.user_notes_count ?? null,
+  conflicts: !!m.has_conflicts,
+  noReviewer: Array.isArray(m.reviewers) && !m.reviewers.length,
+  noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
+})
+
 async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged: merged_ = mergedOnly, others = [] } = {}) {
   const me = await gitlabGet(h, via, 'user')
   if (!me?.username) throw new GitError(`${via === 'cli' ? 'glab is' : 'the saved Git login is'} not signed in to ${h.host}`)
@@ -2345,30 +2515,7 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
     recent = await Promise.all([r12(`${q}&reviewer_username=${u}`), r12(`${q}&assignee_username=${u}`), r12(`${q}&author_username=${u}`)])
     if (here && via === 'git') mergedTotal = await forgeApi(h, 'GET', '/' + here.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=1'), { total: true }).then((x) => x.total, () => null)
   }
-  const list = collect([[rev, 'review'], [asg, 'assigned'], [mine, 'mine'], [repo, 'repo'], [dRev, 'review'], [dAsg, 'assigned'], [dMine, 'mine'], [dRepo, 'repo'], [recent[0], 'review'], [recent[1], 'assigned'], [recent[2], 'mine'], ...othersLists.map((l) => [l, 'repo'])], (m) => ({
-    state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
-    mergedAt: m.merged_at ? Date.parse(m.merged_at) / 1000 : null,
-    provider: 'gitlab',
-    host: h.host,
-    protocol: h.protocol,
-    via,
-    me: me.username,
-    url: m.web_url,
-    number: m.iid,
-    projectId: m.project_id,
-    title: m.title,
-    repo: m.references?.full?.replace(/!\d+$/, '') || '',
-    author: m.author?.username || '',
-    source: m.source_branch,
-    target: m.target_branch,
-    updated: Date.parse(m.updated_at) / 1000,
-    draft: !!(m.draft || m.work_in_progress),
-    labels: (m.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
-    comments: m.user_notes_count ?? null,
-    conflicts: !!m.has_conflicts,
-    noReviewer: Array.isArray(m.reviewers) && !m.reviewers.length,
-    noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
-  }))
+  const list = collect([[rev, 'review'], [asg, 'assigned'], [mine, 'mine'], [repo, 'repo'], [dRev, 'review'], [dAsg, 'assigned'], [dMine, 'mine'], [dRepo, 'repo'], [recent[0], 'review'], [recent[1], 'assigned'], [recent[2], 'mine'], ...othersLists.map((l) => [l, 'repo'])], gitlabItem(h, via, me.username))
   for (const it of list) if (it.state === 'merged' && it.mergedAt && Date.now() / 1000 - it.mergedAt < 12 * 3600) it.recent = true
   return Object.assign(withMore(more || othersMore, list), { mergedTotal })
 }
@@ -2425,6 +2572,36 @@ function bbVotes(pr, me) {
   }
   const approved = [...state.values()].filter((x) => x.state === 'approved').length
   return { people: state, approved, myApproved: !!me && state.get(me.uuid)?.state === 'approved' }
+}
+
+/** The item the pull request tab shows for one Bitbucket pull request. */
+const bitbucketItem = (h, via, me) => (p) => {
+  const v = bbVotes(p, me)
+  return {
+    state: bbState(p.state),
+    mergedAt: p.state === 'MERGED' ? Date.parse(p.updated_on) / 1000 : null,
+    provider: 'bitbucket',
+    host: h.host,
+    protocol: h.protocol,
+    via,
+    me: me ? bbWho(me) : '',
+    url: p.links?.html?.href || '',
+    number: p.id,
+    title: p.title || '',
+    repo: p.destination?.repository?.full_name || '',
+    author: bbWho(p.author),
+    source: p.source?.branch?.name,
+    target: p.destination?.branch?.name,
+    updated: Date.parse(p.updated_on) / 1000,
+    created: Date.parse(p.created_on) / 1000 || 0,
+    draft: !!p.draft,
+    labels: [],
+    comments: p.comment_count ?? null,
+    noReviewer: Array.isArray(p.reviewers) ? !p.reviewers.length : undefined,
+    myApproved: v.myApproved,
+    approvedCount: v.approved,
+    approvalsRequired: null
+  }
 }
 
 /**
@@ -2484,33 +2661,7 @@ async function bitbucketInbox(h, where, via, { page = 1, mergedOnly = false, mer
     [me ? all.filter((p) => p.author?.uuid === me.uuid) : [], 'mine'],
     [me ? all.filter((p) => (p.reviewers || []).some((r) => r?.uuid === me.uuid)) : [], 'review']
   ]
-  return Object.assign(withMore(more, collect(lists, (p) => {
-    const v = bbVotes(p, me)
-    return {
-      state: bbState(p.state),
-      mergedAt: p.state === 'MERGED' ? Date.parse(p.updated_on) / 1000 : null,
-      provider: 'bitbucket',
-      host: h.host,
-      protocol: h.protocol,
-      via,
-      me: me ? bbWho(me) : '',
-      url: p.links?.html?.href || '',
-      number: p.id,
-      title: p.title || '',
-      repo: p.destination?.repository?.full_name || '',
-      author: bbWho(p.author),
-      source: p.source?.branch?.name,
-      target: p.destination?.branch?.name,
-      updated: Date.parse(p.updated_on) / 1000,
-      draft: !!p.draft,
-      labels: [],
-      comments: p.comment_count ?? null,
-      noReviewer: Array.isArray(p.reviewers) ? !p.reviewers.length : undefined,
-      myApproved: v.myApproved,
-      approvedCount: v.approved,
-      approvalsRequired: null
-    }
-  })), { warnings })
+  return Object.assign(withMore(more, collect(lists, bitbucketItem(h, via, me))), { warnings })
 }
 
 /** One Bitbucket pull request in full, in the shape of reviewDetail. */
@@ -3247,7 +3398,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
     const seen = new Set(items.map((i) => i.url))
     const watch = [...mergeJobs.values()].filter((j) => j.state === 'merged' && !seen.has(j.it.url) && Date.now() - j.at < 2 * 3600_000).slice(0, 10)
     await pool(watch, 4, async (j) => {
-      const ci = await reviewCi(j.it, 15_000).catch(() => null)
+      const ci = await onHost(j.host, () => reviewCi(j.it, 15_000)).catch(() => null) // where it was merged
       if (ci === 'running' || ci === 'pending') items.push({ ...j.it, roles: j.it.roles?.length ? j.it.roles : ['repo'], state: 'merged', recent: true, watched: true, mergedAt: j.at / 1000, ci })
     })
   }
@@ -3410,8 +3561,9 @@ function queueMerges(items, { approve = true } = {}) {
     if (cur && !['merged', 'failed'].includes(cur.state)) continue // already queued
     // the options chosen when it was queued (delete source branch, squash); none: the MR's own
     const options = it.options && typeof it.options === 'object' ? { squash: it.options.squash === undefined ? undefined : !!it.options.squash, removeSource: it.options.removeSource === undefined ? undefined : !!it.options.removeSource } : null
-    const clean = { ...it, ci: undefined, action: undefined, options: undefined }
-    mergeJobs.set(it.url, { it: clean, options, approve: approve && !!it.wantApprove, state: 'queued', note: 'Waiting for its turn', at: Date.now() })
+    const clean = { ...it, ci: undefined, action: undefined, options: undefined, locator: undefined }
+    // the machine of this request: its job runs there even when it joins a queue another machine started
+    mergeJobs.set(it.url, { it: clean, host: currentHost(), options, approve: approve && !!it.wantApprove, state: 'queued', note: 'Waiting for its turn', at: Date.now() })
   }
   for (const lane of new Set(items.map(laneOf))) if (!mergeLanes.has(lane)) runLane(lane)
   return mergeQueueState()
@@ -3438,7 +3590,7 @@ async function runLane(lane) {
       const job = [...mergeJobs.values()].find((j) => j.state === 'queued' && laneOf(j.it) === lane)
       if (!job) break
       try {
-        await runMergeJob(job)
+        await onHost(job.host, () => runMergeJob(job))
       } catch (e) {
         Object.assign(job, { state: 'failed', note: 'Not merged', error: e?.message || String(e), at: Date.now() })
       }
@@ -4959,7 +5111,11 @@ Click to open Git Control`
   orca.panels.handle('ai.resolveFile', async ({ repo, file, agent } = {}) => aiResolveFile(req(repo, 'repo'), req(file, 'file'), AI[agent] ? agent : await agentSetting()))
   orca.panels.handle('ai.resolve', async ({ repo } = {}) => aiResolve(orca, req(repo, 'repo'), await agentSetting()))
   orca.panels.handle('repo.ignoreGraphFiles', async ({ repo } = {}) => ignoreGraphFiles(req(repo, 'repo')).then(() => ({ ok: true })))
-  orca.panels.handle('mr.info', async ({ repo, target, source } = {}) => mrInfo(req(repo, 'repo'), target || 'HEAD', source))
+  orca.panels.handle('mr.info', async ({ repo, target, source, defaultTarget } = {}) => {
+    shortMemo.delete(hostKey('head|' + repo)) // the dialog opens right after a checkout
+    return mrInfo(req(repo, 'repo'), target, source, { defaultTarget: !!defaultTarget })
+  })
+  orca.panels.handle('mr.branch', ({ repo } = {}) => mrBranch(req(repo, 'repo')))
   orca.panels.handle('mr.create', async (input = {}) => {
     shortMemo.clear()
     return mrCreate(req(input.repo, 'repo'), input)

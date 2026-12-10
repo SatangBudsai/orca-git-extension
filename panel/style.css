@@ -1979,6 +1979,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .combo-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: var(--r-xs); cursor: pointer; font-size: 13px; }
 .combo-item.active { background: var(--hover); }
 .combo-item.disabled { cursor: default; opacity: .5; }
+.combo-value:only-child { max-width: 100%; }
 .combo-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); font-weight: 500; }
 .combo-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); font-size: 12px; text-align: right; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
 .combo-item .pill { flex: none; }
@@ -2023,3 +2024,11 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .tm-fetching { display: flex; align-items: center; gap: 6px; }
 .tm-fetch-note { font-size: 12px; }
 .tm-branch .combo > input.tm-row-branch { width: 100%; max-width: none; }
+/* the branch row's merge request pill is a button: same look as a pill, a hand cursor, the page's focus ring */
+.mr-pill { border: 0; font: inherit; font-size: 11px; font-weight: 600; height: 22px; gap: 4px; cursor: pointer; white-space: nowrap; color: var(--mod); background: color-mix(in srgb, var(--mod) 16%, transparent); }
+.mr-pill:hover { background: color-mix(in srgb, var(--mod) 28%, transparent); }
+.mr-pair-note { color: var(--mod); }
+.mr-pair-note[hidden] { display: none; }
+.mr-target-ref { display: flex; align-items: center; gap: 6px; flex: 0 1 240px; min-width: 120px; }
+.mr-target-ref .combo { flex: 1; min-width: 0; }
+.mr-route .combo > input { height: 28px; min-height: 0; font-weight: 600; }

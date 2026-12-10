@@ -1,17 +1,19 @@
 // Worker test against a fake GitHub/GitLab/Bitbucket Cloud API: node tests/worker-api.mjs github|gitlab|bitbucket
 import http from 'node:http'
+import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 const KIND = process.argv[2]
+const CLI = process.argv[3] === 'cli' // the child process that checks the lookup through gh or glab (see the end of the checks)
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-api-' + KIND + '-'))
 fs.rmSync(W, { recursive: true, force: true })
 fs.mkdirSync(W, { recursive: true })
 const gcfg = path.join(W, 'global.gitconfig')
-fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[credential]\n\thelper = "!f() { echo username=u; echo password=TESTTOKEN; }; f"\n[init]\n\tdefaultBranch = main\n`)
+fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[credential]\n\thelper = ${CLI ? '' : '"!f() { echo username=u; echo password=TESTTOKEN; }; f"'}\n[init]\n\tdefaultBranch = main\n`)
 process.env.GIT_CONFIG_GLOBAL = gcfg
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
@@ -28,6 +30,13 @@ const ok = (cond, name, extra = '') => {
 const log = []
 let deny = false
 let emailOnly = false // bitbucket: an Atlassian API token, taken only with the account's email
+let branchMrs = [] // what the list-by-source-branch query answers (the service's own objects, see mrRaw)
+let createExists = false // creating answers "already exists"
+let holdUser = false // the call that says who is signed in never answers
+// the source and target branch names inside one of the service's own merge request objects
+const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
+/** The branchMrs of one source branch (and target, when asked), as the service filters them. */
+const branchList = (source, target) => branchMrs.filter((m) => BRANCHES[KIND](m)[0] === source && (!target || BRANCHES[KIND](m)[1] === target))
 const server = http.createServer((rq, rs) => {
   let body = ''
   rq.on('data', (d) => (body += d))
@@ -41,10 +50,16 @@ const server = http.createServer((rq, rs) => {
     // gitlab: only PRIVATE-TOKEN works (tests the fallback); bitbucket: only Basic user:token (an app password)
     const authed = KIND === 'github' ? e.auth === 'Bearer TESTTOKEN' : KIND === 'bitbucket' ? e.auth === 'Basic ' + Buffer.from((emailOnly ? 't@e' : 'u') + ':TESTTOKEN').toString('base64') : e.pt === 'TESTTOKEN'
     if (deny || !authed) return send(401, { message: 'Bad credentials' })
+    if (holdUser && /\/user$/.test(rq.url.split('?')[0])) return
     const u = rq.url
     const B = `http://127.0.0.1:${port}`
     if (KIND === 'github') {
-      if (e.method === 'POST' && u === '/repos/o/r/pulls') return send(201, { html_url: `${B}/o/r/pull/7`, number: 7 })
+      if (e.method === 'POST' && u === '/repos/o/r/pulls') return createExists ? send(422, { message: 'Validation Failed', errors: [{ message: 'A pull request already exists for o:feature.' }] }) : send(201, { html_url: `${B}/o/r/pull/7`, number: 7 })
+      if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls?') && u.includes('head=')) {
+        const sp = new URL(u, B).searchParams
+        if (sp.get('state') !== 'open') return send(400, { message: 'bad query ' + u })
+        return send(200, branchList(sp.get('head').replace(/^o:/, ''), sp.get('base')))
+      }
       if (u === '/user') return send(200, { login: 'me' })
       if (u.startsWith('/search/issues')) {
         const q = decodeURIComponent(u.split('q=')[1])
@@ -70,6 +85,12 @@ const server = http.createServer((rq, rs) => {
       const path0 = u.split('?')[0]
       if (e.method === 'POST' && u === `${R}/pullrequests`) return send(201, { id: 5, links: { html: { href: html } } })
       if (u === `${P}/user`) return send(200, meU)
+      if (path0 === `${R}/pullrequests` && /source\.branch\.name/.test(u)) {
+        const sp = new URL(u, B).searchParams
+        const q = sp.get('q')
+        if (sp.get('pagelen') !== '50' || !/ AND state="OPEN"/.test(q) || !/\+values\.draft/.test(sp.get('fields') || '')) return send(400, { message: 'bad query ' + u })
+        return send(200, { values: branchList(q.match(/source\.branch\.name="([^"]*)"/)[1], q.match(/destination\.branch\.name="([^"]*)"/)?.[1]) })
+      }
       if (path0 === `${R}/pullrequests` || path0 === `${P}/pullrequests/${encodeURIComponent('{me-1}')}`) return send(200, { values: /state=MERGED/.test(u) ? [] : [pr] })
       if (path0.startsWith(`${P}/user/permissions/repositories`)) return send(200, { values: [{ permission: 'write' }] })
       if (u === `${R}/pullrequests/5`) return send(200, pr)
@@ -87,7 +108,12 @@ const server = http.createServer((rq, rs) => {
     } else {
       const P = '/api/v4'
       const mr = { web_url: `${B}/group/sub/proj/-/merge_requests/3`, iid: 3, project_id: 42, title: 'MR', references: { full: 'group/sub/proj!3' }, author: { username: 'me' }, updated_at: '2026-01-01T00:00:00Z' }
-      if (e.method === 'POST' && u === `${P}/projects/group%2Fsub%2Fproj/merge_requests`) return send(201, mr)
+      if (e.method === 'POST' && u === `${P}/projects/group%2Fsub%2Fproj/merge_requests`) return createExists ? send(409, { message: 'Another open merge request already exists for this source branch: !3' }) : send(201, mr)
+      if (e.method === 'GET' && u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`) && u.includes('source_branch=')) {
+        const sp = new URL(u, B).searchParams
+        if (sp.get('state') !== 'opened') return send(400, { message: 'bad query ' + u })
+        return send(200, branchList(sp.get('source_branch'), sp.get('target_branch')))
+      }
       if (u === `${P}/user`) return send(200, { username: 'me' })
       if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, [mr])
       if (u === `${P}/projects/42/merge_requests/3/changes`) return send(200, { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', changes: [{ old_path: 'a.txt', new_path: 'b.txt', diff: '@@ -1 +1 @@\n-a\n+b\n' }], diff_refs: { base_sha: 'b1', start_sha: 's1', head_sha: 'h1' } })
@@ -127,13 +153,33 @@ g(repo, 'push', '-u', 'origin', 'feature')
 const remotePath = { github: 'o/r', bitbucket: 'ws/repo' }[KIND] || 'group/sub/proj'
 g(repo, 'remote', 'set-url', 'origin', `http://127.0.0.1:${port}/${remotePath}.git`)
 
+/** One open merge request in the service's own shape, as its list query answers it. */
+const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft = false, created = '2026-02-01T00:00:00Z' }) => {
+  const B = `http://127.0.0.1:${port}`
+  if (KIND === 'github') return { html_url: `${B}/o/r/pull/${n}`, number: n, title: `PR ${n}`, state: 'open', user: { login: author }, created_at: created, updated_at: created, draft, head: { ref: source }, base: { ref: target, repo: { full_name: 'o/r' } } }
+  if (KIND === 'bitbucket') return { id: n, title: `PR ${n}`, state: 'OPEN', author: { uuid: author === 'me' ? '{me-1}' : '{dev-1}', nickname: author }, source: { branch: { name: source } }, destination: { branch: { name: target }, repository: { full_name: 'ws/repo' } }, links: { html: { href: `${B}/ws/repo/pull-requests/${n}` } }, created_on: created, updated_on: created, draft }
+  return { web_url: `${B}/group/sub/proj/-/merge_requests/${n}`, iid: n, project_id: 42, title: `MR ${n}`, state: 'opened', references: { full: `group/sub/proj!${n}` }, author: { username: author }, created_at: created, updated_at: created, draft, source_branch: source, target_branch: target }
+}
+
 // ---- worker with a fake Orca ----
+// the command-line tools are a stand-in that asks the fake service; the Git config above has no saved login
+const cliLog = path.join(W, 'cli.log')
+if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 const call = (n, a) => handlers[n](a)
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
+
+if (CLI) {
+  branchMrs = [mrRaw({ n: 11 })]
+  const r = await call('mr.branch', { repo }).catch((e) => ({ items: [], failed: e.message }))
+  const asked = fs.existsSync(cliLog) ? fs.readFileSync(cliLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'api') : []
+  ok(r.items.length === 1 && r.items[0].via === 'cli' && r.items[0].number === 11 && r.failed === false && asked.some((a) => a.at(-1).includes('feature') && /pulls|merge_requests/.test(a.at(-1))), 'mr.branch through the command-line tool', JSON.stringify([r, asked]))
+  console.log(`${KIND}: ${fails ? fails + ' failed' : 'all passed'}`)
+  process.exit(fails ? 1 : 0)
+}
 
 try {
   // mr.info
@@ -269,6 +315,255 @@ try {
     log.length = 0
     await op('pipelines', {}).catch(() => null)
     ok(log.some((x) => x.method === 'GET' && x.url.startsWith('/2.0/repositories/ws/repo/pipelines/?') && x.url.includes('target.branch=')), 'bitbucket pipelines asked of Bitbucket', JSON.stringify(log.map((x) => x.url)))
+  }
+  // the open merge requests of the checked-out branch
+  {
+    const lookup = (items) => ((branchMrs = items), call('mr.branch', { repo }))
+    const urls = () => log.map((x) => x.url)
+    // a second create answered "already exists": the one to the asked target is reported
+    branchMrs = [mrRaw({ n: 12, target: 'develop', created: '2026-03-01T00:00:00Z' }), mrRaw({ n: 11, target: 'main', created: '2026-02-01T00:00:00Z' })]
+    if (KIND !== 'bitbucket') {
+      createExists = true
+      const ex = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' }).catch((e) => e)
+      createExists = false
+      ok(ex?.created === false && ex.exists === true && ex.number === 11, 'mr.create finds the existing one', JSON.stringify(ex?.message || ex))
+    }
+    let r = await lookup([])
+    ok(r.eligible === true && r.failed === false && r.items.length === 0 && r.defaultBranch === 'main' && r.branch === 'feature' && r.source === 'feature' && r.kind === KIND && /\/.+/.test(r.project) && r.noLogin === false, 'mr.branch none open', JSON.stringify(r))
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11, author: 'dev' })])
+    const it1 = r.items[0]
+    const asked = urls().find((x) => /source_branch=|head=|source\.branch\.name/.test(decodeURIComponent(x)))
+    ok(KIND === 'bitbucket' ? /pagelen=50/.test(asked) : /per_page=100/.test(asked), 'mr.branch asks for one full page', asked)
+    ok(r.items.length === 1 && it1.number === 11 && /^http/.test(it1.url) && it1.title && it1.source === 'feature' && it1.target === 'main' && it1.draft === false && it1.state === 'open' && it1.provider === KIND && it1.host === `127.0.0.1:${port}` && it1.protocol === 'http' && it1.via === 'git' && (KIND !== 'gitlab' || it1.projectId === 42) && JSON.stringify(it1.roles) === '["repo"]' && it1.me === 'me', 'mr.branch one open', JSON.stringify(r))
+    // one from a fork whose branch has the same name is not this branch's (GitHub's query names the owner)
+    if (KIND !== 'github') {
+      const fork = mrRaw({ n: 13, created: '2026-04-01T00:00:00Z' })
+      if (KIND === 'bitbucket') fork.source.repository = { full_name: 'someone/repo' }
+      else Object.assign(fork, { source_project_id: 99, target_project_id: 42 })
+      r = await lookup([fork, mrRaw({ n: 11 })])
+      ok(r.items.length === 1 && r.items[0].number === 11, 'mr.branch leaves out a fork\'s request', JSON.stringify(r.items.map((x) => x.number)))
+      // a fork that was deleted since leaves a request without a source project: not this branch's either
+      const gone = mrRaw({ n: 14, created: '2026-05-01T00:00:00Z' })
+      if (KIND === 'bitbucket') gone.source.repository = null
+      else Object.assign(gone, { source_project_id: null, target_project_id: 42 })
+      r = await lookup([gone, mrRaw({ n: 11 })])
+      ok(r.items.length === 1 && r.items[0].number === 11, 'mr.branch leaves out a deleted fork\'s request', JSON.stringify(r.items.map((x) => x.number)))
+    }
+    r = await lookup([mrRaw({ n: 11, author: 'me' })])
+    ok(JSON.stringify(r.items[0]?.roles) === '["repo","mine"]', 'mr.branch my own is marked mine', JSON.stringify(r.items))
+    r = await lookup([mrRaw({ n: 11, draft: true })])
+    ok(r.items.length === 1 && r.items[0].draft === true, 'mr.branch a draft', JSON.stringify(r.items))
+    r = await lookup([mrRaw({ n: 20, created: '2026-01-01T00:00:00Z' }), mrRaw({ n: 21, target: 'develop', created: '2026-03-01T00:00:00Z' })])
+    ok(r.items.map((x) => x.number).join() === '21,20', 'mr.branch newest first', JSON.stringify(r.items.map((x) => x.number)))
+    // a local branch with another name than its upstream, for someone whose git pushes to the upstream: the upstream's name is asked
+    g(repo, 'switch', '-c', 'work')
+    g(repo, 'branch', '--set-upstream-to=origin/feature')
+    g(repo, 'config', 'push.default', 'upstream')
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11 })])
+    g(repo, 'config', '--unset', 'push.default')
+    ok(r.branch === 'work' && r.source === 'feature' && r.items.length === 1 && !decodeURIComponent(urls().join(' ')).includes('work'), 'mr.branch upstream has another name', JSON.stringify([r.branch, r.source, urls()]))
+    // a name with a slash and non-ASCII characters is encoded in the query and shown as it is
+    const odd = 'feat/ünï'
+    g(repo, 'switch', '-c', odd, 'feature')
+    g(repo, 'update-ref', `refs/remotes/origin/${odd}`, 'HEAD')
+    g(repo, 'branch', `--set-upstream-to=origin/${odd}`)
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11, source: odd })])
+    ok(r.items.length === 1 && r.items[0].source === odd && urls().some((x) => x.includes(encodeURIComponent(odd))), 'mr.branch slash and non-ASCII name', JSON.stringify([urls(), r.items.map((x) => x.source)]))
+    // not signed in, or the service failed: the branch is still eligible
+    g(repo, 'switch', 'feature')
+    deny = true
+    r = await lookup([mrRaw({ n: 11 })])
+    deny = false
+    ok(r.eligible === true && r.kind === KIND && r.items.length === 0 && r.failed === true && r.noLogin === false && r.branch === 'feature', 'mr.branch a failed lookup', JSON.stringify(r))
+    // nothing to ask: the default branch, a detached HEAD
+    g(repo, 'switch', 'main')
+    log.length = 0
+    r = await lookup([mrRaw({ n: 11 })])
+    ok(r.eligible === false && r.items.length === 0 && log.length === 0, 'mr.branch default branch asks nothing', JSON.stringify([r, urls()]))
+    g(repo, 'switch', '--detach', 'feature')
+    r = await lookup([mrRaw({ n: 11 })])
+    ok(r.eligible === false && r.items.length === 0 && r.branch === null && log.length === 0, 'mr.branch detached HEAD asks nothing', JSON.stringify([r, urls()]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work', odd)
+    g(repo, 'update-ref', '-d', `refs/remotes/origin/${odd}`)
+    branchMrs = []
+    if (KIND !== 'bitbucket') {
+      const child = spawnSync(process.execPath, [path.join(ROOT, 'worker-api.mjs'), KIND, 'cli'], { encoding: 'utf8' })
+      ok(child.status === 0, 'mr.branch through the command-line tool', child.stdout + child.stderr)
+    }
+    await call('mr.branch', { repo }) // the checkouts above came within the short memory of the branch: later checks read the present one
+  }
+  // the create dialog's starting target, the target list and the source's name on the remote
+  {
+    const same = (a, b) => {
+      try {
+        assert.deepStrictEqual(a, b)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const web = `http://127.0.0.1:${port}/${remotePath}`
+    const oid = g(repo, 'rev-parse', 'HEAD')
+    // what mr.info answered before the dialog could start on the default branch (the tools differ per machine)
+    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
+    const old = async (a, ...want) => {
+      const { defaultBranch, remoteSource, setUpstream, targets, tools, ...rest } = await call('mr.info', a)
+      return same(rest, before(...want)) && tools
+    }
+    ok(await old({ repo }, 'HEAD', [], { title: 'Feature', body: '', draft: false }), 'mr.info without the flag is unchanged', 'no target')
+    ok(await old({ repo, target: 'main' }, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info with a target is unchanged')
+    // the default branch is the target to start on
+    g(repo, 'update-ref', 'refs/remotes/origin/develop', 'HEAD')
+    g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    let i = await call('mr.info', { repo, defaultTarget: true })
+    ok(i.target === 'main' && i.defaultBranch === 'main' && i.remoteSource === 'feature' && i.commits.length === 1, 'mr.info default target', JSON.stringify(i))
+    ok(same(i.targets, ['main', 'develop']), 'mr.info targets', JSON.stringify(i.targets))
+    // a remote branch really named origin/release can be chosen, else the remote's name in front is dropped
+    g(repo, 'update-ref', 'refs/remotes/origin/release', 'HEAD')
+    g(repo, 'update-ref', 'refs/remotes/origin/origin/release', 'HEAD')
+    i = await call('mr.info', { repo, target: 'origin/release' })
+    const asWritten = i.target
+    g(repo, 'update-ref', '-d', 'refs/remotes/origin/origin/release')
+    i = await call('mr.info', { repo, target: 'origin/release' })
+    ok(asWritten === 'origin/release' && i.target === 'release', 'mr.info a target is taken as written first', JSON.stringify([asWritten, i.target]))
+    for (const n of ['release', 'develop', 'HEAD']) g(repo, 'update-ref', '--no-deref', '-d', `refs/remotes/origin/${n}`)
+    // no HEAD reference, no main, no master: the default branch is unknown
+    const copy = path.join(W, 'copy')
+    fs.cpSync(repo, copy, { recursive: true })
+    for (const n of ['HEAD', 'main', 'master']) g(copy, 'update-ref', '--no-deref', '-d', `refs/remotes/origin/${n}`)
+    g(copy, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+    i = await call('mr.info', { repo: copy, defaultTarget: true })
+    ok(i.target === null && i.targetRef === null && i.defaultBranch === null && i.commits.length === 0 && i.reverse === 0 && i.targets.includes('trunk') && i.source === 'feature', 'mr.info unknown default', JSON.stringify(i))
+    // a local branch with another name than its upstream: the service and the web page get the upstream's name
+    // (only for someone whose git pushes to the upstream: with git's default it is published as "work", checked below)
+    g(repo, 'switch', '-c', 'work')
+    g(repo, 'branch', '--set-upstream-to=origin/feature')
+    const plain = await call('mr.info', { repo, target: 'main' })
+    ok(plain.remoteSource === 'work' && plain.needsPush === true && plain.upstream === null, 'git\'s default: another upstream name is a base, the branch goes under its own name', JSON.stringify([plain.remoteSource, plain.needsPush, plain.upstream]))
+    g(repo, 'config', 'push.default', 'upstream')
+    i = await call('mr.info', { repo, target: 'main' })
+    log.length = 0
+    await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' })
+    const sent = log.find((x) => x.method === 'POST')?.body
+    const sentSource = KIND === 'github' ? sent?.head : KIND === 'bitbucket' ? sent?.source?.branch?.name : sent?.source_branch
+    const w = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '', web: true })
+    ok(i.source === 'work' && i.remoteSource === 'feature' && sentSource === 'feature' && /feature/.test(w.url) && !/work/.test(w.url), 'mr.create names the upstream branch', JSON.stringify([i.source, i.remoteSource, sentSource, w.url]))
+    g(repo, 'config', '--unset', 'push.default')
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work')
+    // a branch started from the default branch tracks it: that is its base, not where it is published
+    // (the push is `<local>:<remoteSource>`, so naming it main would push the work into main)
+    g(repo, 'switch', '-c', 'based', '--track', 'origin/main')
+    const bi = await call('mr.info', { repo, target: 'main' }).catch((e) => ({ err: e.message }))
+    const bb = await call('mr.branch', { repo })
+    ok(bi.remoteSource === 'based' && bi.needsPush === true && bi.setUpstream === true && bb.eligible === true && bb.source === 'based', 'a branch tracking the default branch is published under its own name', JSON.stringify([bi.remoteSource || bi.err, bi.needsPush, bb.eligible, bb.source]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'based')
+    // a branch whose plain `git push` already goes where it is published keeps its upstream
+    const kept = await call('mr.info', { repo, target: 'main' })
+    ok(kept.remoteSource === 'feature' && kept.setUpstream === false, 'a same-named upstream is kept', JSON.stringify([kept.remoteSource, kept.setUpstream]))
+    // a remote whose default branch is not known here: another name is not taken on trust (it may be that default branch)
+    g(repo, 'remote', 'add', 'alt', g(repo, 'remote', 'get-url', 'origin'))
+    g(repo, 'update-ref', 'refs/remotes/alt/trunk', 'HEAD')
+    g(repo, 'switch', '-c', 'unk', '--track', 'alt/trunk')
+    g(repo, 'config', 'push.default', 'upstream')
+    const unk = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    ok(unk.source === 'unk', 'an unknown default branch: the branch goes under its own name', JSON.stringify([unk.source, unk.err]))
+    g(repo, 'config', '--unset', 'push.default')
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'unk')
+    // a separate push remote: a plain `git push` goes there under the branch's name, so the upstream it pulls from is kept
+    g(repo, 'config', 'branch.feature.pushRemote', 'alt')
+    const tri = await call('mr.info', { repo }).catch((e) => ({ err: e.message }))
+    ok(tri.remote === 'alt' && tri.remoteSource === 'feature' && tri.setUpstream === false, 'a separate push remote keeps the upstream', JSON.stringify([tri.remote, tri.remoteSource, tri.setUpstream, tri.err]))
+    g(repo, 'config', '--unset', 'branch.feature.pushRemote')
+    g(repo, 'remote', 'remove', 'alt')
+    // a push remote from the person's own Git settings that this repository does not have
+    g(repo, 'config', 'remote.pushDefault', 'ghost')
+    const gh = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    const ghi = await call('mr.info', { repo, target: 'main' }).catch((e) => ({ err: e.message }))
+    ok(!gh.err && gh.source === 'feature' && ghi.remote === 'origin', 'a push remote that is not here is passed over', JSON.stringify([gh.err, gh.source, ghi.remote, ghi.err]))
+    g(repo, 'config', '--unset', 'remote.pushDefault')
+    // a push mapping names the branch on the remote; the fetch mapping only names its copy here
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/published:refs/remotes/origin/stored')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'config', 'remote.origin.push', 'refs/heads/pr:refs/heads/published')
+    g(repo, 'switch', '-c', 'pr', '--no-track')
+    const pr = await call('mr.branch', { repo }).catch((e) => ({ err: e.message }))
+    ok(pr.source === 'published', 'a push mapping names the branch on the remote', JSON.stringify([pr.source, pr.err]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'pr')
+    g(repo, 'config', '--unset', 'remote.origin.push')
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    await call('mr.info', { repo }) // the checkouts above came within the short memory of the branch
+  }
+  // the upstream and the default branch as git says them, and a slow identity call
+  {
+    const lookup = (items) => ((branchMrs = items), call('mr.branch', { repo }))
+    // a branch that tracks another local branch has no upstream on a remote
+    g(repo, 'switch', '-c', 'lt', '--track', 'main')
+    const lr = await lookup([]).catch((e) => e)
+    const li = await call('mr.info', { repo, target: 'main' }).catch((e) => e)
+    ok(lr.eligible === true && lr.source === 'lt' && li.source === 'lt' && li.remoteSource === 'lt' && li.upstream === null, 'a branch tracking a local branch has no upstream', JSON.stringify([lr.message || lr, li.message || li.remoteSource]))
+    // a fetch mapping that renames the branch: the upstream's name on the remote is the one asked
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/feature:refs/remotes/origin/renamed')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'update-ref', 'refs/remotes/origin/renamed', 'HEAD')
+    g(repo, 'config', 'push.default', 'upstream') // git is told to push to the upstream
+    g(repo, 'switch', '-c', 'ren', 'feature')
+    g(repo, 'config', 'branch.ren.remote', 'origin')
+    g(repo, 'config', 'branch.ren.merge', 'refs/heads/feature')
+    const rr = await lookup([mrRaw({ n: 11 })])
+    const ri = await call('mr.info', { repo, target: 'main' })
+    ok(rr.source === 'feature' && rr.items.length === 1 && ri.remoteSource === 'feature', 'the upstream is named as the remote names it', JSON.stringify([rr.source, ri.remoteSource]))
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'lt', 'ren')
+    g(repo, 'config', '--unset-all', 'remote.origin.fetch')
+    g(repo, 'config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    g(repo, 'update-ref', '-d', 'refs/remotes/origin/renamed')
+    // a branch that tracks the default branch under another name was started from it: main is its target, not its name
+    g(repo, 'switch', '-c', 'work2', 'feature')
+    g(repo, 'branch', '--set-upstream-to=origin/main')
+    const di = await call('mr.info', { repo, defaultTarget: true })
+    ok(di.remoteSource === 'work2' && di.target === 'main' && di.targets.includes('main'), 'mr.info a tracked default branch is the target, not the source', JSON.stringify([di.remoteSource, di.target]))
+    g(repo, 'config', '--unset', 'push.default')
+    g(repo, 'switch', 'feature')
+    g(repo, 'branch', '-D', 'work2')
+    // the remote's HEAD names a branch that is gone
+    const dang = path.join(W, 'dangling')
+    fs.cpSync(repo, dang, { recursive: true })
+    g(dang, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone')
+    const dg = await call('mr.info', { repo: dang, defaultTarget: true })
+    ok(dg.defaultBranch === 'main' && dg.target === 'main', 'a default branch that is gone falls back to main', JSON.stringify([dg.defaultBranch, dg.target]))
+    // an upstream deleted on the remote and pruned: git still names it, but the branch has to be pushed
+    const pr = path.join(W, 'pruned')
+    fs.cpSync(repo, pr, { recursive: true })
+    g(pr, 'remote', 'set-url', 'origin', bare)
+    g(pr, 'switch', '-c', 'gone-up')
+    g(pr, 'push', '-u', 'origin', 'gone-up')
+    g(bare, 'branch', '-D', 'gone-up')
+    g(pr, 'fetch', '--prune', 'origin')
+    fs.writeFileSync(path.join(pr, 'gone.txt'), 'x')
+    g(pr, 'add', '.')
+    g(pr, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'More')
+    g(pr, 'remote', 'set-url', 'origin', `http://127.0.0.1:${port}/${remotePath}.git`)
+    const pi = await call('mr.info', { repo: pr, target: 'main' })
+    ok(pi.needsPush === true && pi.remoteSource === 'gone-up', 'mr.info a deleted upstream needs a push', JSON.stringify([pi.needsPush, pi.upstream, pi.remoteSource]))
+    // the list is not held up by a slow identity call
+    holdUser = true
+    const t0 = Date.now()
+    const slow = await lookup([mrRaw({ n: 11 })])
+    holdUser = false
+    ok(slow.failed === false && slow.items.length === 1 && Date.now() - t0 < 10_000, 'mr.branch does not wait for a slow identity call', JSON.stringify([slow.failed, slow.items.length, Date.now() - t0]))
+    branchMrs = []
+    await call('mr.branch', { repo })
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name

@@ -252,7 +252,8 @@ const state = {
   configScope: store.get('configScope', 'global'),
   commitDraft: '',
   amend: false,
-  sheets: []
+  sheets: [],
+  branchMr: { key: '', at: 0, seq: 0, pending: false, answer: null } // the open merge requests of the checked-out branch (the branch row's button or pill)
 }
 
 /* =========================================================================
@@ -426,10 +427,13 @@ function dialog({ title, message, fields = [], ok = t('OK'), danger = false, can
 /**
  * A text field with suggestions below it: { value, detail?, disabled?, badge? }. Typing filters them
  * (by value or detail); ↑ ↓ move, Enter or a click picks one, Esc closes the list (not the dialog).
+ * A pick sets the value and sends a synthetic (untrusted) `input` event; typing sends trusted ones.
+ * `allOnFocus`: focusing lists every item, even when the field already holds one of them.
+ * `showEmpty`: typing something that matches nothing shows the `empty` text instead of closing the list.
  */
-function combo(input, items, { empty = t('No match: type the host or user@host') } = {}) {
+function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false, showEmpty = false } = {}) {
   const list = h('div', { class: 'combo-list', role: 'listbox' })
-  const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), list.hidden ? (input.focus(), show(true)) : hide()) }, icon('down', 12))
+  const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), input.disabled || (list.hidden ? (input.focus(), show(true)) : hide())) }, icon('down', 12))
   const wrap = h('div', { class: 'combo' }, input, caret, list)
   input.setAttribute('role', 'combobox')
   input.setAttribute('aria-autocomplete', 'list')
@@ -461,9 +465,13 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     const q = all ? '' : input.value.trim().toLowerCase()
     shown = items.filter((it) => !q || it.value.toLowerCase().includes(q) || (it.detail || '').toLowerCase().includes(q))
     // what was typed exactly: nothing left to suggest
-    if (!all && shown.length === 1 && shown[0].value === input.value.trim()) shown = []
-    if (!shown.length && q && !all) return hide()
-    active = shown.findIndex((it) => !it.disabled)
+    const exact = !all && shown.length === 1 && shown[0].value === input.value.trim()
+    if (exact) shown = []
+    if (!shown.length && q && !all && (exact || !showEmpty)) return hide()
+    // the exact name wins over a longer match that comes first
+    const typed = input.value.trim()
+    active = all ? -1 : shown.findIndex((it) => !it.disabled && it.value === typed)
+    if (active < 0) active = shown.findIndex((it) => !it.disabled)
     list.hidden = false
     wrap.classList.add('open')
     // drawn on top of the page, not inside its row: rows below and scrolling tables can't cover or clip it
@@ -497,7 +505,7 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     draw()
   }
   input.addEventListener('input', (e) => e.isTrusted && show())
-  input.addEventListener('focus', () => show(!input.value.trim()))
+  input.addEventListener('focus', () => show(allOnFocus || !input.value.trim()))
   input.addEventListener('blur', hide)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') (e.preventDefault(), list.hidden ? show(true) : move(1))
@@ -695,6 +703,7 @@ async function run(op, args, { success, refresh = true, quiet = false } = {}) {
   } finally {
     setBusy(-1)
     if (refresh) await refreshAll()
+    if (ok && (op === 'push' || op === 'tagPush' || args?.push)) loadBranchMr({ force: true }) // the merge request may exist now
     setWorking(op, false, ok)
     if (ok && before) toast(SYNC_NOTE[op](before, state.status || {}, success, args || {}))
     cmdNote(t0)
@@ -1717,6 +1726,7 @@ async function viewRepos() {
     if (err) rovState.errors.set(r.path, { op, message: String(err).split('\n')[0] })
     else rovState.errors.delete(r.path)
     await refreshOne(r)
+    if (!err && op === 'push' && state.repo && sameRepoPath(r.path, state.repo)) loadBranchMr({ force: true })
     if (!root.isConnected) return err
     paintRow(r)
     drawSummary()
@@ -2029,6 +2039,7 @@ function renderHeader() {
     h('button', { class: `rov-nav-btn ${state.tab === 'repos' ? 'on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 12), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
+    branchMrChip(),
     ciBadge()
   ])
 }
@@ -2234,6 +2245,7 @@ async function refreshAll(full = false) {
         state.loadingRepo = false
       }
     } else state.status = null
+    loadBranchMr({ force: full })
     if (full) state.history.stale = true // reload quietly instead of emptying the list
     if (full) state.ci = null // an explicit Refresh asks CI again too
     await renderAll()
@@ -2281,6 +2293,7 @@ async function pollStatus(force) {
       renderTabs()
       if ((!state.sheets.length || force) && (state.tab === 'changes' || headMoved)) renderView()
     }
+    loadBranchMr()
   } catch {}
 }
 
@@ -5296,7 +5309,7 @@ async function explainSheet(target) {
     clear(body).append(h('div', { class: 'explain-wait' }, h('span', { class: 'ai-dots' }, h('i'), h('i'), h('i')), status))
     const stop = aiTicker(status, 'AI', target.item ? t('the merge request') : t('the commit'))
     try {
-      const r = await request('ai.explain', target.item ? { item: { ...target.item, ci: undefined } } : { repo: state.repo, hash: target.hash }, 118000)
+      const r = await request('ai.explain', target.item ? { item: { ...target.item, ci: undefined }, locator: target.item.locator } : { repo: state.repo, hash: target.hash }, 118000)
       stop()
       if (!sheet.el.isConnected) return
       clear(body).append(
@@ -6259,36 +6272,45 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
   }
 }
 
-async function mergeRequestDialog(target, source, swapped) {
+/**
+ * The create dialog. From the branch row's button (`fromButton`) it starts on the default branch and
+ * always opens: an empty pair or an unknown default is shown in the dialog, never flipped or refused.
+ * Every other entry point flips once or says there is nothing to merge, as it always did.
+ */
+async function mergeRequestDialog(target, source, swapped, { fromButton = false } = {}) {
   closeOverlays()
+  const repo = state.repo // the repository this dialog is for, whatever the panel shows by the time it opens
   let info
   setBusy(1)
   try {
-    info = await request('mr.info', { repo: state.repo, target, source }, 30000)
+    info = await request('mr.info', { repo, target, source, ...(fromButton && !target ? { defaultTarget: true } : {}) }, 30000)
   } catch (e) {
     return toast(e.message, 'error')
   } finally {
     setBusy(-1)
   }
-  if (info.source === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
-  // Nothing to merge this way but commits the other way: the person meant the reverse (e.g. on main,
-  // right-clicking a feature branch). Flip once, and say so.
-  if (!info.commits.length && info.reverse > 0 && !swapped) {
-    toast(t('{source} has nothing new for {target}, so this is {target} → {source} instead.', { source: info.source, target: info.target }), 'ok', 5000)
-    return mergeRequestDialog(info.source, info.target, true)
+  if (state.repo !== repo) return // the panel moved to another repository while this was asked
+  if ((info.remoteSource || info.source) === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
+  if (!fromButton) {
+    // Nothing to merge this way but commits the other way: the person meant the reverse (e.g. on main,
+    // right-clicking a feature branch). Flip once, and say so.
+    if (!info.commits.length && info.reverse > 0 && !swapped) {
+      toast(t('{source} has nothing new for {target}, so this is {target} → {source} instead.', { source: info.source, target: info.target }), 'ok', 5000)
+      return mergeRequestDialog(info.source, info.target, true)
+    }
+    if (!info.commits.length) return toast(t('{source} and {target} have the same commits: there is nothing to merge.', { source: info.source, target: info.target }), 'error')
   }
-  if (!info.commits.length) return toast(t('{source} and {target} have the same commits: there is nothing to merge.', { source: info.source, target: info.target }), 'error')
   const isGh = info.kind === 'github'
   const isBb = info.kind === 'bitbucket' // pull requests; reviewers only (no assignees), no squash when it is opened
   const noun = isGh || isBb ? t('pull request') : t('merge request')
   const service = isGh ? 'GitHub' : isBb ? 'Bitbucket' : info.host
-  const repo = state.repo
   const humanize = (b) => b.replace(/^[\w-]+\//, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
-  const title = h('input', { type: 'text' })
-  title.value = info.defaults?.title ?? (info.commits.length === 1 ? info.commits[0] : humanize(info.source))
+  const defaultsOf = (i) => ({ title: i.defaults?.title ?? (i.commits.length === 1 ? i.commits[0] : humanize(i.source)), body: i.defaults?.body ?? i.commits.map((c) => `- ${c}`).join('\n') })
+  const title = h('input', { type: 'text', class: 'mr-title' })
   const body = h('textarea', { rows: 8, placeholder: t('What changed and why') })
-  body.value = info.defaults?.body ?? info.commits.map((c) => `- ${c}`).join('\n')
+  ;({ title: title.value, body: body.value } = defaultsOf(info))
+  const filled = { title: title.value, body: body.value } // the defaults last put in the fields: a field that differs was edited
   const draft = h('input', { type: 'checkbox' })
   draft.checked = !!info.defaults?.draft
   // People and merge options, as on the service's own form. Members load in the background.
@@ -6329,12 +6351,15 @@ async function mergeRequestDialog(target, source, swapped) {
   const linkBtn = h('button', { type: 'button', class: 'btn' })
   const createBtn = h('button', { type: 'button', class: 'btn primary' })
 
+  // a pair with a target and something to merge can be created (not while another pair loads)
+  const hasPair = () => !busy && !loadingPair && !!info.target && info.commits.length > 0
   const drawButtons = () => {
     clear(linkBtn).append(icon('open', 13), t('Open link'))
     linkBtn.title = t('Push, then open {service} with this filled in; press Create there. Nothing to install.', { service })
     const can = !!info.tools.via
     clear(createBtn).append(icon('merge', 13), can ? t('Create now') : t('Set up & create'))
     createBtn.title = can ? t('Push and create the {noun} on {service} right here', { noun, service }) : t('Needs {cli}, set up once', { cli: info.tools.cli })
+    linkBtn.disabled = createBtn.disabled = !hasPair()
     clear(note)
     if (can)
       note.append(
@@ -6355,7 +6380,7 @@ async function mergeRequestDialog(target, source, swapped) {
             isBb && h('button', { type: 'button', class: 'btn sm', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
             !info.tools.installed && info.tools.canInstall && h('button', { type: 'button', class: 'btn sm', onClick: () => setup(isGh ? 'gh-install' : 'glab-install') }, icon('download', 12), t('1. Install {cli}', { cli: info.tools.cli })),
             h('button', { type: 'button', class: 'btn sm', disabled: !info.tools.installed, onClick: () => setup(isGh ? 'gh-login' : isBb ? 'bb-login' : 'glab-login') }, icon('user', 12), isBb ? t('Save it in Git') : info.tools.installed ? t('Sign in to {service}', { service }) : t('2. Sign in to {service}', { service })),
-            h('button', { type: 'button', class: 'btn sm', onClick: recheck }, icon('refresh', 12), t('Check again'))
+            h('button', { type: 'button', class: 'btn sm', disabled: busy, onClick: recheck }, icon('refresh', 12), t('Check again'))
           )
         )
       )
@@ -6369,19 +6394,16 @@ async function mergeRequestDialog(target, source, swapped) {
     }
   }
   async function recheck() {
-    try {
-      info = await request('mr.info', { repo, target, source: info.source }, 30000)
-      drawButtons()
-      if (info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    if ((await loadPair(info.target ? { target: info.target } : { defaultTarget: true })) && info.tools.via) toast(info.tools.via === 'git' ? t('Your Git login is ready: Create now makes it in one click.') : t('{cli} is ready: Create now makes it in one click.', { cli: info.tools.cli }))
   }
 
+  let closed = false
   let busy = false // creating: Escape and the backdrop do nothing
   let sent = false // finished: nothing left to lose
   const original = { title: title.value, body: body.value }
   const close = () => {
+    closed = true
+    if (overlay.contains(document.activeElement)) document.activeElement.blur() // removing a focused field fires no blur: its open list would stay
     overlay.remove()
     document.removeEventListener('keydown', onKey)
   }
@@ -6394,7 +6416,18 @@ async function mergeRequestDialog(target, source, swapped) {
     close()
   }
   const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && (e.preventDefault(), softClose())
-  const finished = (headline, url, sub, openLabel) => {
+  // a created (or existing) one opens here, in its detail sheet, when the branch row's lookup lists it;
+  // else, and for the web page that still waits for Create, the link opens in the browser
+  const openCreated = async (url) => {
+    close()
+    const same = (u) => String(u || '').replace(/\/+$/, '') === url.replace(/\/+$/, '')
+    // only while the panel still shows this repository: the sheet works on the open one
+    const listed = () => state.repo === repo && state.branchMr.key === branchMrKey() && (state.branchMr.answer?.items || []).find((i) => same(i.url))
+    let it = listed() // the lookup after the create usually has it
+    if (!it && state.repo === repo) (await loadBranchMr({ force: true }), (it = listed()))
+    return it ? openBranchMr(it) : openLink(url)
+  }
+  const finished = (headline, url, sub, openLabel, inPanel = false) => {
     sent = true
     clear(form).append(
       h('div', { class: 'mr-done' }, icon('check', 22), h('div', null, h('div', { class: 'mr-done-title' }, headline), sub && h('div', { class: 'dim' }, sub))),
@@ -6404,55 +6437,135 @@ async function mergeRequestDialog(target, source, swapped) {
         h('button', { type: 'button', class: 'btn', onClick: () => copy(url) }, icon('copy', 13), t('Copy link')),
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'btn', onClick: close }, t('Close')),
-        h('button', { type: 'button', class: 'btn primary', onClick: () => openLink(url) }, icon('open', 13), openLabel)
+        h('button', { type: 'button', class: 'btn primary', onClick: () => (inPanel ? openCreated(url) : openLink(url)) }, icon(inPanel ? 'merge' : 'open', 13), openLabel)
       )
     )
   }
   async function submit(web) {
+    if (busy) return // one create at a time
     if (!web && !info.tools.via) {
       // first time: set the CLI up (or just sign in) in a terminal; "Check again" enables one click
       return setup(isBb ? 'bb-login' : info.tools.installed ? (isGh ? 'gh-login' : 'glab-login') : isGh ? 'gh-install' : 'glab-install')
     }
     if (!web && !title.value.trim()) return title.focus()
     const btn = web ? linkBtn : createBtn
+    const sent_ = { source: info.source, target: info.target, remote: info.remote } // what is created, whatever the dialog shows after
     busy = true
-    linkBtn.disabled = createBtn.disabled = true
+    targetInput.disabled = true
+    setPair(info)
     clear(btn).append(h('span', { class: 'spinner' }), info.needsPush ? t('Pushing…') : web ? t('Opening…') : t('Creating…'))
+    let fallback = false
     try {
       const who = isBb ? { reviewers: reviewers.value(), removeSource: removeSource.checked } : { assignees: assignees.value(), reviewers: reviewers.value(), ...(!isGh ? { removeSource: removeSource.checked, squash: squash.checked } : {}) }
       store.set(peopleKey, { reviewers: who.reviewers, assignMe: (who.assignees || []).length > 0 })
-      const r = await request('mr.create', { repo, target: info.target, source: info.source, title: title.value, body: body.value, draft: draft.checked, web, ...who }, 120000)
+      const r = await request('mr.create', { repo, target: sent_.target, source: sent_.source, title: title.value, body: body.value, draft: draft.checked, web, ...who }, 120000)
       if (r.warning) toast(r.warning, 'error', 8000)
-      const pushed = r.pushed ? t('{branch} pushed to {remote}.', { branch: info.source, remote: info.remote }) + ' ' : ''
+      const pushed = r.pushed ? t('{branch} pushed to {remote}.', { branch: sent_.source, remote: sent_.remote }) + ' ' : ''
       if (web && r.opened) {
         close()
         toast(pushed + t('{service} is open in your browser: check the {noun} and press Create.', { service, noun }), 'ok', 6000)
       } else if (web) finished(t('Ready on {service}', { service }), r.url, pushed + t('Open the page and press Create.'), t('Open {service}', { service }))
-      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${info.source} → ${info.target}`, t('Open {noun}', { noun }))
-      else finished(t('A {noun} for {branch} already exists', { noun, branch: info.source }), r.url, pushed, t('Open {noun}', { noun }))
+      else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${sent_.source} → ${sent_.target}`, t('Open {noun}', { noun }), true)
+      else finished(t('A {noun} for {branch} already exists', { noun, branch: sent_.source }), r.url, pushed, t('Open {noun}', { noun }), true)
       state.history.stale = true
       refreshAll()
+      loadBranchMr({ force: true })
     } catch (e) {
-      linkBtn.disabled = createBtn.disabled = false
-      drawButtons()
+      busy = false
+      targetInput.disabled = aiWriting
+      setPair(info)
       if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.message))) {
         // the saved Git login may push but not create merge requests: fall back to the web page
         toast(e.message + ' ' + t('Opening {service} in your browser instead.', { service }), 'error', 7000)
-        busy = false
-        return submit(true)
-      }
-      toast(e.message, 'error')
+        fallback = true // started after the finally below, so it is not unlocked under the web create
+      } else toast(e.message, 'error')
     } finally {
       busy = false
+      targetInput.disabled = aiWriting
     }
+    if (fallback) return submit(true)
   }
   linkBtn.addEventListener('click', () => submit(true))
   createBtn.addEventListener('click', () => submit(false))
 
+  // the target: a field with the remote's branches to choose from (the source is never one of them)
+  const targetItems = []
+  const targetInput = h('input', { type: 'text', class: 'mr-target', 'aria-label': t('Merge into'), placeholder: t('Choose a branch'), autocomplete: 'off', spellcheck: false })
+  const targetBox = combo(targetInput, targetItems, { empty: t('No branch by that name on the remote'), allOnFocus: true, showEmpty: true })
+  let requested = null // the target being loaded
+  /** A target was chosen (or typed in full): load it; the loaded one cancels a pending request. */
+  function pickTarget(name) {
+    if (busy || closed || aiWriting) return void (targetInput.value = info.target || '')
+    if (name === info.target) {
+      if (loadingPair) (pairSeq++, (loadingPair = false), setPair(info))
+      return
+    }
+    if (loadingPair && name === requested) return
+    choose(name)
+  }
+  targetInput.addEventListener('input', (e) => !e.isTrusted && pickTarget(targetInput.value))
+  // a branch typed in full is chosen on Enter or when the field is left; other text goes back to the target
+  const typedChoice = () => targetItems.some((i) => i.value === targetInput.value.trim()) && targetInput.value.trim()
+  targetInput.addEventListener('keydown', (e) => e.key === 'Enter' && typedChoice() && (e.preventDefault(), pickTarget(typedChoice())))
+  targetInput.addEventListener('blur', () => {
+    if (closed) return
+    const typed = typedChoice()
+    if (typed) pickTarget(typed)
+    else targetInput.value = (loadingPair ? requested : info.target) || ''
+  })
+  const swapTitle = () => (info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }))
+  const swapBtn = !fromButton && h('button', { type: 'button', class: 'icon-btn', onClick: () => info.reverse > 0 && !busy && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))
+  const pairNote = h('div', { class: 'mr-note mr-pair-note', role: 'status' })
+  /** Draws what depends on the pair: the target, the notice, and what may be pressed. */
+  function setPair(next) {
+    info = next
+    targetInput.value = info.target || ''
+    targetItems.splice(0, targetItems.length, ...(info.targets || []).map((value) => ({ value })))
+    clear(pairNote)
+    const msg = !info.target ? t('Choose the branch to merge into.') : info.commits.length ? '' : t('{source} has nothing to merge into {target}.', { source: info.source, target: info.target })
+    if (msg) pairNote.append(icon('alert', 12), msg)
+    pairNote.hidden = !msg
+    drawButtons()
+    for (const b of form.querySelectorAll('.ai-write-btn, .ai-review-btn')) b.disabled = !info.target || loadingPair || (aiWriting && b.classList.contains('ai-write-btn'))
+    swapBtn && Object.assign(swapBtn, { disabled: loadingPair || busy || !(info.reverse > 0), title: swapTitle() })
+  }
+  let aiWriting = false
+  /**
+   * Ask for another pair (a target chosen, or "Check again"). Only the newest request counts: an older
+   * answer, or one that fails after a newer one was asked, changes nothing. Returns the pair, or null.
+   */
+  let pairSeq = 0
+  let loadingPair = false
+  async function loadPair(query) {
+    if (busy) return null
+    const mine = ++pairSeq
+    loadingPair = true
+    requested = query.target || null
+    setPair(info) // buttons off until the answer is in
+    if (query.target) targetInput.value = query.target
+    let next = null
+    try {
+      next = await request('mr.info', { repo, source: info.source, ...query }, 30000)
+    } catch (e) {
+      if (mine === pairSeq) toast(e.message, 'error')
+    }
+    if (mine !== pairSeq) return null
+    loadingPair = false
+    if (!next) return setPair(info), null
+    // what the person has not changed follows the pair; their own text stays
+    const was = { title: title.value !== filled.title, body: body.value !== filled.body }
+    setPair(next)
+    const d = defaultsOf(next)
+    if (!was.title) title.value = original.title = filled.title = d.title
+    if (!was.body) body.value = original.body = filled.body = d.body
+    return next
+  }
+  const choose = (name) => loadPair({ target: name })
   const form = h(
     'div',
     { class: 'mr-form' },
-    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.target)), h('button', { type: 'button', class: 'icon-btn', disabled: !(info.reverse > 0), title: info.reverse > 0 ? (info.reverse > 1 ? t('Swap: {target} → {source} ({n} commits)', { target: info.target, source: info.source, n: info.reverse }) : t('Swap: {target} → {source} ({n} commit)', { target: info.target, source: info.source, n: info.reverse })) : t("Can't swap: {target} has nothing that {source} lacks", { target: info.target, source: info.source }), onClick: () => info.reverse > 0 && (close(), mergeRequestDialog(info.source, info.target, true)) }, icon('swap', 14))),
+    h('div', { class: 'mr-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, info.source)), icon('right', 14), h('span', { class: 'mr-target-ref' }, icon('branch', 10), targetBox), swapBtn),
+    pairNote,
     info.needsPush && h('div', { class: 'dim mr-note' }, icon('push', 12), info.upstream ? t('{branch} has commits not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote }) : t('{branch} is not on {remote} yet; it is pushed first.', { branch: info.source, remote: info.remote })),
     h(
       'div',
@@ -6466,10 +6579,13 @@ async function mergeRequestDialog(target, source, swapped) {
           'button',
           {
             type: 'button',
-            class: 'btn sm',
+            class: 'btn sm ai-write-btn',
             title: t('Write the title and description from the whole branch with AI'),
             onClick: async (e) => {
               const b = e.currentTarget
+              const pair = `${info.source}\n${info.target}`
+              aiWriting = true
+              targetInput.disabled = true // the pair stays what the AI is asked about
               b.disabled = true
               const t0 = Date.now()
               const tick = () => append(clear(b), [h('span', { class: 'ai-dots' }, h('i'), h('i'), h('i')), t('AI is writing… {n}s', { n: Math.floor((Date.now() - t0) / 1000) })])
@@ -6480,8 +6596,11 @@ async function mergeRequestDialog(target, source, swapped) {
               title.readOnly = body.readOnly = true
               try {
                 const r = await request('ai.mrDescription', { repo, target: info.target, source: info.source, instructions: store.get('aiPrefs', {}).instructions || '' }, 118000)
-                if (r.title) title.value = r.title
-                if (r.body) body.value = r.body
+                if (pair === `${info.source}\n${info.target}`) {
+                  // an answer for another pair is dropped: it would overwrite what that pair's fields show
+                  if (r.title) title.value = r.title
+                  if (r.body) body.value = r.body
+                }
               } catch (err) {
                 toast(err.message, 'error')
               } finally {
@@ -6489,7 +6608,9 @@ async function mergeRequestDialog(target, source, swapped) {
                 title.classList.remove('generating')
                 body.classList.remove('generating')
                 title.readOnly = body.readOnly = false
-                b.disabled = false
+                aiWriting = false
+                targetInput.disabled = busy
+                b.disabled = !info.target || loadingPair
                 append(clear(b), [icon('wand', 12), t('Write with AI')])
               }
             }
@@ -6505,9 +6626,9 @@ async function mergeRequestDialog(target, source, swapped) {
     gitlabOpts,
     h('label', { class: 'check' }, draft, t('Draft (Create now only)')),
     note,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: close }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
+    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
   )
-  drawButtons()
+  setPair(info)
   const box = h('div', { class: 'dialog mr-dialog', role: 'dialog' }, h('h3', null, isGh || isBb ? t('New pull request') : t('New merge request')), form)
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && softClose() }, box)
   mountOverlay(overlay, close)
@@ -6920,7 +7041,7 @@ async function mergeOptionsDialog(list, { title, message, ok }) {
 async function queueMerge(list, approve, options) {
   let r
   try {
-    r = await request('reviews.queue', { approve, items: list.map((it) => ({ ...it, ci: undefined, options, wantApprove: approve && !isMine(it) && !it.myApproved })) }, 30000)
+    r = await request('reviews.queue', { approve, locator: list[0]?.locator, items: list.map((it) => ({ ...it, ci: undefined, options, wantApprove: approve && !isMine(it) && !it.myApproved })) }, 30000)
   } catch (e) {
     return toast(e.message, 'error')
   }
@@ -7033,6 +7154,7 @@ async function refreshReviewsAfterAction() {
   if (state.tab === 'reviews') renderView({ force: true })
   renderTabs()
   await new Promise((r) => setTimeout(r, 700))
+  loadBranchMr({ force: true }) // a merge, close or approval may have changed the branch's open merge requests; not behind the slow list
   await loadReviews(true).catch(() => {})
   if (state.tab === 'reviews') renderView({ force: true })
 }
@@ -7443,7 +7565,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
   }
   if (!sheet.el.isConnected) return
   const own = isOwnMr(it)
-  const localRepo = !!(state.status && state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))
+  const localRepo = !!(state.status && (it.inOpenRepo || (state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))))
   const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open')
 
   const head = h(
@@ -7610,7 +7732,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
             (can || ci === 'running' || ci === 'pending') && h('div', { class: 'mrw-opts' }, h('label', { class: 'check' }, remove, t('Delete source branch')), h('label', { class: 'check' }, squash, t('Squash commits')))
           ),
           m.ready
-            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: async (e) => (await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), `${it.title}${squash.checked ? '\n' + t('Commits are squashed into one.') : ''}${remove.checked ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : ''}`, t('Merge'))) && act(e.currentTarget, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
+            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: async (e, btn = e.currentTarget) => (await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), `${it.title}${squash.checked ? '\n' + t('Commits are squashed into one.') : ''}${remove.checked ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : ''}`, t('Merge'))) && act(btn, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
             : m.canAuto && !m.autoSet
               ? h('button', { class: 'btn primary mrw-merge-btn', title: t('GitLab merges it as soon as the pipeline passes'), onClick: (e) => act(e.currentTarget, 'merge', { ...opts(), auto: true }, t('Setting…')) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
               : !m.autoSet && (ci === 'running' || ci === 'pending')
@@ -8046,6 +8168,65 @@ function ciBadge() {
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null
   const label = { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci.state]
   return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha }) }, ciIcon(ci.state), label)
+}
+/**
+ * The branch row's lookup: the open merge requests of the checked-out branch, asked of the worker in the
+ * background (never a spinner, a toast or a wait). The answer is kept for 5 minutes; an older request that
+ * lands after a newer one, or for another branch, is dropped.
+ */
+const BRANCH_MR_MS = 5 * 60 * 1000
+const branchMrKey = () => (state.repo && state.status?.branch ? `${state.repo}|${state.status.branch}` : '')
+async function loadBranchMr({ force = false } = {}) {
+  const m = state.branchMr
+  const key = branchMrKey()
+  if (!key) {
+    Object.assign(m, { key: '', answer: null, pending: false, seq: m.seq + 1 })
+    return
+  }
+  const same = key === m.key
+  if (same && !force && (m.pending || Date.now() - m.at < BRANCH_MR_MS)) return
+  const seq = m.seq + 1
+  const { repo } = state
+  const { branch } = state.status
+  Object.assign(m, { key, seq, pending: true, ...(same ? {} : { answer: null, at: 0 }) })
+  let answer = null
+  try {
+    answer = await request('mr.branch', { repo }, 30000)
+  } catch {}
+  if (m.seq !== seq) return // a newer lookup, a switch or a detached HEAD took over
+  m.pending = false
+  const ok = !!answer && key === branchMrKey() && answer.branch === branch
+  const failed = ok && answer.failed && !answer.noLogin // not signed in is an answer: nothing to retry
+  m.at = ok && !failed ? Date.now() : Date.now() - (BRANCH_MR_MS - 30000) // no answer: the next try is in 30 seconds, not on the next poll
+  // a failed lookup does not replace what is known about the same project and branch
+  const keep = failed && m.answer && m.answer.project === answer.project && m.answer.source === answer.source
+  if (ok && !keep) m.answer = answer
+  renderHeader()
+}
+/** The Create button, the pill of the open merge request, or nothing while there is no answer (or no sense). */
+function branchMrChip() {
+  const { answer, key } = state.branchMr
+  if (!answer?.eligible || key !== branchMrKey()) return null
+  const [first] = answer.items || []
+  if (first)
+    return h(
+      'button',
+      { class: 'pill mr-pill', title: t('Open {ref}: {title}', { ref: mrRef(first), title: first.title || '' }), onClick: () => openBranchMr(first) },
+      mrRef(first),
+      first.draft && h('span', null, ' ' + t('Draft')),
+      answer.items.length > 1 && h('span', { class: 'dim' }, ` +${answer.items.length - 1}`)
+    )
+  const noun = answer.kind === 'gitlab' ? t('merge request') : t('pull request')
+  return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog(undefined, undefined, false, { fromButton: true }) }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
+}
+/**
+ * The pill opens the merge request's detail sheet. On a repository of another machine the item names it
+ * (`locator`), so the sheet's requests run there, with the sign-in found there.
+ */
+function openBranchMr(item) {
+  const it = isRemotePath(state.repo) ? { ...item, locator: state.repo } : { ...item }
+  Object.defineProperty(it, 'inOpenRepo', { value: true }) // not enumerable: never sent to the worker
+  return reviewDetailSheet(it)
 }
 let ciLoading = false
 async function loadCi() {
@@ -8754,7 +8935,7 @@ async function reviewDiffSheet(it) {
       const r = await dialog({ title: t('Comment on {file}:{line}', { file: basename(file), line }), message: text.slice(0, 200), fields: [{ key: 'body', label: t('Comment'), type: 'textarea' }], ok: t('Comment') })
       if (!r?.body.trim()) return
       try {
-        await request('reviews.lineComment', { item: it, path: file, line, side, body: r.body }, 90000)
+        await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body }, 90000)
         toast(t('Comment posted'))
       } catch (e) {
         toast(e.message, 'error')
@@ -8776,7 +8957,7 @@ if (hasOrca) {
     // shown now: at once; hidden (another tab in front, Orca brings this one up next): when it shows
     window.orca.plugin?.on?.('ui.show', (ui = {}) => (isShown() ? applyUi(ui) : (queuedUi = ui)))
     // the status bar's ↻ checked MR / PR now: an open MR / PR tab reads the new list
-    window.orca.plugin?.on?.('reviews.changed', () => state.tab === 'reviews' && loadReviews(true, true).then(() => renderView({ force: true }), () => {}))
+    window.orca.plugin?.on?.('reviews.changed', () => (loadBranchMr({ force: true }), state.tab === 'reviews' && loadReviews(true, true).then(() => renderView({ force: true }), () => {})))
   } catch {}
   setTimeout(() => request('ui.pending', {}).then((p) => p && applyUi(p), () => {}), 800)
 }
