@@ -203,11 +203,19 @@ try {
   ok(/<<<<<<< current[\s\S]*main[\s\S]*>>>>>>> incoming/.test(ct.text) && ct.hasBase, 'conflictText via temp files on the host', ct.text)
   g(repo, 'merge', '--abort')
 
-  // interactive rebase: reword through the host's sh (no Node there)
+  // interactive rebase: reword through the host's sh (no Node there), with editors set in the host's
+  // environment (issue #13: they must not win over ours; the stand-in ssh passes this one on)
+  process.env.GIT_EDITOR = process.env.GIT_SEQUENCE_EDITOR = 'false'
   const base = g(repo, 'rev-parse', 'HEAD~2')
   const todo = await op('rebaseTodo', { base })
   await op('rebaseInteractive', { base, todo: todo.map((t, i) => (i === 0 ? { ...t, action: 'reword', message: 'reworded "on" host' } : { ...t, action: 'pick' })) })
   ok(g(repo, 'log', '-2', '--format=%s').split('\n').includes('reworded "on" host'), 'interactive rebase reword on the host', g(repo, 'log', '-3', '--format=%s'))
+  const before2 = +g(repo, 'rev-list', '--count', 'HEAD')
+  const plan2 = (await op('rebaseTodo', { base: g(repo, 'rev-parse', 'HEAD~2') })).map((t, i) => ({ ...t, action: i ? 'squash' : 'pick' }))
+  const sq = await op('rebaseInteractive', { base: g(repo, 'rev-parse', 'HEAD~2'), todo: plan2 }).then(() => '', (x) => x.message)
+  ok(!sq && +g(repo, 'rev-list', '--count', 'HEAD') === before2 - 1, 'interactive rebase squash on the host with GIT_EDITOR=false there', sq)
+  delete process.env.GIT_EDITOR
+  delete process.env.GIT_SEQUENCE_EDITOR
 
   // worktrees: listed and added by locator
   await op('worktreeAdd', { path: loc(path.join(W, 'wt two')), newBranch: 'wt-b' })

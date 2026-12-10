@@ -15,7 +15,12 @@ let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
+// An editor set where Orca started must not win over the worker's own (issue #13): `false` fails
+// at once where git would ask it. The worker keeps this environment; this test's own git does not.
+process.env.GIT_EDITOR = process.env.GIT_SEQUENCE_EDITOR = 'false'
 ;(await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)).default(orca)
+delete process.env.GIT_EDITOR
+delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
 const write = (f, t) => fs.writeFileSync(path.join(repo, f), t)
@@ -107,6 +112,26 @@ try {
   await op('rebaseInteractive', { base: 'HEAD~2', todo })
   const after = fs.readdirSync(process.env.TEMP || '/tmp').filter((f) => f.startsWith('orca-git-rebase-')).length
   ok(after === before, 'rebase temp dir cleaned')
+  // GIT_EDITOR / GIT_SEQUENCE_EDITOR=false where Orca started (issue #13): Commit merge and a squash still work
+  const gitPath = (p) => path.resolve(repo, g(repo, 'rev-parse', '--git-path', p))
+  g(repo, 'switch', '-q', '-c', 'ed-side')
+  commit('e.txt', 'side\n', 'ed side')
+  g(repo, 'switch', '-q', '-')
+  commit('e.txt', 'here\n', 'ed here')
+  try { g(repo, 'merge', 'ed-side') } catch {} // stops on the conflict
+  write('e.txt', 'both\n')
+  g(repo, 'add', 'e.txt')
+  const merged = await op('continue').then(() => '', (x) => x.message)
+  ok(!merged && !fs.existsSync(gitPath('MERGE_HEAD')) && g(repo, 'log', '-1', '--format=%p').split(' ').length === 2, 'Commit merge with GIT_EDITOR=false in the environment', merged)
+  commit('s.txt', '1\n', 'squash one')
+  commit('s.txt', '2\n', 'squash two')
+  const count = +g(repo, 'rev-list', '--count', 'HEAD')
+  const plan = g(repo, 'log', '--reverse', '--format=%H', 'HEAD~2..HEAD').split('\n').map((hash, i) => ({ action: i ? 'squash' : 'pick', hash }))
+  const squashed = await op('rebaseInteractive', { base: 'HEAD~2', todo: plan }).then(() => '', (x) => x.message)
+  const msg = g(repo, 'log', '-1', '--format=%B')
+  ok(!squashed && !fs.existsSync(gitPath('rebase-merge')) && +g(repo, 'rev-list', '--count', 'HEAD') === count - 1 && /squash one/.test(msg) && /squash two/.test(msg), 'interactive rebase squash with GIT_EDITOR and GIT_SEQUENCE_EDITOR=false in the environment', squashed || msg)
+  if (fs.existsSync(gitPath('rebase-merge'))) g(repo, 'rebase', '--abort')
+  if (fs.existsSync(gitPath('MERGE_HEAD'))) g(repo, 'merge', '--abort')
   // many tags (issue #8): refs over Orca's 1 MiB answer limit come in parts that join back losslessly
   const tip = g(repo, 'rev-parse', 'HEAD')
   const N = 22000

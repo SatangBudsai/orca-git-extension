@@ -61,6 +61,21 @@ function logCmd(args, code, ms, host) {
   CMD_LOG.push({ at: Date.now(), host: host || undefined, cmd: 'git ' + shown.map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' '), code, ms })
   if (CMD_LOG.length > 150) CMD_LOG.splice(0, CMD_LOG.length - 150)
 }
+/**
+ * Git takes GIT_EDITOR and GIT_SEQUENCE_EDITOR before `-c core.editor` / `-c sequence.editor` (git-var(1)),
+ * so one set where Orca started, or in a server's login shell, would win over ours (GIT_EDITOR=false
+ * stopped Commit merge; vim or `code --wait` would be opened). Our editor goes in both places.
+ * Only the leading `-c` pairs count: they are git's own options, not a message or a path further on.
+ */
+const EDITOR_VARS = { 'core.editor': 'GIT_EDITOR', 'sequence.editor': 'GIT_SEQUENCE_EDITOR' }
+function editorEnv(args) {
+  const env = {}
+  for (let i = 0; args[i] === '-c'; i += 2) {
+    const m = /^(core\.editor|sequence\.editor)=([\s\S]*)$/.exec(args[i + 1] || '')
+    if (m) env[EDITOR_VARS[m[1]]] = m[2]
+  }
+  return env
+}
 function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw } = {}) {
   const t0 = Date.now()
   const host = currentHost()
@@ -68,6 +83,7 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     GIT_TERMINAL_PROMPT: '0', // never hang waiting for a password prompt
     GIT_OPTIONAL_LOCKS: '0',
     LC_ALL: 'C',
+    ...editorEnv(args),
     ...env
   }
   const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${args[0]}` } // keep answers well under the 1 MiB-ish budget after trimming
@@ -4350,7 +4366,7 @@ const ops = {
   continue: async (r) => {
     const s = await repoState(r)
     if (!s) throw new GitError('nothing to continue')
-    // core.editor=true keeps git from opening an editor for the merge message
+    // core.editor=true keeps git from opening an editor for the merge message (GIT_EDITOR too: see editorEnv)
     return git(r, ['-c', 'core.editor=true', s, '--continue'])
   },
   skip: async (r) => {
