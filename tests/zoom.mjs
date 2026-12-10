@@ -174,6 +174,18 @@ const gx2 = await gripAt()
 check(Math.abs(gx2 - (gx - 90)) < 3, 'column edge follows the pointer at 150%', JSON.stringify({ from: gx, to: gx2, wanted: gx - 90 }))
 await page.mouse.click(gx2, gy, { count: 2 }) // back to its usual width
 check(Math.abs((await gripAt()) - gx) < 3, 'double-click puts the column back', await gripAt())
+// the same line dragged down in the rows, and the sidebar's edge, stay under the pointer too
+const ry = await page.$$eval('.commit-row', (r) => { const b = r[2].getBoundingClientRect(); return b.y + b.height / 2 })
+await page.mouse.move(gx, ry); await page.mouse.down(); await page.mouse.move(gx - 40, ry, { steps: 5 }); await page.mouse.move(gx - 80, ry, { steps: 5 }); await page.mouse.up()
+check(Math.abs((await gripAt()) - (gx - 80)) < 3, 'column line dragged in the rows follows the pointer at 150%', JSON.stringify({ from: gx, to: await gripAt(), wanted: gx - 80 }))
+await page.mouse.click(gx - 80, ry, { count: 2 })
+check(Math.abs((await gripAt()) - gx) < 3, 'double-click on the line in the rows puts the column back', await gripAt())
+const sideAt = () => page.$eval('.side-grip', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height * 0.6 } })
+const s0 = await sideAt()
+await page.mouse.move(s0.x, s0.y); await page.mouse.down(); await page.mouse.move(s0.x + 30, s0.y, { steps: 5 }); await page.mouse.move(s0.x + 60, s0.y, { steps: 5 }); await page.mouse.up()
+check(Math.abs((await sideAt()).x - (s0.x + 60)) < 3, 'sidebar edge follows the pointer at 150%', JSON.stringify({ from: s0.x, to: (await sideAt()).x, wanted: s0.x + 60 }))
+await page.mouse.click(s0.x + 60, s0.y, { count: 2 })
+check(Math.abs((await sideAt()).x - s0.x) < 3, 'double-click puts the sidebar back', (await sideAt()).x)
 // remembered after reload
 await page.reload({ waitUntil: 'domcontentloaded' }); await until(() => page.$$eval('.commit-row', (r) => r.length >= 3), 'graph rows again')
 check((await zoomOf()) === '1.5', 'zoom kept after reload', await zoomOf())

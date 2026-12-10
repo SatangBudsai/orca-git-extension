@@ -22,9 +22,10 @@ Requires Orca 1.4.248 or later and `git` on your PATH (and on your servers, for 
 ### See the history
 The graph shows every branch with its own colour; the same colour marks that branch's labels. Click a
 commit and its details open beside the graph, so you can step through commits with ↑ ↓ while the list
-stays in view. Drag the lines between the column titles (Graph, Message, Author, Date, Commit) to make a
-column wider or narrower, for a wide graph or a long message; the widths are kept, and a double-click on a
-line puts that column back. Search finds messages, authors, changed files, hashes, branches and tags as you type.
+stays in view. Drag the line between two columns (Graph, Message, Author, Date, Commit), on their titles or
+anywhere down the list, to make a column wider or narrower, for a wide graph or a long message; the edge of
+the Branches / Remotes / Tags sidebar drags the same way. The widths are kept, and a double-click on a line
+puts it back. Search finds messages, authors, changed files, hashes, branches and tags as you type.
 Right-click any commit for checkout, branch, tag, merge, rebase, cherry-pick, revert, reset and more.
 Drag a branch onto the one you are on to merge it, onto another to rebase, or onto Remotes to push.
 **Explain** asks AI what a commit (or a merge request) changes and why, in plain words. A file's page shows

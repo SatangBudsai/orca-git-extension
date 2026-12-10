@@ -215,7 +215,11 @@ header { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; 
 .sync { display: inline-flex; gap: 8px; color: var(--t2); font-size: 12px; }
 
 /* ---------- layout: sidebar + main ---------- */
-.wide-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); border-top: 1px solid var(--line); }
+.wide-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 260px) minmax(0, 1fr); border-top: 1px solid var(--line); }
+/* the sidebar's edge: drag to resize (over its border, clear of its scrollbar), a double-click resets */
+.side-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--side-w, 260px) - 2px); width: 7px; cursor: col-resize; z-index: 6; touch-action: none; }
+.side-grip::after { content: ''; position: absolute; top: 0; bottom: 0; left: 1px; width: 3px; transition: background-color .12s; }
+.side-grip:hover::after, .side-grip:active::after { background: var(--ren); }
 .wide-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 main { flex: 1; overflow: auto; position: relative; }
 #side { overflow: auto; padding: 8px 0 16px; background: var(--raised); border-right: 1px solid var(--line); }
@@ -308,7 +312,10 @@ nav.tabs::-webkit-scrollbar { display: none; }
 .col-grip.r { right: -10px; }
 .col-grip.l { left: -10px; }
 .col-grip::after { content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; border-radius: 1px; background: var(--line-hi); }
-.col-grip:hover::after, .col-grip:active::after { left: 3px; width: 3px; top: 3px; bottom: 3px; background: var(--ren); }
+.col-grip:hover::after, .col-grip:active::after, .col-grip.hot::after { left: 3px; width: 3px; top: 3px; bottom: 3px; background: var(--ren); }
+/* over a column line in the rows: the same resize as on its title */
+.on-col-edge, .on-col-edge * { cursor: col-resize !important; }
+.on-col-edge .commit-row:hover .row-actions { display: none; } /* the hover buttons give way on a line they cover */
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .graph-head + .date-float-wrap { top: 30px; }
 .graph-head ~ div .commit-row { scroll-margin-top: 30px; }
@@ -727,6 +734,7 @@ span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: 11px; }
   .branch-chip { max-width: calc(70vw / var(--zoom, 1)); }
   /* sidebar becomes a drawer */
   .wide-body { grid-template-columns: 1fr; }
+  .side-grip { display: none; }
   #side { display: block; position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: min(calc(86vw / var(--zoom, 1)), 340px); transform: translateX(-100%); transition: transform .22s var(--ease); box-shadow: var(--shadow); padding-top: 12px; }
   body.side-open #side { transform: none; }
   .side-backdrop { display: block; position: fixed; inset: 0; z-index: var(--z-backdrop); background: rgba(0, 0, 0, .45); opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -5461,44 +5469,122 @@ function applyGraphCols() {
   }
 }
 if (IN_TAB) applyGraphCols()
+/**
+ * Drag one edge with the pointer that went down in `e` (captured by `el`): `size(start + moved)` sets the
+ * new size, `done()` keeps it. Pointer moves are screen pixels, sizes CSS pixels: divided by the zoom.
+ */
+function dragEdge(e, el, { start, size, done, sign = 1 }) {
+  e.preventDefault()
+  e.stopPropagation()
+  const x0 = e.clientX
+  el.setPointerCapture(e.pointerId)
+  document.body.classList.add('col-resizing')
+  const move = (ev) => size(start + ((ev.clientX - x0) / ZOOM) * sign)
+  el.addEventListener('pointermove', move)
+  el.addEventListener(
+    'lostpointercapture',
+    () => {
+      el.removeEventListener('pointermove', move)
+      document.body.classList.remove('col-resizing')
+      done()
+    },
+    { once: true }
+  )
+}
+/** Resize a graph column from its edge's grip `grip` (in the header): the header's own grip, or the rows under its line. */
+function dragColumn(e, el, grip) {
+  const key = grip.dataset.col
+  const cell = grip.parentElement
+  const msg = cell.parentElement.querySelector('.commit-text')
+  const start = cell.offsetWidth
+  const most = start + Math.max(0, (msg ? msg.offsetWidth : 0) - MESSAGE_MIN)
+  dragEdge(e, el, {
+    start,
+    sign: grip.classList.contains('l') ? -1 : 1,
+    size: (w) => document.documentElement.style.setProperty(`--col-${key}`, `${Math.round(Math.max(GRAPH_COL_MIN[key], Math.min(w, most)))}px`),
+    done: () => cell.offsetWidth !== start && store.set('graphCols', { ...store.get('graphCols', {}), [key]: cell.offsetWidth })
+  })
+}
+function resetColumn(key) {
+  const w = store.get('graphCols', {})
+  delete w[key]
+  store.set('graphCols', w)
+  applyGraphCols() // the graph goes back to fitting its lanes, the others to their usual width
+}
 /** A resize handle on a header cell's edge: right of the graph, left of the columns after the message. */
 function colGrip(key, leftEdge) {
-  const grip = h('div', { class: `col-grip ${leftEdge ? 'l' : 'r'}`, title: t('Drag to resize, double-click to reset') })
-  grip.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return
-    e.preventDefault()
-    e.stopPropagation()
-    const cell = grip.parentElement
-    const msg = cell.parentElement.querySelector('.commit-text')
-    const start = cell.offsetWidth
-    const most = start + Math.max(0, (msg ? msg.offsetWidth : 0) - MESSAGE_MIN)
-    const x0 = e.clientX
-    grip.setPointerCapture(e.pointerId)
-    document.body.classList.add('col-resizing')
-    const move = (ev) => {
-      const d = ((ev.clientX - x0) / ZOOM) * (leftEdge ? -1 : 1)
-      document.documentElement.style.setProperty(`--col-${key}`, `${Math.round(Math.max(GRAPH_COL_MIN[key], Math.min(start + d, most)))}px`)
-    }
-    grip.addEventListener('pointermove', move)
-    grip.addEventListener(
-      'lostpointercapture',
-      () => {
-        grip.removeEventListener('pointermove', move)
-        document.body.classList.remove('col-resizing')
-        if (cell.offsetWidth !== start) store.set('graphCols', { ...store.get('graphCols', {}), [key]: cell.offsetWidth })
-      },
-      { once: true }
-    )
-  })
-  grip.addEventListener('dblclick', (e) => {
-    e.stopPropagation()
-    const w = store.get('graphCols', {})
-    delete w[key]
-    store.set('graphCols', w)
-    applyGraphCols() // the graph goes back to fitting its lanes, the others to their usual width
-  })
+  const grip = h('div', { class: `col-grip ${leftEdge ? 'l' : 'r'}`, 'data-col': key, title: t('Drag to resize, double-click to reset') })
+  grip.addEventListener('pointerdown', (e) => e.button === 0 && dragColumn(e, grip, grip))
+  grip.addEventListener('dblclick', (e) => (e.stopPropagation(), resetColumn(key)))
   return grip
 }
+/**
+ * The same edges all the way down the list: over a column line in the rows the pointer resizes that
+ * column, as on its title (the line is the gap between two cells, never a cell's text or a button).
+ */
+function colEdgesInRows(list, head) {
+  let hot = null
+  // the title's grip whose strip is under x (a hidden column's grip has no width)
+  const gripAt = (x) => {
+    for (const g of head.querySelectorAll('.col-grip')) {
+      const r = g.getBoundingClientRect()
+      if (r.width && x >= r.left && x <= r.right) return g
+    }
+    return null
+  }
+  // a row's own controls keep the pointer; the hover buttons are the exception: they sit over the date
+  // and hash, and give way (hidden) on the line between them
+  const busy = (e) => e.target.closest?.('button, a, input, [draggable="true"]') && !e.target.closest('.row-actions')
+  const edgeAt = (e) => (busy(e) || !e.target.closest?.('.commit-row') ? null : gripAt(e.clientX))
+  const light = (grip) => {
+    if (grip === hot) return
+    hot?.classList.remove('hot')
+    hot = grip
+    hot?.classList.add('hot') // its title's line lights up as on hover there
+    list.classList.toggle('on-col-edge', !!hot)
+  }
+  list.addEventListener('pointermove', (e) => !document.body.classList.contains('col-resizing') && light(edgeAt(e)))
+  list.addEventListener('pointerleave', () => !document.body.classList.contains('col-resizing') && light(null))
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.button === 0 && edgeAt(e)
+    if (!grip) return
+    light(grip)
+    dragColumn(e, list, grip) // captured by the list: the row under the line is not clicked
+  })
+  // the two clicks went to the list (it held the pointer), so the double-click names the list
+  list.addEventListener('dblclick', (e) => {
+    const grip = (e.target === list || e.target.closest?.('.commit-row')) && !busy(e) && gripAt(e.clientX)
+    if (grip) (e.stopPropagation(), resetColumn(grip.dataset.col))
+  })
+}
+
+/* ---------- the sidebar: its edge drags to resize (remembered), a double-click resets ---------- */
+const SIDE_MIN = 160
+function applySideWidth() {
+  const w = store.get('sideWidth', 0)
+  if (w > 0) document.documentElement.style.setProperty('--side-w', `${w}px`)
+  else document.documentElement.style.removeProperty('--side-w')
+}
+function sideGrip() {
+  const body = document.querySelector('.wide-body')
+  const side = document.getElementById('side')
+  if (!body || !side) return
+  applySideWidth()
+  const grip = h('div', { class: 'side-grip', title: t('Drag to resize, double-click to reset') })
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    const start = side.offsetWidth
+    const most = Math.max(SIDE_MIN, Math.min(640, body.offsetWidth - 360)) // the graph keeps room
+    dragEdge(e, grip, {
+      start,
+      size: (w) => document.documentElement.style.setProperty('--side-w', `${Math.round(Math.max(SIDE_MIN, Math.min(w, most)))}px`),
+      done: () => side.offsetWidth !== start && store.set('sideWidth', side.offsetWidth)
+    })
+  })
+  grip.addEventListener('dblclick', () => (store.set('sideWidth', 0), applySideWidth()))
+  body.append(grip)
+}
+if (IN_TAB) sideGrip()
 /** The graph's column titles, pinned while the list scrolls; their edges resize the columns. */
 function graphHead(hasGraph) {
   const label = (text) => h('span', { class: 'ellipsis' }, text)
@@ -5818,8 +5904,10 @@ async function viewHistory() {
   // the graph column fits its lanes unless a width was chosen; a search has no graph, only a margin
   root.style.setProperty('--graph-auto', `${width}px`)
   if (!rows) root.style.setProperty('--col-graph', '8px')
-  if (IN_TAB) root.querySelector('.date-float-wrap')?.before(graphHead(!!rows))
+  const head = IN_TAB ? graphHead(!!rows) : null
+  if (head) root.querySelector('.date-float-wrap')?.before(head)
   const list = h('div')
+  if (head && root.contains(head)) colEdgesInRows(list, head)
   const frag = document.createDocumentFragment()
   const names = state.localNames ? [...state.localNames].sort().join(' ') : '' // branch names cannot hold spaces
   H.commits.forEach((c, i) => {

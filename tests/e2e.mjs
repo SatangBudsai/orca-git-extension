@@ -287,6 +287,76 @@ await step('graph columns: a header edge drags to resize, kept after reopening, 
   await until(() => exists('.graph-head .col-graph .col-grip'), 'graph handle back after the search')
 })
 
+await step('graph columns and sidebar: any point of a column line or the sidebar edge drags, double-click resets', async () => {
+  await until(() => page.$$eval('.commit-row', (r) => r.length >= 5), 'graph rows')
+  const widths = () => page.$eval('.commit-row', (r) => Object.fromEntries(['col-graph', 'commit-text', 'col-date', 'col-hash'].map((c) => [c, Math.round(r.querySelector('.' + c).getBoundingClientRect().width)])))
+  // a point on a column's line, down in the rows (the 4th row), not on its title
+  const lineAt = (col) => page.evaluate((col) => {
+    const g = document.querySelector(`.graph-head .${col} .col-grip`).getBoundingClientRect()
+    const r = document.querySelectorAll('.commit-row')[3].getBoundingClientRect()
+    return { x: g.x + g.width / 2, y: r.y + r.height / 2 }
+  }, col)
+  const opened = () => page.evaluate(() => document.querySelectorAll('.commit-row.selected').length + document.querySelectorAll('.overlay, .sheet').length)
+  async function drag(p, dx) {
+    await page.mouse.move(p.x, p.y)
+    await page.mouse.down()
+    await page.mouse.move(p.x + dx / 2, p.y, { steps: 4 })
+    await page.mouse.move(p.x + dx, p.y, { steps: 4 })
+    await page.mouse.up()
+  }
+  const w0 = await widths()
+  const open0 = await opened()
+  // over the line: the resize cursor, and its title's grip lights up; over the message: neither
+  const p = await lineAt('col-date')
+  await page.mouse.move(p.x, p.y)
+  const over = await page.evaluate(({ x, y }) => ({ cursor: getComputedStyle(document.elementFromPoint(x, y)).cursor, hot: !!document.querySelector('.graph-head .col-date .col-grip.hot') }), p)
+  if (over.cursor !== 'col-resize' || !over.hot) throw new Error(`over a column line in the rows: cursor ${over.cursor}, title grip lit ${over.hot}`)
+  const m = await page.$eval('.commit-row:nth-child(4) .s', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + 5, y: b.y + b.height / 2 } })
+  await page.mouse.move(m.x, m.y)
+  if ((await page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)).cursor, m)) === 'col-resize') throw new Error('the message shows the resize cursor')
+  // drags in the rows resize like the titles do, and open no commit
+  await drag(await lineAt('col-date'), -40) // the date's left edge: left widens it
+  await drag(await lineAt('col-graph'), 50)
+  await drag(await lineAt('col-hash'), -30) // the line under the row's hover buttons
+  const w1 = await widths()
+  if (Math.abs(w1['col-date'] - w0['col-date'] - 40) > 2) throw new Error(`date ${w0['col-date']} → ${w1['col-date']}, wanted +40 (dragged in the rows)`)
+  if (Math.abs(w1['col-graph'] - w0['col-graph'] - 50) > 2) throw new Error(`graph ${w0['col-graph']} → ${w1['col-graph']}, wanted +50 (dragged in the rows)`)
+  if (Math.abs(w1['col-hash'] - w0['col-hash'] - 30) > 2) throw new Error(`hash ${w0['col-hash']} → ${w1['col-hash']}, wanted +30 (dragged under the hover buttons)`)
+  if ((await opened()) !== open0) throw new Error('dragging a column line in the rows opened a commit')
+  const q = await lineAt('col-date')
+  await page.mouse.click(q.x, q.y)
+  if ((await opened()) !== open0) throw new Error('a click on a column line opened a commit')
+  // a double-click on the line in the rows puts the column back
+  for (const col of ['col-date', 'col-graph', 'col-hash']) {
+    const d = await lineAt(col)
+    await page.mouse.click(d.x, d.y, { count: 2 })
+  }
+  const w2 = await widths()
+  for (const c of ['col-date', 'col-graph', 'col-hash']) if (Math.abs(w2[c] - w0[c]) > 1) throw new Error(`double-click in the rows left ${c} at ${w2[c]}px, not ${w0[c]}px`)
+  if ((await opened()) !== open0) throw new Error('double-clicking a column line opened a commit')
+
+  // the sidebar's edge: any height, kept after reopening, a double-click resets
+  const sideW = () => page.$eval('#side', (e) => Math.round(e.getBoundingClientRect().width))
+  const edge = (yFrac) => page.$eval('.side-grip', (e, f) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height * f } }, yFrac)
+  const s0 = await sideW()
+  await drag(await edge(0.8), 90)
+  const s1 = await sideW()
+  if (Math.abs(s1 - s0 - 90) > 2) throw new Error(`sidebar ${s0} → ${s1}px, wanted +90`)
+  const titlesLineUp = () => page.evaluate(() => ['col-graph', 'commit-text', 'col-date'].every((c) => Math.abs(document.querySelector('.graph-head .' + c).getBoundingClientRect().left - document.querySelector('.commit-row .' + c).getBoundingClientRect().left) < 1.5))
+  if (!(await titlesLineUp())) throw new Error('titles and rows drift apart after the sidebar is resized')
+  await drag(await edge(0.3), -5000)
+  if ((await sideW()) < 150) throw new Error(`the sidebar was squeezed to ${await sideW()}px`)
+  await drag(await edge(0.3), 300)
+  const kept = await sideW()
+  await shot('01c-sidebar-resized')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await until(() => page.$$eval('.commit-row', (r) => r.length >= 5), 'graph rows after reopening')
+  if (Math.abs((await sideW()) - kept) > 1) throw new Error(`the sidebar was ${kept}px, ${await sideW()}px after reopening`)
+  const e2 = await edge(0.5)
+  await page.mouse.click(e2.x, e2.y, { count: 2 })
+  if (Math.abs((await sideW()) - s0) > 1) throw new Error(`double-click left the sidebar at ${await sideW()}px, not ${s0}px`)
+})
+
 await step('split view: a commit opens docked beside the graph; arrows follow; Esc closes', async () => {
   await clickText('.commit-row', 'Add b')
   await until(() => page.$eval('.sheet.dock', (e) => e.textContent.includes('b.txt')).catch(() => false), 'docked details list b.txt')

@@ -207,7 +207,11 @@ header { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; 
 .sync { display: inline-flex; gap: 8px; color: var(--t2); font-size: 12px; }
 
 /* ---------- layout: sidebar + main ---------- */
-.wide-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); border-top: 1px solid var(--line); }
+.wide-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 260px) minmax(0, 1fr); border-top: 1px solid var(--line); }
+/* the sidebar's edge: drag to resize (over its border, clear of its scrollbar), a double-click resets */
+.side-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--side-w, 260px) - 2px); width: 7px; cursor: col-resize; z-index: 6; touch-action: none; }
+.side-grip::after { content: ''; position: absolute; top: 0; bottom: 0; left: 1px; width: 3px; transition: background-color .12s; }
+.side-grip:hover::after, .side-grip:active::after { background: var(--ren); }
 .wide-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 main { flex: 1; overflow: auto; position: relative; }
 #side { overflow: auto; padding: 8px 0 16px; background: var(--raised); border-right: 1px solid var(--line); }
@@ -300,7 +304,10 @@ nav.tabs::-webkit-scrollbar { display: none; }
 .col-grip.r { right: -10px; }
 .col-grip.l { left: -10px; }
 .col-grip::after { content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; border-radius: 1px; background: var(--line-hi); }
-.col-grip:hover::after, .col-grip:active::after { left: 3px; width: 3px; top: 3px; bottom: 3px; background: var(--ren); }
+.col-grip:hover::after, .col-grip:active::after, .col-grip.hot::after { left: 3px; width: 3px; top: 3px; bottom: 3px; background: var(--ren); }
+/* over a column line in the rows: the same resize as on its title */
+.on-col-edge, .on-col-edge * { cursor: col-resize !important; }
+.on-col-edge .commit-row:hover .row-actions { display: none; } /* the hover buttons give way on a line they cover */
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .graph-head + .date-float-wrap { top: 30px; }
 .graph-head ~ div .commit-row { scroll-margin-top: 30px; }
@@ -719,6 +726,7 @@ span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: 11px; }
   .branch-chip { max-width: calc(70vw / var(--zoom, 1)); }
   /* sidebar becomes a drawer */
   .wide-body { grid-template-columns: 1fr; }
+  .side-grip { display: none; }
   #side { display: block; position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: min(calc(86vw / var(--zoom, 1)), 340px); transform: translateX(-100%); transition: transform .22s var(--ease); box-shadow: var(--shadow); padding-top: 12px; }
   body.side-open #side { transform: none; }
   .side-backdrop { display: block; position: fixed; inset: 0; z-index: var(--z-backdrop); background: rgba(0, 0, 0, .45); opacity: 0; pointer-events: none; transition: opacity .2s; }
