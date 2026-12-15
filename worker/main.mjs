@@ -649,6 +649,48 @@ async function fileImage(repo, { ref = '', file }) {
   if (buf.length > 3 * 1024 * 1024) throw new GitError('Image is larger than 3 MB: open it in the editor to view')
   return { src: `data:${type};base64,${buf.toString('base64')}`, size: buf.length }
 }
+const TEXT_MAX_BYTES = 2 * 1024 * 1024
+const TEXT_MAX_LINES = 20_000
+const TEXT_BINARY_PROBE = 8_000
+function tooManyLines(buf) {
+  if (!buf.length) return false
+  let lines = 0
+  let i = -1
+  while ((i = buf.indexOf(10, i + 1)) !== -1) {
+    if (++lines > TEXT_MAX_LINES) return true
+  }
+  return buf[buf.length - 1] !== 10 && ++lines > TEXT_MAX_LINES
+}
+/** A text file at a revision ('' = working tree, ':' = index, else a revision) with its content id. */
+async function fileText(repo, { ref = '', file } = {}) {
+  const f = String(file || '')
+  if (!f) throw new GitError('file is required')
+  const r = ref == null ? '' : String(ref)
+  if (r.startsWith('-')) throw new GitError('bad revision')
+  let buf, id
+  if (r === '') {
+    try {
+      const p = await workPath(repo, f)
+      if ((await fsx.size(p)) > TEXT_MAX_BYTES) return { tooLarge: true }
+      buf = await fsx.read(p)
+    } catch (e) {
+      throw e instanceof GitError ? e : new GitError(e.message)
+    }
+  } else {
+    const spec = r === ':' ? `:0:${f}` : `${r}:${f}`
+    id = (await git(repo, ['rev-parse', spec])).trim()
+    if (Number((await git(repo, ['cat-file', '-s', id])).trim()) > TEXT_MAX_BYTES) return { tooLarge: true }
+    buf = await git(repo, ['cat-file', 'blob', id], { raw: true })
+  }
+  if (buf.length > TEXT_MAX_BYTES) return { tooLarge: true }
+  if (buf.subarray(0, TEXT_BINARY_PROBE).includes(0)) return { binary: true }
+  if (tooManyLines(buf)) return { tooLarge: true }
+  if (!id) {
+    const top = (await paths(repo)).toplevel
+    id = (await git(top, ['hash-object', '--stdin', `--path=${f}`], { input: buf })).trim()
+  }
+  return { text: buf.toString('utf8'), bytes: buf.length, id }
+}
 const devNull = () => (process.platform === 'win32' ? 'NUL' : '/dev/null')
 
 // ---------- log ----------
@@ -1133,7 +1175,7 @@ const stashRef = (r) => {
 /** Run any program; resolves { code, stdout, stderr }. `shell` is needed for .cmd shims on Windows. */
 // Tests start a stand-in for gh and glab instead (the name shown to people stays gh or glab)
 const TOOL_BINS = { gh: process.env.GIT_CONTROL_GH_BIN || 'gh', glab: process.env.GIT_CONTROL_GLAB_BIN || 'glab' }
-function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env } = {}) {
+function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env, raw = false, maxBytes = 0 } = {}) {
   const bin = TOOL_BINS[name] || name
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
@@ -1143,16 +1185,32 @@ function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env 
     const child = /\.mjs$/.test(bin) ? spawn(process.execPath, [bin, ...args], { cwd, windowsHide: true, env: env ? { ...BASE_ENV, ...env } : BASE_ENV }) : spawn(bin, args, { cwd, shell, windowsHide: true, env: env ? { ...BASE_ENV, ...env } : BASE_ENV })
     const out = []
     const err = []
+    let outLen = 0
+    let tooLarge = false
     const timer = setTimeout(() => {
       err.push(Buffer.from(`\n${name} timed out after ${Math.round(timeout / 1000)} s`))
       child.kill()
     }, timeout)
-    child.stdout.on('data', (d) => out.push(d))
+    child.stdout.on('data', (d) => {
+      if (tooLarge) return
+      outLen += d.length
+      if (maxBytes > 0 && outLen > maxBytes) {
+        tooLarge = true
+        out.length = 0
+        child.kill()
+        return
+      }
+      out.push(d)
+    })
     child.stderr.on('data', (d) => err.push(d))
-    child.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }))
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      resolve({ code: -1, stdout: raw ? Buffer.alloc(0) : '', stderr: e.message })
+    })
     child.on('close', (code) => {
       clearTimeout(timer)
-      resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
+      const buf = tooLarge ? Buffer.alloc(0) : Buffer.concat(out)
+      resolve({ code, stdout: raw ? buf : buf.toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), ...(tooLarge ? { tooLarge: true } : {}) })
     })
     child.stdin.on('error', () => {})
     child.stdin.end(input ?? '')
@@ -1409,8 +1467,8 @@ function apiBase(where) {
 const authStyle = new Map() // GitLab host → 'pat' | 'bearer': how its token is sent
 const bbHold = new Map() // Bitbucket host → when its rate limit lifts (ms)
 
-/** Call the GitHub/GitLab REST API with the saved Git login. Resolves the JSON (or text with `raw`). */
-async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total } = {}) {
+/** Send one authenticated REST request to GitHub, GitLab or Bitbucket with the saved Git login. */
+async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
   // Bitbucket said "too many requests": every call waits until it lifts instead of making it worse
   const hold = bbHold.get(where.host)
   if (hold && hold > Date.now()) throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP 429); it lifts at ${new Date(hold).toLocaleTimeString()}`), { status: 429, resetAt: hold })
@@ -1428,22 +1486,25 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(60_000)
     })
-  let res
   try {
     // GitLab: an OAuth token works as Bearer; a personal access token only as PRIVATE-TOKEN. Remember
     // which one this host took, so every later request is one request, not a refused one and a retry.
     const styleKey = `${where.protocol}://${where.host}`
     const pat = where.kind === 'gitlab' && authStyle.get(styleKey) === 'pat'
-    if (where.kind === 'bitbucket') res = await bitbucketSend(send, styleKey, cred, cwd)
-    else res = await send(pat ? { 'PRIVATE-TOKEN': cred.token } : { Authorization: `Bearer ${cred.token}` })
+    if (where.kind === 'bitbucket') return await bitbucketSend(send, styleKey, cred, cwd)
+    let res = await send(pat ? { 'PRIVATE-TOKEN': cred.token } : { Authorization: `Bearer ${cred.token}` })
     if (res.status === 401 && where.kind === 'gitlab') {
+      res.body?.cancel().catch(() => {})
       res = await send(pat ? { Authorization: `Bearer ${cred.token}` } : { 'PRIVATE-TOKEN': cred.token })
       if (res.status !== 401) authStyle.set(styleKey, pat ? 'bearer' : 'pat')
     }
+    return res
   } catch (e) {
     throw new GitError(`${where.host} could not be reached: ${e.cause?.message || e.message}`)
   }
-  const text = await res.text()
+}
+
+function forgeError(where, res, text) {
   let json = null
   try {
     json = text ? JSON.parse(text) : null
@@ -1452,25 +1513,75 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
   if ((res.status === 403 || res.status === 429) && (RATE_LIMIT.test(json?.message || '') || res.headers.get('x-ratelimit-remaining') === '0' || (res.status === 429 && where.kind === 'bitbucket'))) {
     let reset = +res.headers.get('x-ratelimit-reset') * 1000 || (+res.headers.get('retry-after') ? Date.now() + +res.headers.get('retry-after') * 1000 : 0)
     if (where.kind === 'bitbucket') bbHold.set(where.host, (reset ||= Date.now() + 60_000))
-    throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP ${res.status})${reset ? `; it lifts at ${new Date(reset).toLocaleTimeString()}` : ''}`), { status: res.status, resetAt: reset || null })
+    return Object.assign(new GitError(`${where.host} rate limit reached (HTTP ${res.status})${reset ? `; it lifts at ${new Date(reset).toLocaleTimeString()}` : ''}`), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
-    throw Object.assign(
+    return Object.assign(
       new GitError(`The saved Git login for ${where.host} is not allowed to do this (HTTP ${res.status}${detail ? `: ${detail}` : ''}). It may lack the API scope; use the web page instead.${hint}`),
       { data: { kind: 'git-login-denied', status: res.status }, status: res.status }
     )
   }
-  if (!res.ok) {
-    const detail = json ? [json.message, json.error?.message, ...(Array.isArray(json.errors) ? json.errors.map((x) => x.message || x) : json.errors ? [JSON.stringify(json.errors)] : [])].filter(Boolean).join('; ') || JSON.stringify(json) : text.slice(0, 300)
-    throw Object.assign(new GitError(`${where.host}: ${detail || `HTTP ${res.status}`}`), { status: res.status, json })
+  const detail = json ? [json.message, json.error?.message, ...(Array.isArray(json.errors) ? json.errors.map((x) => x.message || x) : json.errors ? [JSON.stringify(json.errors)] : [])].filter(Boolean).join('; ') || JSON.stringify(json) : text.slice(0, 300)
+  return Object.assign(new GitError(`${where.host}: ${detail || `HTTP ${res.status}`}`), { status: res.status, json })
+}
+
+async function readBodyBytes(res, max) {
+  if (!res.headers.get('content-encoding') && Number(res.headers.get('content-length')) > max) {
+    await res.body?.cancel().catch(() => {})
+    return { tooLarge: true }
   }
+  if (!res.body) return { bytes: Buffer.alloc(0) }
+  const reader = res.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > max) {
+        chunks.length = 0
+        await reader.cancel().catch(() => {})
+        return { tooLarge: true }
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return { bytes: Buffer.concat(chunks, total) }
+}
+
+/** Call the GitHub/GitLab REST API with the saved Git login. Resolves the JSON (or text with `raw`). */
+async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total } = {}) {
+  const res = await forgeFetch(where, method, apiPath, { body, accept, cwd })
+  const text = await res.text()
+  if (!res.ok) throw forgeError(where, res, text)
+  if (raw) return text
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {}
   // total: GitLab's count of everything a list has (X-Total), with the first page
   if (total) return { json, total: +res.headers.get('x-total') || (Array.isArray(json) ? json.length : 0) }
-  return raw ? text : json
+  return json
+}
+
+/** GET raw bytes from GitHub/GitLab/Bitbucket, stopping as soon as the body exceeds `max` bytes. */
+async function forgeBytes(where, apiPath, { accept, max = TEXT_MAX_BYTES, cwd } = {}) {
+  const res = await forgeFetch(where, 'GET', apiPath, { accept, cwd })
+  let r
+  try {
+    r = await readBodyBytes(res, res.ok ? max : 64 * 1024)
+  } catch (e) {
+    throw new GitError(`${where.host} could not be reached: ${e.cause?.message || e.message}`)
+  }
+  if (!res.ok) throw forgeError(where, res, r.bytes ? r.bytes.toString('utf8') : '')
+  return r.tooLarge ? { status: res.status, tooLarge: true } : { status: res.status, bytes: r.bytes }
 }
 
 /**
@@ -1767,12 +1878,11 @@ async function mrPeople(repo, { query = '' } = {}) {
     return { people, me: me?.login ? { id: me.id, username: me.login, name: me.name || me.login } : null, via, kind: 'github', defaults: {} }
   }
   const p = projectPath(w.path)
-  const [list, me, proj] = await Promise.all([
-    forgeCall(w, via, 'GET', `/projects/${p}/members/all?per_page=100${q ? `&query=${encodeURIComponent(q)}` : ''}`, null, repo).catch(() => []),
+  const [people, me, proj] = await Promise.all([
+    gitlabMembers(w, via, p, q, repo).catch(() => []),
     forgeCall(w, via, 'GET', '/user', null, repo).catch(() => null),
     forgeCall(w, via, 'GET', `/projects/${p}`, null, repo).catch(() => null)
   ])
-  const people = (Array.isArray(list) ? list : []).filter((u) => u.state !== 'blocked').map((u) => ({ id: u.id, username: u.username, name: u.name || u.username, avatar: u.avatar_url || '' }))
   const squashOpt = proj?.squash_option || 'default_off'
   return {
     people,
@@ -1781,6 +1891,12 @@ async function mrPeople(repo, { query = '' } = {}) {
     kind: 'gitlab',
     defaults: { removeSource: proj ? proj.remove_source_branch_after_merge !== false : undefined, squash: squashOpt === 'always' || squashOpt === 'default_on', squashLocked: squashOpt === 'always' || squashOpt === 'never' }
   }
+}
+
+async function gitlabMembers(w, via, project, query, cwd) {
+  const list = await forgeCall(w, via, 'GET', `/projects/${project}/members/all?per_page=100${query ? `&query=${encodeURIComponent(query)}` : ''}`, null, cwd)
+  if (!Array.isArray(list)) throw new GitError('Could not read project members')
+  return list.filter((u) => u.state !== 'blocked').map((u) => ({ id: u.id, username: u.username, name: u.name || u.username, avatar: u.avatar_url || '' }))
 }
 
 /** Assignees / reviewers from the panel: [{ id, username }], checked. Bitbucket's are by account uuid ({…}). */
@@ -3466,7 +3582,8 @@ async function itemTarget(it) {
     w.number = +m[3]
   } else {
     if (!Number.isInteger(+it.projectId) || !Number.isInteger(+it.number)) throw new GitError('bad merge request')
-    w.mr = `projects/${+it.projectId}/merge_requests/${+it.number}`
+    w.projectId = +it.projectId
+    w.mr = `projects/${w.projectId}/merge_requests/${+it.number}`
   }
   const via = await viaFor(w, undefined, it.via === 'git' ? 'git' : undefined)
   if (!via) throw new GitError(w.kind === 'bitbucket' ? `There is no saved Git login for ${host}: save your Bitbucket user name and an API token in Git` : `Neither ${cliFor(w.kind)} nor a saved Git login can reach ${host}`)
@@ -3489,6 +3606,37 @@ async function reviewApprovals(it) {
   if (!a || Array.isArray(a)) return null
   const by = (a.approved_by || []).map((x) => x.user?.username).filter(Boolean)
   return { myApproved: a.user_has_approved ?? (!!it.me && by.includes(it.me)), approvedCount: by.length, approvalsRequired: a.approvals_required ?? null }
+}
+
+function gitlabSingleReviewer(w, via) {
+  // Community Edition allows one reviewer. Enterprise and unknown editions can have project-specific limits.
+  return slow(`gitlab-ce|${w.protocol}|${w.host}|${via}`, async () => {
+    const info = await gitlabGet(w, via, 'metadata').catch(() => null)
+    return info?.enterprise === false
+  }, 60 * 60_000)
+}
+
+async function setReviewers(it) {
+  const { ids, previous } = it
+  const valid = (a) => Array.isArray(a) && a.every((id) => Number.isSafeInteger(id) && id > 0) && new Set(a).size === a.length
+  if (it.provider !== 'gitlab' || !valid(ids) || !valid(previous)) throw new GitError('Invalid reviewer selection')
+  const { w, via } = await itemTarget(it)
+  if (ids.length > 1 && await gitlabSingleReviewer(w, via)) throw new GitError('This GitLab server allows only one reviewer')
+  // GitLab replaces the whole list. Refuse to overwrite edits made since the picker opened.
+  const matches = (mr, expected) => mr?.reviewers?.length === expected.length && mr.reviewers.every((r) => expected.includes(r.id))
+  const mr = await forgeCall(w, via, 'GET', `/${w.mr}`)
+  if (mr?.state !== 'opened' || !matches(mr, previous)) throw new GitError('The merge request changed. Refresh it before editing reviewers.')
+  const updated = await forgeCall(w, via, 'PUT', `/${w.mr}`, { reviewer_ids: ids })
+  listShared.clear()
+  if (!Array.isArray(updated?.reviewers)) throw new GitError('GitLab did not confirm the selected reviewers. Refresh the merge request.')
+  return { partial: !matches(updated, ids), reviewers: updated.reviewers.map((u) => ({ id: u.id, name: u.username })) }
+}
+
+function gitlabNote(n) {
+  return {
+    id: n.id, author: n.author?.username || '', body: n.body || '', at: Date.parse(n.created_at) / 1000 || 0,
+    file: n.position?.new_path || n.position?.old_path || null, line: n.position?.new_line || n.position?.old_line || null
+  }
 }
 
 /** Approve, request changes or comment on a pull/merge request. */
@@ -3523,7 +3671,7 @@ async function reviewAct(it) {
     if (r.code !== 0) throw Object.assign(cliFail(r, `could not post to ${p}`), { status: /404|not found/i.test(r.stderr + r.stdout) ? 404 : undefined })
     return jsonOf(r)
   }
-  if (text) await post(`${w.mr}/notes`, { body: action === 'changes' ? `**Changes requested**\n\n${text}` : text })
+  const note = text && await post(`${w.mr}/notes`, { body: action === 'changes' ? `**Changes requested**\n\n${text}` : text })
   if (action === 'approve') await post(`${w.mr}/approve`)
   else if (action === 'changes') {
     // take back an earlier approval; "not approved yet" (404) is fine
@@ -3531,7 +3679,7 @@ async function reviewAct(it) {
       if (e.status !== 404) throw e
     })
   }
-  return { ok: true }
+  return { ok: true, comment: note?.body ? gitlabNote(note) : null }
 }
 
 /**
@@ -3755,15 +3903,14 @@ async function reviewDetail(it) {
   const [mr, approvals, notes, commits, meU] = await Promise.all([
     gitlabGet(w, via, w.mr),
     soft(gitlabGet(w, via, `${w.mr}/approvals`)),
-    soft(gitlabGet(w, via, `${w.mr}/notes?sort=asc&order_by=created_at&per_page=100`)),
+    soft(gitlabGet(w, via, `${w.mr}/notes?sort=desc&order_by=created_at&per_page=100`)),
     soft(gitlabGet(w, via, `${w.mr}/commits?per_page=100`)),
     soft(gitlabGet(w, via, 'user'))
   ])
   if (!mr) throw new GitError('could not read the merge request')
   const meL = meU?.username || it.me || ''
   const approvedBy = new Set((approvals?.approved_by || []).map((a) => a.user?.username).filter(Boolean))
-  const reviewers = (mr.reviewers || []).map((u) => ({ name: u.username, state: approvedBy.has(u.username) ? 'approved' : 'pending' }))
-  for (const u of approvedBy) if (!reviewers.some((r) => r.name === u)) reviewers.push({ name: u, state: 'approved' })
+  const reviewers = (mr.reviewers || []).map((u) => ({ id: u.id, name: u.username, state: approvedBy.has(u.username) ? 'approved' : 'pending' }))
   return {
     provider: 'gitlab',
     title: mr.title || '',
@@ -3779,7 +3926,7 @@ async function reviewDetail(it) {
     labels: (mr.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
     assignees: (mr.assignees || []).map((u) => u.username),
     reviewers,
-    approvals: { given: approvedBy.size, required: approvals ? (approvals.approvals_required ?? null) : null },
+    approvals: { given: approvedBy.size, names: [...approvedBy], required: approvals ? (approvals.approvals_required ?? null) : null },
     stats: { files: mr.changes_count != null ? parseInt(mr.changes_count, 10) || null : null, add: null, del: null },
     mergeable: mr.detailed_merge_status || mr.merge_status || null,
     me: meL,
@@ -3788,9 +3935,8 @@ async function reviewDetail(it) {
     approveBlock: !!meL && mr.author?.username === meL ? 'own' : null,
     canUnapprove: true,
     merge: glMergeInfo(mr, approvals),
-    comments: (Array.isArray(notes) ? notes : [])
-      .filter((n) => !n.system)
-      .map((n) => ({ author: n.author?.username || '', body: n.body || '', at: t(n.created_at), file: n.position?.new_path || null, line: n.position?.new_line || null })),
+    commentsUnavailable: !Array.isArray(notes),
+    comments: (Array.isArray(notes) ? notes : []).filter((n) => !n.system).map(gitlabNote),
     commits: (Array.isArray(commits) ? commits : []).map((c) => ({ sha: c.id, subject: c.title || String(c.message || '').split('\n')[0], author: c.author_name || '', at: t(c.created_at) }))
   }
 }
@@ -3836,34 +3982,199 @@ function ghMergeInfo(pr) {
   return { ready, canAuto: false, autoSet: !!pr.auto_merge, reason: ready ? null : pr.draft ? 'Mark it as ready first: it is a draft' : why || 'GitHub says it cannot be merged yet', ci: null, squash: false, removeSource: true }
 }
 
+/** Quote a path in git's C-style form when it holds a quote, backslash, control char or non-ASCII byte. */
+function quoteGitPath(p) {
+  const s = String(p)
+  if (!/[\x00-\x1f\x7f"\\\x80-\uffff]/.test(s)) return s
+  const esc = { 7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f', 13: '\\r', 34: '\\"', 92: '\\\\' }
+  let out = '"'
+  for (const b of Buffer.from(s, 'utf8')) {
+    if (esc[b]) out += esc[b]
+    else if (b < 0x20 || b >= 0x7f) out += '\\' + b.toString(8).padStart(3, '0')
+    else out += String.fromCharCode(b)
+  }
+  return out + '"'
+}
+
+function gitlabChangeDiff(c) {
+  const oldP = c.old_path || c.new_path || ''
+  const newP = c.new_path || c.old_path || ''
+  const lines = [`diff --git ${quoteGitPath('a/' + oldP)} ${quoteGitPath('b/' + newP)}`]
+  if (c.new_file) lines.push('new file mode 100644')
+  if (c.deleted_file) lines.push('deleted file mode 100644')
+  if (c.renamed_file) {
+    lines.push(`rename from ${quoteGitPath(oldP)}`)
+    lines.push(`rename to ${quoteGitPath(newP)}`)
+  }
+  if (c.diff || !c.renamed_file) {
+    lines.push(`--- ${c.new_file ? '/dev/null' : quoteGitPath('a/' + oldP)}`)
+    lines.push(`+++ ${c.deleted_file ? '/dev/null' : quoteGitPath('b/' + newP)}`)
+    if (c.diff) lines.push(c.diff)
+  }
+  return lines.join('\n')
+}
+
 /** A pull/merge request's title, description and diff, from its service. */
 async function reviewMaterial(it) {
   const { w, via } = await itemTarget(it)
   if (w.kind === 'bitbucket') {
     const base = bbPr(w.path, w.number)
     const [v, diff] = await Promise.all([forgeApi(w, 'GET', base), forgeApi(w, 'GET', `${base}/diff`, { accept: 'text/plain', raw: true })])
-    return { title: v?.title || '', body: v?.description || '', source: v?.source?.branch?.name, target: v?.destination?.branch?.name, diff, headSha: v?.source?.commit?.hash }
+    return { title: v?.title || '', body: v?.description || '', source: v?.source?.branch?.name, target: v?.destination?.branch?.name, diff, headSha: v?.source?.commit?.hash, headRepo: v?.source?.repository?.full_name || null }
   }
   if (w.kind === 'github') {
     if (via === 'cli') {
       const [view, diff] = await Promise.all([
-        runProc('gh', ['pr', 'view', it.url, '--json', 'title,body,baseRefName,headRefName,headRefOid'], { timeout: 60_000 }),
+        runProc('gh', ['pr', 'view', it.url, '--json', 'title,body,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner'], { timeout: 60_000 }),
         runProc('gh', ['pr', 'diff', it.url], { timeout: 90_000 })
       ])
       if (diff.code !== 0) throw new GitError(diff.stderr.trim() || 'gh could not read the diff')
       const v = jsonOf(view) || {}
-      return { title: v.title || '', body: v.body || '', source: v.headRefName, target: v.baseRefName, diff: diff.stdout, headSha: v.headRefOid }
+      const headRepo = v.headRepositoryOwner?.login && v.headRepository?.name ? `${v.headRepositoryOwner.login}/${v.headRepository.name}` : null
+      return { title: v.title || '', body: v.body || '', source: v.headRefName, target: v.baseRefName, diff: diff.stdout, headSha: v.headRefOid, headRepo }
     }
     const p = `/repos/${w.path}/pulls/${w.number}`
     const [v, diff] = await Promise.all([forgeApi(w, 'GET', p), forgeApi(w, 'GET', p, { accept: 'application/vnd.github.diff', raw: true })])
-    return { title: v.title || '', body: v.body || '', source: v.head?.ref, target: v.base?.ref, diff, headSha: v.head?.sha }
+    return { title: v.title || '', body: v.body || '', source: v.head?.ref, target: v.base?.ref, diff, headSha: v.head?.sha, headRepo: v.head?.repo?.full_name || null }
   }
   const m = await gitlabGet(w, via, `${w.mr}/changes`)
   if (!m) throw new GitError('could not read the merge request')
-  const diff = (m.changes || [])
-    .map((c) => `diff --git a/${c.old_path} b/${c.new_path}\n--- a/${c.old_path}\n+++ b/${c.new_path}\n${c.diff}`)
-    .join('\n')
-  return { title: m.title || '', body: m.description || '', source: m.source_branch, target: m.target_branch, diff, diffRefs: m.diff_refs, changes: (m.changes || []).map((c) => ({ old_path: c.old_path, new_path: c.new_path })) }
+  const rawChanges = m.changes || []
+  const diff = rawChanges.map(gitlabChangeDiff).join('\n')
+  const cutFiles = rawChanges.filter((c) => c.too_large || c.collapsed).map((c) => c.new_path || c.old_path).filter(Boolean)
+  const collapsedFiles = rawChanges.filter((c) => c.collapsed && !c.too_large).map((c) => c.new_path || c.old_path).filter(Boolean)
+  return {
+    title: m.title || '',
+    body: m.description || '',
+    source: m.source_branch,
+    target: m.target_branch,
+    diff,
+    cut: Boolean(m.overflow),
+    cutFiles,
+    collapsedFiles,
+    headSha: m.diff_refs?.head_sha || null,
+    headRepo: m.source_project_id != null ? String(m.source_project_id) : null,
+    pinned: true,
+    diffRefs: m.diff_refs,
+    changes: rawChanges.map((c) => ({ old_path: c.old_path, new_path: c.new_path }))
+  }
+}
+
+const SAFE_REPO_SEG = /^(?!\.{1,2}$)(?!-)[A-Za-z0-9._-]+$/
+const CLI_NOT_FOUND = /\b(?:HTTP\s+404|status\s*:?\s*404|404\s+(?:File\s+)?Not\s+Found)\b/i
+function validateForgeRepo(kind, repo) {
+  if (kind === 'gitlab') {
+    const ok = typeof repo === 'number' ? Number.isInteger(repo) && repo > 0 : typeof repo === 'string' && /^[1-9]\d*$/.test(repo)
+    if (!ok) throw new GitError('invalid repository')
+  } else {
+    if (typeof repo !== 'string') throw new GitError('invalid repository')
+    const parts = repo.split('/')
+    if (parts.length !== 2 || !SAFE_REPO_SEG.test(parts[0]) || !SAFE_REPO_SEG.test(parts[1])) throw new GitError('invalid repository')
+  }
+}
+/** Validate `path` and `head` before sending any request to a forge API or CLI. */
+function validateForgeFile(kind, head, filePath) {
+  if (typeof filePath !== 'string' || !filePath || filePath.startsWith('/') || /[\x00-\x1f\x7f]/.test(filePath)) throw new GitError('invalid file path')
+  const segs = filePath.split('/')
+  if (segs.some((s) => !s || s === '.' || s === '..')) throw new GitError('invalid file path')
+  if (!head || typeof head !== 'object' || typeof head.sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(head.sha)) throw new GitError('invalid commit')
+  if (head.repo != null) validateForgeRepo(kind, head.repo)
+}
+
+// GitLab expands collapsed patches for the entire MR. Share the download but send only the selected patch to the panel.
+const rawReviewDiffs = new Map()
+async function gitlabFilePatch(input) {
+  const { head, diffRefs, path } = input
+  if (input.provider !== 'gitlab') throw new GitError('expected a GitLab merge request')
+  validateForgeFile('gitlab', head, path)
+  const refs = ['base_sha', 'start_sha', 'head_sha']
+  if (head.sha !== diffRefs?.head_sha || !refs.every((k) => typeof diffRefs[k] === 'string' && /^[0-9a-f]{7,64}$/i.test(diffRefs[k]))) {
+    throw new GitError('invalid merge request revision')
+  }
+  const { w, via } = await itemTarget(input)
+  const key = [w.protocol, w.host, via, w.mr, ...refs.map((k) => diffRefs[k])].join('|')
+  const ttl = 5 * 60_000
+  const pending = cached(rawReviewDiffs, key, ttl, async () => {
+    const id = hostKey(key)
+    setTimeout(() => {
+      if (Date.now() - rawReviewDiffs.get(id)?.at >= ttl) rawReviewDiffs.delete(id)
+    }, ttl).unref()
+    const apiPath = `${w.mr}/changes?access_raw_diffs=true`
+    const max = 16 * 1024 * 1024
+    let mr
+    if (via === 'cli') {
+      const r = await runProc('glab', ['api', '--hostname', w.host, apiPath], { timeout: 60_000, maxBytes: max })
+      if (r.tooLarge) return { tooLarge: true }
+      if (r.code === 0) mr = jsonOf(r)
+    } else {
+      const r = await forgeBytes(w, '/' + apiPath, { max })
+      if (r.tooLarge) return { tooLarge: true }
+      mr = JSON.parse(r.bytes.toString('utf8'))
+    }
+    if (!Array.isArray(mr?.changes)) throw new GitError('could not load the expanded GitLab diff')
+    if (refs.some((k) => mr.diff_refs?.[k] !== diffRefs[k])) return { changed: true }
+    const changes = new Map(mr.changes.filter((c) => c.diff && !c.too_large && !c.collapsed).map((c) => [c.new_path || c.old_path, c]))
+    return { changes }
+  })
+  if (rawReviewDiffs.size > 2) rawReviewDiffs.delete(rawReviewDiffs.keys().next().value)
+  const result = await pending
+  if (!result.changes) return result
+  const change = result.changes.get(path)
+  return change ? { diff: gitlabChangeDiff(change) } : { unavailable: true }
+}
+
+/** Read one file's raw content from GitHub, GitLab or Bitbucket at `head.sha`, falling back to `head.repo` on 404. */
+async function forgeFileText(w, via, head, filePath) {
+  validateForgeFile(w.kind, head, filePath)
+  const sha = head.sha
+  const baseRepo = w.kind === 'gitlab' ? String(w.projectId) : w.path
+  validateForgeRepo(w.kind, baseRepo)
+  const forkRepo = head.repo != null ? String(head.repo) : null
+  const hasFork = !!forkRepo && (w.kind === 'gitlab' ? forkRepo !== baseRepo : forkRepo.toLowerCase() !== baseRepo.toLowerCase())
+  const fetchFrom = async (repo) => {
+    if (w.kind === 'github') {
+      const encPath = filePath.split('/').map(encodeURIComponent).join('/')
+      const apiPath = `repos/${repo}/contents/${encPath}?ref=${sha}`
+      if (via === 'cli') {
+        const r = await runProc('gh', ['api', '--hostname', w.host, '-H', 'Accept: application/vnd.github.raw+json', apiPath], { timeout: 60_000, raw: true, maxBytes: TEXT_MAX_BYTES })
+        if (r.tooLarge) return { tooLarge: true }
+        if (r.code !== 0) {
+          const err = (r.stderr || (Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : r.stdout) || '').trim()
+          throw Object.assign(new GitError(err || `gh could not read ${filePath}`), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
+        }
+        return { bytes: r.stdout }
+      }
+      return forgeBytes(w, '/' + apiPath, { accept: 'application/vnd.github.raw+json', max: TEXT_MAX_BYTES })
+    }
+    if (w.kind === 'bitbucket') {
+      const encPath = filePath.split('/').map(encodeURIComponent).join('/')
+      return forgeBytes(w, `/repositories/${repo}/src/${sha}/${encPath}`, { accept: '*/*', max: TEXT_MAX_BYTES })
+    }
+    const apiPath = `projects/${encodeURIComponent(repo)}/repository/files/${encodeURIComponent(filePath)}/raw?ref=${sha}`
+    if (via === 'cli') {
+      const r = await runProc('glab', ['api', '--hostname', w.host, apiPath], { timeout: 60_000, raw: true, maxBytes: TEXT_MAX_BYTES })
+      if (r.tooLarge) return { tooLarge: true }
+      if (r.code !== 0) {
+        const err = (r.stderr || (Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : r.stdout) || '').trim()
+        throw Object.assign(new GitError(err || `glab could not read ${filePath}`), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
+      }
+      return { bytes: r.stdout }
+    }
+    return forgeBytes(w, '/' + apiPath, { accept: '*/*', max: TEXT_MAX_BYTES })
+  }
+  let res
+  try {
+    res = await fetchFrom(baseRepo)
+  } catch (e) {
+    if ((e.status === 404 || e.notFound) && hasFork) res = await fetchFrom(forkRepo)
+    else throw e
+  }
+  if (res.tooLarge || res.bytes.length > TEXT_MAX_BYTES) return { tooLarge: true }
+  const buf = res.bytes
+  if (buf.subarray(0, TEXT_BINARY_PROBE).includes(0)) return { binary: true }
+  if (tooManyLines(buf)) return { tooLarge: true }
+  const id = createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex')
+  return { text: buf.toString('utf8'), bytes: buf.length, id }
 }
 
 /** Review a pull/merge request with the AI agent: summary, issues with file and line, a verdict. */
@@ -4208,13 +4519,16 @@ async function reviewLineComment(it, { path: file, line, side, body }) {
   const oldPath = mat.changes?.find((c) => c.new_path === f)?.old_path || f // renamed files keep their old name on the old side
   const position = { position_type: 'text', base_sha: d.base_sha, start_sha: d.start_sha, head_sha: d.head_sha, new_path: f, old_path: oldPath, [side === 'old' ? 'old_line' : 'new_line']: +line }
   const p = `${w.mr}/discussions`
-  if (via === 'git') await forgeApi(w, 'POST', '/' + p, { body: { body: text, position } })
+  let discussion
+  if (via === 'git') discussion = await forgeApi(w, 'POST', '/' + p, { body: { body: text, position } })
   else {
     const args = ['api', '--hostname', w.host, '-X', 'POST', p, '-f', `body=${text}`, ...Object.entries(position).flatMap(([k, v]) => [typeof v === 'number' ? '-F' : '-f', `position[${k}]=${v}`])]
     const r = await runProc('glab', args, { timeout: 60_000 })
     if (r.code !== 0) throw cliFail(r, 'could not post the comment')
+    discussion = jsonOf(r)
   }
-  return { ok: true }
+  const note = discussion?.notes?.[0]
+  return { ok: true, comment: note?.body ? gitlabNote(note) : null }
 }
 
 // ---------- files in the working tree (conflict resolution) ----------
@@ -4237,6 +4551,7 @@ const ops = {
   status: (r) => status(r),
   diff: (r, a) => diff(r, a),
   fileImage: (r, a) => fileImage(r, a),
+  fileText: (r, a) => fileText(r, a),
   stage: (r, a) => git(r, ['add', '-A', '--', ...files(a.files)]),
   stageAll: (r) => git(r, ['add', '-A']),
   unstage: async (r, a) => {
@@ -4819,7 +5134,7 @@ const ops = {
   }
 }
 
-const READ_ONLY_OPS = new Set(['fileImage', 
+const READ_ONLY_OPS = new Set(['fileImage', 'fileText', 
   'status', 'diff', 'log', 'commitShow', 'commitFileDiff', 'refs', 'worktrees', 'stashList', 'stashShow', 'remotes',
   'configList', 'blame', 'showFile', 'treeFiles', 'compare', 'compareFileDiff', 'reflog', 'cleanPreview', 'submodules',
   'aheadBehind', 'rebaseTodo', 'lastMessage', 'formatPatch', 'ciStatus', 'pipelines', 'pipelineJobs', 'jobLog', 'readWorkFile', 'branchCleanup', 'undoInfo', 'conflictText', 'gitLog', 'commitCheck'
@@ -5162,6 +5477,16 @@ Click to open Git Control`
   orca.panels.handle('ai.review', async (input = {}) => aiReview(input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('ai.reviewLocal', async (input = {}) => aiReviewLocal(req(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('reviews.act', (input = {}) => reviewAct(input))
+  orca.panels.handle('reviews.members', async (input = {}) => {
+    if (input.provider !== 'gitlab') throw new GitError('Expected a GitLab merge request')
+    const { w, via } = await itemTarget(input)
+    const [people, singleReviewer] = await Promise.all([
+      gitlabMembers(w, via, w.projectId, String(input.query || '').slice(0, 60)),
+      gitlabSingleReviewer(w, via)
+    ])
+    return { people, singleReviewer }
+  })
+  orca.panels.handle('reviews.setReviewers', (input = {}) => setReviewers(input))
   orca.panels.handle('reviews.detail', (input = {}) => reviewDetail(input))
   orca.panels.handle('reviews.queue', ({ items = [], approve = true } = {}) => queueMerges(items, { approve }))
   orca.panels.handle('reviews.queueState', () => mergeQueueState())
@@ -5173,7 +5498,18 @@ Click to open Git Control`
   orca.panels.handle('ai.mrDescription', async (input = {}) => aiMrDescription(req(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('reviews.diff', async (input = {}) => {
     const m = await reviewMaterial(input)
-    return { diff: m.diff.length > 1_500_000 ? m.diff.slice(0, 1_500_000) : m.diff, title: m.title }
+    const cut = m.diff.length > 1_500_000 || !!m.cut
+    const head = m.headSha ? { sha: m.headSha, repo: m.headRepo ?? null, pinned: !!m.pinned } : null
+    const recovery = m.collapsedFiles?.length && head && m.diffRefs?.base_sha && m.diffRefs?.start_sha
+      ? { collapsedFiles: m.collapsedFiles, diffRefs: m.diffRefs } : {}
+    return { diff: m.diff.length > 1_500_000 ? m.diff.slice(0, 1_500_000) : m.diff, title: m.title, cut, cutFiles: m.cutFiles || [], head, ...recovery }
+  })
+  orca.panels.handle('reviews.filePatch', gitlabFilePatch)
+  orca.panels.handle('reviews.fileText', async (input = {}) => {
+    const kind = FORGES.includes(input.provider) ? input.provider : 'gitlab'
+    validateForgeFile(kind, input.head, input.path)
+    const { w, via } = await itemTarget(input)
+    return forgeFileText(w, via, input.head, input.path)
   })
   orca.panels.handle('reviews.lineComment', async (input = {}) => reviewLineComment(input.item || {}, input))
   orca.panels.handle('ui.pending', () => {
