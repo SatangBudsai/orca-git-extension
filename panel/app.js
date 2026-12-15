@@ -2141,10 +2141,10 @@ async function manualRefresh() {
 }
 
 /** Ask the AI agent (Settings → Plugins → Git Control) to resolve the current conflicts in a terminal. */
-async function resolveWithAi() {
+async function resolveWithAi(repo = state.repo) {
   setBusy(1)
   try {
-    const r = await request('ai.resolve', { repo: state.repo }, 30000)
+    const r = await request('ai.resolve', { repo }, 30000)
     toast(t('{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.', { agent: r.agent }), 'ok', 7000)
   } catch (e) {
     toast(e.message, 'error')
@@ -2216,7 +2216,7 @@ function renderBanner() {
         'div',
         { class: 'row' },
         conflicts > 0 && h('button', { class: 'btn sm primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
-        conflicts > 0 && h('button', { class: 'btn sm', onClick: resolveWithAi }, icon('wand', 12), t('Resolve with AI')),
+        conflicts > 0 && h('button', { class: 'btn sm', onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
         h('button', { class: `btn sm ${conflicts ? '' : 'primary'}`, disabled: conflicts > 0, onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
         st.state !== 'merge' && h('button', { class: 'btn sm', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
         h(
@@ -4502,7 +4502,9 @@ async function newBranch(start) {
   resetHistory()
   run('branchCreate', { name: r.name.trim(), start: r.start.trim() || undefined, checkout: r.checkout }, { success: t('Created {branch}', { branch: r.name.trim() }) })
 }
-async function mergeRef(ref) {
+// The conflict check and the AI after the merge stay in the repository the merge ran in.
+const mergeRef = repoAction(async (ref) => {
+  const repo = state.repo
   const cur = state.status?.branch || 'HEAD'
   const name = /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 7) : ref
   const r = await dialog({
@@ -4529,15 +4531,15 @@ async function mergeRef(ref) {
   if (state.sheets.length) closeSheet()
   resetHistory()
   const out = await run('merge', { ref, [r.mode]: r.mode !== 'default' }, { success: r.mode === 'squash' ? t('Squashed; review and commit') : t('Merged {name} into {branch}', { name, branch: cur }) })
-  if (out === undefined && state.status?.files.some((f) => f.conflict)) r.ai ? resolveWithAi() : openConflicts()
-}
-async function rebaseOnto(ref) {
+  if (out === undefined && state.status?.files.some((f) => f.conflict)) r.ai ? resolveWithAi(repo) : openConflicts()
+})
+const rebaseOnto = repoAction(async (ref) => {
   const cur = state.status?.branch || 'HEAD'
   if (!(await confirmBox(t('Rebase {branch} onto {ref}?', { branch: cur, ref }), t('Your commits will be replayed on top of it. Avoid this on branches others already pulled.'), t('Rebase')))) return
   resetHistory()
   const out = await run('rebase', { onto: ref }, { success: t('Rebased') })
   if (out === undefined && state.status?.files.some((f) => f.conflict) && true) openConflicts()
-}
+})
 async function newTag(hash) {
   const r = await dialog({
     title: t('Create tag'),
@@ -5905,14 +5907,14 @@ const interactiveRebase = repoAction(async (base) => {
   }
   const orig = todo.map((t) => t.hash)
   const start = h('button', { class: 'btn primary', onClick: () => go() }, icon('check', 12), t('Start'))
-  async function go() {
+  const go = repoAction(async () => {
     if (todo.some((t) => t.action === 'reword' && !t.message.trim())) return toast(t('Write the new message for each Reword'), 'error')
     close()
     if (state.sheets.length) closeSheet()
     resetHistory()
     const out = await run('rebaseInteractive', { base, todo: todo.map(({ hash, action, message }) => ({ hash, action, message: action === 'reword' ? message : undefined })) }, { success: t('Rewrote {branch}', { branch: cur }) })
     if (out === undefined && state.status?.files.some((f) => f.conflict)) openConflicts()
-  }
+  })
   const close = () => {
     overlay.remove()
     document.removeEventListener('keydown', onKey)

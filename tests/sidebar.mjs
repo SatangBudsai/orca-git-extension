@@ -245,6 +245,51 @@ try {
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
     }
   })
+  await step('Merge with AI conflict help stays in the workspace it started in', async () => {
+    execFileSync('git', ['branch', '-f', 'merge-me'], { cwd: repo })
+    const git = handlers.git
+    const resolveAi = handlers['ai.resolve']
+    const aiRepos = []
+    let conflicted = false
+    const letMerge = gate('merge', repo)
+    let letStatus = () => {}
+    handlers.git = async (input) => {
+      if (input.op === 'merge') throw new Error('CONFLICT (content): Merge conflict in f1.txt')
+      const out = await git(input)
+      if (input.op === 'status' && conflicted) return { ...out, files: [...(out.files || []), { path: 'clash.txt', conflict: true, staged: false, unstaged: true, x: 'U', y: 'U' }] }
+      return out
+    }
+    handlers['ai.resolve'] = async (input) => (aiRepos.push(input.repo), { agent: 'Agent' })
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Branches')).click())
+      await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('merge-me'))), 'merge-me listed')
+      await page.evaluate(() => [...document.querySelectorAll('#main .item')].find((r) => r.textContent.includes('merge-me')).querySelector('[title="More"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => /^Merge/.test(e.textContent.trim())); return b ? (b.click(), true) : false }), 'Merge in the menu')
+      await until(() => page.$('.dialog input[type=checkbox]'), 'merge dialog')
+      await page.evaluate(() => {
+        document.querySelector('.dialog input[type=checkbox]').checked = true
+        document.querySelector('.dialog button[type=submit]').click()
+      })
+      await until(() => heldState.merge === 'asked', 'merge held')
+      conflicted = true
+      letStatus = gate('status', repo)
+      await switchFocus(repo2)
+      letMerge()
+      await new Promise((r) => setTimeout(r, 400))
+      letStatus()
+      await until(() => aiRepos.length > 0, 'AI asked to resolve', 3000)
+      if (aiRepos.some((p) => p !== repo)) throw new Error('AI started in ' + aiRepos.map((p) => path.basename(p)).join(', '))
+    } finally {
+      letMerge()
+      letStatus()
+      conflicted = false
+      handlers.git = git
+      handlers['ai.resolve'] = resolveAi
+      await switchFocus(repo)
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
   await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {
     const resolve = handlers['repo.resolve']
     let release, lookups = 0
