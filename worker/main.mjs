@@ -734,10 +734,13 @@ async function fileText(repo, { ref = '', file } = {}) {
   const r = ref == null ? '' : String(ref)
   if (r.startsWith('-')) throw new GitError('bad revision')
   let buf, id
+  // the diff's text differs from these bytes after a clean filter or encoding (working tree) or a textconv driver (any revision)
+  const attrs = await git(repo, ['check-attr', 'filter', 'working-tree-encoding', 'diff', '--', f]).catch(() => '')
+  const attr = (k) => { const v = attrs.match(new RegExp(`: ${k}: (.*)$`, 'm'))?.[1]; return v && v !== 'unspecified' && v !== 'unset' ? v : '' }
+  const driver = attr('diff')
+  const textconv = driver && driver !== 'set' && (await git(repo, ['config', '--get', `diff.${driver}.textconv`]).catch(() => '')).trim()
+  if (textconv || (r === '' && (attr('filter') || attr('working-tree-encoding')))) throw new GitError('This file goes through a Git filter, so only its changes are shown')
   if (r === '') {
-    // a clean filter or encoding makes the diff's text differ from the file on disk: no whole file then
-    const attrs = await git(repo, ['check-attr', 'filter', 'working-tree-encoding', '--', f]).catch(() => '')
-    if (/: (filter|working-tree-encoding): (?!unspecified$|unset$)/m.test(attrs)) throw new GitError('This file goes through a Git filter, so only its changes are shown')
     try {
       const p = await workPath(repo, f)
       if ((await fsx.size(p)) > TEXT_MAX_BYTES) return { tooLarge: true }

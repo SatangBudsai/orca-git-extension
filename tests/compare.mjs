@@ -2394,6 +2394,15 @@ try {
       note: document.querySelector('.fx-diff .cmp-note')?.textContent.trim() || ''
     }))
     const fxReqs = fileTextReqsSince(reqIdxFx).map((r) => ({ ref: r.input.args?.ref, file: r.input.args?.file }))
+    // a sheet opened over the history and closed again: the diff still follows the width
+    await clickText('.fx-diff-head button', 'Open commit')
+    await until(() => page.$('.fx-diff').then((x) => !x), 'commit sheet replaces File History on screen')
+    await page.$eval('.sheet .sheet-back', (b) => b.click())
+    await until(() => page.$('.fx-diff .dv.cmp'), 'back on File History in Compare')
+    await dragSheetGripTo(600)
+    const fxNarrowAfterBack = await until(() => page.$('.fx-diff .dv:not(.cmp) .l'), 'File History falls back to Unified when narrowed after Back', 3000).then(() => true, () => false)
+    await dragSheetGripTo(1200)
+    check(fxNarrowAfterBack, '3.2: after Open commit and Back, narrowing File History still hides Compare')
     await closeSheets()
     g('checkout', '--', 'hist.txt')
     check(
