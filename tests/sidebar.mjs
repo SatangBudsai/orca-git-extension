@@ -213,21 +213,89 @@ try {
     focusedRepo = to
     await page.evaluate(() => { window.workspaceChanged() })
   }
+  await step('Commit all keeps staging, validation and commit in the confirmed workspace', async () => {
+    const git = handlers.git
+    const calls = []
+    const release = gate('stageAll', repo)
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) {
+        calls.push([input.op, input.repo])
+        return input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      }
+      return git(input)
+    }
+    try {
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await switchFocus(repo2)
+      await page.click('.dialog button[type=submit]')
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await new Promise((r) => setTimeout(r, 250))
+      release()
+      await until(() => calls.some(([op]) => op === 'commit'), 'commit submitted')
+      if (calls.map(([op]) => op).join() !== 'stageAll,commitCheck,commit' || calls.some(([, p]) => p !== repo)) {
+        throw new Error(calls.map(([op, p]) => op + ':' + path.basename(p)).join(', '))
+      }
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'follow focus after commit', 2000)
+    } finally {
+      release()
+      handlers.git = git
+      await switchFocus(repo)
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {
+    const resolve = handlers['repo.resolve']
+    let release, lookups = 0
+    const held = new Promise((r) => { release = r })
+    const workspaces = [
+      { id: 'local', kind: 'worktree', path: repo, branch: 'local-choice' },
+      { id: 'slow', kind: 'folder', path: root, name: 'parent-folder' }
+    ]
+    handlers['repo.resolve'] = async ({ focusOnly }) => {
+      if (!focusOnly) {
+        lookups++
+        await held
+      }
+      return { focused: repo, workspaces: focusOnly ? workspaces : [{ ...workspaces[0], repoName: 'local-name' }, workspaces[1]] }
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('local-choice')), 'local choice usable before remote lookup', 1000)
+      release()
+      await new Promise((r) => setTimeout(r, 100))
+      if (await page.$eval('.menu', (el) => el.textContent.includes('local-name'))) throw new Error('picker moved while open')
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => window.workspaceChanged())
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('local-name')), 'names shown on next open', 1000)
+      if (lookups !== 1) throw new Error('name requests: ' + lookups)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+    }
+  })
   await step('the picker keeps worktree groups across a focus check', async () => {
     const resolve = handlers['repo.resolve']
-    let quick = false, release
+    let quick = false, named = false, release
     const held = new Promise((r) => { release = r })
     handlers['repo.resolve'] = async ({ focusOnly }) => {
       if (focusOnly) quick = true
-      else if (quick) await held
+      else if (named) await held
+      else named = true
       return { focused: repo, workspaces: [repo, repo2].map((p, i) => ({
         kind: 'worktree', path: p, branch: i ? 'topic' : 'main', ...(focusOnly ? {} : { repoName: 'grouped-repo', main: !i })
       })) }
     }
     try {
+      await page.evaluate(() => window.workspaceChanged())
       await page.click('#repoBtn')
-      await until(() => page.$eval('.menu', (el) => el.textContent.includes('grouped-repo')), 'first named list')
+      await until(() => named, 'first named list')
       await page.keyboard.press('Escape')
+      quick = false
       await switchFocus(repo)
       await until(() => quick, 'focus check')
       await page.click('#repoBtn')
@@ -270,6 +338,23 @@ try {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
     }
   })
+  await step('a preview followed by no repository restores the toolbar and tabs', async () => {
+    const release = gate('status', repo2)
+    const resolve = handlers['repo.resolve']
+    try {
+      await switchFocus(repo2)
+      await until(() => page.$('.repo-loading'), 'preview shown')
+      handlers['repo.resolve'] = async () => ({ focused: null, workspaces: [] })
+      await switchFocus(null)
+      await until(() => page.$eval('#main', (el) => el.textContent.includes('No repository for this workspace')), 'empty workspace')
+      if (await page.evaluate(() => document.body.classList.contains('is-loading-repo') || getComputedStyle(document.querySelector('#tabs')).pointerEvents === 'none')) throw new Error('empty workspace controls still blocked')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main textarea'), 'changes restored')
+    }
+  })
   await step('a second workspace change during resolution follows the latest focus without waiting for a poll', async () => {
     const resolve = handlers['repo.resolve']
     let release, reads = 0
@@ -283,8 +368,9 @@ try {
       await switchFocus(repo2)
       await until(() => reads === 1, 'first focus lookup')
       await switchFocus(repo)
-      release()
       await until(() => reads >= 2, 'immediate follow-up lookup', 1200)
+      release()
+      await new Promise((r) => setTimeout(r, 100))
       await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'latest project shown', 1500)
     } finally {
       release()
@@ -310,6 +396,51 @@ try {
     } finally {
       letApp?.()
       letOther()
+    }
+  })
+  await step("case-distinct repositories never display each other's preview", async () => {
+    const resolve = handlers['repo.resolve']
+    const target = '/Work/app'
+    const release = gate('status', target)
+    try {
+      await page.evaluate((path) => {
+        const saved = { repo: '/Work/App', status: { toplevel: '/Work/App', files: [{ path: 'wrong-project.txt' }] } }
+        localStorage.setItem('gitx.snap.' + path.toLowerCase(), JSON.stringify(saved))
+        localStorage.setItem('gitx.snap.' + path, JSON.stringify(saved))
+      }, target)
+      handlers['repo.resolve'] = async () => ({ focused: target, workspaces: [] })
+      rewrite = { from: target, to: repo2 }
+      await switchFocus(target)
+      await until(() => heldState.status === 'asked', 'status held for case-sensitive path')
+      if (await page.$eval('.repo-loading', (el) => el.textContent.includes('wrong-project.txt'))) throw new Error('wrong repository preview')
+      release()
+      await until(() => page.evaluate(() => JSON.parse(localStorage.getItem('gitx.snap./Work/app'))?.repo === '/Work/app'), 'case preserved in snapshot key', 1500)
+    } finally {
+      release()
+      rewrite = null
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main [data-path="f1.txt"]'), 'back to app')
+    }
+  })
+  await step('a mixed-case SSH snapshot retires only the obsolete lowercased cache', async () => {
+    const resolve = handlers['repo.resolve']
+    const target = 'ssh://Host/Work/App'
+    try {
+      await page.evaluate((path) => {
+        localStorage.setItem('gitx.snap.' + path.toLowerCase(), JSON.stringify({ status: { toplevel: path }, refs: {}, commits: [] }))
+        localStorage.setItem('gitx.snap.ssh://host/work/other', JSON.stringify({ repo: 'ssh://host/work/other' }))
+      }, target)
+      handlers['repo.resolve'] = async () => ({ focused: target, workspaces: [] })
+      rewrite = { from: target, to: repo2 }
+      await switchFocus(target)
+      await until(() => page.evaluate((path) => !!localStorage.getItem('gitx.snap.' + path), target), 'new exact SSH snapshot')
+      if (!await page.evaluate((path) => !localStorage.getItem('gitx.snap.' + path.toLowerCase()) && !!localStorage.getItem('gitx.snap.ssh://host/work/other'), target)) throw new Error('legacy SSH snapshot cleanup')
+    } finally {
+      rewrite = null
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main [data-path="f1.txt"]'), 'back to app')
     }
   })
   await step('switching projects shows a loading skeleton, then the new project; coming back restores the tab', async () => {

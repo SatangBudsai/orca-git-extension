@@ -650,6 +650,21 @@ function menu(anchor, items, parent = null) {
 /* =========================================================================
    running git operations
    ========================================================================= */
+// A dialog can close before the last Git request in its action has been issued.
+let repoActions = 0
+let pendingPick = null
+function repoAction(action) {
+  return async (...args) => {
+    repoActions++
+    try {
+      return await action(...args)
+    } finally {
+      repoActions--
+      if (!repoActions) resumeFocus()
+    }
+  }
+}
+
 function setBusy(delta) {
   state.busy += delta
   if (delta < 0 && !state.busy) resumeFocus()
@@ -763,6 +778,10 @@ const folderKey = (p) => 'folderRepo:' + String(p).replace(/\\/g, '/').toLowerCa
 /** Switch to another repository of the open folder; remembered for that folder. */
 function pickFolderRepo(p) {
   if (!state.folder || sameRepoPath(p, state.repo || '')) return
+  if (repoActions) {
+    pendingPick = () => pickFolderRepo(p)
+    return
+  }
   store.set(folderKey(state.folder.path), p)
   setRepo(p)
   renderFolderBar()
@@ -819,9 +838,11 @@ async function resolveRepo(fromFocus = false) {
     try {
       res = await request('repo.resolve', { focusOnly: true })
     } catch (e) {
+      if (seq !== resolveSeq) return
       toast(e.message, 'error')
       if (state.repo) return
     }
+    if (seq !== resolveSeq) return
   }
   // A Git Control tab belongs to one project (its file lives there), so it shows that project.
   // The sidebar panel follows whatever is focused.
@@ -838,14 +859,14 @@ async function resolveRepo(fromFocus = false) {
   }
   if (seq !== resolveSeq) return
   if (fromFocus && fixedRepo()) return
-  if (fromFocus && (pendingFocus || focusBlocked())) {
+  if (repoActions || (fromFocus && (pendingFocus || focusBlocked()))) {
     pendingFocus = true
     return
   }
   const known = new Map(state.workspaces.map((w) => [w.path, w]))
   state.workspaces = (res.workspaces || []).map((w) => {
     const prev = known.get(w.path)
-    return !w.repoName && prev?.repoName && prev.id === w.id ? { ...w, repoName: prev.repoName, main: prev.main } : w
+    return !w.repoName && prev?.namedAt && prev.id === w.id ? { ...w, repoName: prev.repoName, main: prev.main, namedAt: prev.namedAt } : w
   })
   state.folder = folder
   if (target !== state.repo) setRepo(target)
@@ -869,6 +890,7 @@ function setRepo(p) {
   }
   state.repo = p
   state.loadingRepo = preview
+  document.body.classList.toggle('is-loading-repo', preview)
   state.status = null
   state.refs = null
   resetHistory()
@@ -915,23 +937,33 @@ document.addEventListener(
 
 /* The preview only needs the branch, changed paths and commit subjects. */
 const snap = {
-  key: (p) => 'gitx.snap.' + (isRemotePath(p) ? p : p.replace(/\\/g, '/').toLowerCase()),
+  key: (p) => 'gitx.snap.' + p,
   load(p) {
     try {
-      return JSON.parse(localStorage.getItem(snap.key(p)) || 'null')
+      const saved = JSON.parse(localStorage.getItem(snap.key(p)) || 'null')
+      // A symlink can have a different Git toplevel. Only legacy entries lack the selected path.
+      return (saved?.repo ?? saved?.status?.toplevel) === p ? saved : null
     } catch {
       return null
     }
   },
   save() {
     if (!state.repo || !state.status) return
+    const key = snap.key(state.repo)
+    const legacyKey = snap.key(state.repo.replace(/\\/g, '/').toLowerCase())
+    if (legacyKey !== key) {
+      try {
+        const old = JSON.parse(localStorage.getItem(legacyKey) || 'null')
+        if ((old?.repo ?? old?.status?.toplevel) === state.repo) localStorage.removeItem(legacyKey)
+      } catch {}
+    }
     const H = state.history
     const prev = snap.load(state.repo) || {}
     const commits = !H.search && H.commits.length ? H.commits.slice(0, 12).map(({ subject }) => ({ subject })) : prev.all === H.all ? prev.commits : null
     try {
       const { branch, toplevel, files } = state.status
       const status = { branch, toplevel, files: files.slice(0, 12).map(({ path }) => ({ path })) }
-      localStorage.setItem(snap.key(state.repo), JSON.stringify({ repo: state.repo, status, all: H.all, commits }))
+      localStorage.setItem(key, JSON.stringify({ repo: state.repo, status, all: H.all, commits }))
     } catch {}
   }
 }
@@ -970,12 +1002,22 @@ function repoGroups(ws) {
   return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 }
 async function repoMenu(anchor) {
-  // Don't move selectable worktrees under the pointer as their group names arrive.
-  if (!state.workspaces.length || state.workspaces.some((w) => !w.repoName)) {
+  if (!state.workspaces.length) {
     const loading = menu(anchor, [{ label: t('Loading…'), disabled: true }])
-    const res = await request('repo.resolve', {}).catch(() => null)
+    const res = await request('repo.resolve', { focusOnly: true }).catch(() => null)
     if (!loading.isConnected) return
     if (res?.workspaces) state.workspaces = res.workspaces
+  }
+  // Use folder names immediately. New group labels apply on the next open, never under the pointer.
+  const rows = state.workspaces
+  if (!repoMenu.naming && rows.some((w) => !w.namedAt || Date.now() - w.namedAt >= 60_000)) {
+    repoMenu.naming = request('repo.resolve', {}).then(({ workspaces }) => {
+      const names = new Map(workspaces.map((w) => [w.path, w]))
+      state.workspaces = state.workspaces.map((w) => {
+        const info = names.get(w.path)
+        return info && info.id === w.id ? { ...w, repoName: info.repoName, main: info.main, namedAt: Date.now() } : w
+      })
+    }).catch(() => {}).finally(() => { repoMenu.naming = null })
   }
   // projects found on servers: the menu opens at once; the first time they are asked for, it is drawn
   // again (still open, same place) when they arrive. Later they are refreshed behind it.
@@ -983,13 +1025,13 @@ async function repoMenu(anchor) {
     if (!repoMenu.loading)
       repoMenu.loading = loadServerRepos().finally(() => {
         repoMenu.loading = null
-        if (repoMenu.open?.isConnected && state.serverRepos.length) repoMenu.open = repoMenu.draw(anchor)
+        if (repoMenu.open?.isConnected && state.serverRepos.length) repoMenu.open = repoMenu.draw(anchor, rows)
       })
   } else if (Date.now() - state.serversAt > 60_000) loadServerRepos()
-  repoMenu.open = repoMenu.draw(anchor)
+  repoMenu.open = repoMenu.draw(anchor, rows)
 }
-repoMenu.draw = (anchor) => {
-  const open = state.workspaces.filter((w) => w.kind === 'worktree' || w.kind === 'folder')
+repoMenu.draw = (anchor, rows) => {
+  const open = rows.filter((w) => w.kind === 'worktree' || w.kind === 'folder')
   const ws = [...open, ...state.serverRepos.filter((r) => !open.some((w) => sameRepoPath(w.path, r.path)))]
   const scanning = state.servers.some((x) => x.scanning && !x.hidden)
   const f = state.folder
@@ -1987,6 +2029,10 @@ function renderHostBadge() {
 }
 
 function pinRepo(p) {
+  if (repoActions) {
+    pendingPick = () => pinRepo(p)
+    return
+  }
   // one of the open folder's repositories: stay in the folder (its tabs stay), just switch
   if (state.folder?.children.some((c) => sameRepoPath(c.path, p))) return pickFolderRepo(p)
   state.folder = null
@@ -2132,7 +2178,7 @@ function pushMenu(anchor) {
   ])
 }
 
-async function quickSwitch(anchor) {
+const quickSwitch = repoAction(async (anchor) => {
   let r
   try {
     r = await call('refs')
@@ -2147,7 +2193,7 @@ async function quickSwitch(anchor) {
     { label: t('New branch…'), icon: 'plus', onClick: () => newBranch() },
     { label: t('All branches'), icon: 'right', onClick: () => setTab('branches') }
   ])
-}
+})
 
 function renderBanner() {
   const b = clear($('#banner'))
@@ -2455,8 +2501,7 @@ function showLoadingSkeleton() {
   const cached = snap.load(state.repo)
   const preview = h('div', { class: 'view skeleton-list repo-loading' })
   const st = cached?.status
-  // git's toplevel can differ from the path the panel uses (a symlinked folder): the saved path counts too
-  if (st && (cached.repo === state.repo || sameRepoPath(st.toplevel, state.repo))) {
+  if (st) {
     const items = state.tab === 'changes' ? st.files?.slice(0, 12).map((f) => f.path)
       : state.tab === 'history' && !state.history.search && cached.all === state.history.all
         ? cached.commits?.slice(0, 12).map((c) => c.subject) : null
@@ -2469,7 +2514,6 @@ function showLoadingSkeleton() {
   if (side) clear(side).append(h('div', { class: 'skeleton-list side-skel' }, rows(6, 40)))
   const bl = document.getElementById('branchLine')
   if (bl) clear(bl).append(h('span', { class: 'skeleton-chip' }))
-  document.body.classList.add('is-loading-repo')
 }
 
 function emptyRepo() {
@@ -3098,14 +3142,18 @@ async function viewChanges() {
   }
   updateCommitBtn()
 
-  async function doCommit(extra) {
+  const doCommit = repoAction(async (extra) => {
     if (!state.commitDraft.trim()) return
     const args = { message: state.commitDraft, amend: state.amend, ...extra }
     if (!staged.length && !state.amend && !extra.allowEmpty) {
       if (!unstaged.length) return
       // Nothing staged: stage everything first, the usual "commit all".
       if (!(await confirmBox(t('Nothing staged'), t('Stage all changes and commit them?'), t('Stage all & commit')))) return
-      await call('stageAll').catch((e) => toast(e.message, 'error'))
+      try {
+        await call('stageAll')
+      } catch (e) {
+        return toast(e.message, 'error')
+      }
     }
     if (!state.amend && !(await preCommitCheck())) return
     const out = await run('commit', args, { success: extra.push || !state.amend ? undefined : t('Amended'), quiet: true })
@@ -3118,7 +3166,7 @@ async function viewChanges() {
       resetHistory()
       refreshAll()
     }
-  }
+  })
   function commitMenu(anchor) {
     menu(anchor, [
       { label: t('Commit & push'), icon: 'push', onClick: () => doCommit({ push: true }) },
@@ -4093,7 +4141,7 @@ async function openCommit(hash) {
 }
 
 /** Right-click on a commit row: the commit's menu at the pointer (the full message is loaded first). */
-async function commitContextMenu(e, c) {
+const commitContextMenu = repoAction(async (e, c) => {
   e.preventDefault()
   const point = { x: e.clientX, y: e.clientY }
   const lab = e.target.closest?.('.ref[data-ref]')
@@ -4101,7 +4149,7 @@ async function commitContextMenu(e, c) {
   let full = c
   if (c.message == null) full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, parents: c.parents }
   commitMenu(point, full, clicked)
-}
+})
 
 /**
  * Everything Git Extensions offers on a revision, grouped the same way: checkout and new refs, the
@@ -4365,7 +4413,7 @@ function checkoutChangesDialog(label, count, { collided = false } = {}) {
   })
 }
 
-async function checkout(name, opts = {}) {
+const checkout = repoAction(async (name, opts = {}) => {
   closeOverlays()
   // origin/x while a local x exists at another commit: ask what to do, as Git Extensions does.
   if (opts.track && !opts.resolved) {
@@ -4433,7 +4481,7 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
   // show where you are now, even when that commit is far down the graph
   if (state.tab === 'history') setTimeout(goToHead, 120)
   return true
-}
+})
 async function checkoutCommit(hash) {
   if (!(await confirmBox(t('Checkout commit?'), t('HEAD will be detached at {hash}. Create a branch if you want to keep new commits.', { hash: hash.slice(0, 7) }), t('Checkout')))) return
   closeSheet()
@@ -4715,7 +4763,7 @@ async function setUpstream(b) {
 /* =========================================================================
    Worktrees
    ========================================================================= */
-async function addWorktree(pre = {}) {
+const addWorktree = repoAction(async (pre = {}) => {
   let refsList = { local: [], remote: [] }
   try {
     refsList = await call('refs')
@@ -4761,7 +4809,7 @@ async function addWorktree(pre = {}) {
   else Object.assign(args, { detach: true, branch: name })
   const out = await run('worktreeAdd', args, { success: t('Worktree created at {path}', { path: p }) })
   if (out !== undefined && state.tab !== 'worktrees') setTab('worktrees')
-}
+})
 
 async function viewWorktrees() {
   const list = await call('worktrees')
@@ -5714,7 +5762,7 @@ function bisectBanner(st) {
     )
   )
 }
-async function startBisect(goodHash) {
+const startBisect = repoAction(async (goodHash) => {
   if (!(await confirmBox(t('Start bisect?'), t('Git will search between {hash} (good) and HEAD (bad) for the commit that introduced a bug.', { hash: goodHash.slice(0, 7) }), t('Start')))) return
   closeSheet()
   try {
@@ -5726,7 +5774,7 @@ async function startBisect(goodHash) {
   }
   resetHistory()
   refreshAll()
-}
+})
 
 async function rewordLast(c) {
   const r = await dialog({ title: t('Reword last commit'), fields: [{ key: 'msg', label: t('Message'), type: 'textarea', value: c.message }], ok: t('Save') })
@@ -5736,7 +5784,7 @@ async function rewordLast(c) {
   run('rewordLast', { message: r.msg }, { success: t('Message updated') })
 }
 
-async function squashSince(base) {
+const squashSince = repoAction(async (base) => {
   let todo
   try {
     todo = await call('rebaseTodo', { base })
@@ -5754,14 +5802,14 @@ async function squashSince(base) {
   closeSheet()
   resetHistory()
   run('squashSince', { base, message: r.msg }, { success: t('Squashed') })
-}
+})
 
 /**
  * Edit the commits after `base`, oldest first: drag (or ↑ ↓) to reorder, and per commit pick, reword
  * (the new message is typed right there), squash / fixup into the one above, or drop. Keys on a row:
  * p r s f d. A line at the bottom says what the branch will look like.
  */
-async function interactiveRebase(base) {
+const interactiveRebase = repoAction(async (base) => {
   let todo
   try {
     todo = (await call('rebaseTodo', { base })).map((t) => ({ ...t, action: 'pick', message: t.subject }))
@@ -5883,7 +5931,7 @@ async function interactiveRebase(base) {
   mountOverlay(overlay, close)
   document.addEventListener('keydown', onKey)
   draw(0)
-}
+})
 
 async function savePatch(c) {
   try {
@@ -5943,8 +5991,9 @@ async function maintenanceSection() {
           {
             class: 'btn sm',
             onClick: async () => {
+              const generation = repoGeneration
               const list = await call('cleanPreview', {}).catch((e) => (toast(e.message, 'error'), null))
-              if (!list) return
+              if (!list || generation !== repoGeneration) return
               if (!list.length) return toast(t('No untracked files to clean'))
               const r = await dialog({
                 title: list.length > 1 ? t('Delete {n} untracked items?', { n: list.length }) : t('Delete {n} untracked item?', { n: list.length }),
@@ -8431,7 +8480,7 @@ function pollReviews() {
 setTimeout(pollReviews, 4000)
 setInterval(() => ((reviewsPolledFor = state.reviews?.repo === state.repo && Date.now() - (state.reviews?.at || 0) < 170000 ? state.repo : null), pollReviews()), 15000)
 
-async function undoLast() {
+const undoLast = repoAction(async () => {
   let u
   try {
     u = await call('undoInfo')
@@ -8444,9 +8493,9 @@ async function undoLast() {
   if (!(await confirmBox(t('Undo the last action?'), `${u.what}\n${ago(u.at)}\n\n${what}\n` + t('The Reflog tab can take you forward again.'), t('Undo')))) return
   state.history.stale = true
   run('undoLast', {}, { success: t('Undone: {what}', { what: u.what.split(':')[0] }) })
-}
+})
 
-async function cleanupBranches() {
+const cleanupBranches = repoAction(async () => {
   let c
   try {
     c = await call('branchCleanup')
@@ -8496,7 +8545,7 @@ async function cleanupBranches() {
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
   mountOverlay(overlay, close)
   document.addEventListener('keydown', onKey)
-}
+})
 
 /** The two sides of the operation in progress, by name: Current is HEAD (git's "ours"), Incoming is what comes in. */
 function conflictSides(block) {
@@ -8611,7 +8660,7 @@ async function applyNonConflicting(file, sides) {
 }
 
 /* ---------- reset: say what each kind does, and how to get it back ---------- */
-async function resetTo(hash, mode = 'mixed') {
+const resetTo = repoAction(async (hash, mode = 'mixed') => {
   const cur = state.status?.branch || 'HEAD'
   const short = hash.slice(0, 7)
   const leaving = await call('rebaseTodo', { base: hash }).then((t) => t.length, () => null)
@@ -8664,7 +8713,7 @@ async function resetTo(hash, mode = 'mixed') {
     mountOverlay(overlay, close)
     document.addEventListener('keydown', onKey)
   })
-}
+})
 
 /* ---------- the git commands that ran ---------- */
 async function openCmdLog() {
@@ -8758,7 +8807,7 @@ function openConflicts() {
     }
   }
   /** AI resolves the files one by one; each is saved and staged, then shown as "AI · Review". */
-  async function aiFiles(paths) {
+  const aiFiles = repoAction(async (paths) => {
     if (busy) return
     paths = stillConflicted(paths)
     if (!paths.length) return reopen()
@@ -8789,7 +8838,7 @@ function openConflicts() {
     await refreshAll()
     busy = false
     reopen()
-  }
+  })
   const left = files.map((f) => f.path)
   const done = [...cfLog.entries()].filter(([p]) => !left.includes(p))
 
@@ -8924,7 +8973,7 @@ function openConflicts() {
  * Resolve one file, conflict by conflict: Current (left) or Incoming (right), each with its branch's
  * name, or both; the result is shown and can be edited. Saving opens the next conflicted file.
  */
-async function resolveConflict(file) {
+const resolveConflict = repoAction(async (file) => {
   let text
   try {
     text = await call('readWorkFile', { file })
@@ -9077,7 +9126,7 @@ async function resolveConflict(file) {
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet')
   placeSheet(sheet.el)
-}
+})
 /** After a file is resolved: the next conflicted one, or the conflicts page to commit. */
 function nextConflict(done) {
   const left = (state.status?.files || []).filter((f) => f.conflict && f.path !== done)
@@ -9219,14 +9268,22 @@ if (hasOrca) {
     window.orca.on('workspace.changed', () => followFocus())
   } catch {}
 }
-let following = false
+let following = null
 let pendingFocus = false
 const fixedRepo = () => state.pinned || (IN_TAB && docRepo)
-const focusBlocked = () => !isShown() || state.busy || document.querySelector('.overlay, .menu')
+const focusBlocked = () => !isShown() || repoActions || state.busy || document.querySelector('.overlay, .menu')
 function resumeFocus() {
-  if (!pendingFocus || following || focusBlocked()) return
-  // Let the closing dialog's continuation start its operation on the original repository first.
-  setTimeout(() => { if (pendingFocus) followFocus() }, 0)
+  if ((!pendingFocus && !pendingPick) || focusBlocked()) return
+  // Give a dialog continuation a chance to open its next prompt.
+  setTimeout(() => {
+    if (focusBlocked()) return
+    if (pendingPick) {
+      const pick = pendingPick
+      pendingPick = null
+      pendingFocus = false
+      pick()
+    } else if (pendingFocus) followFocus()
+  }, 0)
 }
 new MutationObserver(resumeFocus).observe(document.body, { childList: true })
 window.addEventListener('resize', resumeFocus)
@@ -9235,19 +9292,22 @@ async function followFocus() {
     pendingFocus = false
     return
   }
-  if (following || focusBlocked()) {
+  if (focusBlocked()) {
     pendingFocus = true
     return
   }
   pendingFocus = false
-  following = true
   const before = repoGeneration
+  const lookup = resolveRepo(true)
+  following = lookup
   try {
-    await resolveRepo(true)
-    if (repoGeneration !== before) refreshAll()
+    await lookup
+    if (following === lookup && repoGeneration !== before) refreshAll()
   } finally {
-    following = false
-    resumeFocus()
+    if (following === lookup) {
+      following = null
+      resumeFocus()
+    }
   }
 }
 // The Git Control tab tells the worker when it is shown or hidden, so switching to another workspace
@@ -9406,7 +9466,7 @@ function rowActions(c) {
     act('more', t('More…'), async (e) => {
       const anchor = e.currentTarget
       const full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, parents: c.parents }
-      commitMenu(anchor, full)
+      if (anchor.isConnected) commitMenu(anchor, full)
     })
   )
 }

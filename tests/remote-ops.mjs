@@ -182,6 +182,19 @@ try {
   focusedId = 'ws-paired'
   await events['workspace.changed']({ context: { workspaceId: focusedId } })
 
+  orca.host.call = async (method, data) => {
+    const answer = await originalCall(method, data)
+    if (method === 'workspace.list') answer.workspaces.push({ id: 'folder', kind: 'folder', path: sp(W), hostId: 'ssh:tgt-1' })
+    return answer
+  }
+  await events['workspace.changed']({ context: null })
+  const folders = await handlers['repo.resolve']({})
+  const firstReads = dests().length
+  await handlers['repo.resolve']({})
+  ok(folders.workspaces.some((w) => w.id === 'folder' && !w.repoName) && firstReads > probes && dests().length === firstReads, 'a non-repository folder is not probed again on each named lookup')
+  orca.host.call = originalCall
+  await events['workspace.changed']({ context: null })
+
   // status
   write(QNAME, 'x\n')
   const st = await op('status')

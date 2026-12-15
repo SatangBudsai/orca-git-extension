@@ -223,9 +223,10 @@ async function namedWorkspaces(orca) {
   const list = await listWorkspaces(orca)
   return Promise.all(list.map(async (w) => {
     const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
-      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 })
+      // Plain folders and unavailable hosts also get a cache entry for this minute.
+      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
       const [common, top] = out.trim().split(/\r?\n/)
-      if (!common) return
+      if (!common) return { repoName: null }
       const P = hpath()
       const c = common.replace(/[\\/]+$/, '')
       const repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
