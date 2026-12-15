@@ -181,11 +181,19 @@ const norm = (p, base) => {
 }
 
 let wsCache = null
-async function listWorkspaces(orca) {
-  if (wsCache && Date.now() - wsCache.at < 10000) return wsCache.list
-  const list = await listWorkspacesUncached(orca)
-  if (list.length) wsCache = { at: Date.now(), list } // an empty answer (Orca not ready yet) is not kept
-  return list
+function listWorkspaces(orca) {
+  if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
+  // The status bar, sidebar and editor can all ask during the same focus change.
+  const entry = {}
+  wsCache = entry
+  entry.pending = listWorkspacesUncached(orca).then((list) => {
+    if (wsCache !== entry) return listWorkspaces(orca)
+    entry.list = list
+    entry.at = Date.now()
+    if (!list.length) wsCache = null
+    return list
+  })
+  return entry.pending
 }
 async function listWorkspacesUncached(orca) {
   if (!orca.host.has('workspace.list')) return []
@@ -203,25 +211,28 @@ async function listWorkspacesUncached(orca) {
       if (w.id) seen.add(w.id)
       list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
     }
-    // Orca names a workspace after its branch; the repository's name comes from its shared git folder
-    // (".../ecustom-web/.git" → "ecustom-web"), the same for every worktree of that repository.
-    await Promise.all(
-      list.map((w) =>
-        inRepo(w.path, async (dir) => {
-          const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
-          const [common, top] = out.trim().split(/\r?\n/)
-          if (!common) return
-          const P = hpath()
-          const c = common.replace(/[\\/]+$/, '')
-          w.repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
-          w.main = !!top && P.resolve(P.dirname(c)).toLowerCase() === P.resolve(top).toLowerCase()
-        })
-      )
-    )
     return list
   } catch {
     return []
   }
+}
+
+// Only the picker and overview need Git's common directory for grouping worktrees.
+const workspaceNames = new Map()
+async function namedWorkspaces(orca) {
+  const list = await listWorkspaces(orca)
+  return Promise.all(list.map(async (w) => {
+    const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
+      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 })
+      const [common, top] = out.trim().split(/\r?\n/)
+      if (!common) return
+      const P = hpath()
+      const c = common.replace(/[\\/]+$/, '')
+      const repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
+      return { repoName, main: !!top && P.resolve(P.dirname(c)).toLowerCase() === P.resolve(top).toLowerCase() }
+    })).catch(() => null)
+    return { ...w, ...info }
+  }))
 }
 
 // ---------- SSH hosts ----------
@@ -524,6 +535,7 @@ function terminalWorktrees() {
 function forgetFocusCaches() {
   termCache = null
   wsCache = null
+  workspaceNames.clear()
 }
 async function terminalWorktreesUncached() {
   const runtimesP = runtimeHosts() // not waited for here: the two CLI calls run side by side
@@ -4937,21 +4949,19 @@ export default function activate(orca) {
   // The repository the status bar last showed: what the person sees when they press it, used when
   // the focused workspace cannot be told apart at that moment (no terminal yet, same name and branch).
   let lastRepo = null
-  async function resolveFocused() {
-    const workspaces = await listWorkspaces(orca)
+  async function resolveFocused(withNames = false) {
+    const workspaces = await (withNames ? namedWorkspaces(orca) : listWorkspaces(orca))
     let focused = null
     let ctx = null
     try {
       ctx = await orca.host.call('workspace.readContext', {})
     } catch {}
     if (ctx) {
-      // Best: a terminal of the focused workspace tells us its exact worktree path.
-      if (ctx.terminals?.length) {
+      if (ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
+      if (!focused && ctx.terminals?.length) {
         const map = await terminalWorktrees()
         focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
       }
-      // A paired server's workspace has no terminal Orca lists here: its id names it.
-      if (!focused && ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
       // Otherwise match by name and branch, but only when that is unambiguous.
       if (!focused) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
@@ -4961,7 +4971,7 @@ export default function activate(orca) {
     if (focused) lastRepo = focused
     return { focused, workspaces }
   }
-  orca.panels.handle('repo.resolve', () => resolveFocused())
+  orca.panels.handle('repo.resolve', (input) => resolveFocused(!input?.focusOnly))
 
   // servers: list, add, change, remove, and the repositories found on them
   orca.panels.handle('servers.repos', ({ refresh } = {}) => serverRepos({ refresh: !!refresh, wait: refresh ? 20_000 : 1500 }))
@@ -5088,8 +5098,10 @@ Click to open Git Control`
   let lastFocused = null
   let opening = Promise.resolve()
   // Older Orca builds have no worker events; the rest of the plugin works without them.
-  orca.events?.on?.('workspace.changed', () => {
-    forgetFocusCaches() // a new focus: look it up again, and update the status bar now
+  orca.events?.on?.('workspace.changed', (event) => {
+    termCache = null
+    const id = event?.context?.workspaceId
+    if (!id || !wsCache?.list?.some((w) => w.id === id)) wsCache = null
     barDelay = 4000
     updateStatusBar()
     scheduleBar()
@@ -5298,7 +5310,7 @@ Click to open Git Control`
         scan = (await orca.host.call('settings.get', {})).settings.scanFolders || ''
       } catch {}
       // in the background: no ssh to the servers' found projects every two minutes
-      const { repos } = await reposOverview(await listWorkspaces(orca).catch(() => []), scan, { servers: false })
+      const { repos } = await reposOverview(await namedWorkspaces(orca).catch(() => []), scan, { servers: false })
       const ok = repos.filter((r) => !r.error)
       const busy = ok.filter((r) => r.changes || r.ahead || r.behind || r.conflicts || r.state)
       const bad = ok.some((r) => r.conflicts || r.state)
@@ -5344,7 +5356,7 @@ Click to open Git Control`
     try {
       scan = (await orca.host.call('settings.get', {})).settings.scanFolders || ''
     } catch {}
-    return reposOverview(await listWorkspaces(orca).catch(() => []), scan)
+    return reposOverview(await namedWorkspaces(orca).catch(() => []), scan)
   })
 
   orca.panels.handle('repos.tagPatterns', ({ repos = [] } = {}) => tagPatterns(repos.map((r) => req(r, 'repo'))))

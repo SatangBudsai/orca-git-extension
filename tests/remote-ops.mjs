@@ -99,6 +99,9 @@ const QNAME = process.platform === 'win32' ? "new file 'q' & co.txt" : 'new file
 const opened = []
 const storage = new Map()
 const handlers = {}
+const events = {}
+let workspaceReads = 0
+let focusedId = 'ws-paired'
 const orca = {
   panels: { handle: (n, f) => (handlers[n] = f), post() {} },
   host: {
@@ -106,9 +109,11 @@ const orca = {
     call: async (m, p) => {
       if (m === 'storage.get') return { value: storage.has(p.key) ? JSON.parse(storage.get(p.key)) : null }
       if (m === 'storage.set') return storage.set(p.key, JSON.stringify(p.value)), { ok: true }
-      if (m === 'workspace.list')
+      if (m === 'workspace.list') {
+        workspaceReads++
         return {
           workspaces: [
+            ...(focusedId === 'ws-new' ? [{ id: 'ws-new', kind: 'worktree', name: 'fresh', path: sp(repo), hostId: 'local' }] : []),
             { id: 'ws-remote', kind: 'folder', name: 'remote', path: sp(repo), branch: 'main', hostId: `ssh:${encodeURIComponent(HOST)}` },
             { id: 'ws-runtime', kind: 'folder', name: 'paired', path: '/elsewhere', branch: null, hostId: 'runtime:abc' },
             // a paired server's row in Orca's own list too: it must not show twice
@@ -117,14 +122,15 @@ const orca = {
           ],
           truncated: false
         }
+      }
       if (m === 'settings.get') return { settings: {} }
       if (m === 'editor.open') return opened.push(p), { opened: true }
-      if (m === 'workspace.readContext') return { workspaceId: 'ws-paired', displayName: 'paired', branch: 'x', terminals: [] }
+      if (m === 'workspace.readContext') return { workspaceId: focusedId, displayName: 'paired', branch: 'x', terminals: [] }
       return {}
     }
   },
   commands: { register() {} },
-  events: { on() {} },
+  events: { on: (name, fn) => (events[name] = fn) },
   log() {}
 }
 ;(await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)).default(orca)
@@ -134,12 +140,47 @@ const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 try {
   // workspaces: the SSH one is listed by locator; a paired Orca server's too when ssh has a way to it
   // (the SSH target it was deployed over), and not when it has none (a loopback address, or unknown)
-  const { workspaces, focused } = await handlers['repo.resolve']({})
+  const [resolved, concurrent] = await Promise.all([handlers['repo.resolve']({}), handlers['repo.resolve']({})])
+  const { workspaces, focused } = resolved
+  ok(workspaceReads === 1 && concurrent.focused === focused, 'simultaneous lookups share a workspace scan')
   ok(focused === R && workspaces[1].branch === 'main', 'the focused paired-server workspace is found by its id', `${focused} ${workspaces[1]?.branch}`)
   ok(workspaces.length === 2 && workspaces.every((w) => w.path === R && w.host === HOST), 'remote and paired-server workspaces listed by locator', JSON.stringify(workspaces))
   ok(workspaces[1].id === 'ws-paired' && workspaces[1].repoName === path.basename(repo), 'paired-server workspace read over ssh', JSON.stringify(workspaces[1]))
   ok(workspaces[0].repoName === path.basename(repo), 'remote workspace repo name read over ssh', workspaces[0].repoName)
   ok(dests().every((d) => d === HOST), 'ssh reaches the host by the name Orca shows', dests().join(','))
+  const probes = dests().length
+  const reads = workspaceReads
+  focusedId = 'ws-remote'
+  await events['workspace.changed']({ context: { workspaceId: focusedId } })
+  const next = await handlers['repo.resolve']({ focusOnly: true })
+  ok(next.focused === R && workspaceReads === reads && dests().length === probes, 'switching to a known workspace does not rescan repositories')
+  const originalCall = orca.host.call
+  let releaseList
+  const heldList = new Promise((resolve) => { releaseList = resolve })
+  let held = false
+  orca.host.call = async (method, data) => {
+    const answer = await originalCall(method, data)
+    if (method === 'workspace.list' && !held) {
+      held = true
+      await heldList
+    }
+    return answer
+  }
+  await events['workspace.changed']({ context: null })
+  const oldScan = handlers['repo.resolve']({ focusOnly: true })
+  for (let i = 0; i < 100 && !held; i++) await new Promise((r) => setTimeout(r, 5))
+  ok(held, 'the pre-switch workspace scan is in flight')
+  focusedId = 'ws-new'
+  await events['workspace.changed']({ context: { workspaceId: focusedId } })
+  const newScan = handlers['repo.resolve']({ focusOnly: true })
+  releaseList()
+  const fresh = await newScan
+  await oldScan
+  orca.host.call = originalCall
+  ok(fresh.focused === sp(repo) && dests().length === probes, 'new workspace is found without waiting for other repositories over SSH')
+  ok((await handlers['repo.resolve']({ focusOnly: true })).focused === sp(repo), 'old scan cannot overwrite the new workspace list')
+  focusedId = 'ws-paired'
+  await events['workspace.changed']({ context: { workspaceId: focusedId } })
 
   // status
   write(QNAME, 'x\n')

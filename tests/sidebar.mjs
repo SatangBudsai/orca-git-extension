@@ -129,7 +129,10 @@ try {
         }
       },
       host: { has: () => false, call: async () => ({}) },
-      on: () => ({ dispose() {} })
+      on: (name, fn) => {
+        if (name === 'workspace.changed') window.workspaceChanged = fn
+        return { dispose() {} }
+      }
     })
   })
   const html = readFileSync(path.join(PLUGIN, 'panel/sidebar.html'), 'utf8')
@@ -205,6 +208,109 @@ try {
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('scrolls sideways')
     await page.screenshot({ path: path.join(SHOTS, 'side-wide.png') })
     await page.setViewport({ width: 340, height: 820 })
+  })
+  const switchFocus = async (to) => {
+    focusedRepo = to
+    await page.evaluate(() => { window.workspaceChanged() })
+  }
+  await step('the picker keeps worktree groups across a focus check', async () => {
+    const resolve = handlers['repo.resolve']
+    let quick = false, release
+    const held = new Promise((r) => { release = r })
+    handlers['repo.resolve'] = async ({ focusOnly }) => {
+      if (focusOnly) quick = true
+      else if (quick) await held
+      return { focused: repo, workspaces: [repo, repo2].map((p, i) => ({
+        kind: 'worktree', path: p, branch: i ? 'topic' : 'main', ...(focusOnly ? {} : { repoName: 'grouped-repo', main: !i })
+      })) }
+    }
+    try {
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('grouped-repo')), 'first named list')
+      await page.keyboard.press('Escape')
+      await switchFocus(repo)
+      await until(() => quick, 'focus check')
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('main folder')), 'stable group on reopen', 1200)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+    }
+  })
+  await step('staging a hunk supersedes an older background status read', async () => {
+    const git = handlers.git
+    let release, waiting = false
+    const held = new Promise((r) => { release = r })
+    const staged = '#main [data-path="f1.txt"][data-staged="1"]'
+    try {
+      await page.click('#main [data-path="f1.txt"]')
+      await until(() => page.$('.sheet .hunk-btn'), 'hunk actions')
+      handlers.git = async (input) => {
+        const answer = await git(input)
+        if (input.op === 'status' && !waiting) {
+          waiting = true
+          await held
+        }
+        return answer
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => waiting, 'old status held')
+      await page.click('.sheet .hunk-btn[title="Stage this hunk"]')
+      await until(() => page.$(staged), 'staged file drawn before old status returns', 2000)
+      release()
+      await new Promise((r) => setTimeout(r, 150))
+      if (!await page.$(staged)) throw new Error('old status reverted the staged file')
+    } finally {
+      release()
+      handlers.git = git
+      await page.keyboard.press('Escape')
+      g('restore', '--staged', '--', 'f1.txt')
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
+    }
+  })
+  await step('a second workspace change during resolution follows the latest focus without waiting for a poll', async () => {
+    const resolve = handlers['repo.resolve']
+    let release, reads = 0
+    const held = new Promise((r) => { release = r })
+    handlers['repo.resolve'] = async (i) => {
+      const answer = await resolve(i)
+      if (++reads === 1) await held
+      return answer
+    }
+    try {
+      await switchFocus(repo2)
+      await until(() => reads === 1, 'first focus lookup')
+      await switchFocus(repo)
+      release()
+      await until(() => reads >= 2, 'immediate follow-up lookup', 1200)
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'latest project shown', 1500)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  })
+  await step('returning to a project shows a read-only preview without waiting for the previous project', async () => {
+    const letOther = gate('status', repo2)
+    let letApp
+    try {
+      await switchFocus(repo2)
+      await until(() => heldState.status === 'asked', 'other status requested')
+      letApp = gate('status', repo)
+      await switchFocus(repo)
+      await until(() => heldState.status === 'asked', 'return status starts before old read finishes', 1500)
+      await until(() => page.$eval('.repo-loading', (el) => el.textContent.includes('f1.txt') && !el.querySelector('button, input, textarea, a')), 'cached file preview with no controls', 1500)
+      if (await page.$('#toolbar [data-op="push"]:enabled')) throw new Error('push active before live status')
+      letApp()
+      await until(() => page.$('#main textarea'), 'live view available', 2000)
+      letOther()
+      await new Promise((r) => setTimeout(r, 150))
+      if (!await page.$eval('#repoName', (e) => e.textContent === 'app')) throw new Error('old answer won')
+    } finally {
+      letApp?.()
+      letOther()
+    }
   })
   await step('switching projects shows a loading skeleton, then the new project; coming back restores the tab', async () => {
     const letStash = gate('stashList', repo) // app's Stash list is still on its way when the project changes
