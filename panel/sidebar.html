@@ -5735,7 +5735,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole } = {}) {
               if (topOf(mid) > topEdge + 1) hi = mid
               else lo = mid + 1
             }
-            if (lo < changes.length && lo === curChangeIdx && topOf(lo) <= topEdge + JUMP_PAD + 2) lo++
+            if (lo < changes.length && lo === curChangeIdx && (topOf(lo) - topEdge) / ZOOM <= JUMP_PAD + 2) lo++
             nextIdx = lo < changes.length ? lo : -1
           } else {
             nextIdx = lastAbove()
@@ -9721,9 +9721,12 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me'), inline = f
   function add(p) {
     if (single) chosen = [p]
     else if (!chosen.some((c) => c.id === p.id)) chosen.push(p)
+    const searched = input.value !== ''
     input.value = ''
     drawChips()
     drawList()
+    // a caller that searches on the server reloads the whole list for the now empty box
+    if (searched) input.dispatchEvent(new Event('input'))
   }
   function remove(p) {
     chosen = chosen.filter((c) => c.id !== p.id)
@@ -11138,7 +11141,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     try {
       const now = await request('reviews.detail', { ...it, ci: undefined }, 90000)
       if (seq !== revision || mergeBusy) return
-      if (d && (now.commentsUnavailable || (it.provider !== 'gitlab' && now.comments.length < d.comments.length))) {
+      if (d && now.commentsUnavailable) {
         now.comments = d.comments
       } else {
         // GitLab's notes list can lag behind a successful POST.
@@ -12617,7 +12620,7 @@ async function reviewDiffSheet(it) {
       const r = await dialog({ title: t('Comment on {file}:{line}', { file: basename(file), line }), message: text.slice(0, 200), fields: [{ key: 'body', label: t('Comment'), type: 'textarea' }], ok: t('Comment') })
       if (!r?.body.trim()) return
       try {
-        const result = await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body }, 90000)
+        const result = await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body, headSha: head?.sha }, 90000)
         state.sheets.find((s) => s.reviewItem === it)?.posted(result?.comment)
         toast(t('Comment posted'))
       } catch (e) {
@@ -12954,7 +12957,7 @@ document.addEventListener('keydown', (e) => {
     return commandPalette()
   }
   if (!IN_TAB || state.tab !== 'history' || e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu, .sheet, .dv') || document.querySelector('.overlay, .menu')) return
+  if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu, .sheet:not(.dock), .dv') || document.querySelector('.overlay, .menu')) return
   const H = state.history
   if (e.key === '/') {
     e.preventDefault()

@@ -7,6 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 const KIND = process.argv[2]
+let failComments = false // the comment reads of the detail page fail
+let glReviewers = null // when set, the fake GitLab MR keeps the reviewers its last PUT wrote
 const CLI = process.argv[3] === 'cli' // the child process that checks the lookup through gh or glab (see the end of the checks)
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-api-' + KIND + '-'))
@@ -145,6 +147,7 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'PUT' && u === '/repos/o/r/pulls/7/merge') return send(200, { merged: true, sha: 'm1' })
       if (e.method === 'DELETE' && u === '/repos/o/r/git/refs/heads/feature') return send(204, '')
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/reviews')) return send(200, [{ user: { login: 'ann' }, state: 'CHANGES_REQUESTED', body: 'Fix x', submitted_at: '2026-01-01T00:00:00Z' }, { user: { login: 'ann' }, state: 'APPROVED', body: '', submitted_at: '2026-01-02T00:00:00Z' }, { user: { login: 'bob' }, state: 'COMMENTED', body: 'hm', submitted_at: '2026-01-02T00:00:00Z' }])
+      if (failComments && e.method === 'GET' && /^\/repos\/o\/r\/(issues|pulls)\/7\/comments/.test(u)) return send(500, { message: 'down' })
       if (e.method === 'GET' && u.startsWith('/repos/o/r/issues/7/comments')) return send(200, [{ user: { login: 'bob' }, body: 'Nice', created_at: '2026-01-01T01:00:00Z' }])
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/comments')) return send(200, [{ user: { login: 'bob' }, body: 'rename', path: 'x.js', line: 4, created_at: '2026-01-01T02:00:00Z' }])
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/commits')) return send(200, [{ sha: 'c0ffee1234', commit: { message: 'Do it\n\nbody', author: { name: 'Me', date: '2026-01-01T00:00:00Z' } } }])
@@ -176,6 +179,7 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'POST' && u === `${R}/pullrequests/5/request-changes`) return send(200, {})
       if (e.method === 'POST' && u === `${R}/pullrequests/5/comments`) return send(201, { id: 9 })
       if (e.method === 'POST' && u === `${R}/pullrequests/5/merge`) return send(200, { ...pr, state: 'MERGED' })
+      if (failComments && path0 === `${R}/pullrequests/5/comments`) return send(500, { error: { message: 'down' } })
       if (path0 === `${R}/pullrequests/5/comments`) return send(200, { values: [{ content: { raw: 'Nice' }, user: { nickname: 'bob' }, created_on: '2026-01-01T01:00:00Z', inline: { path: 'b.txt', to: 1 } }, { deleted: true, content: { raw: 'gone' }, user: { nickname: 'bob' } }] })
       if (path0 === `${R}/pullrequests/5/commits`) return send(200, { values: [{ hash: 'c0ffee1234', message: 'Do it\n\nbody', author: { raw: 'Me <m@e>' }, date: '2026-01-01T00:00:00Z' }] })
       if (path0 === `${R}/pullrequests/5/diffstat`) return send(200, { values: [{ lines_added: 1, lines_removed: 0 }] })
@@ -212,8 +216,12 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'POST' && u === `${P}/projects/42/merge_requests/3/discussions`) return send(201, { id: 'x' })
       if (u === `${P}/metadata`) return send(200, { enterprise: !CLI })
       if (u.startsWith(`${P}/projects/42/members/all?`)) return send(200, [{ id: 4, username: 'qa', name: 'Reviewer' }, { id: 5, username: 'blocked', state: 'blocked' }])
-      if (e.method === 'PUT' && u === `${P}/projects/42/merge_requests/3` && e.body?.reviewer_ids) return send(200, { reviewers: e.body.reviewer_ids.slice(0, 1).map((id) => ({ id, username: 'qa' })) })
-      if (u === `${P}/projects/42/merge_requests/3`) return send(200, { head_pipeline: { status: 'success' }, title: 'MR', description: 'D', state: 'opened', author: { username: 'me' }, source_branch: 'feature', target_branch: 'main', sha: HEAD_SHA, reviewers: [{ id: 2, username: 'ann' }, { id: 3, username: 'bob' }], assignees: [], labels: ['x'], changes_count: '1' })
+      if (e.method === 'PUT' && u === `${P}/projects/42/merge_requests/3` && e.body?.reviewer_ids) {
+        const reviewers = e.body.reviewer_ids.slice(0, 1).map((id) => ({ id, username: 'qa' }))
+        if (glReviewers) glReviewers = reviewers
+        return send(200, { reviewers })
+      }
+      if (u === `${P}/projects/42/merge_requests/3`) return send(200, { head_pipeline: { status: 'success' }, title: 'MR', description: 'D', state: 'opened', author: { username: 'me' }, source_branch: 'feature', target_branch: 'main', sha: HEAD_SHA, reviewers: glReviewers || [{ id: 2, username: 'ann' }, { id: 3, username: 'bob' }], assignees: [], labels: ['x'], changes_count: '1' })
       if (u === `${P}/projects/42/merge_requests/3/approvals`) return send(200, { approvals_required: 1, approved_by: [{ user: { username: 'ann' } }] })
       if (u.startsWith(`${P}/projects/42/merge_requests/3/notes?`)) return send(200, [{ system: true, body: 'changed', author: { username: 'me' } }, { body: 'Nice', author: { username: 'bob' }, created_at: '2026-01-01T00:00:00Z', position: { new_path: 'b.txt', new_line: 1 } }])
       if (u.startsWith(`${P}/projects/42/merge_requests/3/commits`)) return send(200, [{ id: 'c0ffee1234', title: 'Do it', author_name: 'Me', created_at: '2026-01-01T00:00:00Z' }])
@@ -408,6 +416,11 @@ try {
   ok(noText && /comment first/.test(noText.message), 'changes requires text')
   // the detail page: description, reviewers with their state, approvals, comments, commits
   const det = await call('reviews.detail', it)
+  ok(!det.commentsUnavailable, 'comments read: not marked unavailable')
+  failComments = true
+  const detDown = await call('reviews.detail', it).catch((e) => e)
+  failComments = false
+  if (KIND !== 'gitlab') ok(detDown?.commentsUnavailable === true, 'a failed comment read is reported, so a refresh keeps the shown comments', JSON.stringify(detDown?.comments ?? detDown?.message))
   ok(det.title && det.source === 'feature' && det.target === 'main', 'detail basics', JSON.stringify([det.title, det.source, det.target]))
   ok(det.commits.length === 1 && det.commits[0].subject === 'Do it' && det.commits[0].sha === 'c0ffee1234', 'detail commits', JSON.stringify(det.commits))
   const ann = det.reviewers.find((x) => x.name === 'ann')
@@ -435,6 +448,11 @@ try {
     }
     const partial = await call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [4, 3] }).catch((e) => e)
     ok(partial.partial && partial.reviewers?.[0]?.id === 4 && partial.reviewers.length === 1, 'report the reviewer GitLab kept after partial acceptance')
+    // two saves at once from the same list: the second must see the first one's write and refuse
+    glReviewers = [{ id: 2, username: 'ann' }, { id: 3, username: 'bob' }]
+    const both = await Promise.allSettled([call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [4] }), call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [5] })])
+    glReviewers = null
+    ok(both.filter((r) => r.status === 'fulfilled').length === 1, 'concurrent reviewer saves: one wins, the other is refused', JSON.stringify(both.map((r) => r.status)))
     log.length = 0
     for (const args of [{ ids: [0], previous: [2, 3] }, { previous: [2, 3] }, { ids: [], previous: [3] }]) {
       const rejected = await call('reviews.setReviewers', { ...it, ...args }).then(() => false, () => true)
@@ -557,7 +575,10 @@ try {
   const ml = await call('reviews.fileText', { ...it, path: 'manylines.txt', head: d.head })
   ok(ml.tooLarge === true && !('text' in ml), 'reviews.fileText over 20,000 lines gives tooLarge', JSON.stringify(ml))
   log.length = 0
-  const lc = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit' }).catch((e) => e)
+  const stale = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit', headSha: 'f'.repeat(40) }).then(() => null, (e) => e)
+  ok(stale && !log.some((x) => x.method === 'POST'), 'a line comment on a revision that is no longer the head is refused', stale?.message || JSON.stringify(log.map((x) => x.method + ' ' + x.url)))
+  log.length = 0
+  const lc = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit', headSha: d.head?.sha }).catch((e) => e)
   ok(lc?.ok, 'line comment', lc?.message)
   const lcPost = log.find((x) => x.method === 'POST')
   if (KIND === 'github') ok(lcPost?.body?.commit_id === HEAD_SHA && lcPost.body.path === 'b.txt' && lcPost.body.side === 'RIGHT', 'github line comment body', JSON.stringify(lcPost))

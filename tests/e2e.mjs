@@ -377,6 +377,11 @@ await step('split view: a commit opens docked beside the graph; arrows follow; E
   await page.evaluate(() => document.activeElement?.blur())
   await page.keyboard.press('ArrowDown')
   await until(async () => (await page.$eval('.sheet.dock .sheet-title', (e) => e.textContent)) !== before, 'pane follows the arrow key')
+  // focus left on a button of the docked details still lets the arrows move through the graph
+  const before2 = await page.$eval('.sheet.dock .sheet-title', (e) => e.textContent)
+  await page.$eval('.sheet.dock .sheet-head button', (b) => b.focus())
+  await page.keyboard.press('ArrowUp')
+  await until(async () => (await page.$eval('.sheet.dock .sheet-title', (e) => e.textContent)) !== before2, 'arrows follow with focus in the docked details')
   await page.keyboard.press('Escape')
   await until(() => page.$('.sheet').then((x) => !x), 'docked pane closes')
   if (!(await page.$eval('#main', (m) => parseFloat(getComputedStyle(m).marginRight) === 0))) throw new Error('graph kept the room after closing')
@@ -1173,9 +1178,15 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   await clickSel('.mrd-edit-reviewers')
   await until(() => exists('.dialog .pp-chip'), 'reviewers before partial acceptance')
   await clickSel('.dialog .pp-chip[title="@me"] .pp-x')
+  // GitLab filters members on the server: the list then holds only the match
+  fakes['reviews.members'] = async (input) => { const r = await handlers['reviews.members'](input); return { ...r, people: input.query ? r.people.filter((p) => p.username.includes(input.query)) : r.people } }
   await fill('.dialog .pp-input', 'dev1')
   await until(() => exists('.dialog .pp-item'), 'second project member')
+  await sleep(600) // the server's filtered answer lands
   await page.keyboard.press('Enter')
+  await sleep(600)
+  await until(() => page.$$eval('.dialog .pp-item', (r) => r.length > 0), 'members listed again after picking a searched one (not "No match")', 2000)
+  delete fakes['reviews.members']
   await page.click('.dialog .btn.primary')
   await until(async () => (await toastText()).includes('skipped some reviewers') && await page.$$eval('.mrd-reviewers .mrd-person', (r) => r.length === 1 && r[0].textContent.includes('qa')), 'partial reviewer save shows the actual list')
   await until(() => exists('#main > .loading').then((v) => !v), 'partial reviewer save clears progress', 2000)

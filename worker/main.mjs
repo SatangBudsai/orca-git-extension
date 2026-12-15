@@ -669,6 +669,9 @@ async function fileText(repo, { ref = '', file } = {}) {
   if (r.startsWith('-')) throw new GitError('bad revision')
   let buf, id
   if (r === '') {
+    // a clean filter or encoding makes the diff's text differ from the file on disk: no whole file then
+    const attrs = await git(repo, ['check-attr', 'filter', 'working-tree-encoding', '--', f]).catch(() => '')
+    if (/: (filter|working-tree-encoding): (?!unspecified$|unset$)/m.test(attrs)) throw new GitError('This file goes through a Git filter, so only its changes are shown')
     try {
       const p = await workPath(repo, f)
       if ((await fsx.size(p)) > TEXT_MAX_BYTES) return { tooLarge: true }
@@ -2796,7 +2799,7 @@ async function bitbucketDetail(w, it) {
   const values = (p, pages = 1) => bbValues(w, p, pages).catch(() => [])
   const [pr, comments, commits, stat, statuses, me] = await Promise.all([
     forgeApi(w, 'GET', base),
-    values(`${base}/comments?pagelen=100`, 10),
+    bbValues(w, `${base}/comments?pagelen=100`, 10).catch(() => null),
     values(`${base}/commits?pagelen=100`, 5),
     values(`${base}/diffstat?pagelen=500`),
     values(`${base}/statuses?pagelen=100`),
@@ -2836,7 +2839,8 @@ async function bitbucketDetail(w, it) {
     // Bitbucket tells what else blocks a merge (its merge checks) only when asked to merge; while its
     // pipeline runs the merge queue waits for it (Bitbucket has no merge-when-it-passes in its API)
     merge: { ready: open && !pr.draft && ci !== 'running', canAuto: false, autoSet: false, reason: !open ? 'It is not open' : pr.draft ? 'Mark it as ready first: it is a draft' : ci === 'running' ? 'The pipeline is still running' : null, ci, squash: false, removeSource: !!pr.close_source_branch },
-    comments: comments
+    commentsUnavailable: !Array.isArray(comments),
+    comments: (comments || [])
       .filter((c) => !c.deleted && String(c.content?.raw || '').trim())
       .map((c) => ({ author: bbWho(c.user), body: c.content.raw, at: t(c.created_on), file: c.inline?.path || null, line: c.inline?.to ?? c.inline?.from ?? null }))
       .sort((a, b) => a.at - b.at),
@@ -3616,7 +3620,17 @@ function gitlabSingleReviewer(w, via) {
   }, 60 * 60_000)
 }
 
-async function setReviewers(it) {
+// One reviewer save per merge request at a time: the check and the write below are two requests.
+// shortcut: this only orders saves from this worker; GitLab has no conditional update for edits made elsewhere.
+const reviewerSaves = new Map()
+function setReviewers(it) {
+  const key = `${it.url || it.locator || ''}|${it.projectId || ''}|${it.number || ''}`
+  const run = (reviewerSaves.get(key) || Promise.resolve()).catch(() => {}).then(() => saveReviewers(it))
+  reviewerSaves.set(key, run)
+  run.finally(() => reviewerSaves.get(key) === run && reviewerSaves.delete(key)).catch(() => {})
+  return run
+}
+async function saveReviewers(it) {
   const { ids, previous } = it
   const valid = (a) => Array.isArray(a) && a.every((id) => Number.isSafeInteger(id) && id > 0) && new Set(a).size === a.length
   if (it.provider !== 'gitlab' || !valid(ids) || !valid(previous)) throw new GitError('Invalid reviewer selection')
@@ -3873,6 +3887,7 @@ async function reviewDetail(it) {
       ...(Array.isArray(lineComments) ? lineComments : []).map((c) => ({ author: c.user?.login || '', body: c.body || '', at: t(c.created_at), file: c.path, line: c.line || c.original_line || null }))
     ].sort((a, b) => a.at - b.at)
     return {
+      commentsUnavailable: ![reviews, issueComments, lineComments].every(Array.isArray),
       provider: 'github',
       title: pr.title || '',
       body: pr.body || '',
@@ -4491,20 +4506,25 @@ function reviewCi(it, ttl = 60_000) {
 }
 
 // ---------- line comments on a pull/merge request ----------
-async function reviewLineComment(it, { path: file, line, side, body }) {
+async function reviewLineComment(it, { path: file, line, side, body, headSha }) {
   const text = String(body || '').trim()
   if (!text) throw new GitError('Write a comment first')
   if (!Number.isInteger(+line) || +line < 1) throw new GitError('bad line')
   const f = String(file || '')
   if (!f) throw new GitError('file is required')
   const { w, via } = await itemTarget(it)
+  // the line number is only right on the revision the reviewer saw
+  // (Bitbucket only needs the head, not the whole diff; it gives short hashes, so compare by prefix)
+  const mat = w.kind === 'bitbucket' ? null : await reviewMaterial(it)
+  const now = w.kind === 'bitbucket' ? (headSha ? (await forgeApi(w, 'GET', bbPr(w.path, w.number)))?.source?.commit?.hash : null) : mat.headSha
+  const same = (a, b) => a.startsWith(b) || b.startsWith(a)
+  if (headSha && now && !same(String(headSha), String(now))) throw new GitError('New commits arrived since this diff was opened. Reopen the diff to comment on the latest version.')
   if (w.kind === 'bitbucket') {
     // the new side's line ("to"), or the old side's ("from")
     const inline = { path: f, [side === 'old' ? 'from' : 'to']: +line }
     await forgeApi(w, 'POST', `${bbPr(w.path, w.number)}/comments`, { body: { content: { raw: text }, inline } })
     return { ok: true }
   }
-  const mat = await reviewMaterial(it)
   if (w.kind === 'github') {
     const fields = { body: text, commit_id: mat.headSha, path: f, line: +line, side: side === 'old' ? 'LEFT' : 'RIGHT' }
     const p = `repos/${w.path}/pulls/${w.number}/comments`
