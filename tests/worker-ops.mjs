@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
+import { fsx } from '../worker/hosts.mjs'
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
-const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-ops-'))
+const W = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-ops-')))
 fs.rmSync(W, { recursive: true, force: true })
 fs.mkdirSync(W, { recursive: true })
 const gcfg = path.join(W, 'global.gitconfig')
@@ -70,7 +71,7 @@ try {
   g(repo, 'checkout', '--', 'a.txt')
   // squashSince failure restores HEAD
   const head = g(repo, 'rev-parse', 'HEAD')
-  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n')
+  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   const se = await op('squashSince', { base: g(repo, 'rev-parse', 'HEAD~2'), message: 'sq' }).then(() => null, (x) => x)
   ok(se && g(repo, 'rev-parse', 'HEAD') === head, 'squash failure restores HEAD', se?.message)
   fs.rmSync(path.join(repo, '.git', 'hooks', 'pre-commit'))
@@ -148,6 +149,58 @@ try {
   const all = JSON.parse(joined)
   ok(all.tags.length === N && all.local.some((b) => b.current), 'every tag arrives', all.tags.length)
   ok(await Promise.resolve().then(() => handlers['answer.part']({ id: first.__parts.id, index: 1 })).then(() => false, () => true), 'parts are dropped once fetched')
+  // fileText: HEAD, index, working tree, limits, binary, missing, bad revision
+  commit('ft.txt', 'one\n', 'fileText base')
+  write('ft.txt', 'two\n')
+  g(repo, 'add', 'ft.txt')
+  write('ft.txt', 'three\n')
+  const stagedIdx = g(repo, 'diff', '--cached', '--', 'ft.txt').match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m)
+  const workIdx = g(repo, 'diff', '--', 'ft.txt').match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m)
+  const ftHead = await op('fileText', { ref: 'HEAD', file: 'ft.txt' })
+  ok(ftHead.text === 'one\n' && ftHead.bytes === 4 && ftHead.id.startsWith(stagedIdx[1]), 'fileText HEAD', JSON.stringify(ftHead))
+  const ftIndex = await op('fileText', { ref: ':', file: 'ft.txt' })
+  ok(ftIndex.text === 'two\n' && ftIndex.bytes === 4 && ftIndex.id.startsWith(stagedIdx[2]), 'fileText index', JSON.stringify(ftIndex))
+  const ftWork = await op('fileText', { ref: '', file: 'ft.txt' })
+  ok(ftWork.text === 'three\n' && ftWork.bytes === 6 && ftWork.id.startsWith(workIdx[2]), 'fileText working tree', JSON.stringify(ftWork))
+  const lines20k = 'x\n'.repeat(20000)
+  write('l20k.txt', lines20k)
+  const r20k = await op('fileText', { ref: '', file: 'l20k.txt' })
+  ok(r20k.text === lines20k && r20k.bytes === Buffer.byteLength(lines20k) && /^[0-9a-f]{40,}$/.test(r20k.id), 'fileText 20,000 lines returns text')
+  write('l20k1.txt', 'x\n'.repeat(20001))
+  const r20k1 = await op('fileText', { ref: '', file: 'l20k1.txt' })
+  ok(r20k1.tooLarge === true && r20k1.text === undefined, 'fileText 20,001 lines returns tooLarge', JSON.stringify(r20k1))
+  write('big.txt', Buffer.alloc(2 * 1024 * 1024 + 1, 'a'))
+  let sizeCalls = 0
+  let readCalls = 0
+  const origSize = fsx.size
+  const origRead = fsx.read
+  fsx.size = (...a) => (sizeCalls++, origSize(...a))
+  fsx.read = (...a) => (readCalls++, origRead(...a))
+  let rBig
+  try {
+    rBig = await op('fileText', { ref: '', file: 'big.txt' })
+  } finally {
+    fsx.size = origSize
+    fsx.read = origRead
+  }
+  ok(rBig.tooLarge === true && sizeCalls === 1 && readCalls === 0, 'fileText 2 MB + 1 byte returns tooLarge without reading content', JSON.stringify({ rBig, sizeCalls, readCalls }))
+  write('bin.dat', Buffer.from('abc\x00def\n'))
+  const rBin = await op('fileText', { ref: '', file: 'bin.dat' })
+  ok(rBin.binary === true && rBin.text === undefined, 'fileText NUL byte returns binary', JSON.stringify(rBin))
+  const rMissingWork = await op('fileText', { ref: '', file: 'nope.txt' }).then(() => null, (e) => e)
+  ok(rMissingWork && rMissingWork.code === 'action_failed', 'fileText missing working-tree file rejects', rMissingWork?.message)
+  const rMissingHead = await op('fileText', { ref: 'HEAD', file: 'nope.txt' }).then(() => null, (e) => e)
+  ok(rMissingHead && rMissingHead.code === 'action_failed', 'fileText missing HEAD file rejects', rMissingHead?.message)
+  const rBadRef = await op('fileText', { ref: '--help', file: 'ft.txt' }).then(() => null, (e) => e)
+  ok(rBadRef && /bad revision/.test(rBadRef.message) && rBadRef.code === 'action_failed', 'fileText --help rejects with bad revision', rBadRef?.message)
+  if (process.platform !== 'win32') {
+    write('example.txt', 'normal\n')
+    write('0:example.txt', 'colon\n')
+    g(repo, 'add', '--', 'example.txt', '0:example.txt')
+    const colonId = g(repo, 'hash-object', '0:example.txt')
+    const ftColon = await op('fileText', { ref: ':', file: '0:example.txt' })
+    ok(ftColon.text === 'colon\n' && ftColon.bytes === 6 && ftColon.id === colonId, 'fileText index reads colon-prefixed filename', JSON.stringify(ftColon))
+  }
 } catch (x) {
   fails++
   console.log('CRASH', x.stack)

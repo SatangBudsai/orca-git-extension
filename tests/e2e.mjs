@@ -798,11 +798,19 @@ const apiServer = http.createServer((req, res) => {
     if (u.pathname.endsWith('/assignees') && req.method === 'GET') return send(200, [{ id: 1, login: 'me' }, { id: 2, login: 'dev1' }])
     if (req.method === 'POST' && /\/(assignees|requested_reviewers)$/.test(u.pathname)) return send(201, {})
     if (req.method === 'GET' && u.pathname === '/api/v4/projects/5/merge_requests/11' && !api.merged.has(11))
-      return send(200, { iid: 11, title: 'MR review', description: '## Why\nKeeps **reviews** in the app.\n\n- [x] tests\n- docs', state: 'opened', author: { username: 'dev' }, source_branch: 's11', target_branch: 'main', sha: 'abc1234567', created_at: new Date().toISOString(), web_url: 'https://gitlab2.example.test/team/app/-/merge_requests/11', labels: ['backend'], reviewers: [{ username: 'dev1' }, { username: 'me' }], assignees: [{ username: 'dev' }], changes_count: '2', detailed_merge_status: api.approved.has(11) ? 'mergeable' : 'not_approved', head_pipeline: { status: 'success' }, force_remove_source_branch: true, squash: true, user: { can_merge: true } })
+      return send(200, { iid: 11, title: api.detailTitle || 'MR review', description: '## Why\nKeeps **reviews** in the app.\n\n- [x] tests\n- docs', state: 'opened', author: { username: 'dev' }, source_branch: 's11', target_branch: 'main', sha: 'abc1234567', created_at: '2025-01-01T00:00:00Z', web_url: 'https://gitlab2.example.test/team/app/-/merge_requests/11', labels: ['backend'], reviewers: api.reviewers || [{ id: 2, username: 'dev1' }, { id: 1, username: 'me' }], assignees: [{ username: 'dev' }], changes_count: '2', detailed_merge_status: api.approved.has(11) ? 'mergeable' : 'not_approved', head_pipeline: { status: api.pipeline || 'success' }, force_remove_source_branch: true, squash: true, user: { can_merge: true } })
     const mrM = u.pathname.match(/^\/api\/v4\/projects\/5\/merge_requests\/(\d+)(\/\w+)?$/)
     if (mrM) {
       const n = +mrM[1]
       const sub = mrM[2] || ''
+      if (n === 11 && req.method === 'PUT' && !sub && data && JSON.parse(data).reviewer_ids) {
+        api.reviewers = JSON.parse(data).reviewer_ids.slice(0, api.reviewerLimit).map((id) => ({ id, username: ['','me','dev1','qa'][id] }))
+        return send(200, { reviewers: api.reviewers })
+      }
+      if (n === 11 && req.method === 'POST' && sub === '/notes') {
+        api.posted = { id: 22, body: JSON.parse(data).body, author: { username: 'me' }, created_at: now }
+        return send(201, api.posted)
+      }
       if (req.method === 'POST' && sub === '/approve') return api.approved.add(n), send(201, {})
       if (req.method === 'POST' && sub === '/unapprove') return api.approved.delete(n), send(201, {})
       if (req.method === 'PUT' && sub === '/merge') return api.merged.add(n), send(200, { iid: n, state: 'merged' })
@@ -814,8 +822,14 @@ const apiServer = http.createServer((req, res) => {
         return send(200, { iid: n, title: `MR ${n}`, description: '', state: api.merged.has(n) ? 'merged' : 'opened', author: { username: n === 13 ? 'me' : 'dev' }, source_branch: 's' + n, target_branch: 'main', sha: 'abc1234567', created_at: now, web_url: `https://gitlab2.example.test/team/app/-/merge_requests/${n}`, labels: [], reviewers: [], assignees: [], detailed_merge_status: 'mergeable', squash: false, force_remove_source_branch: true, head_pipeline: { status: 'success' }, user: { can_merge: true } })
     }
     if (req.method === 'GET' && u.pathname === '/api/v4/projects/5/merge_requests/11/notes')
-      return send(200, [{ system: true, body: 'added 1 commit', author: { username: 'dev' } }, { body: 'Looks good to me', author: { username: 'dev1' }, created_at: new Date().toISOString() }, ...(api.lateNote ? [{ body: 'Landed later', author: { username: 'dev2' }, created_at: new Date().toISOString() }] : []), { body: 'Rename this?', author: { username: 'qa' }, created_at: new Date().toISOString(), position: { new_path: 'src/a.js', new_line: 3 } }])
-    if (req.method === 'GET' && u.pathname === '/api/v4/projects/5/merge_requests/11/commits') return send(200, [{ id: 'abc1234567890', title: 'Add review change', author_name: 'Dev', created_at: new Date().toISOString() }])
+      return send(200, [
+        ...(api.publish && api.posted ? [api.posted] : []),
+        { system: true, body: 'added 1 commit', author: { username: 'dev' } },
+        { id: 2, body: 'Rename this?', author: { username: 'qa' }, created_at: '2025-01-02T00:00:00Z', position: { new_path: 'src/a.js', new_line: 3 } },
+        ...(api.lateNote ? [{ id: 3, body: 'Landed later', author: { username: 'dev2' }, created_at: '2025-01-03T00:00:00Z' }] : []),
+        { id: 1, body: 'Looks good to me', author: { username: 'dev1' }, created_at: '2025-01-01T00:00:00Z' }
+      ])
+    if (req.method === 'GET' && u.pathname === '/api/v4/projects/5/merge_requests/11/commits') return send(200, [{ id: 'abc1234567890', title: 'Add review change', author_name: 'Dev', created_at: '2025-01-01T00:00:00Z' }])
     if (req.method === 'GET' && /merge_requests$/.test(u.pathname)) {
       const role = u.search.includes('reviewer_username') ? 'review' : u.search.includes('assignee_username') ? 'assigned' : u.search.includes('author_username') ? 'mine' : 'repo'
       const n = { review: 11, assigned: 12, mine: 13, repo: 14 }[role]
@@ -1128,6 +1142,58 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await until(() => page.$eval('.mr-detail .mrd-thread', (x) => x.textContent.includes('Landed later')).catch(() => false), 'a comment that landed later shows without reopening', 20000)
   if (!(await page.$eval('.mr-detail .mrw', (x) => x.dataset.kept === '1'))) throw new Error('the merge widget was redrawn by the comment re-read')
+  const firstNote = () => page.$eval('.mrd-comment .md', (x) => x.textContent)
+  if (!(await firstNote()).includes('Landed later')) throw new Error('activity does not start with latest note')
+  await clickText('.mrd-activity button', 'Newest first')
+  if (!(await firstNote()).includes('Looks good to me')) throw new Error('oldest first failed')
+  await clickText('.mrd-bar button', 'Comment')
+  await dialogOpen()
+  await fill('.dialog textarea', 'Posted just now')
+  await submitDialog()
+  await until(() => page.$eval('.mrd-comment:last-child', (x) => x.textContent.includes('Posted just now')), 'show my post before the notes endpoint catches up', 3000)
+  api.publish = true
+  api.pipeline = 'running'
+  api.detailTitle = 'Refreshed MR'
+  await clickSel('.mr-detail .mrd-refresh')
+  await until(() => page.$eval('.mrd-title', (x) => x.textContent.includes('Refreshed MR')), 'refresh MR metadata')
+  if (!(await exists('.mrd-meta .ci .spinner'))) throw new Error('running pipeline lacks spinner')
+  api.pipeline = 'success'
+  if ((await page.$$('.mrd-comment')).length !== 4 || !(await firstNote()).includes('Looks good to me')) throw new Error('sort changed or comment duplicated')
+  await clickSel('.mrd-edit-reviewers')
+  await until(() => exists('.dialog .pp-chip'), 'assigned reviewers')
+  await clickSel('.dialog .pp-chip[title="@dev1"] .pp-x')
+  await fill('.dialog .pp-input', 'qa')
+  await until(() => exists('.dialog .pp-item'), 'project member')
+  await page.keyboard.press('Enter')
+  await page.click('.dialog .btn.primary')
+  await until(() => page.$eval('.mrd-reviewers', (x) => x.textContent.includes('qa') && !x.textContent.includes('dev1')), 'replace reviewer independently of earlier approval')
+  if (api.reviewers?.map((u) => u.username).join() !== 'me,qa') throw new Error('wrong saved reviewers')
+  await until(() => exists('#main > .loading').then((v) => !v), 'reviewer save clears progress after the inbox redraw', 2000)
+  api.reviewerLimit = 1
+  await clickSel('.mrd-edit-reviewers')
+  await until(() => exists('.dialog .pp-chip'), 'reviewers before partial acceptance')
+  await clickSel('.dialog .pp-chip[title="@me"] .pp-x')
+  await fill('.dialog .pp-input', 'dev1')
+  await until(() => exists('.dialog .pp-item'), 'second project member')
+  await page.keyboard.press('Enter')
+  await page.click('.dialog .btn.primary')
+  await until(async () => (await toastText()).includes('skipped some reviewers') && await page.$$eval('.mrd-reviewers .mrd-person', (r) => r.length === 1 && r[0].textContent.includes('qa')), 'partial reviewer save shows the actual list')
+  await until(() => exists('#main > .loading').then((v) => !v), 'partial reviewer save clears progress', 2000)
+  fakes['reviews.members'] = async (input) => ({ ...await handlers['reviews.members'](input), singleReviewer: true })
+  await clickSel('.mrd-edit-reviewers')
+  await until(() => exists('.dialog .pp-item'), 'single reviewer picker loaded')
+  if (!await page.$eval('.mrd-picker', (x) => x.textContent.includes('one reviewer'))) throw new Error('single reviewer limit not explained')
+  await fill('.dialog .pp-input', 'dev1')
+  await page.keyboard.press('Enter')
+  if (!await page.$$eval('.dialog .pp-chip', (xs) => xs.length === 1 && xs[0].title === '@dev1')) throw new Error('single reviewer choice must replace the old one')
+  await page.click('.dialog .btn.primary')
+  await until(() => page.$eval('.mrd-reviewers', (x) => x.textContent.includes('dev1')), 'single reviewer replacement saved')
+  delete fakes['reviews.members']
+  await clickText('.mrd-activity button', 'Oldest first')
+  await sleep(400)
+  api.detailTitle = 'MR review'
+  await until(() => page.$eval('.mrd-title', (x) => x.textContent.includes('MR review')), 'visible MR polls metadata in 15 seconds', 17000)
+  if (!(await firstNote()).includes('Posted just now')) throw new Error('lost post after refresh')
   await shot('11b-mr-detail')
   await phoneCheck('mr-detail')
   await clickText('.mrd-tab', 'Commits')
@@ -1146,6 +1212,15 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   await until(() => page.$eval('.mr-detail .mrw', (x) => /you approved/.test(x.textContent) && /Ready to merge/.test(x.textContent)).catch(() => false), 'widget re-read: approved and ready', 20000)
   if (!(await exists('.mr-detail .mrw-revoke'))) throw new Error('no Revoke approval after approving')
   await shot('11d-approved')
+  await clickSel('.mrw-merge-btn')
+  await dialogOpen()
+  api.detailTitle = 'Changed during confirmation'
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await sleep(350)
+  if (!await page.$eval('.mrd-refresh', (b) => b.disabled) || await page.$eval('.mrd-title', (x) => x.textContent.includes('Changed during'))) throw new Error('refreshed behind a merge confirmation')
+  await page.keyboard.press('Escape')
+  await until(() => page.$eval('.mrd-refresh', (b) => !b.disabled), 'refresh resumes after merge confirmation')
+  api.detailTitle = 'MR review'
   // AI review waits for Start review, so the agent and instructions can be chosen first
   await clickText('.mrd-bar .btn', 'AI review')
   await until(() => exists('.ai-review-dialog'), 'AI review dialog')

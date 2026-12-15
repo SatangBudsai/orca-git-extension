@@ -387,6 +387,20 @@ export const fsx = {
     const out = await remoteOk(sh('[ -d "$1" ] || exit 0; cd "$1" && for f in * .[!.]* ..?*; do [ -e "$f" ] || [ -L "$f" ] && printf "%s\\0" "$f"; done; exit 0', p))
     return out.toString('utf8').split('\0').filter(Boolean)
   },
+  /** File size in bytes. */
+  async size(p) {
+    if (!currentHost()) {
+      const st = fs.statSync(p)
+      if (!st.isFile()) throw notFound(p)
+      return st.size
+    }
+    const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; wc -c < "$1"', p))
+    if (r.code === 3) throw notFound(p)
+    if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not stat ${p}`)
+    const n = Number(r.out.toString('utf8').trim())
+    if (!Number.isFinite(n)) throw new HostError(`could not stat ${p}`)
+    return n
+  },
   /** File contents: a string with `encoding`, else a Buffer. */
   async read(p, encoding) {
     if (!currentHost()) return fs.readFileSync(p, encoding)
