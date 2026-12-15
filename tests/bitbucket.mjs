@@ -65,7 +65,7 @@ function pr(id) {
     author,
     reviewers: mine ? [BOB] : [ME],
     participants: [...approvers, ...(mine ? [] : [{ user: ANN, role: 'PARTICIPANT', approved: true, state: 'approved' }])],
-    source: { branch: { name: mine ? 'feat-b' : 'feat-a' }, commit: { hash: mine ? 'bbb2222' : 'aaa1111' } },
+    source: { branch: { name: mine ? 'feat-b' : 'feat-a' }, commit: { hash: mine ? 'bbb2222' : 'aaa1111' }, repository: { full_name: 'ws/app' } },
     destination: { branch: { name: 'main' }, repository: { full_name: 'ws/app' } },
     links: { html: { href: `${WEB}/pull-requests/${id}` } },
     created_on: iso(90),
@@ -145,7 +145,10 @@ const server = http.createServer((rq, rs) => {
       if (sub === '/comments') return send(200, { values: [] })
       if (sub === '/commits') return send(200, { values: [{ hash: id === 21 ? 'aaa1111' : 'bbb2222', message: 'The change', author: { raw: 'Bob <b@x>' }, date: iso(20) }] })
       if (sub === '/diffstat') return send(200, { values: [{ lines_added: 3, lines_removed: 1 }] })
+      if (sub === '/diff') return send(200, 'diff --git a/a.txt b/a.txt\nindex 0000000..7898192 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+a\n')
     }
+    const srcM = p.match(new RegExp(`^${R}/src/([0-9a-f]+)/(.+)$`))
+    if (rq.method === 'GET' && srcM && srcM[1] === 'aaa1111' && srcM[2] === 'a.txt') return send(200, 'a\n')
     if (rq.method === 'POST' && p === `${R}/pullrequests`) {
       bb.created.push(JSON.parse(data))
       return send(201, { id: 23, links: { html: { href: `${WEB}/pull-requests/23` } } })
@@ -282,6 +285,12 @@ try {
   await call('reviews.act', { ...it21, action: 'approve' })
   ok(calls('POST', /\/pullrequests\/21\/approve$/).length === 1, 'Approve posts to Bitbucket')
   bb.approved.clear()
+
+  // diff and whole-file content (short hash, HTTP 200 without redirect, as real Bitbucket answers)
+  const diff21 = await call('reviews.diff', it21)
+  ok(diff21.diff.includes('diff --git') && diff21.cut === false && diff21.head?.sha === 'aaa1111' && diff21.head?.repo === 'ws/app' && diff21.head?.pinned === false, 'reviews.diff returns head commit and repo', JSON.stringify(diff21))
+  const ft21 = await call('reviews.fileText', { ...it21, path: 'a.txt', head: diff21.head })
+  ok(ft21.text === 'a\n' && ft21.bytes === 2 && ft21.id === '78981922613b2afb6025042ff6bd878ac1994e85', 'reviews.fileText returns content and git blob id', JSON.stringify(ft21))
 
   // Merge: the strategy the target branch allows, and a merge Bitbucket finishes in the background
   process.env.GITX_QUEUE_POLL = '20'

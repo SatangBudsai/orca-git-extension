@@ -41,7 +41,7 @@ const writes = []
 const server = http.createServer(async (rq, rs) => {
   const send = (code, body, type = 'application/json') => {
     rs.writeHead(code, { 'Content-Type': type })
-    rs.end(typeof body === 'string' ? body : JSON.stringify(body))
+    rs.end(Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body))
   }
   if (rq.method !== 'GET') {
     writes.push(`${rq.method} ${rq.url}`)
@@ -52,16 +52,16 @@ const server = http.createServer(async (rq, rs) => {
   if (!process.env.GITX_LIVE_FRESH && existsSync(file)) {
     const c = JSON.parse(readFileSync(file, 'utf8'))
     seen.push({ path: rq.url, status: c.status })
-    return send(c.status, c.body, c.type)
+    return send(c.status, c.b64 != null ? Buffer.from(c.b64, 'base64') : c.body, c.type)
   }
   try {
     asked++
     const r = await fetch(REAL + rq.url, { headers: { Accept: rq.headers.accept || 'application/json', 'User-Agent': 'git-control-test' }, signal: AbortSignal.timeout(30000) })
     seen.push({ path: rq.url, status: r.status })
-    const body = await r.text()
+    const raw = Buffer.from(await r.arrayBuffer())
     const type = r.headers.get('content-type') || 'application/json'
-    if (r.status !== 429 && r.status < 500) writeFileSync(file, JSON.stringify({ status: r.status, type, body }))
-    send(r.status, body, type)
+    if (r.status !== 429 && r.status < 500) writeFileSync(file, JSON.stringify({ status: r.status, type, b64: raw.toString('base64') }))
+    send(r.status, raw, type)
   } catch (e) {
     seen.push({ path: rq.url, status: 0 })
     send(502, { type: 'error', error: { message: String(e.message) } })
@@ -106,7 +106,13 @@ activate({
   events: { on: () => ({ dispose() {} }) },
   host: { has: (m) => ['settings.get', 'settings.set', 'workspace.list'].includes(m), call: async (m) => (m === 'settings.get' ? { settings: {} } : m === 'workspace.list' ? { workspaces: [], truncated: false } : {}) }
 })
-const call = (n, a) => handlers[n](a)
+const call = async (n, a) => {
+  const out = await handlers[n](a)
+  if (!out || typeof out !== 'object' || !out.__parts) return out
+  let text = out.part
+  for (let index = 1; index < out.__parts.count; index++) text += (await handlers['answer.part']({ id: out.__parts.id, index })).part
+  return JSON.parse(text)
+}
 const op = (o, args = {}) => handlers.git({ op: o, repo: REPO, args })
 
 let browser = null
@@ -136,6 +142,46 @@ try {
     ok(d.stats.files > 0 && d.stats.add !== null, `pull request #${it.number}: files and lines changed`, JSON.stringify(d.stats))
     ok(d.canApprove === true && !d.approveBlock, `pull request #${it.number}: Approve offered (not mine)`, JSON.stringify([d.canApprove, d.approveBlock]))
     ok(Array.isArray(d.comments) && d.comments.every((c) => c.author && c.at > 0), `pull request #${it.number}: ${d.comments.length} comments read`, '')
+  }
+
+  // Read-only probe of /src/<hash>/<path> and reviews.fileText against the real diff's index line
+  const probeItem = openItem || mItems[0]
+  if (probeItem) {
+    const prObj = await viaProxy(`/2.0/repositories/${FULL}/pullrequests/${probeItem.number}`)
+    const hash = prObj.source?.commit?.hash || ''
+    const srcRepo = prObj.source?.repository?.full_name || FULL
+    const dRes = await call('reviews.diff', probeItem)
+    const files = []
+    let cur = null
+    for (const line of dRes.diff.split('\n')) {
+      if (line.startsWith('diff --git ')) {
+        const m = line.match(/^diff --git a\/(.*) b\/(.*)$/)
+        cur = { path: m ? m[2] : '', deleted: false, newId: null }
+        files.push(cur)
+      } else if (cur) {
+        if (line.startsWith('deleted file') || line === '+++ /dev/null') cur.deleted = true
+        else if (line.startsWith('index ')) cur.newId = line.match(/^index \S+\.\.([^\s]+)/)?.[1] || null
+      }
+    }
+    const picked = files.find((f) => f.path && !f.path.startsWith('"') && !f.deleted && f.newId)
+    if (picked && hash) {
+      const encPath = picked.path.split('/').map(encodeURIComponent).join('/')
+      const direct = await fetch(`${REAL}/2.0/repositories/${srcRepo}/src/${hash}/${encPath}`, {
+        redirect: 'manual',
+        headers: { Accept: '*/*', 'User-Agent': 'git-control-test' },
+        signal: AbortSignal.timeout(30000)
+      })
+      const loc = direct.headers.get('location') || ''
+      const rawBytes = direct.status === 200 ? Buffer.from(await direct.arrayBuffer()) : null
+      const probeSha = rawBytes ? createHash('sha1').update(`blob ${rawBytes.length}\0`).update(rawBytes).digest('hex') : null
+      const hasIndex = files.some((f) => !!f.newId)
+      const idMatches = !!(probeSha && picked.newId && probeSha.startsWith(picked.newId))
+      console.log(`      src probe PR #${probeItem.number} (${picked.path} @ ${hash}): status=${direct.status}${loc ? ` location=${loc}` : ''} shortHashAccepted=${direct.status === 200 || direct.status === 302} hasIndex=${hasIndex} idMatches=${idMatches}`)
+      const ft = await call('reviews.fileText', { ...probeItem, path: picked.path, head: dRes.head })
+      ok(typeof ft.text === 'string' && !!picked.newId && !!ft.id && ft.id.startsWith(picked.newId), `pull request #${probeItem.number}: reviews.fileText id matches diff index line (${picked.path})`, JSON.stringify({ head: dRes.head, newId: picked.newId, id: ft.id, bytes: ft.bytes }))
+    } else {
+      console.log(`      src probe PR #${probeItem.number}: skipped (no eligible non-deleted file with a diff index line)`)
+    }
   }
 
   const pipes = await op('pipelines', { all: true })
