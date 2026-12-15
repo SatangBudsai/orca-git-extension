@@ -2809,11 +2809,11 @@ function wholeRows(f, text, cut) {
   if (!f || !f.hunks.length) return { why: 'mismatch' }
   const textNoEol = text.length > 0 && !text.endsWith('\n')
   const textLines = splitLines(text)
-  const kind = fileKind(f)
-  if (kind === 'deleted' || f.badges?.includes('deleted')) {
+  // only the headers prove a file new or deleted: a zero-context hunk at the top has the same shape (diff.context=0)
+  if (f.badges?.includes('deleted')) {
     if (textLines.length !== 0) return { why: 'mismatch' }
   }
-  if (kind === 'added' || f.badges?.includes('new')) {
+  if (f.badges?.includes('new')) {
     const hk = f.hunks[0]
     if (f.hunks.length !== 1 || hk.oldStart !== 0 || hk.oldCount !== 0 || hk.newStart !== 1 || hk.newCount !== textLines.length) {
       return { why: 'mismatch' }
@@ -3719,7 +3719,8 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole } = {}) {
       if (cutFileSet.has(f)) return drawHunks(f, noteCut())
       const kind = fileKind(f)
       if (!f.hunks.length) return drawPanes(f, [])
-      if (kind === 'added' || kind === 'deleted') {
+      // the hunks are the whole file only when the headers say new or deleted, not from the hunk shape alone
+      if ((kind === 'added' && f.badges.includes('new')) || (kind === 'deleted' && f.badges.includes('deleted'))) {
         let lines = 0
         let bytes = 0
         for (const hk of f.hunks) {
