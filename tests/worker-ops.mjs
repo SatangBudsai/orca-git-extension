@@ -169,6 +169,15 @@ try {
   write('l20k1.txt', 'x\n'.repeat(20001))
   const r20k1 = await op('fileText', { ref: '', file: 'l20k1.txt' })
   ok(r20k1.tooLarge === true && r20k1.text === undefined, 'fileText 20,001 lines returns tooLarge', JSON.stringify(r20k1))
+  // a clean filter (git-lfs, working-tree-encoding, ...): the diff shows the filtered text, the file on disk is not it
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), 'flt.txt filter=up\n')
+  g(repo, 'config', 'filter.up.clean', 'tr a-z A-Z')
+  g(repo, 'config', 'filter.up.smudge', 'cat')
+  write('flt.txt', 'abc\n')
+  const rFlt = await op('fileText', { ref: '', file: 'flt.txt' }).then((x) => x, (e) => e)
+  ok(rFlt instanceof Error && /filter/i.test(rFlt.message), 'fileText refuses a working-tree file that goes through a Git filter', JSON.stringify(rFlt?.message ?? rFlt))
+  fs.rmSync(path.join(repo, '.git', 'info', 'attributes'))
+  fs.rmSync(path.join(repo, 'flt.txt'))
   write('big.txt', Buffer.alloc(2 * 1024 * 1024 + 1, 'a'))
   let sizeCalls = 0
   let readCalls = 0

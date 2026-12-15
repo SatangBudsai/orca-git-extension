@@ -3543,6 +3543,28 @@ try {
     })
     const clickedNextAfterSmallScroll = await clickChangeBtn('Next change')
     const tallAfterSmallScroll = await readNavState()
+    // a 1 px scroll after a jump at 110% zoom (on-screen and CSS pixels differ): Next must still advance
+    const zoomKey = (code, times) => page.evaluate((c, n) => { for (let i = 0; i < n; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: c === 'Equal' ? '=' : '0', code: c, ctrlKey: true, bubbles: true, cancelable: true })) }, code, times)
+    await zoomKey('Equal', 1) // 1 → 1.1 (the step waits 200 ms for Orca's own zoom)
+    await new Promise((r) => setTimeout(r, 600))
+    await page.evaluate(async () => {
+      const panes = document.querySelector('.cmp-panes')
+      panes.scrollTop = 0
+      panes.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    })
+    await clickChangeBtn('Next change')
+    await page.evaluate(async () => {
+      const panes = document.querySelector('.cmp-panes')
+      panes.scrollTop = panes.scrollTop + 1
+      panes.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    })
+    await clickChangeBtn('Next change')
+    const zoomedSmallScroll = await readNavState()
+    const zoomUsed = await page.evaluate(() => document.documentElement.style.zoom)
+    await zoomKey('Digit0', 1)
+    check(zoomUsed === '1.1' && zoomedSmallScroll?.line400Cur && !zoomedSmallScroll.line10Cur, '5.1: at 110% zoom a small scroll after a jump still lets Next advance', JSON.stringify({ zoomUsed, zoomedSmallScroll }))
 
     // Manually scroll strictly below line 10 (past old line 34, above line 400) and press Previous:
     // Previous MUST jump back to line 10 (last change above viewport top).
