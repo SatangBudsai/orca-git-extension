@@ -178,6 +178,17 @@ try {
   ok(rFlt instanceof Error && /filter/i.test(rFlt.message), 'fileText refuses a working-tree file that goes through a Git filter', JSON.stringify(rFlt?.message ?? rFlt))
   fs.rmSync(path.join(repo, '.git', 'info', 'attributes'))
   fs.rmSync(path.join(repo, 'flt.txt'))
+  // a textconv diff driver: the diff shows converted text at every revision, so no whole file anywhere
+  commit('tc.txt', 'abc\n', 'textconv base')
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), 'tc.txt diff=up\n')
+  g(repo, 'config', 'diff.up.textconv', 'tr a-z A-Z <')
+  const rTcHead = await op('fileText', { ref: 'HEAD', file: 'tc.txt' }).then((x) => x, (e) => e)
+  const rTcWork = await op('fileText', { ref: '', file: 'tc.txt' }).then((x) => x, (e) => e)
+  ok(rTcHead instanceof Error && rTcWork instanceof Error, 'fileText refuses a file whose diff goes through textconv', JSON.stringify([rTcHead?.message ?? rTcHead, rTcWork?.message ?? rTcWork]))
+  const rDiffSet = (fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), 'tc.txt diff\n'), await op('fileText', { ref: 'HEAD', file: 'tc.txt' }).then((x) => x, (e) => e))
+  ok(rDiffSet?.text === 'abc\n', 'fileText still reads a file marked plain diff', JSON.stringify(rDiffSet?.message ?? rDiffSet))
+  fs.rmSync(path.join(repo, '.git', 'info', 'attributes'))
+  g(repo, 'config', '--unset', 'diff.up.textconv')
   write('big.txt', Buffer.alloc(2 * 1024 * 1024 + 1, 'a'))
   let sizeCalls = 0
   let readCalls = 0

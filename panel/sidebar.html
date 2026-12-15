@@ -6163,11 +6163,8 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole } = {}) {
       return
     }
     const syncWidth = () => {
-      if (!root.isConnected) {
-        ro?.disconnect()
-        ro = null
-        return
-      }
+      // a sheet covered by another one is detached and comes back on Back: keep observing
+      if (!root.isConnected) return
       const next = host.clientWidth >= MIN_COMPARE
       const first = !measured
       measured = true
