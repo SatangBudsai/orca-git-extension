@@ -574,5 +574,15 @@ const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} 
   )
 }
 
+// zero-context hunks at the top of an existing file (diff.context=0): not a new or emptied file, the rest of the file stays
+{
+  const ins = parseDiff('diff --git a/t.txt b/t.txt\n--- a/t.txt\n+++ b/t.txt\n@@ -0,0 +1 @@\n+top\n')[0]
+  const rIns = wholeRows(ins, 'top\na\nb\n')
+  ok(Array.isArray(rIns.lines) && rIns.lines.map((l) => l.k + ':' + l.t).join() === 'add:top,ctx:a,ctx:b', 'wholeRows keeps the file under a zero-context insert at the top', JSON.stringify(rIns))
+  const del = parseDiff('diff --git a/t.txt b/t.txt\n--- a/t.txt\n+++ b/t.txt\n@@ -1 +0,0 @@\n-top\n')[0]
+  const rDel = wholeRows(del, 'a\nb\n')
+  ok(Array.isArray(rDel.lines) && rDel.lines.map((l) => l.k + ':' + l.t).join() === 'del:top,ctx:a,ctx:b', 'wholeRows keeps the file under a zero-context delete at the top', JSON.stringify(rDel))
+}
+
 console.log(fails ? `${fails} failed` : 'all passed')
 process.exit(fails ? 1 : 0)
