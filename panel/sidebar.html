@@ -11406,6 +11406,8 @@ if (IN_TAB) {
   report()
 }
 async function onFocus() {
+  // a pick queued while the panel was hidden opens now; it wins over the focused workspace
+  if (pendingPick) return resumeFocus()
   const before = repoGeneration
   await followFocus()
   if (before === repoGeneration && !pendingFocus) pollStatus()

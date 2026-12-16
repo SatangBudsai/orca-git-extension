@@ -290,6 +290,61 @@ try {
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
     }
   })
+  await step('a repository picked during an action opens when a hidden panel is shown again', async () => {
+    const git = handlers.git
+    const release = gate('stageAll', repo)
+    const pick = async (label) => {
+      await page.click('#repoBtn')
+      // a repository's rows follow its group label; other entries are found by their text
+      await until(() => page.evaluate((l) => {
+        const items = [...document.querySelectorAll('.menu > *')]
+        const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+        const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+        return b ? (b.click(), true) : false
+      }, label), label + ' in the picker')
+    }
+    const setShown = (v) => page.evaluate((v) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') })
+      if (v) document.dispatchEvent(new Event('visibilitychange'))
+    }, v)
+    const resolve = handlers['repo.resolve']
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await new Promise((r) => setTimeout(r, 200))
+      await pick('app')
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'pinned changes shown')
+      await new Promise((r) => setTimeout(r, 300))
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await pick('other')
+      await setShown(false)
+      release()
+      await new Promise((r) => setTimeout(r, 300))
+      if (await page.$eval('#repoName', (el) => el.textContent === 'other')) throw new Error('switched while hidden')
+      await setShown(true)
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'picked repository opens on show', 2000)
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await setShown(true)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await pick('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent !== 'other'), 'back to the focused workspace').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
   await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {
     const resolve = handlers['repo.resolve']
     let release, lookups = 0
