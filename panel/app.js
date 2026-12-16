@@ -652,13 +652,6 @@ function menu(anchor, items, parent = null) {
    ========================================================================= */
 // A dialog can close before the last Git request in its action has been issued.
 let repoActions = 0
-let pendingPick = null
-let pickSeq = 0 // counts queued picks, so a lookup that started before one can step aside
-/** Queue an explicit repository choice until the running action ends; the latest one wins. */
-function queuePick(pick) {
-  pendingPick = pick
-  pickSeq++
-}
 function repoAction(action) {
   return async (...args) => {
     repoActions++
@@ -674,9 +667,17 @@ function repoAction(action) {
 function setBusy(delta) {
   state.busy += delta
   if (delta < 0 && !state.busy) resumeFocus()
-  let bar = $('.loading')
-  if (state.busy > 0 && !bar) $('#main').prepend(h('div', { class: 'loading' }))
-  if (state.busy <= 0) bar?.remove()
+  setProgress(delta)
+}
+
+// A clone has its own destination. A pending MR lookup checks its repo on
+// return. Both need the progress bar but neither needs to hold the selection.
+let progress = 0
+function setProgress(delta) {
+  progress += delta
+  const bar = $('.loading')
+  if (progress > 0 && !bar) $('#main').prepend(h('div', { class: 'loading' }))
+  if (progress <= 0) bar?.remove()
 }
 
 /**
@@ -701,7 +702,7 @@ async function openLink(url) {
   }
 }
 /** Run an op with a spinner and error toast, then refresh. Returns the result, or undefined on failure. */
-async function run(op, args, { success, refresh = true, quiet = false } = {}) {
+const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   const t0 = Date.now()
   setBusy(1)
   setWorking(op, true)
@@ -730,7 +731,7 @@ async function run(op, args, { success, refresh = true, quiet = false } = {}) {
     if (ok && before) toast(SYNC_NOTE[op](before, state.status || {}, success, args || {}))
     cmdNote(t0)
   }
-}
+})
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 const SYNC_NOTE = {
   fetch: (b, a, done) => {
@@ -751,13 +752,12 @@ const OP_BTN = { fetch: 'fetch', pull: 'pull', push: 'push', stashSave: 'stash',
 function setWorking(op, on, ok) {
   const key = OP_BTN[op]
   if (!key) return
+  clearTimeout(justDone.get(key))
+  justDone.delete(key)
   if (on) working.add(key)
   else {
     working.delete(key)
-    if (ok) {
-      justDone.set(key, Date.now())
-      setTimeout(() => (justDone.delete(key), paintWorking()), 1300)
-    }
+    if (ok) justDone.set(key, setTimeout(() => (justDone.delete(key), paintWorking()), 1300))
   }
   paintWorking()
 }
@@ -771,32 +771,109 @@ function paintWorking() {
 /* =========================================================================
    repository selection
    ========================================================================= */
+// Focus checks also advance pickSeq to invalidate earlier lookups. Only a
+// new explicit choice can supersede a toolbar Refresh on the same repository.
+let pickSeq = 0
+let lastChoice = 0
+let pendingPick = null
+let following = null
+let pendingFocus = false
+// A choice supplies a known path, a proposed pin (null for Follow), or a full
+// refresh of the current selection. Async preparation uses the same sequence.
+async function chooseRepo(choice) {
+  const seq = ++pickSeq
+  lastChoice = seq
+  if (working.has('refresh')) setWorking('refresh', false)
+  try {
+    return await applyChoice(choice, seq)
+  } catch (e) {
+    if (seq === lastChoice) toast(e.message, 'error')
+  }
+}
+
+async function applyChoice(choice, seq) {
+  following = null
+  pendingFocus = false
+  pendingPick?.resume?.() // let a superseded waiter exit
+  const pick = {}
+  pendingPick = pick
+  try {
+    if (typeof choice === 'function') choice = await choice(seq)
+    if (!choice) return
+    while (seq === pickSeq) {
+      if (!repoBlocked() && (choice.full || !overlayOpen())) {
+        if (choice.path) {
+          if (!applyPin(choice.path, choice.tab)) return
+          break
+        }
+        const resolved = await resolveRepo(seq, choice.pinned)
+        if (seq !== pickSeq) return
+        if (!focusBlocked()) {
+          if (resolved) applyRepo(resolved, choice.pinned)
+          break // keep the current repo if Orca failed
+        }
+        // A dialog can stay open for a Refresh of the same repository.
+        if (choice.full && !repoBlocked() && resolved?.target === state.repo) break
+      }
+      // An action or a dialog may have started during the lookup. Resolve
+      // afresh when it ends, still under the original number.
+      await new Promise((resume) => { pick.resume = resume })
+      pick.resume = null
+    }
+  } finally {
+    // The switch is complete. Focus can move while the new status loads.
+    if (seq === pickSeq) {
+      pendingPick = null
+      resumeFocus()
+      flushUi()
+    }
+  }
+  if (seq !== pickSeq) return
+  const generation = repoGeneration
+  await refreshAll(choice.full)
+  return generation === repoGeneration && !!state.status
+}
+
+function savePin(p) {
+  state.pinned = p
+  if (!IN_TAB || p === null) store.set('pinnedRepo', p)
+}
+function pinRepo(path, tab) {
+  return chooseRepo({ path, tab })
+}
+function applyPin(p, tab) {
+  // Picking a child keeps its folder, including when the tab is already selected.
+  const child = state.folder?.children.some((c) => sameRepoPath(c.path, p))
+  // A focus event queued behind this click predates the applied selection.
+  // The next live focus event can still leave an unpinned folder.
+  if (child) pendingFocus = false
+  if (tab === 'reviews') store.set('reviewsAllRepos', false)
+  if (child && sameRepoPath(p, state.repo || '')) {
+    if (tab) setTab(tab)
+    return false
+  }
+  if (child) store.set(folderKey(state.folder.path), p)
+  else {
+    state.folder = null
+    savePin(p)
+  }
+  setRepo(p)
+  if (!state.loadingRepo) renderHeader() // no cached preview on the first open
+  renderFolderBar()
+  if (tab) setTab(tab)
+  return true
+}
+
 /* A folder of repositories (ABC with A, B and C inside, no .git of its own) */
 const folderCache = new Map() // path → { at, value }
-async function folderInside(p) {
+async function folderInside(p, seq) {
   const hit = folderCache.get(p)
   if (hit && Date.now() - hit.at < 60000) return hit.value
   const value = await request('repo.inside', { path: p }).catch(() => null)
-  folderCache.set(p, { at: Date.now(), value })
+  if (seq === pickSeq) folderCache.set(p, { at: Date.now(), value })
   return value
 }
 const folderKey = (p) => 'folderRepo:' + String(p).replace(/\\/g, '/').toLowerCase()
-/** Switch to another repository of the open folder; remembered for that folder. */
-function pickFolderRepo(p) {
-  if (!state.folder) return
-  // the latest choice wins over one queued during an action, also when it is the repository shown
-  if (sameRepoPath(p, state.repo || '')) return void (pendingPick = null)
-  if (repoActions) {
-    queuePick(() => pickFolderRepo(p))
-    return
-  }
-  pendingPick = null
-  store.set(folderKey(state.folder.path), p)
-  setRepo(p)
-  renderFolderBar()
-  renderAll()
-  refreshAll()
-}
 /**
  * The open folder's repositories as tabs right under the header (up to 8; more go in a menu), so
  * switching is one click and you always see which one you are in.
@@ -819,74 +896,66 @@ function renderFolderBar() {
     ...shown.map((c) =>
       h(
         'button',
-        { class: `folder-tab ${cur(c) ? 'on' : ''}`, role: 'tab', 'aria-selected': cur(c) ? 'true' : 'false', title: c.branch ? t('{path}\non {branch}', { path: c.path, branch: c.branch }) : c.path, onClick: () => pickFolderRepo(c.path) },
+        { class: `folder-tab ${cur(c) ? 'on' : ''}`, role: 'tab', 'aria-selected': cur(c) ? 'true' : 'false', title: c.branch ? t('{path}\non {branch}', { path: c.path, branch: c.branch }) : c.path, onClick: () => pinRepo(c.path) },
         h('span', { class: 'folder-tab-name' }, c.name),
         c.branch ? h('span', { class: 'folder-tab-branch' }, c.branch) : null
       )
     ),
     rest.length
-      ? h('button', { class: `folder-tab more ${rest.some(cur) ? 'on' : ''}`, title: t('More repositories in this folder'), onClick: (e) => menu(e.currentTarget, rest.map((c) => ({ label: c.name, hint: c.branch, icon: cur(c) ? 'check' : 'branch', onClick: () => pickFolderRepo(c.path) }))) }, `+${rest.length}`, icon('down', 10))
+      ? h('button', { class: `folder-tab more ${rest.some(cur) ? 'on' : ''}`, title: t('More repositories in this folder'), onClick: (e) => menu(e.currentTarget, rest.map((c) => ({ label: c.name, hint: c.branch, icon: cur(c) ? 'check' : 'branch', onClick: () => pinRepo(c.path) }))) }, `+${rest.length}`, icon('down', 10))
       : null,
   ].filter(Boolean))
 }
 
-let resolveSeq = 0
-async function resolveRepo(fromFocus = false) {
-  const picks = pickSeq
-  const seq = ++resolveSeq
+/** Resolve against a proposed pin without changing the displayed or remembered repository. */
+async function resolveRepo(seq, pinned = state.pinned) {
   if (IN_TAB && !docRepo) {
     // The tab's file names the repository it was opened from: a fallback when focus is unknown.
+    const doc = await window.orca.document.get().catch(() => null)
+    if (seq !== pickSeq) return
     try {
-      const doc = await window.orca.document.get()
-      docRepo = JSON.parse(doc.content.text || '{}').repo || null
+      docRepo = JSON.parse(doc?.content?.text || '{}').repo || null
     } catch {}
   }
   let res = { focused: null, workspaces: state.workspaces }
   // A tab whose file names its project (or that the person pointed elsewhere) has nothing to look up:
   // asking Orca which workspace is focused costs a process launch, so only follow focus otherwise.
-  if (!(IN_TAB && (state.pinned || docRepo))) {
+  if (!(IN_TAB && (pinned || docRepo))) {
     try {
       res = await request('repo.resolve', { focusOnly: true })
     } catch (e) {
-      if (seq !== resolveSeq) return
+      if (seq !== pickSeq) return
       toast(e.message, 'error')
       if (state.repo) return
     }
-    if (seq !== resolveSeq) return
+    if (seq !== pickSeq) return
   }
-  // A Git Control tab belongs to one project (its file lives there), so it shows that project.
-  // The sidebar panel follows whatever is focused.
-  let target = state.pinned || (IN_TAB ? docRepo || res.focused : res.focused)
+  let target = pinned || (IN_TAB && docRepo) || res.focused
   // a folder that is not a repository but holds some (ABC with A, B, C): show the one used there last
   let folder = null
   if (target) {
-    const inside = await folderInside(target)
+    const inside = await folderInside(target, seq)
+    if (seq !== pickSeq) return
     if (inside && !inside.isRepo && inside.children.length) {
       folder = inside
       const last = store.get(folderKey(inside.path), null)
       target = (inside.children.find((c) => sameRepoPath(c.path, last || '')) || inside.children[0]).path
     }
   }
-  if (seq !== resolveSeq) return
-  if (fromFocus && fixedRepo()) return
-  if (repoActions && !fromFocus) {
-    // an explicit choice (Open path, Follow focused workspace, a full refresh) runs once the action ends
-    queuePick(() => resolveRepo().then(() => (renderAll(), refreshAll())))
-    return
-  }
-  // a choice queued while this lookup waited is newer than it
-  if (!fromFocus && pickSeq !== picks) return
-  if (repoActions || (fromFocus && (pendingFocus || focusBlocked()))) {
-    pendingFocus = true
-    return
-  }
+  return { target, folder, workspaces: res.workspaces }
+}
+
+function applyRepo({ target, folder, workspaces }, pinned) {
+  if (pinned !== undefined) savePin(pinned)
   const known = new Map(state.workspaces.map((w) => [w.path, w]))
-  state.workspaces = (res.workspaces || []).map((w) => {
+  state.workspaces = (workspaces || []).map((w) => {
     const prev = known.get(w.path)
     return !w.repoName && prev?.namedAt && prev.id === w.id ? { ...w, repoName: prev.repoName, main: prev.main, namedAt: prev.namedAt } : w
   })
+  const folderChanged = state.folder?.path !== folder?.path
   state.folder = folder
   if (target !== state.repo) setRepo(target)
+  else if (pinned !== undefined || folderChanged) renderHeader()
   renderFolderBar()
   // A Git Control tab file (untitled.gitgraph from the + menu) must never show up as a change.
   if (IN_TAB && target && !ignoredGraphIn.has(target)) {
@@ -901,7 +970,6 @@ function setRepo(p) {
   const preview = !!p && (!!state.repo || !!snap.load(p)?.status)
   if (p !== state.repo) {
     repoGeneration++
-    resolveSeq++
     clearTimeout(scrollSaveTimer)
     rowCache?.clear()
   }
@@ -1056,7 +1124,7 @@ repoMenu.draw = (anchor, rows) => {
     ...(f
       ? [
           { header: t('In {folder}', { folder: basename(f.path) }) },
-          ...f.children.map((c) => ({ label: c.name, hint: c.branch || '', icon: sameRepoPath(c.path, state.repo || '') ? 'check' : 'branch', onClick: () => pickFolderRepo(c.path) })),
+          ...f.children.map((c) => ({ label: c.name, hint: c.branch || '', icon: sameRepoPath(c.path, state.repo || '') ? 'check' : 'branch', onClick: () => pinRepo(c.path) })),
           '-'
         ]
       : []),
@@ -1066,7 +1134,7 @@ repoMenu.draw = (anchor, rows) => {
     {
       label: t('Follow focused workspace'),
       icon: state.pinned ? null : 'check',
-      onClick: () => followFocused()
+      onClick: () => chooseRepo({ pinned: null })
     },
     '-',
     // grouped by repository (its worktrees under it), so many "dev" or "main" can be told apart
@@ -1093,19 +1161,18 @@ repoMenu.draw = (anchor, rows) => {
           ok: t('Open')
         })
         if (!r?.path) return
-        pendingPick = null // this choice replaces one queued earlier, also while the path is checked
-        const chk = await request('repo.check', { path: r.path.trim() })
-        if (chk.ok) pinRepo(chk.toplevel)
-        else if ((await folderInside(r.path.trim()))?.children?.length) {
-          // a folder of repositories: open it; its repositories show as tabs
-          openFolder(r.path.trim())
-        } else {
+        chooseRepo(async (seq) => {
+          const path = r.path.trim()
+          const chk = await request('repo.check', { path })
+          if (seq !== pickSeq) return
+          if (chk.ok) return { path: chk.toplevel }
+          const inside = await folderInside(path, seq)
+          if (seq !== pickSeq) return
+          if (inside?.children?.length) return { pinned: path }
           const init = await confirmBox(t('Not a Git repository'), t('{path}\n\nInitialize a new repository here?', { path: r.path }), 'git init')
-          if (init) {
-            await request('git', { op: 'init', args: { path: r.path.trim() } }).catch((e) => toast(e.message, 'error'))
-            pinRepo(r.path.trim())
-          }
-        }
+          if (!init || seq !== pickSeq) return
+          return createRepo('init', { path })
+        })
       }
     }
   ])
@@ -1869,9 +1936,7 @@ async function viewRepos() {
   }
   /** Open that repo in Git Control, on a tab (its merge requests, pipelines…) when asked. */
   function openRepo(r, tab) {
-    if (tab === 'reviews') store.set('reviewsAllRepos', false) // only this repo's merge requests
-    pinRepo(r.toplevel || r.path)
-    setTab(tab || 'history')
+    pinRepo(r.toplevel || r.path, tab || 'history')
   }
   async function scanFolders() {
     const res = await dialog({
@@ -2037,42 +2102,6 @@ function renderHostBadge() {
   el.title = t('On {server}: git runs on that server', { server: where })
 }
 
-/** Stop pinning: show the focused workspace again. Saved only when it applies. */
-async function followFocused() {
-  if (repoActions) return queuePick(followFocused)
-  pendingPick = null
-  state.pinned = null
-  store.set('pinnedRepo', null)
-  await resolveRepo()
-  refreshAll()
-}
-/** Pin a folder of repositories (they show as tabs). Saved only when it applies. */
-async function openFolder(p) {
-  if (repoActions) return queuePick(() => openFolder(p))
-  pendingPick = null
-  state.pinned = p
-  if (!IN_TAB) store.set('pinnedRepo', p)
-  await resolveRepo()
-  renderAll()
-  refreshAll()
-}
-function pinRepo(p) {
-  if (repoActions) {
-    queuePick(() => pinRepo(p))
-    return
-  }
-  pendingPick = null // the latest choice wins over one queued during an action
-  // one of the open folder's repositories: stay in the folder (its tabs stay), just switch
-  if (state.folder?.children.some((c) => sameRepoPath(c.path, p))) return pickFolderRepo(p)
-  state.folder = null
-  renderFolderBar()
-  state.pinned = p
-  if (!IN_TAB) store.set('pinnedRepo', p)
-  setRepo(p)
-  renderAll()
-  refreshAll()
-}
-
 /* =========================================================================
    header
    ========================================================================= */
@@ -2155,16 +2184,13 @@ async function openTab() {
 
 /** Refresh from the button or F5: the icon spins, then a short tick and what changed. */
 async function manualRefresh() {
-  if (working.has('refresh')) return
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
+  const refresh = chooseRepo({ full: true })
+  const seq = lastChoice
   setWorking('refresh', true)
-  let ok = false
-  try {
-    await refreshAll(true)
-    ok = true
-  } finally {
-    setWorking('refresh', false, ok)
-  }
+  const ok = await refresh
+  if (seq !== lastChoice) return
+  setWorking('refresh', false, ok)
   const after = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
   if (ok) toast(after === before ? t('Refreshed · no changes') : t('Refreshed · updated'), 'ok', 1800)
 }
@@ -2305,7 +2331,8 @@ function setTab(id) {
    ========================================================================= */
 let refreshing = null
 async function refreshAll(full = false) {
-  // Coalesce refreshes of this workspace, but never wait for a repository we left.
+  // Selection has already applied. Coalesce only reads of this repository:
+  // a delayed refresh must never start a new repository choice.
   if (refreshing?.generation === repoGeneration) {
     const job = refreshing
     job.full ||= full
@@ -2317,11 +2344,6 @@ async function refreshAll(full = false) {
   const job = { generation: repoGeneration }
   refreshing = job
   job.promise = (async () => {
-    if (full || !state.repo) {
-      await resolveRepo()
-      if (job !== refreshing) return
-      job.generation = repoGeneration
-    }
     const repo = state.repo
     if (repo) {
       try {
@@ -3000,7 +3022,7 @@ async function showDiff(title, loader, actions = [], hunkActions, images) {
           text,
           hunkActions?.map((a) => ({
             ...a,
-            run: async (patch) => {
+            run: repoAction(async (patch) => {
               if (a.danger && !(await confirmBox(t('Discard this hunk?'), t('The lines go back to how they were. This cannot be undone.'), t('Discard'), true))) return
               try {
                 await call('applyPatch', { patch, ...a.args })
@@ -3009,8 +3031,8 @@ async function showDiff(title, loader, actions = [], hunkActions, images) {
                 toast(e.message, 'error')
               }
               await pollStatus(true)
-              load()
-            }
+              return load()
+            })
           })),
           { images }
         )
@@ -4336,7 +4358,7 @@ async function checkoutRemoteOverLocal(remote, local) {
     if (fn) await fn()
     state.history.stale = true
     await refreshAll()
-    if (state.tab === 'history') setTimeout(goToHead, 120)
+    showCheckout()
   }
   if (!ab.behind) return afterSwitch() // local already has everything the remote has
   if (!ab.ahead) return afterSwitch(() => run('merge', { ref: remote, ffOnly: true }, { success: t('{local} is now at {remote}', { local, remote }), refresh: false }))
@@ -4443,6 +4465,14 @@ function checkoutChangesDialog(label, count, { collided = false } = {}) {
   })
 }
 
+// The delayed scroll belongs to this checkout, even if a queued pick runs first.
+function showCheckout() {
+  if (state.tab !== 'history') return
+  const generation = repoGeneration
+  setTimeout(() => {
+    if (generation === repoGeneration && state.tab === 'history') goToHead()
+  }, 120)
+}
 const checkout = repoAction(async (name, opts = {}) => {
   closeOverlays()
   // origin/x while a local x exists at another commit: ask what to do, as Git Extensions does.
@@ -4479,8 +4509,10 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
         cancel: t('Cancel')
       })
       if (r) {
-        const opened = await request('worktree.open', { path: where }).catch(() => null)
-        if (!opened?.opened) pinRepo(where)
+        chooseRepo(repoAction(async () => {
+          const opened = await request('worktree.open', { path: where }).catch(() => null)
+          if (!opened?.opened) return { path: where }
+        }))
       }
       return
     }
@@ -4508,8 +4540,7 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
   if (opts.quietJump) return true
   state.history.stale = true
   await refreshAll()
-  // show where you are now, even when that commit is far down the graph
-  if (state.tab === 'history') setTimeout(goToHead, 120)
+  showCheckout()
   return true
 })
 async function checkoutCommit(hash) {
@@ -4902,7 +4933,7 @@ async function viewWorktrees() {
                   label: t('Remove…'),
                   icon: 'trash',
                   danger: true,
-                  onClick: async (ev) => {
+                  onClick: repoAction(async () => {
                     const r = await dialog({
                       title: w.prunable ? t('Remove missing worktree?') : t('Remove worktree?'),
                       message: w.prunable ? `${w.path}
@@ -4948,7 +4979,7 @@ ${w.path}`, 'ok', 7000)
                     // always reload the list: on failure too, so an entry removed elsewhere disappears
                     await refreshAll()
                     if (state.tab === 'worktrees') renderView({ force: true })
-                  }
+                  })
                 }
               ])
             )
@@ -5986,6 +6017,22 @@ async function savePatch(c) {
   }
 }
 
+// Report the operation even if a newer choice has taken over. Only opening
+// the resulting repository is conditional on the choice still being current.
+async function createRepo(op, args) {
+  setProgress(1)
+  try {
+    const out = await request('git', { op, args }, op === 'clone' ? 120000 : 30000)
+    const path = op === 'clone' ? out : args.path
+    toast(op === 'clone' ? t('Cloned into {path}', { path }) : `git init · ${path}`)
+    return { path }
+  } catch (e) {
+    toast(e.message, 'error')
+  } finally {
+    setProgress(-1)
+  }
+}
+
 async function cloneRepo() {
   const base = state.status?.toplevel ? state.status.toplevel.replace(/[\\/][^\\/]+[\\/]?$/, '') : ''
   const r = await dialog({
@@ -6000,16 +6047,7 @@ async function cloneRepo() {
   if (!r?.url.trim()) return
   const name = r.url.trim().replace(/[\\/]+$/, '').split(/[\\/:]/).pop().replace(/\.git$/, '')
   const dir = r.path.trim() ? r.path.trim().replace(/[\\/]+$/, '') + (r.path.includes('\\') ? '\\' : '/') + name : name
-  setBusy(1)
-  try {
-    const out = await request('git', { op: 'clone', args: { url: r.url.trim(), path: dir, recursive: r.recursive } }, 120000)
-    toast(t('Cloned into {path}', { path: out }))
-    pinRepo(out)
-  } catch (e) {
-    toast(e.message, 'error')
-  } finally {
-    setBusy(-1)
-  }
+  return chooseRepo(() => createRepo('clone', { url: r.url.trim(), path: dir, recursive: r.recursive }))
 }
 
 async function maintenanceSection() {
@@ -6498,13 +6536,13 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
   closeOverlays()
   const repo = state.repo // the repository this dialog is for, whatever the panel shows by the time it opens
   let info
-  setBusy(1)
+  setProgress(1)
   try {
     info = await request('mr.info', { repo, target, source, ...(fromButton && !target ? { defaultTarget: true } : {}) }, 30000)
   } catch (e) {
     return toast(e.message, 'error')
   } finally {
-    setBusy(-1)
+    setProgress(-1)
   }
   if (state.repo !== repo) return // the panel moved to another repository while this was asked
   if ((info.remoteSource || info.source) === info.target) return toast(t('You are on {branch}. Check out the branch you want to merge, then try again.', { branch: info.target }), 'error')
@@ -8823,7 +8861,7 @@ function openConflicts() {
     const now = new Set((state.status?.files || []).filter((f) => f.conflict).map((f) => f.path))
     return paths.filter((x) => now.has(x))
   }
-  async function takeWhole(paths, side) {
+  const takeWhole = repoAction(async (paths, side) => {
     if (busy) return
     paths = stillConflicted(paths)
     if (!paths.length) return reopen()
@@ -8847,7 +8885,7 @@ function openConflicts() {
       busy = false
       reopen()
     }
-  }
+  })
   /** AI resolves the files one by one; each is saved and staged, then shown as "AI · Review". */
   const aiFiles = repoAction(async (paths) => {
     if (busy) return
@@ -8931,7 +8969,7 @@ function openConflicts() {
         h('button', { class: 'btn sm primary cf-auto', title: t('Parts where both sides made the same change, only one side really changed, or only spaces differ'), onClick: () => applyAuto(paths.filter((p) => info[p]?.auto)) }, icon('check', 12), t('Apply {n} non-conflicting', { n: total }))
       )
   }
-  async function applyAuto(paths) {
+  const applyAuto = repoAction(async (paths) => {
     if (busy) return
     paths = stillConflicted(paths)
     if (!paths.length) return reopen()
@@ -8955,7 +8993,7 @@ function openConflicts() {
       busy = false
       reopen()
     }
-  }
+  })
   if (files.length) setTimeout(() => analyze(left), 0)
   // file by file
   if (files.length) {
@@ -9058,7 +9096,7 @@ const resolveConflict = repoAction(async (file) => {
   const all = (state.status?.files || []).filter((f) => f.conflict).map((f) => f.path)
   const pos = all.indexOf(file)
   const body = h('div', { class: 'resolver' })
-  const saveBtn = h('button', { class: 'btn sm primary', disabled: true, onClick: save }, icon('check', 12), all.length > 1 ? t('Save & next file') : t('Save & mark resolved'))
+  const saveBtn = h('button', { class: 'btn sm primary', disabled: true, onClick: repoAction(save) }, icon('check', 12), all.length > 1 ? t('Save & next file') : t('Save & mark resolved'))
   const progress = h('span', { class: 'res-progress' })
   const update = () => {
     const done = blocks.filter((b) => b.choice).length
@@ -9208,6 +9246,12 @@ async function reviewDiffSheet(it) {
 }
 
 let queuedUi = null
+function flushUi() {
+  if (!queuedUi || pendingPick || !isShown()) return
+  const ui = queuedUi
+  queuedUi = null
+  applyUi(ui)
+}
 /** The status bar asked for a tab (MR/PR) or Repo Overview. */
 function applyUi({ tab, overview } = {}) {
   if (overview) return reposOverview()
@@ -9310,26 +9354,26 @@ if (hasOrca) {
     window.orca.on('workspace.changed', () => followFocus())
   } catch {}
 }
-let following = null
-let pendingFocus = false
 const fixedRepo = () => state.pinned || (IN_TAB && docRepo)
-const focusBlocked = () => !isShown() || repoActions || state.busy || document.querySelector('.overlay, .menu')
+const repoBlocked = () => !isShown() || repoActions || state.busy
+const overlayOpen = () => document.querySelector('.overlay, .menu')
+const focusBlocked = () => repoBlocked() || overlayOpen()
 function resumeFocus() {
-  if ((!pendingFocus && !pendingPick) || focusBlocked()) return
+  if (!(pendingPick ? pendingPick.resume : pendingFocus) || focusBlocked()) return
   // Give a dialog continuation a chance to open its next prompt.
   setTimeout(() => {
     if (focusBlocked()) return
-    if (pendingPick) {
-      const pick = pendingPick
-      pendingPick = null
-      pendingFocus = false
-      pick()
-    } else if (pendingFocus) followFocus()
+    if (pendingPick) pendingPick.resume?.()
+    else if (pendingFocus) followFocus()
   }, 0)
 }
 new MutationObserver(resumeFocus).observe(document.body, { childList: true })
 window.addEventListener('resize', resumeFocus)
 async function followFocus() {
+  if (pendingPick) {
+    pendingFocus = true
+    return resumeFocus()
+  }
   if (fixedRepo()) {
     pendingFocus = false
     return
@@ -9339,14 +9383,20 @@ async function followFocus() {
     return
   }
   pendingFocus = false
-  const before = repoGeneration
-  const lookup = resolveRepo(true)
-  following = lookup
+  const seq = ++pickSeq
+  following = seq
   try {
-    await lookup
-    if (following === lookup && repoGeneration !== before) refreshAll()
+    const resolved = await resolveRepo(seq)
+    if (seq !== pickSeq || !resolved || fixedRepo()) return
+    if (pendingFocus || focusBlocked()) {
+      pendingFocus = true
+      return
+    }
+    const before = repoGeneration
+    applyRepo(resolved)
+    if (repoGeneration !== before) refreshAll()
   } finally {
-    if (following === lookup) {
+    if (following === seq) {
       following = null
       resumeFocus()
     }
@@ -9365,7 +9415,7 @@ if (IN_TAB) {
     request('graph.visible', { visible: now }).catch(() => {})
     // back on screen after another project: one quiet check instead of polling while hidden
     if (now && wasHidden) pollStatus(true)
-    if (now && queuedUi) (applyUi(queuedUi), (queuedUi = null)) // asked for while it was hidden
+    if (now) flushUi()
   }
   document.addEventListener('visibilitychange', report)
   new ResizeObserver(report).observe(document.documentElement)
@@ -9374,14 +9424,16 @@ if (IN_TAB) {
 }
 async function onFocus() {
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace
-  if (pendingPick) return resumeFocus()
+  if (pendingPick) return followFocus()
   const before = repoGeneration
-  await followFocus()
-  if (before === repoGeneration && !pendingFocus) pollStatus()
+  const lookup = followFocus()
+  const seq = pickSeq
+  await lookup
+  if (seq === pickSeq && before === repoGeneration && !pendingFocus) pollStatus()
 }
 window.addEventListener('focus', onFocus)
 // workspace.changed may not fire for every switch, so also re-check the focused worktree now and then.
-setInterval(() => { if (!following) followFocus() }, 5000)
+setInterval(() => { if (!pendingPick && !following) followFocus() }, 5000)
 setInterval(pollStatus, 4000)
 // back from another panel (e.g. a push in Orca's own Git view): look for changes at once
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && onFocus())
@@ -9614,7 +9666,7 @@ function commandPalette() {
   const cmds = [
     [t('Fetch all'), 'fetch', () => run('fetch', {}, { success: t('Fetched') })],
     [t('Repo Overview'), 'grid', () => reposOverview()],
-    ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repo {name}', { name: c.name }), 'folder', () => pickFolderRepo(c.path)]) : []),
+    ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repo {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
     [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') })],
     [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') })],
     [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
@@ -9709,15 +9761,21 @@ document.addEventListener('keydown', (e) => {
 // Pick up the language setting; a change since the last start reloads once in the new language.
 if (hasOrca) request('ui.language', {}, 10000).then((r) => r?.lang && applyLang(r.lang)).catch(() => {})
 
-;(async () => {
+chooseRepo(async (seq) => {
   // opened from the status bar (MR/PR, Overview): asked before anything is drawn, so the tab opens
   // straight on it instead of showing the tab used last first
   let pending = null
   if (IN_TAB) {
     const [doc, ui] = await Promise.all([window.orca.document.get().catch(() => null), hasOrca ? request('ui.pending', {}, 3000).catch(() => null) : null])
     try {
-      docRepo = JSON.parse(doc?.content?.text || '{}').repo || null
+      docRepo ||= JSON.parse(doc?.content?.text || '{}').repo || null
     } catch {}
+    // ui.pending is consumed once, independently of which repository wins.
+    if (seq !== pickSeq) {
+      if (ui) queuedUi ??= ui
+      flushUi()
+      return
+    }
     pending = ui
   }
   const start = state.pinned || (IN_TAB ? docRepo : store.get('lastRepo', null))
@@ -9727,6 +9785,6 @@ if (hasOrca) request('ui.language', {}, 10000).then((r) => r?.lang && applyLang(
     if (pending?.overview) state.tab = 'repos'
     // kept as this repository's tab, so restoring it later does not go back to the one before
     if (pending?.tab || pending?.overview) viewMem.set({ tab: state.tab, scroll: 0, scrollTab: state.tab, open: null })
-  }
-  refreshAll(true)
-})()
+  } else if (pending) queuedUi ??= pending
+  return { full: true }
+})
