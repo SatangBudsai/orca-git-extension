@@ -473,6 +473,202 @@ try {
       await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
     }
   })
+  await step('a pick made after the action ends replaces a pick queued during it', async () => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const release = gate('stageAll', repo)
+    const openPicker = () => page.click('#repoBtn')
+    const choose = (label) => until(() => page.evaluate((l) => {
+      const items = [...document.querySelectorAll('.menu > *')]
+      const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+      const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      return b ? (b.click(), true) : false
+    }, label), label + ' in the picker')
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    let committed = false, refreshed = false
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) return input.op === 'commit' && (committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      const out = await git(input)
+      if (committed && input.op === 'status') refreshed = true
+      return out
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await openPicker()
+      await choose('other')
+      await openPicker()
+      release()
+      // the action ends only after its own refresh has answered
+      await until(() => refreshed, 'post-commit refresh answered')
+      await new Promise((r) => setTimeout(r, 800))
+      await choose('app')
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('the queued pick won: ' + (await page.$eval('#repoName', (el) => el.textContent)))
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await openPicker().catch(() => {})
+      await choose('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  // A held commit in app, with the picker listing app and other as named worktrees.
+  const pickScene = async (body) => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const release = gate('stageAll', repo)
+    const scene = { committed: false, refreshed: false, delayNext: 0, release }
+    scene.openPicker = () => page.click('#repoBtn')
+    scene.choose = (label) => until(() => page.evaluate((l) => {
+      const items = [...document.querySelectorAll('.menu > *')]
+      const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+      const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      return b ? (b.click(), true) : false
+    }, label), label + ' in the picker')
+    handlers['repo.resolve'] = async () => {
+      const wait = scene.delayNext
+      scene.delayNext = 0
+      if (wait) await new Promise((r) => setTimeout(r, wait))
+      return {
+        focused: focusedRepo,
+        workspaces: [
+          { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+          { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+        ]
+      }
+    }
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) return input.op === 'commit' && (scene.committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      const out = await git(input)
+      if (scene.committed && input.op === 'status') scene.refreshed = true
+      return out
+    }
+    scene.startCommit = async () => {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+    }
+    scene.finishCommit = async () => {
+      release()
+      await until(() => scene.refreshed, 'post-commit refresh answered')
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await new Promise((r) => setTimeout(r, 200))
+      await body(scene)
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu, .overlay').forEach((m) => m.remove()))
+      await scene.openPicker().catch(() => {})
+      await scene.choose('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.evaluate(() => !document.getElementById('folderBar')), 'no folder open').catch((e) => console.log('cleanup:', e.message))
+    }
+  }
+  const openPath = async (sc, p) => {
+    await sc.openPicker()
+    await sc.choose('Open path')
+    await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+    await page.evaluate((p) => {
+      document.querySelector('.dialog input[type=text]').value = p
+      document.querySelector('.dialog button[type=submit]').click()
+    }, p)
+  }
+  await step('a folder chosen by path during an action and then cancelled is never pinned', async () => {
+    // a second folder of repositories, beside the first
+    const more = root + '-more'
+    mkdirSync(path.join(more, 'third'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: path.join(more, 'third') })
+    try {
+      await pickScene(async (sc) => {
+        await openPath(sc, root)
+        await until(() => page.$('#folderBar'), 'first folder open')
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('#folderBar button')].find((e) => e.textContent.includes('app')); return b ? (b.click(), true) : false }), 'app tab')
+        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('app')).catch(() => false), 'app shown in the folder')
+        await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'changes shown')
+        await new Promise((r) => setTimeout(r, 300))
+        await sc.startCommit()
+        await openPath(sc, more)
+        await new Promise((r) => setTimeout(r, 400))
+        // choosing the tab already shown cancels the queued folder
+        await page.evaluate(() => [...document.querySelectorAll('#folderBar button')].find((b) => b.textContent.includes('app')).click())
+        await sc.finishCommit()
+        await new Promise((r) => setTimeout(r, 500))
+        const pinned = await page.evaluate(() => JSON.parse(localStorage.getItem('gitx.pinnedRepo')))
+        if (pinned !== root) throw new Error('saved pin: ' + pinned)
+        if (await page.$eval('#repoName', (el) => !el.textContent.endsWith('› app'))) throw new Error('switched to ' + (await page.$eval('#repoName', (el) => el.textContent)))
+      })
+    } finally {
+      rmSync(more, { recursive: true, force: true })
+    }
+  })
+  await step('a pick queued before Open path never runs while the chosen path is checked', async () => {
+    const check = handlers['repo.check']
+    handlers['repo.check'] = async (i) => (await new Promise((r) => setTimeout(r, 500)), check(i))
+    try {
+      await pickScene(async (sc) => {
+        await sc.startCommit()
+        await sc.openPicker()
+        await sc.choose('other')
+        await sc.openPicker()
+        await sc.choose('Open path')
+        await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+        await sc.finishCommit()
+        await page.evaluate((p) => {
+          document.querySelector('.dialog input[type=text]').value = p
+          document.querySelector('.dialog button[type=submit]').click()
+        }, root)
+        let sawOther = false
+        const end = Date.now() + 1500
+        while (Date.now() < end) {
+          if (await page.$eval('#repoName', (el) => el.textContent === 'other')) sawOther = true
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        if (sawOther) throw new Error('the older pick ran')
+        await until(() => page.$('#folderBar'), 'the chosen folder opens')
+      })
+    } finally {
+      handlers['repo.check'] = check
+    }
+  })
+  await step('a lookup that started before a queued pick cannot override it', async () => {
+    await pickScene(async (sc) => {
+      sc.delayNext = 3000
+      await sc.openPicker()
+      await sc.choose('Follow focused workspace')
+      await sc.startCommit()
+      await sc.openPicker()
+      await sc.choose('other')
+      await sc.openPicker()
+      await sc.finishCommit()
+      await new Promise((r) => setTimeout(r, 3000))
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'the newer pick opens', 3000)
+    })
+  })
   await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {
     const resolve = handlers['repo.resolve']
     let release, lookups = 0

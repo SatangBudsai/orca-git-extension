@@ -653,6 +653,12 @@ function menu(anchor, items, parent = null) {
 // A dialog can close before the last Git request in its action has been issued.
 let repoActions = 0
 let pendingPick = null
+let pickSeq = 0 // counts queued picks, so a lookup that started before one can step aside
+/** Queue an explicit repository choice until the running action ends; the latest one wins. */
+function queuePick(pick) {
+  pendingPick = pick
+  pickSeq++
+}
 function repoAction(action) {
   return async (...args) => {
     repoActions++
@@ -777,11 +783,14 @@ async function folderInside(p) {
 const folderKey = (p) => 'folderRepo:' + String(p).replace(/\\/g, '/').toLowerCase()
 /** Switch to another repository of the open folder; remembered for that folder. */
 function pickFolderRepo(p) {
-  if (!state.folder || sameRepoPath(p, state.repo || '')) return
+  if (!state.folder) return
+  // the latest choice wins over one queued during an action, also when it is the repository shown
+  if (sameRepoPath(p, state.repo || '')) return void (pendingPick = null)
   if (repoActions) {
-    pendingPick = () => pickFolderRepo(p)
+    queuePick(() => pickFolderRepo(p))
     return
   }
+  pendingPick = null
   store.set(folderKey(state.folder.path), p)
   setRepo(p)
   renderFolderBar()
@@ -823,6 +832,7 @@ function renderFolderBar() {
 
 let resolveSeq = 0
 async function resolveRepo(fromFocus = false) {
+  const picks = pickSeq
   const seq = ++resolveSeq
   if (IN_TAB && !docRepo) {
     // The tab's file names the repository it was opened from: a fallback when focus is unknown.
@@ -861,9 +871,11 @@ async function resolveRepo(fromFocus = false) {
   if (fromFocus && fixedRepo()) return
   if (repoActions && !fromFocus) {
     // an explicit choice (Open path, Follow focused workspace, a full refresh) runs once the action ends
-    pendingPick = () => resolveRepo().then(() => (renderAll(), refreshAll()))
+    queuePick(() => resolveRepo().then(() => (renderAll(), refreshAll())))
     return
   }
+  // a choice queued while this lookup waited is newer than it
+  if (!fromFocus && pickSeq !== picks) return
   if (repoActions || (fromFocus && (pendingFocus || focusBlocked()))) {
     pendingFocus = true
     return
@@ -1054,12 +1066,7 @@ repoMenu.draw = (anchor, rows) => {
     {
       label: t('Follow focused workspace'),
       icon: state.pinned ? null : 'check',
-      onClick: async () => {
-        state.pinned = null
-        store.set('pinnedRepo', null)
-        await resolveRepo()
-        refreshAll()
-      }
+      onClick: () => followFocused()
     },
     '-',
     // grouped by repository (its worktrees under it), so many "dev" or "main" can be told apart
@@ -1086,15 +1093,12 @@ repoMenu.draw = (anchor, rows) => {
           ok: t('Open')
         })
         if (!r?.path) return
+        pendingPick = null // this choice replaces one queued earlier, also while the path is checked
         const chk = await request('repo.check', { path: r.path.trim() })
         if (chk.ok) pinRepo(chk.toplevel)
         else if ((await folderInside(r.path.trim()))?.children?.length) {
           // a folder of repositories: open it; its repositories show as tabs
-          state.pinned = r.path.trim()
-          if (!IN_TAB) store.set('pinnedRepo', state.pinned)
-          await resolveRepo()
-          renderAll()
-          refreshAll()
+          openFolder(r.path.trim())
         } else {
           const init = await confirmBox(t('Not a Git repository'), t('{path}\n\nInitialize a new repository here?', { path: r.path }), 'git init')
           if (init) {
@@ -2033,11 +2037,31 @@ function renderHostBadge() {
   el.title = t('On {server}: git runs on that server', { server: where })
 }
 
+/** Stop pinning: show the focused workspace again. Saved only when it applies. */
+async function followFocused() {
+  if (repoActions) return queuePick(followFocused)
+  pendingPick = null
+  state.pinned = null
+  store.set('pinnedRepo', null)
+  await resolveRepo()
+  refreshAll()
+}
+/** Pin a folder of repositories (they show as tabs). Saved only when it applies. */
+async function openFolder(p) {
+  if (repoActions) return queuePick(() => openFolder(p))
+  pendingPick = null
+  state.pinned = p
+  if (!IN_TAB) store.set('pinnedRepo', p)
+  await resolveRepo()
+  renderAll()
+  refreshAll()
+}
 function pinRepo(p) {
   if (repoActions) {
-    pendingPick = () => pinRepo(p)
+    queuePick(() => pinRepo(p))
     return
   }
+  pendingPick = null // the latest choice wins over one queued during an action
   // one of the open folder's repositories: stay in the folder (its tabs stay), just switch
   if (state.folder?.children.some((c) => sameRepoPath(c.path, p))) return pickFolderRepo(p)
   state.folder = null
