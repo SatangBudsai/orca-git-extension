@@ -2885,14 +2885,21 @@ async function prepareRepo(prepare) {
     const path = await prepare(current)
     if (path && current()) {
       // Keep the finished destination independent of Refresh until it can apply.
-      if (focusBlocked()) pendingOpen = path
-      else return pinRepo(path)
+      pendingOpen = path
+      if (!focusBlocked()) return openPrepared()
     }
   } catch (e) {
     toast(e.message, 'error')
   } finally {
     setProgress(-1)
   }
+}
+
+function openPrepared() {
+  if (!pendingPick) return pinRepo(pendingOpen)
+  // Only a full read can coexist with pendingOpen. Restart it on the known
+  // destination so the old lookup is stale and F5 still gets its confirmation.
+  return working.has('refresh') ? manualRefresh() : chooseRepo({ full: true })
 }
 
 // A known path, a proposed pin (null for Follow), or a full refresh.
@@ -2902,7 +2909,7 @@ async function chooseRepo(choice) {
     return await applyChoice(choice, seq)
   } catch (e) {
     if (seq === lastCommand) toast(e.message, 'error')
-    // A failed fallback must not immediately retry itself.
+    // A failed startup or fallback must not immediately retry itself.
     if (seq === pickSeq && choice.full) initialLoadPending = false
   } finally {
     // Report a failed choice before resuming startup.
@@ -2919,6 +2926,7 @@ function finishPick() {
 async function applyChoice(choice, seq) {
   const pick = {}
   pendingPick = pick
+  if (choice.startup) await choice.startup(seq)
   if (typeof choice === 'function') choice = await choice(seq)
   if (!choice) return
   while (seq === pickSeq) {
@@ -11494,19 +11502,26 @@ const fixedRepo = () => state.pinned || (IN_TAB && docRepo)
 const repoBlocked = () => !isShown() || repoActions || state.busy
 const overlayOpen = () => document.querySelector('.overlay, .menu')
 const focusBlocked = () => repoBlocked() || overlayOpen()
-const canResume = () => pendingPick ? pendingPick.resume && !pendingPick.blocked() : (pendingOpen || pendingFocus) && !focusBlocked()
+function canResume() {
+  if (pendingPick?.resume) return !pendingPick.blocked()
+  // A completed destination can supersede a lookup. Focus must wait for it.
+  return (pendingOpen || (!pendingPick && pendingFocus)) && !focusBlocked()
+}
 function resumeFocus() {
   if (!canResume()) return
   // Give a dialog continuation a chance to open its next prompt.
   setTimeout(() => {
     if (!canResume()) return
-    if (pendingPick) pendingPick.resume?.()
-    else if (pendingOpen) pinRepo(pendingOpen)
+    if (pendingPick?.resume) pendingPick.resume()
+    else if (pendingOpen) openPrepared()
     else if (pendingFocus) followFocus()
   }, 0)
 }
 new MutationObserver(resumeFocus).observe(document.body, { childList: true })
-window.addEventListener('resize', resumeFocus)
+window.addEventListener('resize', () => {
+  flushUi()
+  resumeFocus()
+})
 async function followFocus() {
   if (pendingPick || pendingOpen) {
     pendingFocus = true
@@ -11561,6 +11576,7 @@ if (IN_TAB) {
   report()
 }
 async function onFocus() {
+  flushUi() // A hidden sidebar may have lost its startup read, even when pinned.
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace
   if (pendingPick || pendingOpen) return followFocus()
   const before = repoGeneration
@@ -11900,7 +11916,8 @@ document.addEventListener('keydown', (e) => {
 if (hasOrca) request('ui.language', {}, 10000).then((r) => r?.lang && applyLang(r.lang)).catch(() => {})
 
 initialLoadPending = true
-chooseRepo(async (seq) => {
+chooseRepo({ full: true, startup })
+async function startup(seq) {
   // opened from the status bar (MR/PR, Overview): asked before anything is drawn, so the tab opens
   // straight on it instead of showing the tab used last first
   let pending = null
@@ -11925,8 +11942,7 @@ chooseRepo(async (seq) => {
     // kept as this repository's tab, so restoring it later does not go back to the one before
     if (pending?.tab || pending?.overview) viewMem.set({ tab: state.tab, scroll: 0, scrollTab: state.tab, open: null })
   } else if (pending) queuedUi ??= pending
-  return { full: true }
-})
+}
 
 </script>
   </body>

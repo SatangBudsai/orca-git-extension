@@ -308,6 +308,10 @@ try {
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
     }
   })
+  const setShown = (v) => page.evaluate((v) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, v)
   await step('a repository picked during an action opens when a hidden panel is shown again', async () => {
     const git = handlers.git
     const release = gate('stageAll', repo)
@@ -321,10 +325,6 @@ try {
         return b ? (b.click(), true) : false
       }, label), label + ' in the picker')
     }
-    const setShown = (v) => page.evaluate((v) => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') })
-      if (v) document.dispatchEvent(new Event('visibilitychange'))
-    }, v)
     const resolve = handlers['repo.resolve']
     handlers['repo.resolve'] = async () => ({
       focused: focusedRepo,
@@ -952,6 +952,41 @@ try {
       })
     })
   }
+  await step('cancelling Open path sends F5 to the completed clone before the old lookup returns', async () => {
+    await pickScene(async (sc) => {
+      const git = handlers.git
+      handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+      const finish = gate('clone', repo2)
+      const status = gate('status', repo2, (input) => input.args?.fresh)
+      let lookup
+      try {
+        await startCreation(sc, 'clone', repo2)
+        await until(() => heldState.clone === 'asked', 'clone held')
+        await sc.openPicker()
+        await sc.choose('Open path')
+        await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+        lookup = gate('repo.resolve', true)
+        await page.keyboard.press('F5')
+        await until(() => heldState['repo.resolve'] === 'asked', 'Refresh lookup held')
+        finish()
+        await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('Cloned into ' + p)
+          && !document.querySelector('#main .loading'), repo2), 'clone ready behind dialog')
+        if (await savedPin()) throw new Error('switched before cancellation')
+        await page.keyboard.press('Escape')
+        await until(() => heldState.status === 'asked', 'fresh status for the clone before releasing the lookup', 2500)
+        status()
+        await until(refreshDone, 'Refresh confirmed for the clone')
+        lookup()
+        await until(() => heldState['repo.resolve'] === 'answered', 'old lookup returned')
+        if ((await savedPin()) !== repo2) throw new Error('lost the clone')
+      } finally {
+        finish()
+        status()
+        lookup?.()
+        handlers.git = git
+      }
+    })
+  })
   await step('F5 queued behind a commit refreshes the completed git init destination', async () => {
     await pickScene(async (sc) => {
       const target = path.join(root, 'init-during-commit')
@@ -1309,6 +1344,65 @@ try {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
     }
   })
+  const withPinnedPreview = async (body) => {
+    const saved = await page.evaluate((p) => {
+      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p]
+      const saved = keys.map((key) => [key, localStorage.getItem(key)])
+      localStorage.setItem(keys[0], JSON.stringify(p))
+      localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
+      return saved
+    }, repo)
+    try {
+      await body()
+    } finally {
+      await page.evaluate((saved) => {
+        for (const [key, value] of saved) {
+          if (value === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+        }
+      }, saved)
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'back to following app')
+    }
+  }
+  await step('showing the sidebar resumes a pinned preview after Open path failed while hidden', () => withPinnedPreview(async () => {
+    const check = handlers['repo.check']
+    const inside = gate('repo.inside', repo)
+    const fail = gate('repo.check', repo2)
+    handlers['repo.check'] = async () => { throw new Error('path refused while hidden') }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState['repo.inside'] === 'asked' && page.$('body.is-loading-repo .repo-loading'), 'startup preview')
+      await openPath(picker, repo2)
+      await until(() => heldState['repo.check'] === 'asked', 'path check held')
+      await setShown(false)
+      fail()
+      await until(() => page.$eval('#toasts', (e) => e.textContent.includes('path refused while hidden')), 'path failed')
+      inside()
+      await until(() => heldState['repo.inside'] === 'answered', 'superseded lookup returned')
+      if (!await page.$('.repo-loading')) throw new Error('preview replaced while hidden')
+      await setShown(true)
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after showing the sidebar')
+      if ((await savedPin()) !== repo) throw new Error('lost the pin')
+    } finally {
+      fail()
+      inside()
+      handlers['repo.check'] = check
+    }
+  }))
+  await step('a startup exception is reported once without an immediate retry', () => withPinnedPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    let reads = 0
+    // A rejected request is handled inside resolveRepo. A malformed answer throws past it.
+    handlers['repo.resolve'] = async () => { reads++; return null }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#toasts .toast.error'), 'startup error')
+      if (reads !== 1) throw new Error('startup lookups: ' + reads)
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }))
   await step('a preview followed by no repository restores the toolbar and tabs', async () => {
     const release = gate('status', repo2)
     const resolve = handlers['repo.resolve']

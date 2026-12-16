@@ -195,6 +195,23 @@ try {
   }
   ok(fresh.focused === sp(repo) && dests().length === probes, 'new workspace is found without waiting for other repositories over SSH')
   ok((await handlers['repo.resolve']({ focusOnly: true })).focused === sp(repo), 'old scan cannot overwrite the new workspace list')
+  try {
+    await events['workspace.changed']({ context: null })
+    orca.host.call = async (method, data) => {
+      if (method === 'workspace.list') throw new Error('workspace scan unavailable')
+      return originalCall(method, data)
+    }
+    const failed = await handlers['repo.resolve']({ focusOnly: true })
+    const open = () => handlers['worktree.open']({ ...worktree, path: R })
+    const before = workspaceOpens.length
+    ok(!failed.workspaces.length && (await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening only')
+    orca.host.call = (method, data) => method === 'workspace.list' ? { workspaces: [] } : originalCall(method, data)
+    const retry = await handlers['repo.resolve']({ focusOnly: true })
+    ok(retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry retires the removed workspace id')
+  } finally {
+    orca.host.call = originalCall
+    await events['workspace.changed']({ context: null })
+  }
   focusedId = 'ws-paired'
   await events['workspace.changed']({ context: { workspaceId: focusedId } })
 

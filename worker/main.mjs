@@ -182,7 +182,7 @@ const norm = (p, base) => {
 
 let wsCache = null
 // A panel can be between worktree.resolve and worktree.open when a scan
-// starts or is invalidated. Only a completed, current scan replaces this list.
+// starts or is invalidated. Only a successful, current scan replaces this list.
 let lastWorkspaceList = []
 function listWorkspaces(orca) {
   if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
@@ -191,6 +191,10 @@ function listWorkspaces(orca) {
   wsCache = entry
   entry.pending = listWorkspacesUncached(orca).then((list) => {
     if (wsCache !== entry) return listWorkspaces(orca)
+    if (!list) {
+      wsCache = null
+      return [] // Failed scan: retry next time, but keep already resolved opens valid.
+    }
     entry.list = list
     lastWorkspaceList = list
     entry.at = Date.now()
@@ -200,7 +204,7 @@ function listWorkspaces(orca) {
   return entry.pending
 }
 async function listWorkspacesUncached(orca) {
-  if (!orca.host.has('workspace.list')) return []
+  if (!orca.host.has('workspace.list')) return null
   try {
     const { workspaces } = await orca.host.call('workspace.list', {})
     // This machine's workspaces, and those on SSH hosts (named by a locator; git runs there over ssh).
@@ -217,7 +221,7 @@ async function listWorkspacesUncached(orca) {
     }
     return list
   } catch {
-    return []
+    return null
   }
 }
 
