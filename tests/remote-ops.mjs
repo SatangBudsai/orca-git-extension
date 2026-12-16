@@ -202,12 +202,13 @@ try {
       return originalCall(method, data)
     }
     const failed = await handlers['repo.resolve']({ focusOnly: true })
+    ok(failed.focused === sp(repo) && JSON.stringify(failed.workspaces) === JSON.stringify(fresh.workspaces), 'a failed scan preserves focus without a terminal and the last workspace list')
     const open = () => handlers['worktree.open']({ ...worktree, path: R })
     const before = workspaceOpens.length
-    ok(!failed.workspaces.length && (await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening only')
+    ok((await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening')
     orca.host.call = (method, data) => method === 'workspace.list' ? { workspaces: [] } : originalCall(method, data)
     const retry = await handlers['repo.resolve']({ focusOnly: true })
-    ok(retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry retires the removed workspace id')
+    ok(!retry.focused && retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry clears stale focus and retires the removed workspace id')
   } finally {
     orca.host.call = originalCall
     await events['workspace.changed']({ context: null })

@@ -829,8 +829,13 @@ async function chooseRepo(choice) {
     return await applyChoice(choice, seq)
   } catch (e) {
     if (seq === lastCommand) toast(e.message, 'error')
-    // A failed startup or fallback must not immediately retry itself.
-    if (seq === pickSeq && choice.full) initialLoadPending = false
+    // Leave the preview with Refresh available, without retrying startup in finishPick.
+    if (seq === pickSeq && choice.full && initialLoadPending) {
+      initialLoadPending = false
+      state.loadingRepo = false
+      state.statusError = e.message
+      await renderAll()
+    }
   } finally {
     // Report a failed choice before resuming startup.
     if (seq === pickSeq && pendingPick) finishPick()
@@ -9496,7 +9501,8 @@ if (IN_TAB) {
   report()
 }
 async function onFocus() {
-  flushUi() // A hidden sidebar may have lost its startup read, even when pinned.
+  const startupRead = flushUi()
+  if (startupRead) return startupRead // Resuming startup already resolves this focus event.
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace
   if (pendingPick || pendingOpen) return followFocus()
   const before = repoGeneration

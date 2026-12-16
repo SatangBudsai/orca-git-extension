@@ -193,7 +193,7 @@ function listWorkspaces(orca) {
     if (wsCache !== entry) return listWorkspaces(orca)
     if (!list) {
       wsCache = null
-      return [] // Failed scan: retry next time, but keep already resolved opens valid.
+      return lastWorkspaceList // Preserve focus and the picker while allowing the next call to retry.
     }
     entry.list = list
     lastWorkspaceList = list

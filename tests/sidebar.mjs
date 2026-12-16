@@ -1344,14 +1344,15 @@ try {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
     }
   })
-  const withPinnedPreview = async (body) => {
-    const saved = await page.evaluate((p) => {
-      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p]
+  const withPreview = async (body, { pinned = true } = {}) => {
+    const saved = await page.evaluate((p, pinned) => {
+      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo']
       const saved = keys.map((key) => [key, localStorage.getItem(key)])
-      localStorage.setItem(keys[0], JSON.stringify(p))
+      localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
+      localStorage.setItem(keys[2], JSON.stringify(p))
       return saved
-    }, repo)
+    }, repo, pinned)
     try {
       await body()
     } finally {
@@ -1365,7 +1366,7 @@ try {
       await until(() => page.$('#main textarea'), 'back to following app')
     }
   }
-  await step('showing the sidebar resumes a pinned preview after Open path failed while hidden', () => withPinnedPreview(async () => {
+  const interruptStartup = async () => {
     const check = handlers['repo.check']
     const inside = gate('repo.inside', repo)
     const fail = gate('repo.check', repo2)
@@ -1381,16 +1382,34 @@ try {
       inside()
       await until(() => heldState['repo.inside'] === 'answered', 'superseded lookup returned')
       if (!await page.$('.repo-loading')) throw new Error('preview replaced while hidden')
-      await setShown(true)
-      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after showing the sidebar')
-      if ((await savedPin()) !== repo) throw new Error('lost the pin')
     } finally {
       fail()
       inside()
       handlers['repo.check'] = check
     }
+  }
+  await step('showing the sidebar resumes a pinned preview after Open path failed while hidden', () => withPreview(async () => {
+    await interruptStartup()
+    await setShown(true)
+    await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after showing the sidebar')
+    if ((await savedPin()) !== repo) throw new Error('lost the pin')
   }))
-  await step('a startup exception is reported once without an immediate retry', () => withPinnedPreview(async () => {
+  await step('showing a sidebar in Follow mode resumes startup without a second focus lookup', () => withPreview(async () => {
+    await interruptStartup()
+    const resolve = handlers['repo.resolve']
+    let reads = 0
+    handlers['repo.resolve'] = async (input) => input.focusOnly && ++reads === 1 ? null : resolve(input)
+    try {
+      await setShown(true)
+      await until(() => page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'resumed startup error')
+      // Let any focus lookup queued by the same visibility event run.
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 0)))
+      if (reads !== 1) throw new Error('focus lookups on show: ' + reads)
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a startup exception is reported once without an immediate retry', () => withPreview(async () => {
     const resolve = handlers['repo.resolve']
     let reads = 0
     // A rejected request is handled inside resolveRepo. A malformed answer throws past it.
@@ -1398,10 +1417,18 @@ try {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => page.$('#toasts .toast.error'), 'startup error')
+      if (!await page.evaluate(() => {
+        const refresh = document.querySelector('#toolbar [data-op="refresh"]')
+        return !document.querySelector('body.is-loading-repo, .repo-loading, .skeleton-chip') &&
+          document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+          refresh && !refresh.disabled && getComputedStyle(refresh).pointerEvents !== 'none'
+      })) throw new Error('startup did not replace the preview with a read error and Refresh')
       if (reads !== 1) throw new Error('startup lookups: ' + reads)
     } finally {
       handlers['repo.resolve'] = resolve
     }
+    await clickCurrent('#toolbar [data-op="refresh"]')
+    await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after retry')
   }))
   await step('a preview followed by no repository restores the toolbar and tabs', async () => {
     const release = gate('status', repo2)
