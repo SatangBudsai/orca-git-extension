@@ -5378,9 +5378,14 @@ Click to open Git Control`
     }
   })
 
-  // Show a worktree in Orca when Orca knows it as a workspace.
-  orca.panels.handle('worktree.open', async ({ path: p } = {}) => {
+  // Let the panel check its choice after the potentially slow workspace lookup.
+  orca.panels.handle('worktree.resolve', async ({ path: p } = {}) => {
     const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, p))
+    return { workspaceId: ws?.id ?? null }
+  })
+  orca.panels.handle('worktree.open', async ({ path: p, workspaceId } = {}) => {
+    // Never wait for a fresh list between the panel's check and host navigation.
+    const ws = wsCache?.list?.find((w) => w.id === workspaceId && isWorkspaceOf(w, p))
     if (!ws || !orca.host.has('workspace.open')) return { opened: false }
     try {
       await orca.host.call('workspace.open', { workspaceId: ws.id })
