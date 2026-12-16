@@ -240,6 +240,7 @@ const store = {
 
 const state = {
   repo: null,
+  followPreview: false, // lastRepo is only a hint until Follow resolves or a destination is chosen
   pinned: IN_TAB ? null : store.get('pinnedRepo', null), // null = follow the focused Orca workspace
   workspaces: [],
   servers: [], // SSH hosts searched for projects (from Orca, or added here)
@@ -849,7 +850,7 @@ function finishPick() {
 }
 
 async function applyChoice(choice, seq) {
-  const pick = {}
+  const pick = { startup: choice.full && initialLoadPending }
   pendingPick = pick
   if (choice.startup) await choice.startup(seq)
   if (typeof choice === 'function') choice = await choice(seq)
@@ -875,7 +876,7 @@ async function applyChoice(choice, seq) {
         break // keep the current repo if Orca failed
       }
       // A dialog can stay open for a Refresh of the same repository.
-      if (choice.full && !repoBlocked() && (!resolved || resolved.target === state.repo)) break
+      if (choice.full && !state.followPreview && !repoBlocked() && (!resolved || resolved.target === state.repo)) break
     }
     // An action or a dialog may have started during the lookup. Resolve
     // afresh when it ends. A full refresh waiting on an action can retry
@@ -983,6 +984,7 @@ async function resolveRepo(seq, pinned = state.pinned) {
       res = await request('repo.resolve', { focusOnly: true })
     } catch (e) {
       if (seq !== pickSeq) return
+      if (initialLoadPending && state.followPreview) throw e
       toast(e.message, 'error')
       if (state.repo) return
     }
@@ -1012,6 +1014,7 @@ function applyRepo({ target, folder, workspaces }, pinned) {
   })
   const folderChanged = state.folder?.path !== folder?.path
   state.folder = folder
+  state.followPreview = false
   if (target !== state.repo) setRepo(target)
   else if (pinned !== undefined || folderChanged) renderHeader()
   renderFolderBar()
@@ -1024,7 +1027,7 @@ function applyRepo({ target, folder, workspaces }, pinned) {
 
 let repoGeneration = 0
 /** Show cached text while loading, never install a snapshot as the live repository. */
-function setRepo(p) {
+function setRepo(p, followPreview = false) {
   const preview = !!p && (!!state.repo || !!snap.load(p)?.status)
   if (p !== state.repo) {
     repoGeneration++
@@ -1032,6 +1035,7 @@ function setRepo(p) {
     rowCache?.clear()
   }
   state.repo = p
+  state.followPreview = followPreview
   state.loadingRepo = preview
   document.body.classList.toggle('is-loading-repo', preview)
   state.status = null
@@ -2388,6 +2392,7 @@ function setTab(id) {
    ========================================================================= */
 let refreshing = null
 async function refreshAll(full = false) {
+  if (state.followPreview) return
   // Selection has already applied. Coalesce only reads of this repository:
   // a delayed refresh must never start a new repository choice.
   if (refreshing?.generation === repoGeneration) {
@@ -2448,7 +2453,7 @@ async function renderAll() {
 const isShown = () => document.visibilityState === 'visible' && window.innerWidth > 0 && window.innerHeight > 0
 let pollingStatus = null
 async function pollStatus(force) {
-  if (state.loadingRepo || (!force && pollingStatus?.generation === repoGeneration)) return
+  if (state.followPreview || state.loadingRepo || (!force && pollingStatus?.generation === repoGeneration)) return
   if (!force && (!isShown() || !state.repo || state.busy || refreshing || document.querySelector('.overlay'))) return
   // A completed hunk action needs a newer answer than any pre-action poll.
   const poll = { generation: repoGeneration }
@@ -9471,8 +9476,9 @@ async function followFocus() {
       return
     }
     const before = repoGeneration
+    const preview = state.followPreview
     applyRepo(resolved)
-    if (repoGeneration !== before) refreshAll()
+    if (preview || repoGeneration !== before) refreshAll()
   } finally {
     if (following === seq) {
       following = null
@@ -9492,7 +9498,7 @@ if (IN_TAB) {
     shown = now
     request('graph.visible', { visible: now }).catch(() => {})
     // back on screen after another project: one quiet check instead of polling while hidden
-    if (now && wasHidden) pollStatus(true)
+    if (now && wasHidden && !initialLoadPending) pollStatus(true)
     if (now) flushUi()
   }
   document.addEventListener('visibilitychange', report)
@@ -9501,6 +9507,9 @@ if (IN_TAB) {
   report()
 }
 async function onFocus() {
+  // Visibility, tab reporting and window focus can all wake the same startup.
+  // Only workspace.changed needs to queue a new lookup behind it.
+  if (pendingPick?.startup) return resumeFocus()
   const startupRead = flushUi()
   if (startupRead) return startupRead // Resuming startup already resolves this focus event.
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace
@@ -9686,7 +9695,7 @@ $('#main')?.addEventListener(
 
 /** ↑/↓ (or j/k) move through the graph; Enter opens; / searches; Esc closes. Ctrl+.: commands (Ctrl+K belongs to Orca). */
 document.addEventListener('keydown', (e) => {
-  if (state.loadingRepo) return
+  if (state.followPreview || state.loadingRepo) return
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !e.target.closest?.('input, textarea, [contenteditable]') && !document.querySelector('.overlay, .menu') && state.repo) {
     e.preventDefault()
     return undoLast()
@@ -9862,7 +9871,7 @@ async function startup(seq) {
   }
   const start = state.pinned || (IN_TAB ? docRepo : store.get('lastRepo', null))
   if (start) {
-    setRepo(start)
+    setRepo(start, !fixedRepo())
     if (pending?.tab && TABS.some(([id]) => id === pending.tab)) state.tab = pending.tab
     if (pending?.overview) state.tab = 'repos'
     // kept as this repository's tab, so restoring it later does not go back to the one before

@@ -197,12 +197,21 @@ try {
   ok((await handlers['repo.resolve']({ focusOnly: true })).focused === sp(repo), 'old scan cannot overwrite the new workspace list')
   try {
     await events['workspace.changed']({ context: null })
+    let context
     orca.host.call = async (method, data) => {
       if (method === 'workspace.list') throw new Error('workspace scan unavailable')
+      if (method === 'workspace.readContext' && context) return context
       return originalCall(method, data)
     }
     const failed = await handlers['repo.resolve']({ focusOnly: true })
     ok(failed.focused === sp(repo) && JSON.stringify(failed.workspaces) === JSON.stringify(fresh.workspaces), 'a failed scan preserves focus without a terminal and the last workspace list')
+    ok(!(await handlers['worktree.resolve']({ path: R })).workspaceId, 'a failed scan cannot resolve a new worktree action from old rows')
+    context = { workspaceId: 'ws-missing', displayName: 'remote', branch: 'main', terminals: [] }
+    await events['workspace.changed']({ context })
+    const quick = await handlers['repo.resolve']({ focusOnly: true })
+    const picker = await handlers['repo.resolve']({})
+    ok(!quick.focused && !picker.focused, 'a failed scan cannot infer focus from an old name and branch', quick.focused)
+    ok(picker.workspaces.some((w) => w.id === 'ws-remote' && w.repoName), 'the picker still shows the last named rows')
     const open = () => handlers['worktree.open']({ ...worktree, path: R })
     const before = workspaceOpens.length
     ok((await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening')

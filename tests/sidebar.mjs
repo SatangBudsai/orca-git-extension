@@ -1345,14 +1345,14 @@ try {
     }
   })
   const withPreview = async (body, { pinned = true } = {}) => {
-    const saved = await page.evaluate((p, pinned) => {
-      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo']
+    const saved = await page.evaluate((p, pinned, other) => {
+      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo', 'gitx.snap.' + other]
       const saved = keys.map((key) => [key, localStorage.getItem(key)])
       localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
       localStorage.setItem(keys[2], JSON.stringify(p))
       return saved
-    }, repo, pinned)
+    }, repo, pinned, repo2)
     try {
       await body()
     } finally {
@@ -1394,19 +1394,40 @@ try {
     await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after showing the sidebar')
     if ((await savedPin()) !== repo) throw new Error('lost the pin')
   }))
-  await step('showing a sidebar in Follow mode resumes startup without a second focus lookup', () => withPreview(async () => {
-    await interruptStartup()
+  const showStartupOnce = async ({ focus = false, tab = false } = {}) => {
     const resolve = handlers['repo.resolve']
+    const release = gate('repo.resolve', true)
     let reads = 0
     handlers['repo.resolve'] = async (input) => input.focusOnly && ++reads === 1 ? null : resolve(input)
     try {
       await setShown(true)
-      await until(() => page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'resumed startup error')
+      await until(() => heldState['repo.resolve'] === 'asked', 'startup lookup held')
+      if (focus) await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      release()
+      await until(() => tab ? page.$('#toasts .toast.error') :
+        page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'resumed startup error')
       // Let any focus lookup queued by the same visibility event run.
       await page.evaluate(() => new Promise((done) => setTimeout(done, 0)))
       if (reads !== 1) throw new Error('focus lookups on show: ' + reads)
     } finally {
+      release()
       handlers['repo.resolve'] = resolve
+    }
+  }
+  await step('showing and focusing a sidebar in Follow mode resumes startup just once', () => withPreview(async () => {
+    await interruptStartup()
+    await showStartupOnce({ focus: true })
+  }, { pinned: false }))
+  await step('showing a sidebar hidden at boot wakes the parked startup lookup just once', () => withPreview(async () => {
+    const script = await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    })
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.repo-loading'), 'startup parked while hidden')
+      await showStartupOnce()
+    } finally {
+      await page.removeScriptToEvaluateOnNewDocument(script.identifier)
     }
   }, { pinned: false }))
   await step('a startup exception is reported once without an immediate retry', () => withPreview(async () => {
@@ -1430,6 +1451,53 @@ try {
     await clickCurrent('#toolbar [data-op="refresh"]')
     await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after retry')
   }))
+  for (const failure of ['malformed', 'rejected']) {
+    await step('Follow keeps a preview read-only after a ' + failure + ' startup answer', () => withPreview(async () => {
+      const resolve = handlers['repo.resolve']
+      const git = handlers.git
+      const previous = focusedRepo
+      const statuses = []
+      // Run the status timer before the independent five-second focus check.
+      const script = await page.evaluateOnNewDocument(() => {
+        const interval = window.setInterval
+        window.setInterval = (fn, ms, ...args) => {
+          if (ms === 4000) window.pollNow = fn
+          return interval(fn, ms, ...args)
+        }
+      })
+      try {
+        focusedRepo = repo2
+        handlers['repo.resolve'] = async () => {
+          if (failure === 'rejected') throw new Error('focus unavailable')
+          return null
+        }
+        handlers.git = (input) => {
+          if (input.op === 'status') statuses.push(input.repo)
+          return git(input)
+        }
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('#toasts .toast.error'), 'startup error')
+        await page.evaluate(() => window.pollNow())
+        if (statuses.length || !await page.evaluate(() =>
+          document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+          document.querySelector('#toolbar [data-op="push"]')?.disabled &&
+          document.querySelector('#toolbar [data-op="refresh"]')?.disabled === false
+        )) throw new Error('unconfirmed preview became live: ' + statuses.join())
+        handlers['repo.resolve'] = resolve
+        // A real workspace event can also confirm the very path shown in the preview.
+        if (failure === 'malformed') await refresh()
+        else await switchFocus(repo)
+        await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
+          'confirmed workspace is live', 3000)
+        if (statuses[0] !== focusedRepo) throw new Error('wrong first status: ' + statuses.join())
+      } finally {
+        handlers['repo.resolve'] = resolve
+        handlers.git = git
+        focusedRepo = previous
+        await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+      }
+    }, { pinned: false }))
+  }
   await step('a preview followed by no repository restores the toolbar and tabs', async () => {
     const release = gate('status', repo2)
     const resolve = handlers['repo.resolve']
@@ -2565,6 +2633,17 @@ try {
     await openPath(picker, target)
     await until(() => page.evaluate(() => document.querySelector('.dialog button[type=submit]')?.textContent === 'git init'), 'init prompt')
   }
+  await step('showing an unbound tab resumes interrupted startup once across both visibility listeners', async () => {
+    await withPendingReviews(async (release) => {
+      await askInit('hidden-unbound-tab')
+      release()
+      await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+      await setShown(false)
+      await clickCurrent('.dialog button[type=button]')
+      await until(async () => !(await page.$('.dialog')), 'init cancelled while hidden')
+      await showStartupOnce({ tab: true })
+    }, { unbound: true })
+  })
   await step('cancelling Open path at startup resolves focus for a tab without a document repository', async () => {
     await withPendingReviews(async (release) => {
       await askInit('unbound-tab')

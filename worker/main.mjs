@@ -181,8 +181,8 @@ const norm = (p, base) => {
 }
 
 let wsCache = null
-// A panel can be between worktree.resolve and worktree.open when a scan
-// starts or is invalidated. Only a successful, current scan replaces this list.
+// Keep picker rows and already resolved worktree IDs across failed scans.
+// A successful scan, including an empty one, replaces them.
 let lastWorkspaceList = []
 function listWorkspaces(orca) {
   if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
@@ -193,7 +193,7 @@ function listWorkspaces(orca) {
     if (wsCache !== entry) return listWorkspaces(orca)
     if (!list) {
       wsCache = null
-      return lastWorkspaceList // Preserve focus and the picker while allowing the next call to retry.
+      return null
     }
     entry.list = list
     lastWorkspaceList = list
@@ -227,8 +227,8 @@ async function listWorkspacesUncached(orca) {
 
 // Only the picker and overview need Git's common directory for grouping worktrees.
 const workspaceNames = new Map()
-async function namedWorkspaces(orca) {
-  const list = await listWorkspaces(orca)
+async function namedWorkspaces(orca, rows) {
+  const list = rows ?? await listWorkspaces(orca) ?? []
   return Promise.all(list.map(async (w) => {
     const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
       // Plain folders and unavailable hosts also get a cache entry for this minute.
@@ -1239,7 +1239,7 @@ async function openInOrca(file, top, { focus = true, what = 'the file' } = {}) {
     if (!ORCA?.host.has('editor.open')) throw new GitError(`This Orca version cannot open ${what} on a remote host; update Orca`)
     const P = path.posix
     const inside = (w) => file === w.dir || file.startsWith(w.dir.replace(/\/+$/, '') + '/')
-    const ws = (await listWorkspaces(ORCA))
+    const ws = (await listWorkspaces(ORCA) ?? [])
       .map((w) => ({ ...w, ...parseLocator(w.path) }))
       .map((w) => ({ ...w, dir: w.path }))
       .filter((w) => w.host === host && inside(w))
@@ -1300,7 +1300,7 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
 /** Open a terminal in the repo's Orca workspace running the agent with a conflict-resolution prompt. */
 async function aiResolve(orca, repo, agent) {
   const a = AI[agent] || AI.claude
-  const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, repo))
+  const ws = (await listWorkspaces(orca))?.find((w) => isWorkspaceOf(w, repo))
   if (!ws) throw new GitError('This repository is not an Orca workspace, so a terminal cannot be opened for it')
   const state = await repoState(repo)
   const conflicted = (await git(repo, ['diff', '--name-only', '--diff-filter=U'])).trim().split('\n').filter(Boolean)
@@ -2279,7 +2279,7 @@ async function runSetup(orca, ws, step, host, title) {
   credCache.clear()
   authStyle.clear()
   // gh and glab run on this machine: sign in here, in a terminal of a workspace on this machine
-  if (ws?.host) ws = (await listWorkspaces(orca)).find((w) => !w.host)
+  if (ws?.host) ws = (await listWorkspaces(orca))?.find((w) => !w.host)
   if (!ws || !orca.host.has('terminal.create')) return { ran: false, command }
   await orca.host.call('terminal.create', { workspaceId: ws.id, title, command })
   return { ran: true, command }
@@ -2289,7 +2289,7 @@ async function runSetup(orca, ws, step, host, title) {
 async function mrSetup(orca, repo, { step }) {
   const info = await mrInfo(repo, 'HEAD').catch(() => null)
   const host = info?.host || (/^gh-/.test(step) ? 'github.com' : /^bb-/.test(step) ? 'bitbucket.org' : 'gitlab.com')
-  const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, repo))
+  const ws = (await listWorkspaces(orca))?.find((w) => isWorkspaceOf(w, repo))
   return runSetup(orca, ws, step, host, 'Merge request setup')
 }
 
@@ -2302,7 +2302,7 @@ async function forgeHosts(orca, where) {
   const list = hostsCache && Date.now() - hostsCache.at < 60_000 ? hostsCache.list : await (async () => {
     // github.com always (its inbox, once gh or a Git login is signed in); implied: no open repository is there
     const found = new Map([['github|github.com', { kind: 'github', host: 'github.com', hostname: 'github.com', protocol: 'https', path: '', implied: true }]])
-    const ws = orca ? await listWorkspaces(orca) : []
+    const ws = orca ? await listWorkspaces(orca) ?? [] : []
     await Promise.all(
       ws.slice(0, 60).map(async (w) => {
         const r = await inRepo(w.path, (dir) => defaultRemote(dir).then((rm) => rm && remoteWhere(dir, rm))).catch(() => null)
@@ -3336,7 +3336,7 @@ function barTip(lines, last) {
 let remotesCache = null
 async function orcaRemotes(orca) {
   if (remotesCache && Date.now() - remotesCache.at < 5 * 60_000) return remotesCache.value
-  const ws = (await listWorkspaces(orca).catch(() => [])).filter((w) => w.path && (!w.hostId || w.hostId === 'local'))
+  const ws = (await listWorkspaces(orca).catch(() => null) ?? []).filter((w) => w.path && (!w.hostId || w.hostId === 'local'))
   const seen = new Set()
   const value = []
   const { byPath, groups } = await orcaGroups().catch(() => ({ byPath: new Map(), groups: new Map() }))
@@ -4502,7 +4502,7 @@ const ops = {
     // A worktree Orca shows as a workspace: let Orca remove it first. It stops the workspace's
     // terminals (on Windows git cannot delete a folder a terminal is still in) and drops it from the sidebar.
     // (Orca's CLI names worktrees on this machine by path; one on a remote host is removed with git there)
-    if (ORCA && !currentHost() && (await listWorkspaces(ORCA)).some((x) => norm(x.path) === norm(p))) {
+    if (ORCA && !currentHost() && (await listWorkspaces(ORCA))?.some((x) => norm(x.path) === norm(p))) {
       const cli = ['worktree', 'rm', '--worktree', `path:${p}`, '--json']
       if (a.force) cli.push('--force')
       const res = await runProc(ORCA_BIN, cli, { timeout: 60_000 })
@@ -4959,7 +4959,9 @@ export default function activate(orca) {
   // the focused workspace cannot be told apart at that moment (no terminal yet, same name and branch).
   let lastRepo = null
   async function resolveFocused(withNames = false) {
-    const workspaces = await (withNames ? namedWorkspaces(orca) : listWorkspaces(orca))
+    const current = await listWorkspaces(orca)
+    const rows = current ?? lastWorkspaceList
+    const workspaces = withNames ? await namedWorkspaces(orca, rows) : rows
     let focused = null
     let ctx = null
     try {
@@ -4971,8 +4973,8 @@ export default function activate(orca) {
         const map = await terminalWorktrees()
         focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
       }
-      // Otherwise match by name and branch, but only when that is unambiguous.
-      if (!focused) {
+      // Old rows can identify a workspace by ID, but a new one can reuse its name and branch.
+      if (!focused && current) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
         if (hits.length === 1) focused = hits[0].path
       }
@@ -5189,7 +5191,7 @@ Click to open Git Control`
   orca.panels.handle('reviews.setup', async ({ host, step } = {}) => {
     // same terminal setup as the merge request dialog, for a host instead of a repository
     setupCommand(step, host) // validates before looking up workspaces
-    return runSetup(orca, (await listWorkspaces(orca)).find((w) => !w.host), step, host, 'Review inbox setup')
+    return runSetup(orca, (await listWorkspaces(orca))?.find((w) => !w.host), step, host, 'Review inbox setup')
   })
   orca.panels.handle('ai.mrDescription', async (input = {}) => aiMrDescription(req(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('reviews.diff', async (input = {}) => {
@@ -5388,7 +5390,7 @@ Click to open Git Control`
 
   // Let the panel check its choice after the potentially slow workspace lookup.
   orca.panels.handle('worktree.resolve', async ({ path: p } = {}) => {
-    const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, p))
+    const ws = (await listWorkspaces(orca))?.find((w) => isWorkspaceOf(w, p))
     return { workspaceId: ws?.id ?? null }
   })
   orca.panels.handle('worktree.open', async ({ path: p, workspaceId } = {}) => {
