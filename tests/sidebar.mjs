@@ -256,10 +256,10 @@ try {
     handlers.git = async (input) => {
       if (input.op === 'merge') throw new Error('CONFLICT (content): Merge conflict in f1.txt')
       const out = await git(input)
-      if (input.op === 'status' && conflicted) return { ...out, files: [...(out.files || []), { path: 'clash.txt', conflict: true, staged: false, unstaged: true, x: 'U', y: 'U' }] }
+      if (input.op === 'status' && conflicted && input.repo === repo) return { ...out, files: [...(out.files || []), { path: 'clash.txt', conflict: true, staged: false, unstaged: true, x: 'U', y: 'U' }] }
       return out
     }
-    handlers['ai.resolve'] = async (input) => (aiRepos.push(input.repo), { agent: 'Agent' })
+    handlers['ai.resolve'] = async (input) => (aiRepos.push(input.repo + ' shown:' + (await page.$eval('#repoName', (el) => el.textContent))), { agent: 'Agent' })
     try {
       await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Branches')).click())
       await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('merge-me'))), 'merge-me listed')
@@ -278,7 +278,7 @@ try {
       await new Promise((r) => setTimeout(r, 400))
       letStatus()
       await until(() => aiRepos.length > 0, 'AI asked to resolve', 3000)
-      if (aiRepos.some((p) => p !== repo)) throw new Error('AI started in ' + aiRepos.map((p) => path.basename(p)).join(', '))
+      if (aiRepos.some((p) => p !== repo + ' shown:app')) throw new Error('AI started as ' + aiRepos.map((p) => path.basename(p)).join(', '))
     } finally {
       letMerge()
       letStatus()
@@ -286,6 +286,7 @@ try {
       handlers.git = git
       handlers['ai.resolve'] = resolveAi
       await switchFocus(repo)
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app')
       await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
     }
@@ -315,7 +316,8 @@ try {
         { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
       ]
     })
-    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    let committed = false
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commit' && (committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
     try {
       await page.evaluate(() => window.workspaceChanged())
       await new Promise((r) => setTimeout(r, 200))
@@ -330,7 +332,9 @@ try {
       await pick('other')
       await setShown(false)
       release()
-      await new Promise((r) => setTimeout(r, 300))
+      // the commit and its refresh end while hidden; only showing the panel may open the pick
+      await until(() => committed, 'commit sent while hidden')
+      await new Promise((r) => setTimeout(r, 1000))
       if (await page.$eval('#repoName', (el) => el.textContent === 'other')) throw new Error('switched while hidden')
       await setShown(true)
       await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'picked repository opens on show', 2000)
@@ -343,6 +347,130 @@ try {
       await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
       await pick('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
       await until(() => page.$eval('#repoName', (el) => el.textContent !== 'other'), 'back to the focused workspace').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  await step('a folder opened by path during an action opens once the action ends', async () => {
+    const git = handlers.git
+    const release = gate('stageAll', repo)
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await page.click('#repoBtn')
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('Open path')); return b ? (b.click(), true) : false }), 'Open path in the picker')
+      await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+      await page.evaluate((p) => {
+        document.querySelector('.dialog input[type=text]').value = p
+        document.querySelector('.dialog button[type=submit]').click()
+      }, root)
+      await new Promise((r) => setTimeout(r, 400))
+      release()
+      await until(() => page.$('#folderBar'), 'the chosen folder opens after the action', 3000)
+    } finally {
+      release()
+      handlers.git = git
+      await page.keyboard.press('Escape')
+      await page.click('#repoBtn').catch(() => {})
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Follow focused workspace'); return b ? (b.click(), true) : false }), 'Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.evaluate(() => !document.getElementById('folderBar')), 'folder closed').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  await step('a status poll from before a refresh cannot overwrite the refreshed status', async () => {
+    const git = handlers.git
+    let polls = 0, letOld
+    const old = new Promise((r) => (letOld = r))
+    handlers.git = async (input) => {
+      const out = await git(input)
+      if (input.op !== 'status' || input.repo !== repo) return out
+      if (++polls === 1) return old.then(() => out)
+      return { ...out, files: [...(out.files || []), { path: 'late.txt', staged: false, unstaged: true, x: ' ', y: 'M' }] }
+    }
+    try {
+      await until(() => polls === 1, 'a background poll asks', 8000)
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('late.txt'))), 'refreshed status shown')
+      letOld()
+      await new Promise((r) => setTimeout(r, 600))
+      if (!(await page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('late.txt'))))) throw new Error('older poll overwrote the refresh')
+    } finally {
+      letOld()
+      handlers.git = git
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$$eval('#main .item', (r) => !r.some((x) => x.textContent.includes('late.txt'))), 'fixture back')
+    }
+  })
+  await step('a full refresh while the interactive rebase window is open waits until it closes', async () => {
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('History')).click())
+      await until(() => page.$$eval('.commit-row', (r) => r.length > 1), 'commits listed')
+      await page.evaluate(() => {
+        const row = document.querySelectorAll('.commit-row')[1]
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }))
+      })
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().replace('›', '') === 'More'); if (b) { b.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); b.click() } return !!b }), 'More in the menu')
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('Interactive rebase')); return b ? (b.click(), true) : false }), 'Interactive rebase in the menu')
+      await until(() => page.$('.rb-dialog'), 'rebase window')
+      focusedRepo = repo2
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('switched under the open rebase window')
+      await page.evaluate(() => [...document.querySelectorAll('.rb-dialog button')].find((b) => b.textContent.trim() === 'Cancel').click())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'the refresh applies after the window closes', 3000)
+    } finally {
+      await page.evaluate(() => document.querySelector('.rb-dialog') && [...document.querySelectorAll('.rb-dialog button')].find((b) => b.textContent.trim() === 'Cancel').click())
+      focusedRepo = repo
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app')
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('following the focused workspace during an action replaces an earlier pick', async () => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const release = gate('stageAll', repo)
+    const pick = async (label) => {
+      await page.click('#repoBtn')
+      await until(() => page.evaluate((l) => {
+        const items = [...document.querySelectorAll('.menu > *')]
+        const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+        const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+        return b ? (b.click(), true) : false
+      }, label), label + ' in the picker')
+    }
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await pick('other')
+      await pick('Follow focused workspace')
+      release()
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('the earlier pick won: ' + (await page.$eval('#repoName', (el) => el.textContent)))
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await pick('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
     }
   })
   await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {

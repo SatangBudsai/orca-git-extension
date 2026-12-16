@@ -859,6 +859,11 @@ async function resolveRepo(fromFocus = false) {
   }
   if (seq !== resolveSeq) return
   if (fromFocus && fixedRepo()) return
+  if (repoActions && !fromFocus) {
+    // an explicit choice (Open path, Follow focused workspace, a full refresh) runs once the action ends
+    pendingPick = () => resolveRepo().then(() => (renderAll(), refreshAll()))
+    return
+  }
   if (repoActions || (fromFocus && (pendingFocus || focusBlocked()))) {
     pendingFocus = true
     return
@@ -2296,6 +2301,7 @@ async function refreshAll(full = false) {
     const repo = state.repo
     if (repo) {
       try {
+        pollingStatus = null // a poll asked before this refresh must not overwrite its answer
         const [st, refs] = await Promise.all([call('status', full ? { fresh: true } : {}), call('refs').catch(() => state.refs)])
         if (job.generation !== repoGeneration) return
         // any branch, tag or remote moving (our own push, fetch, commit…) redraws the graph's labels
@@ -5915,9 +5921,13 @@ const interactiveRebase = repoAction(async (base) => {
     const out = await run('rebaseInteractive', { base, todo: todo.map(({ hash, action, message }) => ({ hash, action, message: action === 'reword' ? message : undefined })) }, { success: t('Rewrote {branch}', { branch: cur }) })
     if (out === undefined && state.status?.files.some((f) => f.conflict)) openConflicts()
   })
+  // the action (and any queued workspace switch behind it) lasts until this window closes
+  let closed
+  const shut = new Promise((r) => (closed = r))
   const close = () => {
     overlay.remove()
     document.removeEventListener('keydown', onKey)
+    closed()
   }
   const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && close()
   const box = h(
@@ -5933,6 +5943,7 @@ const interactiveRebase = repoAction(async (base) => {
   mountOverlay(overlay, close)
   document.addEventListener('keydown', onKey)
   draw(0)
+  await shut
 })
 
 async function savePatch(c) {
@@ -8508,9 +8519,13 @@ const cleanupBranches = repoAction(async () => {
   if (!rows.length) return toast(t('No merged or gone branches (compared with {branch}).', { branch: c.base }))
   closeOverlays()
   const checks = rows.map((r) => ({ ...r, box: h('input', { type: 'checkbox', checked: true }) }))
+  // the action (and any queued workspace switch behind it) lasts until this window closes
+  let closed
+  const shut = new Promise((r) => (closed = r))
   const close = () => {
     overlay.remove()
     document.removeEventListener('keydown', onKey)
+    closed()
   }
   const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && close()
   const box = h(
@@ -8547,6 +8562,7 @@ const cleanupBranches = repoAction(async () => {
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
   mountOverlay(overlay, close)
   document.addEventListener('keydown', onKey)
+  await shut
 })
 
 /** The two sides of the operation in progress, by name: Current is HEAD (git's "ours"), Incoming is what comes in. */
