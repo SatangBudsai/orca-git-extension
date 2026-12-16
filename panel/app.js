@@ -775,13 +775,17 @@ function paintWorking() {
 let pickSeq = 0
 let lastCommand = 0
 let lastChoice = 0
+let pendingOpen = null
 let pendingPick = null
 let following = null
 let pendingFocus = false
 function beginChoice(full = false) {
   const seq = ++pickSeq
   lastCommand = seq
-  if (!full) lastChoice = seq
+  if (!full) {
+    lastChoice = seq
+    pendingOpen = null
+  }
   if (working.has('refresh')) setWorking('refresh', false)
   following = null
   pendingFocus = false
@@ -799,7 +803,11 @@ async function prepareRepo(prepare) {
   setProgress(1)
   try {
     const path = await prepare(current)
-    if (path && current()) return pinRepo(path)
+    if (path && current()) {
+      // Keep the finished destination independent of Refresh until it can apply.
+      if (focusBlocked()) pendingOpen = path
+      else return pinRepo(path)
+    }
   } catch (e) {
     toast(e.message, 'error')
   } finally {
@@ -814,8 +822,10 @@ async function chooseRepo(choice) {
     return await applyChoice(choice, seq)
   } catch (e) {
     if (seq === lastCommand) toast(e.message, 'error')
+    // A failed fallback must not immediately retry itself.
+    if (seq === pickSeq && choice.full) initialLoadPending = false
   } finally {
-    // Report a failed choice before starting any document fallback.
+    // Report a failed choice before resuming startup.
     if (seq === pickSeq && pendingPick) finishPick()
   }
 }
@@ -833,6 +843,13 @@ async function applyChoice(choice, seq) {
   if (!choice) return
   while (seq === pickSeq) {
     if (!repoBlocked() && (choice.full || !overlayOpen())) {
+      // When an action held both requests, Refresh can read the new destination.
+      // Under a dialog it can only refresh the current repository.
+      if (choice.full && pendingOpen && !overlayOpen()) {
+        applyPin(pendingOpen)
+        pendingOpen = null
+        break
+      }
       if (choice.path) {
         if (!applyPin(choice.path, choice.tab)) return
         break
@@ -840,6 +857,7 @@ async function applyChoice(choice, seq) {
       const resolved = await resolveRepo(seq, choice.pinned)
       if (seq !== pickSeq) return
       if (!focusBlocked()) {
+        if (choice.full && pendingOpen) continue // the destination became ready during the lookup
         if (resolved) applyRepo(resolved, choice.pinned)
         break // keep the current repo if Orca failed
       }
@@ -854,6 +872,7 @@ async function applyChoice(choice, seq) {
     pick.resume = null
   }
   if (seq !== pickSeq) return
+  initialLoadPending = false // committed to reading status, even if focus resolved to no repository
   finishPick() // Focus can move while the new status loads.
   const generation = repoGeneration
   await refreshAll(choice.full)
@@ -9278,15 +9297,12 @@ async function reviewDiffSheet(it) {
 }
 
 let queuedUi = null
-let restoreDocument = false
+let initialLoadPending = false
 function flushUi() {
-  if (pendingPick || !isShown()) return
-  // Startup and a cancelled choice can finish in either order. Resolve the
-  // document once, before applying its queued tab, if no choice took its place.
-  if (restoreDocument) {
-    restoreDocument = false
-    if (!state.repo) return chooseRepo({ full: true })
-  }
+  if (pendingPick || pendingOpen || !isShown()) return
+  // A preview is not a completed choice. If startup or its replacement was
+  // interrupted, resolve the document or focus again before showing its tab.
+  if (initialLoadPending) return chooseRepo({ full: true })
   if (!queuedUi) return
   const ui = queuedUi
   queuedUi = null
@@ -9398,20 +9414,21 @@ const fixedRepo = () => state.pinned || (IN_TAB && docRepo)
 const repoBlocked = () => !isShown() || repoActions || state.busy
 const overlayOpen = () => document.querySelector('.overlay, .menu')
 const focusBlocked = () => repoBlocked() || overlayOpen()
-const canResume = () => pendingPick ? pendingPick.resume && !pendingPick.blocked() : pendingFocus && !focusBlocked()
+const canResume = () => pendingPick ? pendingPick.resume && !pendingPick.blocked() : (pendingOpen || pendingFocus) && !focusBlocked()
 function resumeFocus() {
   if (!canResume()) return
   // Give a dialog continuation a chance to open its next prompt.
   setTimeout(() => {
     if (!canResume()) return
     if (pendingPick) pendingPick.resume?.()
+    else if (pendingOpen) pinRepo(pendingOpen)
     else if (pendingFocus) followFocus()
   }, 0)
 }
 new MutationObserver(resumeFocus).observe(document.body, { childList: true })
 window.addEventListener('resize', resumeFocus)
 async function followFocus() {
-  if (pendingPick) {
+  if (pendingPick || pendingOpen) {
     pendingFocus = true
     return resumeFocus()
   }
@@ -9428,7 +9445,7 @@ async function followFocus() {
   following = seq
   try {
     const resolved = await resolveRepo(seq)
-    if (seq !== pickSeq || !resolved || fixedRepo()) return
+    if (seq !== pickSeq || !resolved || pendingOpen || fixedRepo()) return
     if (pendingFocus || focusBlocked()) {
       pendingFocus = true
       return
@@ -9465,7 +9482,7 @@ if (IN_TAB) {
 }
 async function onFocus() {
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace
-  if (pendingPick) return followFocus()
+  if (pendingPick || pendingOpen) return followFocus()
   const before = repoGeneration
   const lookup = followFocus()
   const seq = pickSeq
@@ -9802,6 +9819,7 @@ document.addEventListener('keydown', (e) => {
 // Pick up the language setting; a change since the last start reloads once in the new language.
 if (hasOrca) request('ui.language', {}, 10000).then((r) => r?.lang && applyLang(r.lang)).catch(() => {})
 
+initialLoadPending = true
 chooseRepo(async (seq) => {
   // opened from the status bar (MR/PR, Overview): asked before anything is drawn, so the tab opens
   // straight on it instead of showing the tab used last first
@@ -9813,7 +9831,6 @@ chooseRepo(async (seq) => {
     } catch {}
     // ui.pending is consumed once, independently of which repository wins.
     if (seq !== pickSeq) {
-      restoreDocument = !!docRepo && !state.repo
       if (ui) queuedUi ??= ui
       flushUi()
       return

@@ -97,6 +97,7 @@ const R = loc(repo)
 const QNAME = process.platform === 'win32' ? "new file 'q' & co.txt" : 'new file "q".txt' // needs quoting either way
 
 const opened = []
+const workspaceOpens = []
 const storage = new Map()
 const handlers = {}
 const events = {}
@@ -105,8 +106,9 @@ let focusedId = 'ws-paired'
 const orca = {
   panels: { handle: (n, f) => (handlers[n] = f), post() {} },
   host: {
-    has: (m) => ['workspace.list', 'settings.get', 'editor.open', 'workspace.readContext', 'storage.get', 'storage.set'].includes(m),
+    has: (m) => ['workspace.list', 'workspace.open', 'settings.get', 'editor.open', 'workspace.readContext', 'storage.get', 'storage.set'].includes(m),
     call: async (m, p) => {
+      if (m === 'workspace.open') return workspaceOpens.push(p.workspaceId), {}
       if (m === 'storage.get') return { value: storage.has(p.key) ? JSON.parse(storage.get(p.key)) : null }
       if (m === 'storage.set') return storage.set(p.key, JSON.stringify(p.value)), { ok: true }
       if (m === 'workspace.list') {
@@ -155,6 +157,8 @@ try {
   const next = await handlers['repo.resolve']({ focusOnly: true })
   ok(next.focused === R && workspaceReads === reads && dests().length === probes, 'switching to a known workspace does not rescan repositories')
   const originalCall = orca.host.call
+  const worktree = await handlers['worktree.resolve']({ path: R })
+  ok(worktree.workspaceId === 'ws-remote', 'resolved the worktree on its SSH host')
   let releaseList
   const heldList = new Promise((resolve) => { releaseList = resolve })
   let held = false
@@ -166,17 +170,29 @@ try {
     }
     return answer
   }
-  await events['workspace.changed']({ context: null })
-  const oldScan = handlers['repo.resolve']({ focusOnly: true })
-  for (let i = 0; i < 100 && !held; i++) await new Promise((r) => setTimeout(r, 5))
-  ok(held, 'the pre-switch workspace scan is in flight')
-  focusedId = 'ws-new'
-  await events['workspace.changed']({ context: { workspaceId: focusedId } })
-  const newScan = handlers['repo.resolve']({ focusOnly: true })
-  releaseList()
-  const fresh = await newScan
-  await oldScan
-  orca.host.call = originalCall
+  let fresh
+  try {
+    await events['workspace.changed']({ context: null })
+    const open = (path) => handlers['worktree.open']({ ...worktree, path })
+    const cleared = open(R)
+    ok(workspaceOpens.length === 1, 'resolved worktree opens immediately after cache invalidation')
+    const oldScan = handlers['repo.resolve']({ focusOnly: true })
+    for (let i = 0; i < 100 && !held; i++) await new Promise((r) => setTimeout(r, 5))
+    ok(held, 'the pre-switch workspace scan is in flight')
+    const reloading = open(R)
+    ok(workspaceOpens.join() === 'ws-remote,ws-remote', 'resolved worktree opens without waiting for the workspace scan')
+    const wrongHost = open(sp(repo))
+    focusedId = 'ws-new'
+    await events['workspace.changed']({ context: { workspaceId: focusedId } })
+    const newScan = handlers['repo.resolve']({ focusOnly: true })
+    releaseList()
+    fresh = await newScan
+    await oldScan
+    ok((await cleared).opened && (await reloading).opened && !(await wrongHost).opened && workspaceOpens.length === 2, 'opening still checks the host and path against the workspace id')
+  } finally {
+    releaseList()
+    orca.host.call = originalCall
+  }
   ok(fresh.focused === sp(repo) && dests().length === probes, 'new workspace is found without waiting for other repositories over SSH')
   ok((await handlers['repo.resolve']({ focusOnly: true })).focused === sp(repo), 'old scan cannot overwrite the new workspace list')
   focusedId = 'ws-paired'

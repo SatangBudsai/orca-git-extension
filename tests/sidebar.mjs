@@ -132,7 +132,7 @@ try {
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: 'en',
-      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify({ repo }) } }) } : undefined,
+      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : { repo }) } }) } : undefined,
       plugin: {
         request: async (name, input) => {
           const r = await window.__orcaRequest(name, input ?? null)
@@ -544,8 +544,12 @@ try {
       await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
     }
   })
+  const clickCurrent = (selector) => until(() => page.evaluate((s) => {
+    const button = document.querySelector(s)
+    return button && !button.disabled ? (button.click(), true) : false
+  }, selector), selector)
   const picker = {
-    openPicker: () => page.click('#repoBtn'),
+    openPicker: () => clickCurrent('#repoBtn'),
     choose: (label) => until(() => page.evaluate((l) => {
       const items = [...document.querySelectorAll('.menu > *')]
       const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
@@ -582,9 +586,8 @@ try {
     scene.startCommit = async () => {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change before commit')
       await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
-      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
-      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await clickCurrent('.commit-box .split .btn')
+      await clickCurrent('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
     }
     scene.finishCommit = async () => {
@@ -628,11 +631,14 @@ try {
   const openPath = async (sc, p) => {
     await sc.openPicker()
     await sc.choose('Open path')
-    await until(() => page.$('.dialog input[type=text]'), 'path dialog')
-    await page.evaluate((p) => {
-      document.querySelector('.dialog input[type=text]').value = p
-      document.querySelector('.dialog button[type=submit]').click()
-    }, p)
+    await until(() => page.evaluate((p) => {
+      const input = document.querySelector('.dialog input[type=text]')
+      const button = document.querySelector('.dialog button[type=submit]')
+      if (!input || button?.textContent.trim() !== 'Open') return false
+      input.value = p
+      button.click()
+      return true
+    }, p), 'path dialog')
   }
   await step('a folder chosen by path during an action and then cancelled is never pinned', async () => {
     // a second folder of repositories, beside the first
@@ -859,13 +865,15 @@ try {
     } else {
       await sc.openPicker()
       await sc.choose('Clone repository')
-      await until(() => page.$('.dialog input[type=text]'), 'clone dialog')
-      await page.evaluate((dir, name) => {
+      await until(() => page.evaluate((dir, name) => {
         const [url, base] = document.querySelectorAll('.dialog input[type=text]')
+        const button = document.querySelector('.dialog button[type=submit]')
+        if (!base || button?.textContent.trim() !== 'Clone') return false
         url.value = name
         base.value = dir
-        document.querySelector('.dialog button[type=submit]').click()
-      }, path.dirname(target), path.basename(target))
+        button.click()
+        return true
+      }, path.dirname(target), path.basename(target)), 'clone dialog')
     }
   }
   await step('F5 during the init prompt and again during git init preserves the confirmed open', async () => {
@@ -915,6 +923,58 @@ try {
       })
     })
   }
+  for (const submit of [false, true]) {
+    await step(`F5 with a completed clone behind Open path: ${submit ? 'a newer path wins' : 'cancelling opens the clone'}`, async () => {
+      await pickScene(async (sc) => {
+        const git = handlers.git
+        handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+        const release = gate('clone', repo2)
+        try {
+          await startCreation(sc, 'clone', repo2)
+          await until(() => heldState.clone === 'asked', 'clone held')
+          await sc.openPicker()
+          await sc.choose('Open path')
+          await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+          release()
+          await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('Cloned into ' + p)
+            && !document.querySelector('#main .loading'), repo2), 'clone finished and progress cleared')
+          await page.keyboard.press('F5')
+          await until(refreshDone, 'refreshed behind Open path')
+          if (await savedPin() || !await page.$('.dialog input[type=text]')) throw new Error('switched before the dialog closed')
+          if (submit) await submitDialog('Open') // the field still names app
+          else await page.keyboard.press('Escape')
+          const expected = submit ? g('rev-parse', '--show-toplevel') : repo2
+          await until(async () => (await savedPin()) === expected, 'expected repository pinned')
+        } finally {
+          release()
+          handlers.git = git
+        }
+      })
+    })
+  }
+  await step('F5 queued behind a commit refreshes the completed git init destination', async () => {
+    await pickScene(async (sc) => {
+      const target = path.join(root, 'init-during-commit')
+      mkdirSync(target)
+      const status = gate('status', target, (input) => input.args?.fresh)
+      try {
+        await sc.startCommit()
+        await startCreation(sc, 'init', target)
+        await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('git init · ' + p), target), 'init completed')
+        await page.keyboard.press('F5')
+        await until(() => page.$('#toolbar [data-op="refresh"].working'), 'Refresh queued')
+        if (await savedPin()) throw new Error('switched during commit')
+        await sc.finishCommit()
+        await until(() => heldState.status === 'asked', 'fresh status for the new repository')
+        status()
+        await until(refreshDone, 'Refresh finished')
+        if ((await savedPin()) !== target) throw new Error('initialized repository lost')
+      } finally {
+        status()
+        sc.release()
+      }
+    })
+  })
   const confirmWorktree = async (sc, target) => {
     const git = handlers.git
     handlers.git = async (input) => {
@@ -2317,7 +2377,7 @@ try {
     await closeSheets()
   })
 
-  const withPendingReviews = async (body) => {
+  const withPendingReviews = async (body, { unbound = false } = {}) => {
     const pending = handlers['ui.pending']
     const release = gate('ui.pending', undefined)
     let consumed = false
@@ -2327,7 +2387,7 @@ try {
       return { tab: 'reviews' }
     }
     try {
-      await page.goto('http://tab.gitx.test/graph.html', { waitUntil: 'domcontentloaded' })
+      await page.goto('http://tab.gitx.test/graph.html' + (unbound ? '?unbound' : ''), { waitUntil: 'domcontentloaded' })
       await until(() => heldState['ui.pending'] === 'asked', 'startup held')
       await body(release)
     } finally {
@@ -2374,6 +2434,60 @@ try {
         } finally {
           fail?.()
           handlers['repo.check'] = check
+        }
+      })
+    })
+  }
+  const askInit = async (name) => {
+    const target = path.join(root, name)
+    mkdirSync(target)
+    await openPath(picker, target)
+    await until(() => page.evaluate(() => document.querySelector('.dialog button[type=submit]')?.textContent === 'git init'), 'init prompt')
+  }
+  await step('cancelling Open path at startup resolves focus for a tab without a document repository', async () => {
+    await withPendingReviews(async (release) => {
+      await askInit('unbound-tab')
+      release()
+      await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+      const status = gate('status', repo, (input) => input.args?.fresh)
+      try {
+        await page.keyboard.press('Escape')
+        await until(() => heldState.status === 'asked', 'initial focused status before the focus poll', 2500)
+        status()
+        await until(reviewsShown, 'Reviews on the focused repository')
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'focused repository loaded')
+      } finally {
+        status()
+      }
+    }, { unbound: true })
+  })
+  for (const preview of [false, true]) {
+    await step(preview ? 'cancelling Open path resumes the cached document preview' : 'a second cancellation restarts an interrupted document fallback', async () => {
+      await withPendingReviews(async (release) => {
+        let reads = 0
+        const lookup = gate('repo.inside', repo, () => ++reads === 1)
+        const status = gate('status', repo, (input) => input.args?.fresh)
+        try {
+          if (preview) {
+            await page.evaluate((p) => localStorage.setItem('gitx.snap.' + p, JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } })), repo)
+          } else await askInit('first-cancel')
+          release()
+          await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+          if (!preview) await page.keyboard.press('Escape')
+          await until(() => heldState['repo.inside'] === 'asked', 'document lookup held')
+          if (preview && !await page.$('body.is-loading-repo #main .repo-loading')) throw new Error('expected cached preview')
+          await askInit(preview ? 'preview-cancel' : 'second-cancel')
+          await page.keyboard.press('Escape')
+          await until(() => heldState.status === 'asked', 'initial document status resumed')
+          lookup()
+          await until(() => heldState['repo.inside'] === 'answered', 'superseded lookup finished')
+          status()
+          await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app'
+            && !document.body.classList.contains('is-loading-repo') && !document.querySelector('#main .repo-loading')), 'live document repository')
+          await until(reviewsShown, 'startup Reviews preserved')
+        } finally {
+          lookup()
+          status()
         }
       })
     })

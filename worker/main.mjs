@@ -181,6 +181,9 @@ const norm = (p, base) => {
 }
 
 let wsCache = null
+// A panel can be between worktree.resolve and worktree.open when a scan
+// starts or is invalidated. Only a completed, current scan replaces this list.
+let lastWorkspaceList = []
 function listWorkspaces(orca) {
   if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
   // The status bar, sidebar and editor can all ask during the same focus change.
@@ -189,6 +192,7 @@ function listWorkspaces(orca) {
   entry.pending = listWorkspacesUncached(orca).then((list) => {
     if (wsCache !== entry) return listWorkspaces(orca)
     entry.list = list
+    lastWorkspaceList = list
     entry.at = Date.now()
     if (!list.length) wsCache = null
     return list
@@ -5385,7 +5389,7 @@ Click to open Git Control`
   })
   orca.panels.handle('worktree.open', async ({ path: p, workspaceId } = {}) => {
     // Never wait for a fresh list between the panel's check and host navigation.
-    const ws = wsCache?.list?.find((w) => w.id === workspaceId && isWorkspaceOf(w, p))
+    const ws = lastWorkspaceList.find((w) => w.id === workspaceId && isWorkspaceOf(w, p))
     if (!ws || !orca.host.has('workspace.open')) return { opened: false }
     try {
       await orca.host.call('workspace.open', { workspaceId: ws.id })
