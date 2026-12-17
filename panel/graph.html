@@ -2989,7 +2989,7 @@ function applyPin(p, tab) {
   // The next live focus event can still leave an unpinned folder.
   if (child) pendingFocus = false
   if (tab === 'reviews') store.set('reviewsAllRepos', false)
-  if (child && sameRepoPath(p, state.repo || '')) {
+  if (child && !state.followPreview && sameRepoPath(p, state.repo || '')) {
     if (tab) setTab(tab)
     return false
   }

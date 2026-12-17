@@ -1606,6 +1606,30 @@ try {
       document.querySelector('#toolbar [data-op="push"]')?.disabled && refresh && !refresh.disabled &&
       getComputedStyle(refresh).pointerEvents !== 'none'
   })
+  await step('reselecting the active folder tab restores live status while focus is unavailable', async () => {
+    await pickScene(async () => {
+      const resolve = handlers['repo.resolve']
+      try {
+        focusedRepo = root
+        await page.evaluate(() => window.workspaceChanged())
+        const tab = '#folderBar .folder-tab.on'
+        const child = await page.$eval(tab + ' .folder-tab-name', (el) => el.textContent)
+        handlers['repo.resolve'] = async () => unavailable
+        await page.evaluate(() => window.workspaceChanged())
+        await until(readOnly, 'folder child lost focus confirmation')
+        const before = await page.evaluate(() => window.statusReads.length)
+        await page.click(tab)
+        await until(() => page.$('#main textarea'), 'live status after reselecting the active child', 2000)
+        const reads = await page.evaluate((n) => window.statusReads.slice(n), before)
+        if (!reads.includes(path.join(root, child))) throw new Error('no fresh status for the selected child')
+        await page.evaluate(() => window.workspaceChanged())
+        await until(readOnly, 'the folder still follows later workspace changes')
+      } finally {
+        handlers['repo.resolve'] = resolve
+        focusedRepo = repo
+      }
+    })
+  })
   await step('Follow loses confirmation during a status read and recovers on Refresh', () => withPreview(async () => {
     const resolve = handlers['repo.resolve']
     const release = gate('status', repo)
