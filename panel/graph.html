@@ -3099,8 +3099,9 @@ function applyRepo({ target, folder, workspaces, error }, pinned) {
     state.followPreview = true
     state.loadingRepo = false
     state.status = state.refs = null
+    state.history.stale = true // same-path recovery has no previous HEAD or refs to compare
     state.statusError = error
-    clearSheets()
+    if (pendingPick) clearSheets()
     renderAll()
     return
   }
@@ -3129,6 +3130,7 @@ function setRepo(p, followPreview = false) {
   const preview = !!p && (!!state.repo || !!snap.load(p)?.status)
   if (p !== state.repo) {
     repoGeneration++
+    mergedLoading = null // let the new repository load immediately and ignore the old page
     clearTimeout(scrollSaveTimer)
     rowCache?.clear()
   }
@@ -4264,6 +4266,10 @@ function renderHostBadge() {
    ========================================================================= */
 function renderHeader() {
   const st = state.status
+  // Drafts and sheets survive a missed focus check, but their actions need live status too.
+  const draft = $('#main .view[data-editing]')
+  if (draft) draft.inert = !st
+  for (const { el } of state.sheets) el.inert = !st
   // on a server: its icon, so it is clear that actions run on another machine
   clear($('#repoIcon')).append(icon(hostOf(state.repo) ? 'server' : state.pinned ? 'folder' : 'worktree', 14))
   $('#repoName').textContent = state.repo ? (state.folder ? `${basename(state.folder.path)} › ` : '') + basename(st?.toplevel || state.repo) : t('No repository')
@@ -4606,7 +4612,7 @@ function replaceView(main, view) {
 
 async function renderView({ force = false } = {}) {
   const main = $('#main')
-  if (!force && !state.followPreview && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')) return
+  if (!force && state.repo && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')) return
   const keepScroll = main.scrollTop
   // the field being typed in, taken before the new view is built: building it moves a reused search box
   // out of the page, which drops its focus; it gets focus and caret back once the view is in
@@ -9599,8 +9605,9 @@ let mergedLoading = null
 /** One page of merged ones into state.rvMore; the list redraws when it lands. */
 function loadMerged(page) {
   const repo = state.repo
-  mergedLoading = request('reviews.moreMerged', { repo, page }, 60000)
+  const pending = request('reviews.moreMerged', { repo, page }, 60000)
     .then((r) => {
+      if (mergedLoading !== pending) return
       // One missing forge makes the whole page incomplete. Retry at the same offset.
       if (r.scanFailed) throw new Error(r.errors?.[0] || t('Try again'))
       const prev = page > 1 && state.rvMore?.repo === repo ? state.rvMore.items : []
@@ -9609,14 +9616,17 @@ function loadMerged(page) {
       if (page > 1 && !got.length) toast(t('No older merged merge requests'))
     })
     .catch((e) => {
+      if (mergedLoading !== pending) return
       if (page === 1) state.rvMore = { repo, page: 0, more: false, items: [], error: e.message }
       else toast(e.message, 'error')
     })
     .finally(() => {
+      if (mergedLoading !== pending) return
       mergedLoading = null
       if (state.tab === 'reviews' && state.repo === repo) renderView({ force: true })
     })
-  return mergedLoading
+  mergedLoading = pending
+  return pending
 }
 function moreMergedFooter(data, extra, filtering) {
   const foot = h('div', { class: 'rv-more' })

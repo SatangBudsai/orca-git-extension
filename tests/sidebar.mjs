@@ -1351,7 +1351,9 @@ try {
   })
   const withPreview = async (body, { pinned = true } = {}) => {
     const saved = await page.evaluate((p, pinned, other) => {
-      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo', 'gitx.snap.' + other]
+      const view = (path) => 'gitx.view.' + path.replace(/\\/g, '/').toLowerCase()
+      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo', 'gitx.snap.' + other,
+        'gitx.tab', view(p), view(other), 'gitx.identityProfiles', 'gitx.reviewsCache']
       const saved = keys.map((key) => [key, localStorage.getItem(key)])
       localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
@@ -1626,6 +1628,101 @@ try {
     } finally {
       release()
       handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a failed background focus check keeps the Settings draft and open sheet read-only until recovery', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'live app')
+      await clickCurrent('#toolbar [aria-label^="Git settings"]')
+      await until(() => page.$('#main .cfg-save'), 'Settings loaded')
+      await page.evaluate(() => {
+        const field = document.querySelector('#main .form .field input')
+        field.value = 'unfinished name'
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true }))
+        ;[...document.querySelectorAll('.pal-item')].find((b) => b.textContent.includes('Show git commands')).click()
+      })
+      await until(() => page.$('.sheet .cmd-log'), 'commands sheet')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      const kept = (locked) => page.evaluate((locked) =>
+        document.querySelector('#main .view[data-editing] .field input')?.value === 'unfinished name' &&
+        !!document.querySelector('.sheet .cmd-log') &&
+        document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
+        !!document.querySelector('#main .cfg-save').closest('[inert]') === locked &&
+        !!document.querySelector('.sheet .cmd-log').closest('[inert]') === locked, locked)
+      if (!await kept(true)) throw new Error('draft or sheet lost, or actions still enabled')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => kept(false), 'draft and sheet usable again')
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('History reloads changed refs after Follow reconfirms the same repository', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const git = handlers.git
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'live app')
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('History')).click())
+      await until(() => page.$('.commit-row'), 'initial History')
+      // Consume the startup refresh's stale flag before losing confirmation.
+      let tag = 'before-focus-loss'
+      handlers.git = async (input) => {
+        const out = await git(input)
+        if (input.op === 'status') return { ...out, refsSig: tag }
+        if (input.op === 'log') return [{ ...out[0], refs: [...out[0].refs, 'tag: ' + tag] }, ...out.slice(1)]
+        return out
+      }
+      await refresh()
+      await until(() => page.$('.commit-row [data-ref="before-focus-loss"]'), 'settled History')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      await until(readOnly, 'lost confirmation')
+      tag = 'after-focus-loss'
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-row [data-ref="after-focus-loss"]'), 'new tag without manual refresh', 3000)
+    } finally {
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('All loads the new repository while the previous merged page is pending', () => withPreview(async () => {
+    const more = handlers['reviews.moreMerged']
+    const release = gate('reviews.moreMerged', undefined, (i) => i.repo === repo && i.page === 2)
+    const pages = []
+    handlers['reviews.moreMerged'] = async ({ repo: p, page }) => {
+      const title = path.basename(p) + ' merged ' + page
+      pages.push(title)
+      const number = (p === repo ? 100 : 200) + page
+      return { items: [{ ...fakeReviews.items[1], state: 'merged', title, number, url: 'https://github.com/o/r/pull/' + number }], moreMerged: true }
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'live app')
+      const reviews = () => page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
+      await reviews()
+      await clickCurrent('.rv-tabs button:last-child')
+      await clickCurrent('.rv-more-btn')
+      await until(() => heldState['reviews.moreMerged'] === 'asked', 'second merged page held')
+      await switchFocus(repo2)
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'other' && !!document.querySelector('.branch-chip')), 'live other')
+      if (!await page.$('.rv-tabs')) await reviews()
+      const otherShown = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].some((e) => e.textContent.includes('other merged 1')))
+      await until(otherShown, 'other merged page before releasing app', 2500)
+      release()
+      await until(() => heldState['reviews.moreMerged'] === 'answered', 'late app page returned')
+      await clickCurrent('.rv-tabs button:last-child')
+      await until(otherShown, 'other merged page retained')
+      if (pages.join() !== 'app merged 1,other merged 1,app merged 2') throw new Error('merged pages: ' + pages)
+    } finally {
+      release()
+      focusedRepo = repo
+      handlers['reviews.moreMerged'] = more
     }
   }, { pinned: false }))
   await step('without a saved path a rejected focus stays retryable through Refresh and focus checks', () => withPreview(async () => {
