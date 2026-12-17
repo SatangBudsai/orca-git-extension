@@ -134,7 +134,12 @@ try {
       locale: 'en',
       document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : { repo }) } }) } : undefined,
       plugin: {
+        on: (name, fn) => {
+          if (name === 'reviews.changed') window.reviewsChanged = fn
+        },
         request: async (name, input) => {
+          if (name === 'reviews.list') (window.reviewReads ||= []).push(input.repo)
+          if (name === 'git' && input.op === 'status') (window.statusReads ||= []).push(input.repo)
           const r = await window.__orcaRequest(name, input ?? null)
           if (r.error) throw new Error(r.error)
           return r.out
@@ -1418,6 +1423,25 @@ try {
     await interruptStartup()
     await showStartupOnce({ focus: true })
   }, { pinned: false }))
+  await step('window focus during startup rechecks before reading the first live status', () => withPreview(async () => {
+    const previous = focusedRepo
+    const release = gate('repo.inside', repo)
+    try {
+      focusedRepo = repo
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState['repo.inside'] === 'asked', 'startup resolved app')
+      focusedRepo = repo2
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      release()
+      await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
+        'live status before the focus poll', 2500)
+      if (!await page.evaluate((p) => window.statusReads?.[0] === p && document.querySelector('#repoName').textContent === 'other', repo2))
+        throw new Error('wrong startup repository')
+    } finally {
+      release()
+      focusedRepo = previous
+    }
+  }, { pinned: false }))
   await step('showing a sidebar hidden at boot wakes the parked startup lookup just once', () => withPreview(async () => {
     const script = await page.evaluateOnNewDocument(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
@@ -1451,48 +1475,55 @@ try {
     await clickCurrent('#toolbar [data-op="refresh"]')
     await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after retry')
   }))
-  for (const failure of ['malformed', 'rejected']) {
+  for (const failure of ['malformed', 'rejected', 'unresolved']) {
     await step('Follow keeps a preview read-only after a ' + failure + ' startup answer', () => withPreview(async () => {
       const resolve = handlers['repo.resolve']
-      const git = handlers.git
       const previous = focusedRepo
-      const statuses = []
-      // Run the status timer before the independent five-second focus check.
+      // Run the status and review timers before the independent five-second focus check.
       const script = await page.evaluateOnNewDocument(() => {
         const interval = window.setInterval
         window.setInterval = (fn, ms, ...args) => {
           if (ms === 4000) window.pollNow = fn
           return interval(fn, ms, ...args)
         }
+        const timeout = window.setTimeout
+        window.setTimeout = (fn, ms, ...args) => {
+          if (ms === 4000 && fn.name === 'pollReviews') window.pollReviewsNow = fn
+          return timeout(fn, ms, ...args)
+        }
       })
       try {
         focusedRepo = repo2
         handlers['repo.resolve'] = async () => {
           if (failure === 'rejected') throw new Error('focus unavailable')
+          if (failure === 'unresolved') return { focused: null, workspaces: [], unresolved: true, error: 'Workspace list is unavailable' }
           return null
-        }
-        handlers.git = (input) => {
-          if (input.op === 'status') statuses.push(input.repo)
-          return git(input)
         }
         await page.reload({ waitUntil: 'domcontentloaded' })
         await until(() => page.$('#toasts .toast.error'), 'startup error')
-        await page.evaluate(() => window.pollNow())
-        if (statuses.length || !await page.evaluate(() =>
+        await page.evaluate(async () => {
+          await window.pollNow()
+          window.pollReviewsNow()
+          window.reviewsChanged()
+          await new Promise((done) => setTimeout(done, 0))
+          if (window.reviewReads?.length) throw new Error('unconfirmed review requests: ' + window.reviewReads.join())
+        })
+        if (!await page.evaluate(() =>
+          !window.statusReads?.length &&
           document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
           document.querySelector('#toolbar [data-op="push"]')?.disabled &&
           document.querySelector('#toolbar [data-op="refresh"]')?.disabled === false
-        )) throw new Error('unconfirmed preview became live: ' + statuses.join())
+        )) throw new Error('unconfirmed preview became live')
         handlers['repo.resolve'] = resolve
         // A real workspace event can also confirm the very path shown in the preview.
-        if (failure === 'malformed') await refresh()
+        if (failure !== 'rejected') await refresh()
         else await switchFocus(repo)
         await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
           'confirmed workspace is live', 3000)
-        if (statuses[0] !== focusedRepo) throw new Error('wrong first status: ' + statuses.join())
+        const statuses = await page.evaluate(() => window.statusReads)
+        if (statuses?.[0] !== focusedRepo) throw new Error('wrong first status: ' + statuses)
       } finally {
         handlers['repo.resolve'] = resolve
-        handlers.git = git
         focusedRepo = previous
         await page.removeScriptToEvaluateOnNewDocument(script.identifier)
       }

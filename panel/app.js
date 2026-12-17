@@ -833,6 +833,7 @@ async function chooseRepo(choice) {
     // Leave the preview with Refresh available, without retrying startup in finishPick.
     if (seq === pickSeq && choice.full && initialLoadPending) {
       initialLoadPending = false
+      if (!state.repo) state.followPreview = true // allow a retry even without a saved path
       state.loadingRepo = false
       state.statusError = e.message
       await renderAll()
@@ -870,6 +871,7 @@ async function applyChoice(choice, seq) {
       }
       const resolved = await resolveRepo(seq, choice.pinned)
       if (seq !== pickSeq) return
+      if (pick.recheck && !fixedRepo()) continue // never make a superseded startup result live
       if (!focusBlocked()) {
         if (choice.full && pendingOpen) continue // the destination became ready during the lookup
         if (resolved) applyRepo(resolved, choice.pinned)
@@ -981,6 +983,8 @@ async function resolveRepo(seq, pinned = state.pinned) {
   // asking Orca which workspace is focused costs a process launch, so only follow focus otherwise.
   if (!(IN_TAB && (pinned || docRepo))) {
     try {
+      // This lookup covers every wakeup so far, including visibility and tab reporting.
+      if (pendingPick?.startup) pendingPick.recheck = false
       res = await request('repo.resolve', { focusOnly: true })
     } catch (e) {
       if (seq !== pickSeq) return
@@ -989,6 +993,10 @@ async function resolveRepo(seq, pinned = state.pinned) {
       if (state.repo) return
     }
     if (seq !== pickSeq) return
+    if (res?.unresolved && !pinned) {
+      if (pendingPick) throw new Error(res.error)
+      return // a background focus check can try again without disturbing the preview
+    }
   }
   let target = pinned || (IN_TAB && docRepo) || res.focused
   // a folder that is not a repository but holds some (ABC with A, B, C): show the one used there last
@@ -2202,7 +2210,7 @@ function renderHeader() {
     sep(),
     IN_TAB && lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || !st0.files?.length }), t('Stash')),
     sep(),
-    phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo }), t('Refresh')),
+    phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview }), t('Refresh')),
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis }), t('Undo')),
     IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis }), t('Actions')),
     phoneLbl(iconBtn('settings', t('Git settings (identity, HTTPS, remotes)'), () => setTab('settings'), { disabled: !state.repo }), t('Settings')),
@@ -2515,7 +2523,7 @@ async function renderView({ force = false } = {}) {
   // the field being typed in, taken before the new view is built: building it moves a reused search box
   // out of the page, which drops its focus; it gets focus and caret back once the view is in
   const typing = document.activeElement?.matches?.('input, textarea') ? document.activeElement : null
-  if (!state.repo) {
+  if (!state.repo && !state.followPreview) {
     renderSeq++ // a view still on its way must not land over this page
     replaceView(main, emptyRepo())
     return
@@ -4937,8 +4945,9 @@ const addWorktree = repoAction(async (pre = {}) => {
 function openWorktree(path, { fallback = false } = {}) {
   return prepareRepo(async (current) => {
     try {
-      const { workspaceId } = await request('worktree.resolve', { path })
+      const { workspaceId, error } = await request('worktree.resolve', { path })
       if (!current()) return
+      if (error) throw new Error(error)
       if (workspaceId && (await request('worktree.open', { path, workspaceId })).opened) return
     } catch (e) {
       if (!fallback) throw e
@@ -7013,6 +7022,8 @@ const ciBusy = (it) => it.ci === 'running' || it.ci === 'pending'
 function mergedStillRunning(it) {
   return it.state === 'merged' && !!it.recent && ciBusy(it) && (it.watched || isMine(it) || it.roles.includes('review') || it.roles.includes('assigned') || it.roles.includes('repo'))
 }
+const freshReviews = (ttl = 120000) =>
+  state.reviews && state.reviews.repo === state.repo && !state.reviews.scanFailed && Date.now() - state.reviews.at < ttl
 /**
  * The Review & MR count without opening the tab: the last list at once (from this device), then a
  * fresh one in the background, at most every two minutes per repository.
@@ -7023,11 +7034,10 @@ function prefetchReviews() {
     const cached = store.get('reviewsCache', null)
     if (cached?.repo === state.repo) (state.reviews = cached), renderTabs()
   }
-  const fresh = state.reviews?.repo === state.repo && Date.now() - state.reviews.at < 120000
-  if (!fresh && !reviewsLoading) loadReviews(true).catch(() => {})
+  if (!freshReviews() && !reviewsLoading) loadReviews(true).catch(() => {})
 }
 async function loadReviews(force, fresh = false) {
-  if (!force && state.reviews && state.reviews.repo === state.repo && Date.now() - state.reviews.at < 120000) return state.reviews
+  if (!force && freshReviews()) return state.reviews
   if (force && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null // a fresh list: merged ones again too
   const repo = state.repo
   reviewsLoading ||= request('reviews.list', { repo, fresh }, 90000) // fresh: the Refresh button, past the shared answer
@@ -7037,8 +7047,9 @@ async function loadReviews(force, fresh = false) {
       const prev = state.reviews?.items || []
       const kept = prev.filter((it) => failed.has(it.host) && !r.items.some((x) => x.url === it.url))
       if (kept.length) r = { ...r, items: [...r.items, ...kept].sort((a, b) => b.updated - a.updated) }
+      // Render a partial answer once. The next read retries, without a render/reload loop.
       state.reviews = { ...r, repo, at: Date.now() }
-      store.set('reviewsCache', state.reviews)
+      if (!r.scanFailed) store.set('reviewsCache', state.reviews)
       renderTabs()
       return state.reviews
     })
@@ -8613,16 +8624,15 @@ setInterval(loadCi, 15000)
 // 3 minutes) so the tab shows how many wait for you without opening it.
 let reviewsPolledFor = null
 function pollReviews() {
-  if (!state.repo || !isShown() || reviewsLoading) return
-  const fresh = state.reviews && state.reviews.repo === state.repo && Date.now() - state.reviews.at < 170000
-  if (fresh && reviewsPolledFor === state.repo) return
+  if (!state.repo || state.followPreview || state.loadingRepo || !isShown() || reviewsLoading) return
+  if (reviewsPolledFor === state.repo && freshReviews(170000)) return
   reviewsPolledFor = state.repo
   loadReviews(true)
     .then(() => state.tab === 'reviews' && renderView({ force: true }))
     .catch(() => {})
 }
 setTimeout(pollReviews, 4000)
-setInterval(() => ((reviewsPolledFor = state.reviews?.repo === state.repo && Date.now() - (state.reviews?.at || 0) < 170000 ? state.repo : null), pollReviews()), 15000)
+setInterval(() => ((reviewsPolledFor = freshReviews(170000) ? state.repo : null), pollReviews()), 15000)
 
 const undoLast = repoAction(async () => {
   let u
@@ -9352,6 +9362,7 @@ if (hasOrca) {
         reviewsLoading?.then(old, () => {}) // a list on its way may carry the older answer: it is old too
         return
       }
+      if (!state.repo || state.followPreview || state.loadingRepo) return
       loadBranchMr({ force: true })
       // after a list request already on its way, which may carry the older answer
       Promise.resolve(reviewsLoading).catch(() => {}).then(() => loadReviews(true)).then(() => state.tab === 'reviews' && renderView({ force: true }), () => {})
@@ -9453,6 +9464,10 @@ window.addEventListener('resize', () => {
   resumeFocus()
 })
 async function followFocus() {
+  if (pendingPick?.startup) {
+    pendingPick.recheck = true
+    return resumeFocus()
+  }
   if (pendingPick || pendingOpen) {
     pendingFocus = true
     return resumeFocus()
@@ -9507,9 +9522,6 @@ if (IN_TAB) {
   report()
 }
 async function onFocus() {
-  // Visibility, tab reporting and window focus can all wake the same startup.
-  // Only workspace.changed needs to queue a new lookup behind it.
-  if (pendingPick?.startup) return resumeFocus()
   const startupRead = flushUi()
   if (startupRead) return startupRead // Resuming startup already resolves this focus event.
   // a pick queued while the panel was hidden opens now; it wins over the focused workspace

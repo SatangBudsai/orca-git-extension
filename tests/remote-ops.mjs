@@ -39,6 +39,9 @@ if (process.platform !== 'win32') {
   )
 }
 process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
+// The stand-in also refuses all forge commands. Never use a signed-in CLI for discovery.
+process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = process.env.GIT_CONTROL_ORCA_BIN
+process.env.GITX_NO_BROWSER = '1'
 // a paired Orca server deployed over the SSH target tgt-1, and one behind a loopback tunnel only
 process.env.FAKE_ORCA_ENVS = JSON.stringify([
   { id: 'env-1', name: 'paired', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.1:55059/' }], orcadDeployment: { sshTargetId: 'tgt-1' } },
@@ -75,6 +78,7 @@ const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} 
 
 // a repository "on the host", with a name that needs quoting
 const repo = path.join(W, "it's a repo $HOME")
+const linkedTree = path.join(W, 'local worktree')
 const write = (f, t) => (fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }), fs.writeFileSync(path.join(repo, f), t))
 const commit = (f, t, m) => (write(f, t), g(repo, 'add', '.'), g(repo, 'commit', '-m', m))
 fs.mkdirSync(repo)
@@ -115,7 +119,10 @@ const orca = {
         workspaceReads++
         return {
           workspaces: [
-            ...(focusedId === 'ws-new' ? [{ id: 'ws-new', kind: 'worktree', name: 'fresh', path: sp(repo), hostId: 'local' }] : []),
+            ...(focusedId === 'ws-new' ? [
+              { id: 'ws-new', kind: 'worktree', name: 'fresh', path: sp(repo), hostId: 'local' },
+              { id: 'ws-linked', kind: 'worktree', name: 'linked', path: linkedTree, hostId: 'local' }
+            ] : []),
             { id: 'ws-remote', kind: 'folder', name: 'remote', path: sp(repo), branch: 'main', hostId: `ssh:${encodeURIComponent(HOST)}` },
             { id: 'ws-runtime', kind: 'folder', name: 'paired', path: '/elsewhere', branch: null, hostId: 'runtime:abc' },
             // a paired server's row in Orca's own list too: it must not show twice
@@ -140,6 +147,25 @@ const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
 try {
+  const originalCall = orca.host.call
+  const failScan = async (method, data) => {
+    if (method === 'workspace.list') throw new Error('workspace scan unavailable')
+    return originalCall(method, data)
+  }
+  orca.host.call = failScan
+  try {
+    for (const [name, input] of [
+      ['ai.resolve', { repo }],
+      ['file.open', { repo: R, file: 'a.txt' }],
+      ['mr.setup', { repo, step: 'gh-login' }],
+      ['reviews.setup', { host: 'github.com', step: 'gh-login' }]
+    ]) {
+      const error = await handlers[name](input).then(() => null, (e) => e.message)
+      ok(/workspace list is unavailable/i.test(error), name + ' explains a failed workspace scan', error)
+    }
+  } finally {
+    orca.host.call = originalCall
+  }
   // workspaces: the SSH one is listed by locator; a paired Orca server's too when ssh has a way to it
   // (the SSH target it was deployed over), and not when it has none (a loopback address, or unknown)
   const [resolved, concurrent] = await Promise.all([handlers['repo.resolve']({}), handlers['repo.resolve']({})])
@@ -156,7 +182,6 @@ try {
   await events['workspace.changed']({ context: { workspaceId: focusedId } })
   const next = await handlers['repo.resolve']({ focusOnly: true })
   ok(next.focused === R && workspaceReads === reads && dests().length === probes, 'switching to a known workspace does not rescan repositories')
-  const originalCall = orca.host.call
   const worktree = await handlers['worktree.resolve']({ path: R })
   ok(worktree.workspaceId === 'ws-remote', 'resolved the worktree on its SSH host')
   let releaseList
@@ -182,6 +207,7 @@ try {
     const reloading = open(R)
     ok(workspaceOpens.join() === 'ws-remote,ws-remote', 'resolved worktree opens without waiting for the workspace scan')
     const wrongHost = open(sp(repo))
+    g(repo, 'worktree', 'add', '--detach', linkedTree)
     focusedId = 'ws-new'
     await events['workspace.changed']({ context: { workspaceId: focusedId } })
     const newScan = handlers['repo.resolve']({ focusOnly: true })
@@ -199,25 +225,36 @@ try {
     await events['workspace.changed']({ context: null })
     let context
     orca.host.call = async (method, data) => {
-      if (method === 'workspace.list') throw new Error('workspace scan unavailable')
       if (method === 'workspace.readContext' && context) return context
-      return originalCall(method, data)
+      return failScan(method, data)
     }
     const failed = await handlers['repo.resolve']({ focusOnly: true })
-    ok(failed.focused === sp(repo) && JSON.stringify(failed.workspaces) === JSON.stringify(fresh.workspaces), 'a failed scan preserves focus without a terminal and the last workspace list')
-    ok(!(await handlers['worktree.resolve']({ path: R })).workspaceId, 'a failed scan cannot resolve a new worktree action from old rows')
+    ok(failed.focused === sp(repo) && !failed.unresolved && JSON.stringify(failed.workspaces) === JSON.stringify(fresh.workspaces), 'a failed scan preserves focus without a terminal and the last workspace list')
+    const unresolvedTree = await handlers['worktree.resolve']({ path: R })
+    ok(!unresolvedTree.workspaceId, 'a failed scan cannot resolve a new worktree action from old rows')
+    ok(/workspace list is unavailable/i.test(unresolvedTree.error), 'the worktree picker distinguishes scan failure from a missing workspace')
+    context = { displayName: 'remote', branch: 'main', terminals: [] }
+    const unknown = await handlers['repo.resolve']({ focusOnly: true })
+    ok(!unknown.focused && unknown.unresolved, 'a failed scan with only a name and branch reports unresolved focus')
     context = { workspaceId: 'ws-missing', displayName: 'remote', branch: 'main', terminals: [] }
     await events['workspace.changed']({ context })
     const quick = await handlers['repo.resolve']({ focusOnly: true })
     const picker = await handlers['repo.resolve']({})
     ok(!quick.focused && !picker.focused, 'a failed scan cannot infer focus from an old name and branch', quick.focused)
     ok(picker.workspaces.some((w) => w.id === 'ws-remote' && w.repoName), 'the picker still shows the last named rows')
+    const overview = await handlers['repos.overview']({})
+    ok(overview.repos.some((r) => r.path === linkedTree && r.source === 'orca'), 'Overview retains workspaces after a failed scan')
+    await handlers['file.open']({ repo: R, file: 'a.txt' }).catch(() => {})
+    ok(opened.at(-1)?.workspaceId === 'ws-remote', 'the editor can still use a known remote workspace')
+    const removed = await op('worktreeRemove', { path: linkedTree }, repo)
+    ok(removed.removed && fs.readFileSync(orcaLog, 'utf8').includes('worktree rm path:' + linkedTree + '\n'),
+      'a failed scan still tries Orca removal before falling back to Git')
     const open = () => handlers['worktree.open']({ ...worktree, path: R })
     const before = workspaceOpens.length
     ok((await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening')
     orca.host.call = (method, data) => method === 'workspace.list' ? { workspaces: [] } : originalCall(method, data)
     const retry = await handlers['repo.resolve']({ focusOnly: true })
-    ok(!retry.focused && retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry clears stale focus and retires the removed workspace id')
+    ok(!retry.focused && !retry.unresolved && retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry clears stale focus and retires the removed workspace id')
   } finally {
     orca.host.call = originalCall
     await events['workspace.changed']({ context: null })
@@ -516,6 +553,30 @@ try {
   ok(path.resolve(lst.toplevel) === path.resolve(local) && dests().length === n, 'local repository untouched by ssh', lst.toplevel)
   g(local, 'commit', '-q', '--allow-empty', '-m', 'init')
   if (canSymlink) await linkGuard(local, local, 'on this computer')
+
+  // Discovery can use the last good rows, but neither the hosts nor the shared inbox can cache them.
+  g(local, 'remote', 'add', 'origin', 'https://gitlab.one.test/team/app.git')
+  g(localTag, 'remote', 'add', 'origin', 'https://gitlab.two.test/team/other.git')
+  const rows = [{ id: 'one', path: local }]
+  const scan = (m, p) => m === 'workspace.list' ? { workspaces: rows } : originalCall(m, p)
+  try {
+    orca.host.call = scan
+    await events['workspace.changed']({ context: null })
+    await handlers['repo.resolve']({ focusOnly: true })
+    orca.host.call = failScan
+    await events['workspace.changed']({ context: null })
+    const inbox = () => handlers['reviews.list']({ repo }) // no remote of its own
+    const partial = await inbox()
+    ok(partial.scanFailed && partial.providers.some((p) => p.host === 'gitlab.one.test'), 'reviews use the last known host during a failed scan')
+    rows.push({ id: 'two', path: localTag })
+    orca.host.call = scan
+    const recovered = await inbox()
+    ok(!recovered.scanFailed && !partial.providers.some((p) => p.host === 'gitlab.two.test') && recovered.providers.some((p) => p.host === 'gitlab.two.test'),
+      'the next ordinary review read discovers another host immediately after a failed scan')
+  } finally {
+    orca.host.call = originalCall
+    await events['workspace.changed']({ context: null })
+  }
 
   // a login shell that gives no PATH is asked once, not before every command
   if (process.platform !== 'win32') {
