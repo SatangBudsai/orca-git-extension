@@ -140,7 +140,9 @@ try {
         request: async (name, input) => {
           if (name === 'reviews.list') (window.reviewReads ||= []).push(input.repo)
           if (name === 'git' && input.op === 'status') (window.statusReads ||= []).push(input.repo)
-          const r = await window.__orcaRequest(name, input ?? null)
+          const reply = window.__orcaRequest(name, input ?? null)
+          if (name === 'git') window.scopeReads?.push(reply)
+          const r = await reply
           if (r.error) throw new Error(r.error)
           return r.out
         }
@@ -1353,7 +1355,7 @@ try {
     const saved = await page.evaluate((p, pinned, other) => {
       const view = (path) => 'gitx.view.' + path.replace(/\\/g, '/').toLowerCase()
       const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo', 'gitx.snap.' + other,
-        'gitx.tab', view(p), view(other), 'gitx.identityProfiles', 'gitx.reviewsCache']
+        'gitx.tab', view(p), view(other), 'gitx.identityProfiles', 'gitx.reviewsCache', 'gitx.configScope']
       const saved = keys.map((key) => [key, localStorage.getItem(key)])
       localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
@@ -1630,17 +1632,22 @@ try {
       handlers['repo.resolve'] = resolve
     }
   }, { pinned: false }))
+  const openSettingsDraft = async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('#main textarea'), 'live app')
+    await clickCurrent('#toolbar [aria-label^="Git settings"]')
+    await until(() => page.$('#main .cfg-save'), 'Settings loaded')
+    await page.evaluate(() => {
+      const field = document.querySelector('#main .form .field input')
+      field.value = 'unfinished name'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
   await step('a failed background focus check keeps the Settings draft and open sheet read-only until recovery', () => withPreview(async () => {
     const resolve = handlers['repo.resolve']
     try {
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('#main textarea'), 'live app')
-      await clickCurrent('#toolbar [aria-label^="Git settings"]')
-      await until(() => page.$('#main .cfg-save'), 'Settings loaded')
+      await openSettingsDraft()
       await page.evaluate(() => {
-        const field = document.querySelector('#main .form .field input')
-        field.value = 'unfinished name'
-        field.dispatchEvent(new Event('input', { bubbles: true }))
         document.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true }))
         ;[...document.querySelectorAll('.pal-item')].find((b) => b.textContent.includes('Show git commands')).click()
       })
@@ -1652,12 +1659,58 @@ try {
         !!document.querySelector('.sheet .cmd-log') &&
         document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
         !!document.querySelector('#main .cfg-save').closest('[inert]') === locked &&
+        !!document.querySelector('.sheet .sheet-close').closest('[inert]') === locked &&
         !!document.querySelector('.sheet .cmd-log').closest('[inert]') === locked, locked)
       if (!await kept(true)) throw new Error('draft or sheet lost, or actions still enabled')
+      // Only a real pointer press exercises hit testing through inert elements.
+      const [x, y] = await page.evaluate(() => {
+        const r = document.querySelector('.sheet').getBoundingClientRect()
+        return [r.left + r.width / 2, r.top + r.height / 2]
+      })
+      await page.mouse.click(x, y)
+      if (!await kept(true)) throw new Error('press inside the locked sheet lost the sheet or draft')
       handlers['repo.resolve'] = resolve
       await page.evaluate(() => window.workspaceChanged())
       await until(() => kept(false), 'draft and sheet usable again')
     } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a late Settings scope switch cannot replace a locked draft after Follow loses focus', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    await openSettingsDraft()
+    const release = gate('configList', repo)
+    try {
+      const original = await page.evaluate(() => {
+        const scope = document.querySelector('#main .segmented button.on').textContent
+        window.scopeReads = []
+        document.querySelector('#main .segmented button:not(.on)').click()
+        window.scopeReady = Promise.all(window.scopeReads)
+        delete window.scopeReads
+        return scope
+      })
+      await until(() => heldState.configList === 'asked', 'scope change pending')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      const kept = (locked) => page.evaluate((locked, scope) => {
+        const draft = document.querySelector('#main .view[data-editing]')
+        return draft?.querySelector('.field input')?.value === 'unfinished name' &&
+          draft.inert === locked && document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
+          (locked || (!draft.classList.contains('pending') && draft.querySelector('.segmented button.on').textContent === scope))
+      }, locked, original)
+      await until(() => kept(true), 'Settings draft locked')
+      release()
+      // Wait for all scope and identity reads and their render continuations, not just the first answer.
+      await page.evaluate(async () => {
+        await window.scopeReady
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      if (!await kept(true)) throw new Error('late scope redraw replaced or unlocked the draft')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => kept(false), 'draft editable again in its original scope')
+    } finally {
+      release()
       handlers['repo.resolve'] = resolve
     }
   }, { pinned: false }))

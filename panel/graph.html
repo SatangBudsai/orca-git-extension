@@ -4269,7 +4269,10 @@ function renderHeader() {
   // Drafts and sheets survive a missed focus check, but their actions need live status too.
   const draft = $('#main .view[data-editing]')
   if (draft) draft.inert = !st
-  for (const { el } of state.sheets) el.inert = !st
+  // Keep the sheet itself hit-testable so a press inside cannot dismiss it as an outside click.
+  for (const { el } of state.sheets) {
+    for (const child of el.children) child.inert = !st
+  }
   // on a server: its icon, so it is clear that actions run on another machine
   clear($('#repoIcon')).append(icon(hostOf(state.repo) ? 'server' : state.pinned ? 'folder' : 'worktree', 14))
   $('#repoName').textContent = state.repo ? (state.folder ? `${basename(state.folder.path)} › ` : '') + basename(st?.toplevel || state.repo) : t('No repository')
@@ -4612,7 +4615,14 @@ function replaceView(main, view) {
 
 async function renderView({ force = false } = {}) {
   const main = $('#main')
-  if (!force && state.repo && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')) return
+  const draft = state.repo && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')
+  if (draft && (!force || !state.status)) {
+    if (!state.status) {
+      renderSeq++ // A pending redraw must not replace the draft, even after focus returns.
+      draft.cancelScope?.()
+    }
+    return
+  }
   const keepScroll = main.scrollTop
   // the field being typed in, taken before the new view is built: building it moves a reused search box
   // out of the page, which drops its focus; it gets focus and caret back once the view is in
@@ -4672,7 +4682,7 @@ async function renderView({ force = false } = {}) {
     el = h('div', { class: 'view' }, state.tab === 'history' && searchBox && h('div', { class: 'history-bar' }, h('div', { class: 'graph-search-wrap' }, searchBox, iconBtn('x', t('Clear search'), () => ((searchBox.value = ''), (state.history.search = ''), resetHistory(), renderView()), { class: 'icon-btn search-clear' }))), h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message)))
   }
   clearTimeout(placeholder)
-  if (seq !== renderSeq) return
+  if (seq !== renderSeq || !state.status) return
   if (lastTabRendered !== state.tab) el.classList.add('view-enter')
   main.classList.remove('stale')
   if (snapshots) {
@@ -7438,14 +7448,22 @@ async function viewSettings() {
     h('button', { class: scope === 'global' ? 'on' : '', onClick: () => setScope('global') }, t('Global')),
     h('button', { class: scope === 'local' ? 'on' : '', onClick: () => setScope('local') }, t('This repository'))
   )
-  function setScope(s) {
-    if (s === state.configScope) return
+  function selectScope(s) {
     state.configScope = s
     store.set('configScope', s)
+    seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (s === 'global')))
+  }
+  function setScope(s) {
+    if (s === state.configScope) return
     // Show the choice at once and lock the old form until the new scope's values arrive, so
     // nothing typed meanwhile is saved to the wrong scope.
-    seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (s === 'global')))
+    selectScope(s)
     root.classList.add('pending')
+    root.cancelScope = () => {
+      selectScope(scope) // the preserved form still saves to its original scope
+      root.classList.remove('pending')
+      root.cancelScope = null
+    }
     renderView({ force: true })
   }
   root.append(
