@@ -3367,17 +3367,28 @@ async function orcaRemotes(workspaces) {
 
 // One answer shared for 45 s, and one load in flight at a time: the status bar poll and an open
 // MR / PR tab ask for the same list, so GitHub and GitLab are asked once, not twice.
-const listShared = new Map() // key → { at, p, value, behind }
+const listShared = new Map() // key → { at, p, value, behind, scanFailed }
 /** The list for a repository. An answer is shared for 45 s; after that the last one still answers at once and a new one
  * is read behind it (the panel is told when it differs), so a tab opened later does not wait for GitHub and GitLab.
  * wait: the caller needs what the hosts say now (the poll). fresh: the Refresh button, past the shared answer.
  * shortcut: after an account switch the last list of the previous account shows until the read behind it ends (seconds); key the entries by account if that matters. */
-function reviewsList(orca, repo, opts = {}) {
+async function reviewsList(orca, repo, opts = {}) {
   // per machine: the same path on two servers is two repositories
   const key = hostKey(`${repo || ''}|${opts.page || 1}|${!!opts.mergedOnly}|${!!opts.merged}`)
   const hit = listShared.get(key)
   const age = hit ? Date.now() - hit.at : Infinity
-  if (hit && !opts.fresh && age < (process.env.GITX_REVIEWS_POLL ? 0 : 45_000)) return hit.p
+  if (hit && !opts.fresh && !process.env.GITX_REVIEWS_POLL && age < (hit.scanFailed ? 30_000 : 45_000)) {
+    if (!hit.scanFailed) return hit.p
+    // Check only discovery during backoff. A recovered scan can add hosts immediately.
+    const { scanFailed } = await listWorkspaces(orca)
+    if (listShared.get(key) !== hit) return reviewsList(orca, repo, opts)
+    // Older merged pages are not interchangeable: the next click depends on this page's completeness.
+    if (scanFailed) return opts.mergedOnly ? hit.p : hit.value || hit.p
+  }
+  const backoff = (entry) => {
+    entry.scanFailed = true
+    entry.at = Date.now() // never replace a good value with partial discovery
+  }
   const read = () => {
     const entry = { at: Date.now(), p: reviewsListUncached(orca, repo, opts), value: hit?.value }
     remember(listShared, key, entry, 20)
@@ -3386,7 +3397,7 @@ function reviewsList(orca, repo, opts = {}) {
       if (entry.value) entry.at = 0 // keep the last good list and retry on the next read
       else listShared.delete(key)
     }
-    entry.p.then((v) => v.scanFailed ? failed() : (entry.value = v), failed)
+    entry.p.then((v) => v.scanFailed ? backoff(entry) : (entry.value = v), failed)
     return entry
   }
   // GITX_REVIEWS_POLL (tests): nothing is shared, each call reads
@@ -3395,7 +3406,8 @@ function reviewsList(orca, repo, opts = {}) {
     hit.behind = true
     reviewsListUncached(orca, repo, opts)
       .then((v) => {
-        if (v.scanFailed || listShared.get(key) !== hit) return // never replace a good list with partial discovery
+        if (listShared.get(key) !== hit) return
+        if (v.scanFailed) return backoff(hit)
         remember(listShared, key, { at: Date.now(), p: Promise.resolve(v), value: v }, 20)
         const shown = (r) => JSON.stringify([r.items, r.errors, r.providers]) // what the panel draws: an error or a sign-in that changed counts too
         if (shown(v) !== shown(hit.value)) orca.panels.post?.('reviews.changed', {})
@@ -3403,7 +3415,7 @@ function reviewsList(orca, repo, opts = {}) {
       .catch(() => {})
       .finally(() => (hit.behind = false))
   }
-  return Promise.resolve(hit.value) // the last list stays the answer until the read behind it ends
+  return hit.value // the last list stays the answer until the read behind it ends
 }
 async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, merged = mergedOnly } = {}) {
   const where = await repoWhere(repo)
@@ -3417,6 +3429,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   const others = await orcaRemotes(workspaces).catch(() => [])
   const hosts = await forgeHosts(workspaces, where)
   const scanFailed = (await scan)?.scanFailed
+  if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
   const install = canInstall()
   // via: 'gh' | 'glab' (the CLI is signed in) or 'git' (the saved Git login), null when neither
   const providers = (await Promise.all(
@@ -4513,7 +4526,8 @@ const ops = {
     // A worktree Orca shows as a workspace: let Orca remove it first. It stops the workspace's
     // terminals (on Windows git cannot delete a folder a terminal is still in) and drops it from the sidebar.
     // (Orca's CLI names worktrees on this machine by path; one on a remote host is removed with git there)
-    if (ORCA && !currentHost() && (await listWorkspaces(ORCA)).rows.some((x) => norm(x.path) === norm(p))) {
+    const scan = ORCA && !currentHost() && await listWorkspaces(ORCA)
+    if (scan && (scan.scanFailed || scan.rows.some((x) => norm(x.path) === norm(p)))) {
       const cli = ['worktree', 'rm', '--worktree', `path:${p}`, '--json']
       if (a.force) cli.push('--force')
       const res = await runProc(ORCA_BIN, cli, { timeout: 60_000 })

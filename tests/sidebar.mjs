@@ -1371,6 +1371,67 @@ try {
       await until(() => page.$('#main textarea'), 'back to following app')
     }
   }
+  await step('a late server list redraws the reopened picker with its own rows', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const servers = handlers['servers.repos']
+    const release = gate('servers.repos', undefined)
+    const first = { id: 'a', kind: 'worktree', path: repo, branch: 'first-row' }
+    let workspaces = [first]
+    handlers['repo.resolve'] = async () => ({ focused: repo, workspaces })
+    handlers['servers.repos'] = async () => ({ repos: [{ path: 'ssh://test/project', name: 'server-row' }] })
+    const menuHas = (row) => page.evaluate((s) => document.querySelector('.menu')?.textContent.includes(s), row)
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'app ready')
+      await picker.openPicker()
+      await until(() => heldState['servers.repos'] === 'asked' && menuHas('first-row'), 'server lookup held')
+      await page.keyboard.press('Escape')
+      workspaces = [{ id: 'b', kind: 'worktree', path: repo2, branch: 'second-row', repoName: 'new-group' }]
+      await page.evaluate(() => window.workspaceChanged())
+      await picker.openPicker()
+      await until(() => menuHas('new-group'), 'new group on reopen')
+      release()
+      await until(() => menuHas('server-row'), 'server row added')
+      if (!await menuHas('new-group') || !await menuHas('second-row') || await menuHas('first-row')) throw new Error('old picker rows restored')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      handlers['servers.repos'] = servers
+      await page.keyboard.press('Escape')
+    }
+  }, { pinned: false }))
+  await step('a partial inbox backs off across 15-second polls, then retries', () => withPreview(async () => {
+    const script = await page.evaluateOnNewDocument(() => {
+      const interval = window.setInterval
+      const timers = []
+      window.setInterval = (fn, ms, ...args) => ms === 15000 ? timers.push(fn) : interval(fn, ms, ...args)
+      const timeout = window.setTimeout
+      window.setTimeout = (fn, ms, ...args) => {
+        if (ms === 4000 && fn.name === 'pollReviews') return void (window.firstPoll = fn)
+        return timeout(fn, ms, ...args)
+      }
+      const now = Date.now
+      let elapsed = 0
+      Date.now = () => now() + elapsed
+      window.tickPoll = () => {
+        elapsed += 15000
+        for (const fn of timers) fn()
+        return window.reviewReads.length
+      }
+    })
+    try {
+      fakeReviews.scanFailed = true
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'app ready')
+      await page.evaluate(() => window.firstPoll())
+      await until(() => page.$('#tabs .tb-reviews'), 'partial list rendered')
+      const counts = await page.evaluate(() => Array.from({ length: 4 }, () => window.tickPoll()))
+      if (counts.join() !== '1,1,1,2') throw new Error('inbox reads by poll: ' + counts)
+    } finally {
+      delete fakeReviews.scanFailed
+      await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+    }
+  }))
   const interruptStartup = async () => {
     const check = handlers['repo.check']
     const inside = gate('repo.inside', repo)
@@ -1409,17 +1470,21 @@ try {
       await until(() => heldState['repo.resolve'] === 'asked', 'startup lookup held')
       if (focus) await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       release()
-      await until(() => tab ? page.$('#toasts .toast.error') :
+      if (focus) {
+        await until(() => page.$('#main textarea'), 'later focus supersedes failed lookup', 2000)
+        // The deliberately refused path from interruptStartup may still have its own toast.
+        if (await page.$eval('#toasts', (el) => el.textContent.includes('Could not read this repository'))) throw new Error('superseded failure shown')
+      } else await until(() => tab ? page.$('#toasts .toast.error') :
         page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'resumed startup error')
       // Let any focus lookup queued by the same visibility event run.
       await page.evaluate(() => new Promise((done) => setTimeout(done, 0)))
-      if (reads !== 1) throw new Error('focus lookups on show: ' + reads)
+      if (reads !== (focus ? 2 : 1)) throw new Error('focus lookups on show: ' + reads)
     } finally {
       release()
       handlers['repo.resolve'] = resolve
     }
   }
-  await step('showing and focusing a sidebar in Follow mode resumes startup just once', () => withPreview(async () => {
+  await step('showing a sidebar resumes startup once and a later focus rechecks once', () => withPreview(async () => {
     await interruptStartup()
     await showStartupOnce({ focus: true })
   }, { pinned: false }))
@@ -1526,6 +1591,93 @@ try {
         handlers['repo.resolve'] = resolve
         focusedRepo = previous
         await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+      }
+    }, { pinned: false }))
+  }
+  const unavailable = { focused: null, workspaces: [], unresolved: true, error: 'Workspace list is unavailable' }
+  const rejectFocus = async () => { throw new Error('focus unavailable') }
+  const readOnly = () => page.evaluate(() => {
+    const refresh = document.querySelector('#toolbar [data-op="refresh"]')
+    return document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+      document.querySelector('#toolbar [data-op="push"]')?.disabled && refresh && !refresh.disabled &&
+      getComputedStyle(refresh).pointerEvents !== 'none'
+  })
+  await step('Follow loses confirmation during a status read and recovers on Refresh', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const release = gate('status', repo)
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState.status === 'asked', 'first status pending')
+      handlers['repo.resolve'] = async () => unavailable
+      await page.evaluate(() => window.workspaceChanged())
+      await until(readOnly, 'read-only after focus changed', 1500)
+      release()
+      await until(() => heldState.status === 'answered', 'old status returned')
+      handlers['repo.resolve'] = rejectFocus
+      await refresh()
+      await until(() => page.$('#toasts .toast.error'), 'failed retry')
+      if (!await readOnly() || await page.evaluate(() => window.statusReads.length !== 1)) throw new Error('stale status became live')
+      handlers['repo.resolve'] = resolve
+      await refresh()
+      await until(() => page.$('#main textarea'), 'live after reconfirming app')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      if (!await readOnly()) throw new Error('live repository still writable')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('without a saved path a rejected focus stays retryable through Refresh and focus checks', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await page.evaluate(() => localStorage.removeItem('gitx.lastRepo'))
+      handlers['repo.resolve'] = rejectFocus
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(readOnly, 'retryable startup error', 1500)
+      await refresh()
+      await until(() => page.$('#toasts .toast.error + .toast.error'), 'retry reported')
+      await page.evaluate(() => window.workspaceChanged())
+      if (!await readOnly()) throw new Error('retry replaced by empty workspace')
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a pin still refreshes with unresolved or rejected focus', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'pin ready')
+      for (const fail of [async () => unavailable, rejectFocus]) {
+        handlers['repo.resolve'] = fail
+        const before = await page.evaluate(() => window.statusReads.length)
+        await refresh()
+        await until(() => page.evaluate(([n, p]) => window.statusReads.length > n && window.statusReads.at(-1) === p &&
+          document.querySelector('#toolbar [data-op="push"]:enabled') && !document.querySelector('#toolbar .working'), [before, repo]), 'pin refreshed')
+      }
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }))
+  for (const failure of ['unresolved', 'rejected']) {
+    await step('a focus change supersedes a ' + failure + ' startup lookup immediately', () => withPreview(async () => {
+      const resolve = handlers['repo.resolve']
+      const release = gate('repo.resolve', true)
+      let reads = 0
+      try {
+        handlers['repo.resolve'] = async () => {
+          if (++reads > 1) return { focused: repo2, workspaces: [] }
+          return failure === 'rejected' ? rejectFocus() : unavailable
+        }
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => heldState['repo.resolve'] === 'asked', 'startup lookup held')
+        await page.evaluate(() => window.workspaceChanged())
+        release()
+        await until(() => page.evaluate((p) => window.statusReads?.[0] === p, repo2), 'new focus before the poll', 2000)
+        if (reads !== 2 || await page.$('#toasts .toast.error')) throw new Error('superseded failure surfaced or retried twice')
+      } finally {
+        release()
+        handlers['repo.resolve'] = resolve
       }
     }, { pinned: false }))
   }
@@ -1703,6 +1855,29 @@ try {
     if (rows.some((x) => !x.sameLine)) throw new Error('row actions dropped to their own line: ' + JSON.stringify(rows))
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('scrolls sideways')
     await page.screenshot({ path: path.join(SHOTS, 'side-reviews.png') })
+  })
+  await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
+    const more = handlers['reviews.moreMerged']
+    const pages = []
+    handlers['reviews.moreMerged'] = async ({ page }) => {
+      pages.push(page)
+      const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
+      return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
+    }
+    try {
+      await clickCurrent('.rv-tabs button:last-child')
+      await clickCurrent('.rv-more button:not(.rv-more-btn)')
+      await clickCurrent('.rv-more-btn')
+      await until(() => pages.length === 3 && page.$('.rv-more-btn:enabled'), 'second page retry available')
+      await clickCurrent('.rv-more-btn')
+      await until(() => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Merged page')).length === 2), 'two complete pages')
+      if (pages.join() !== '1,1,2,2') throw new Error('merged pages: ' + pages)
+    } finally {
+      handlers['reviews.moreMerged'] = more
+      // Drop the simulated pages and their error toast before testing the branch row.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
+    }
   })
   // ---------- the branch row: Create button and merge request pill ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

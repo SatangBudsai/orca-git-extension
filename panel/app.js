@@ -875,7 +875,7 @@ async function applyChoice(choice, seq) {
       if (!focusBlocked()) {
         if (choice.full && pendingOpen) continue // the destination became ready during the lookup
         if (resolved) applyRepo(resolved, choice.pinned)
-        break // keep the current repo if Orca failed
+        break
       }
       // A dialog can stay open for a Refresh of the same repository.
       if (choice.full && !state.followPreview && !repoBlocked() && (!resolved || resolved.target === state.repo)) break
@@ -987,16 +987,13 @@ async function resolveRepo(seq, pinned = state.pinned) {
       if (pendingPick?.startup) pendingPick.recheck = false
       res = await request('repo.resolve', { focusOnly: true })
     } catch (e) {
-      if (seq !== pickSeq) return
-      if (initialLoadPending && state.followPreview) throw e
-      toast(e.message, 'error')
-      if (state.repo) return
+      res = { unresolved: true, error: e.message, workspaces: state.workspaces }
     }
     if (seq !== pickSeq) return
-    if (res?.unresolved && !pinned) {
-      if (pendingPick) throw new Error(res.error)
-      return // a background focus check can try again without disturbing the preview
-    }
+    // A failure goes through the same recheck and action guards as a successful lookup.
+    // An explicit path needs no focus information.
+    if (!pinned && (!res || res.unresolved)) return { error: res?.error || t('Could not read this repository') }
+    if (!res) throw new Error(t('Could not read this repository'))
   }
   let target = pinned || (IN_TAB && docRepo) || res.focused
   // a folder that is not a repository but holds some (ABC with A, B, C): show the one used there last
@@ -1013,7 +1010,20 @@ async function resolveRepo(seq, pinned = state.pinned) {
   return { target, folder, workspaces: res.workspaces }
 }
 
-function applyRepo({ target, folder, workspaces }, pinned) {
+function applyRepo({ target, folder, workspaces, error }, pinned) {
+  if (error) {
+    if (pendingPick) toast(error, 'error')
+    if (fixedRepo()) return // a failed attempt to start following cannot clear a pin
+    if (state.followPreview && state.statusError === error && !state.loadingRepo) return
+    repoGeneration++ // a late status or poll must not make the old workspace writable again
+    state.followPreview = true
+    state.loadingRepo = false
+    state.status = state.refs = null
+    state.statusError = error
+    clearSheets()
+    renderAll()
+    return
+  }
   if (pinned !== undefined) savePin(pinned)
   const known = new Map(state.workspaces.map((w) => [w.path, w]))
   state.workspaces = (workspaces || []).map((w) => {
@@ -1176,14 +1186,12 @@ async function repoMenu(anchor) {
   }
   // projects found on servers: the menu opens at once; the first time they are asked for, it is drawn
   // again (still open, same place) when they arrive. Later they are refreshed behind it.
+  const open = repoMenu.draw(anchor, rows)
   if (!state.serversAt) {
-    if (!repoMenu.loading)
-      repoMenu.loading = loadServerRepos().finally(() => {
-        repoMenu.loading = null
-        if (repoMenu.open?.isConnected && state.serverRepos.length) repoMenu.open = repoMenu.draw(anchor, rows)
-      })
+    repoMenu.loading ||= loadServerRepos().finally(() => { repoMenu.loading = null })
+    await repoMenu.loading
+    if (open.isConnected && state.serverRepos.length) repoMenu.draw(anchor, rows)
   } else if (Date.now() - state.serversAt > 60_000) loadServerRepos()
-  repoMenu.open = repoMenu.draw(anchor, rows)
 }
 repoMenu.draw = (anchor, rows) => {
   const open = rows.filter((w) => w.kind === 'worktree' || w.kind === 'folder')
@@ -2518,7 +2526,7 @@ function replaceView(main, view) {
 
 async function renderView({ force = false } = {}) {
   const main = $('#main')
-  if (!force && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')) return
+  if (!force && !state.followPreview && lastTabRendered === state.tab && main.querySelector('.view[data-editing]')) return
   const keepScroll = main.scrollTop
   // the field being typed in, taken before the new view is built: building it moves a reused search box
   // out of the page, which drops its focus; it gets focus and caret back once the view is in
@@ -7023,7 +7031,7 @@ function mergedStillRunning(it) {
   return it.state === 'merged' && !!it.recent && ciBusy(it) && (it.watched || isMine(it) || it.roles.includes('review') || it.roles.includes('assigned') || it.roles.includes('repo'))
 }
 const freshReviews = (ttl = 120000) =>
-  state.reviews && state.reviews.repo === state.repo && !state.reviews.scanFailed && Date.now() - state.reviews.at < ttl
+  state.reviews && state.reviews.repo === state.repo && Date.now() - state.reviews.at < (state.reviews.scanFailed ? 60_000 : ttl)
 /**
  * The Review & MR count without opening the tab: the last list at once (from this device), then a
  * fresh one in the background, at most every two minutes per repository.
@@ -7047,7 +7055,7 @@ async function loadReviews(force, fresh = false) {
       const prev = state.reviews?.items || []
       const kept = prev.filter((it) => failed.has(it.host) && !r.items.some((x) => x.url === it.url))
       if (kept.length) r = { ...r, items: [...r.items, ...kept].sort((a, b) => b.updated - a.updated) }
-      // Render a partial answer once. The next read retries, without a render/reload loop.
+      // Partial discovery is shared briefly in memory only.
       state.reviews = { ...r, repo, at: Date.now() }
       if (!r.scanFailed) store.set('reviewsCache', state.reviews)
       renderTabs()
@@ -7065,8 +7073,7 @@ async function viewReviews() {
   const root = h('div', { class: 'view reviews' })
   // Show at once: the last list (even from an earlier session) while a fresh one loads behind it.
   if (!state.reviews) state.reviews = store.get('reviewsCache', null)
-  const stale = !state.reviews || state.reviews.repo !== state.repo || Date.now() - state.reviews.at >= 120000
-  if (stale) {
+  if (!freshReviews()) {
     const p = loadReviews(true).then(() => state.tab === 'reviews' && renderView({ force: true }))
     if (!state.reviews) {
       p.catch((e) => state.tab === 'reviews' && clear(root).append(h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))))
@@ -7514,13 +7521,15 @@ function loadMerged(page) {
   const repo = state.repo
   mergedLoading = request('reviews.moreMerged', { repo, page }, 60000)
     .then((r) => {
+      // One missing forge makes the whole page incomplete. Retry at the same offset.
+      if (r.scanFailed) throw new Error(r.errors?.[0] || t('Try again'))
       const prev = page > 1 && state.rvMore?.repo === repo ? state.rvMore.items : []
       const got = r.items || []
       state.rvMore = { repo, page, more: !!r.moreMerged && got.length > 0, items: prev.concat(got) }
       if (page > 1 && !got.length) toast(t('No older merged merge requests'))
     })
     .catch((e) => {
-      if (page === 1) state.rvMore = { repo, page: 1, more: false, items: [], error: e.message }
+      if (page === 1) state.rvMore = { repo, page: 0, more: false, items: [], error: e.message }
       else toast(e.message, 'error')
     })
     .finally(() => {
@@ -7548,19 +7557,7 @@ function moreMergedFooter(data, extra, filtering) {
   btn.addEventListener('click', async () => {
     btn.disabled = true
     clear(btn).append(h('span', { class: 'spinner sm' }), t('Loading older merged…'))
-    const page = (extra?.page || 1) + 1
-    try {
-      const r = await request('reviews.moreMerged', { repo: state.repo, page }, 60000)
-      const prev = state.rvMore?.repo === state.repo ? state.rvMore.items : []
-      const got = r.items || []
-      state.rvMore = { repo: state.repo, page, more: !!r.moreMerged && got.length > 0, items: prev.concat(got) }
-      renderView({ force: true })
-      if (!got.length) toast(t('No older merged merge requests'))
-    } catch (e) {
-      toast(e.message, 'error')
-      btn.disabled = false
-      clear(btn).append(icon('down', 12), t('Show more merged'))
-    }
+    await loadMerged(extra.page + 1)
   })
   foot.append(btn)
   if (filtering) foot.append(h('span', { class: 'dim rv-more-hint' }, t('Search and filters look only at what is loaded: show more to search older ones')))
@@ -8625,7 +8622,7 @@ setInterval(loadCi, 15000)
 let reviewsPolledFor = null
 function pollReviews() {
   if (!state.repo || state.followPreview || state.loadingRepo || !isShown() || reviewsLoading) return
-  if (reviewsPolledFor === state.repo && freshReviews(170000)) return
+  if ((reviewsPolledFor === state.repo || state.reviews?.scanFailed) && freshReviews(170000)) return
   reviewsPolledFor = state.repo
   loadReviews(true)
     .then(() => state.tab === 'reviews' && renderView({ force: true }))

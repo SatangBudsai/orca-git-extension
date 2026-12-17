@@ -39,7 +39,8 @@ if (process.platform !== 'win32') {
   )
 }
 process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
-// The stand-in also refuses all forge commands. Never use a signed-in CLI for discovery.
+// Only the fake GitLab inbox answers forge queries. Never use a signed-in CLI for discovery.
+process.env.FAKE_GITLAB_HOST = 'gitlab.one.test'
 process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = process.env.GIT_CONTROL_ORCA_BIN
 process.env.GITX_NO_BROWSER = '1'
 // a paired Orca server deployed over the SSH target tgt-1, and one behind a loopback tunnel only
@@ -249,6 +250,11 @@ try {
     const removed = await op('worktreeRemove', { path: linkedTree }, repo)
     ok(removed.removed && fs.readFileSync(orcaLog, 'utf8').includes('worktree rm path:' + linkedTree + '\n'),
       'a failed scan still tries Orca removal before falling back to Git')
+    const unseen = path.join(W, 'new since last scan')
+    g(repo, 'worktree', 'add', '--detach', unseen)
+    const fallback = await op('worktreeRemove', { path: unseen }, repo)
+    ok(fallback.removed && !fs.existsSync(unseen) && fs.readFileSync(orcaLog, 'utf8').includes('worktree rm path:' + unseen + '\n'),
+      'a failed scan tries Orca even for a worktree missing from the last good list')
     const open = () => handlers['worktree.open']({ ...worktree, path: R })
     const before = workspaceOpens.length
     ok((await open()).opened && workspaceOpens[before] === worktree.workspaceId, 'a failed scan preserves the already resolved worktree for opening')
@@ -554,7 +560,7 @@ try {
   g(local, 'commit', '-q', '--allow-empty', '-m', 'init')
   if (canSymlink) await linkGuard(local, local, 'on this computer')
 
-  // Discovery can use the last good rows, but neither the hosts nor the shared inbox can cache them.
+  // Share partial discovery briefly, without treating it as a complete list after recovery.
   g(local, 'remote', 'add', 'origin', 'https://gitlab.one.test/team/app.git')
   g(localTag, 'remote', 'add', 'origin', 'https://gitlab.two.test/team/other.git')
   const rows = [{ id: 'one', path: local }]
@@ -568,11 +574,38 @@ try {
     const inbox = () => handlers['reviews.list']({ repo }) // no remote of its own
     const partial = await inbox()
     ok(partial.scanFailed && partial.providers.some((p) => p.host === 'gitlab.one.test'), 'reviews use the last known host during a failed scan')
+    const calls = () => fs.readFileSync(orcaLog, 'utf8').split('\n').filter((s) => s.startsWith('glab ')).length
+    const before = calls()
+    const again = await inbox()
+    ok(before > 0 && again.scanFailed && calls() === before, 'a partial inbox shares the forge calls during a scan outage', before + ' → ' + calls())
+    const now = Date.now
+    try {
+      Date.now = () => now() + 31_000
+      await inbox()
+      ok(calls() > before, 'partial inbox retries sooner than the normal 45 second cache')
+    } finally {
+      Date.now = now
+    }
+    const retried = calls()
+    await handlers['reviews.list']({ repo, fresh: true })
+    ok(calls() > retried, 'manual review refresh bypasses the partial list backoff')
+    const merged = await handlers['reviews.moreMerged']({ repo, page: 2 })
+    ok(merged.scanFailed && /workspace list is unavailable/i.test(merged.errors.join()), 'partial merged pages explain the failed scan')
     rows.push({ id: 'two', path: localTag })
     orca.host.call = scan
     const recovered = await inbox()
     ok(!recovered.scanFailed && !partial.providers.some((p) => p.host === 'gitlab.two.test') && recovered.providers.some((p) => p.host === 'gitlab.two.test'),
       'the next ordinary review read discovers another host immediately after a failed scan')
+    const page = () => handlers['reviews.moreMerged']({ repo, page: 2 })
+    const complete = await page()
+    try {
+      Date.now = () => now() + 6 * 60_000
+      orca.host.call = failScan
+      ok(!complete.scanFailed && (await page()).scanFailed && (await page()).scanFailed,
+        'a retry cannot treat a previous merged page as complete during a new outage')
+    } finally {
+      Date.now = now
+    }
   } finally {
     orca.host.call = originalCall
     await events['workspace.changed']({ context: null })
