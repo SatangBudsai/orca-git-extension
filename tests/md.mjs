@@ -331,5 +331,11 @@ const bot = [
   lacks(mdHtml('Note <!-- a | b --> done'), 'a | b', 'comment: a pipe inside a comment outside a table still hides it')
 }
 
+// PR bot review 4.
+{
+  const t = mdHtml('| Command |\n| --- |\n| `printf "<!-- hidden -->" \\| cat` |')
+  has(t, '&lt;!-- hidden --&gt;', 'table: an escaped pipe inside cell code keeps the span whole')
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')
 process.exit(fails ? 1 : 0)

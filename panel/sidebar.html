@@ -11334,7 +11334,8 @@ function mdStripComments(src) {
   const ends = (l) => !l.trim() || l.includes('|') || MD_BLOCK.test(l) || MD_HR.test(l) || /^\s{0,3}(=+|-+)\s*$/.test(l)
   // Code spans masked out; in a table row each cell pairs its own backticks, as the table renderer reads them.
   const sp = (c) => ' '.repeat(c.length)
-  const maskOf = (t, row) => (row ? t.split('|').map((cell) => mdCode(cell, sp)).join('|') : mdCode(t, sp))
+  // Cells split on unescaped pipes only, as cells() reads a row.
+  const maskOf = (t, row) => (row ? t.split(/(?<!\\)\|/).map((cell) => mdCode(cell, sp)).join('|') : mdCode(t, sp))
   const lineAt = (k) => src.slice(k, src.indexOf('\n', k) < 0 ? src.length : src.indexOf('\n', k))
   const parts = [] // the output, joined once at the end
   let head = '' // the first characters of the current output line, enough to spot a block marker
