@@ -181,14 +181,30 @@ const norm = (p, base) => {
 }
 
 let wsCache = null
-async function listWorkspaces(orca) {
-  if (wsCache && Date.now() - wsCache.at < 10000) return wsCache.list
-  const list = await listWorkspacesUncached(orca)
-  if (list.length) wsCache = { at: Date.now(), list } // an empty answer (Orca not ready yet) is not kept
-  return list
+// Preserve the last good rows on failure, but never cache the failure as a fresh scan.
+const WORKSPACES_UNAVAILABLE = "Orca's workspace list is unavailable. Try again."
+let lastWorkspaceList = []
+function listWorkspaces(orca) {
+  if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
+  // The status bar, sidebar and editor can all ask during the same focus change.
+  const entry = {}
+  wsCache = entry
+  entry.pending = listWorkspacesUncached(orca).then((list) => {
+    if (wsCache !== entry) return listWorkspaces(orca)
+    if (!list) {
+      wsCache = null
+      return { rows: lastWorkspaceList, scanFailed: true }
+    }
+    entry.list = list
+    lastWorkspaceList = list
+    entry.at = Date.now()
+    if (!list.length) wsCache = null
+    return { rows: list, scanFailed: false }
+  })
+  return entry.pending
 }
 async function listWorkspacesUncached(orca) {
-  if (!orca.host.has('workspace.list')) return []
+  if (!orca.host.has('workspace.list')) return [] // older hosts without the API have no scan to retry
   try {
     const { workspaces } = await orca.host.call('workspace.list', {})
     // This machine's workspaces, and those on SSH hosts (named by a locator; git runs there over ssh).
@@ -203,25 +219,29 @@ async function listWorkspacesUncached(orca) {
       if (w.id) seen.add(w.id)
       list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
     }
-    // Orca names a workspace after its branch; the repository's name comes from its shared git folder
-    // (".../ecustom-web/.git" → "ecustom-web"), the same for every worktree of that repository.
-    await Promise.all(
-      list.map((w) =>
-        inRepo(w.path, async (dir) => {
-          const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
-          const [common, top] = out.trim().split(/\r?\n/)
-          if (!common) return
-          const P = hpath()
-          const c = common.replace(/[\\/]+$/, '')
-          w.repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
-          w.main = !!top && P.resolve(P.dirname(c)).toLowerCase() === P.resolve(top).toLowerCase()
-        })
-      )
-    )
     return list
   } catch {
-    return []
+    return null
   }
+}
+
+// Only the picker and overview need Git's common directory for grouping worktrees.
+const workspaceNames = new Map()
+async function namedWorkspaces(orca, rows) {
+  const list = rows ?? (await listWorkspaces(orca)).rows
+  return Promise.all(list.map(async (w) => {
+    const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
+      // Plain folders and unavailable hosts also get a cache entry for this minute.
+      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
+      const [common, top] = out.trim().split(/\r?\n/)
+      if (!common) return { repoName: null }
+      const P = hpath()
+      const c = common.replace(/[\\/]+$/, '')
+      const repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
+      return { repoName, main: !!top && P.resolve(P.dirname(c)).toLowerCase() === P.resolve(top).toLowerCase() }
+    })).catch(() => null)
+    return { ...w, ...info }
+  }))
 }
 
 // ---------- SSH hosts ----------
@@ -524,6 +544,7 @@ function terminalWorktrees() {
 function forgetFocusCaches() {
   termCache = null
   wsCache = null
+  workspaceNames.clear()
 }
 async function terminalWorktreesUncached() {
   const runtimesP = runtimeHosts() // not waited for here: the two CLI calls run side by side
@@ -1282,12 +1303,13 @@ async function openInOrca(file, top, { focus = true, what = 'the file' } = {}) {
     if (!ORCA?.host.has('editor.open')) throw new GitError(`This Orca version cannot open ${what} on a remote host; update Orca`)
     const P = path.posix
     const inside = (w) => file === w.dir || file.startsWith(w.dir.replace(/\/+$/, '') + '/')
-    const ws = (await listWorkspaces(ORCA))
+    const { rows, scanFailed } = await listWorkspaces(ORCA)
+    const ws = rows
       .map((w) => ({ ...w, ...parseLocator(w.path) }))
       .map((w) => ({ ...w, dir: w.path }))
       .filter((w) => w.host === host && inside(w))
       .sort((a, b) => b.dir.length - a.dir.length)[0]
-    if (!ws) throw new GitError(`Orca has no workspace for ${top} on this host: add the folder in Orca to open ${what} there`)
+    if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : `Orca has no workspace for ${top} on this host: add the folder in Orca to open ${what} there`)
     await ORCA.host.call('editor.open', { workspaceId: ws.id, path: P.relative(ws.dir, file) })
     return
   }
@@ -1343,8 +1365,9 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
 /** Open a terminal in the repo's Orca workspace running the agent with a conflict-resolution prompt. */
 async function aiResolve(orca, repo, agent) {
   const a = AI[agent] || AI.claude
-  const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, repo))
-  if (!ws) throw new GitError('This repository is not an Orca workspace, so a terminal cannot be opened for it')
+  const { rows, scanFailed } = await listWorkspaces(orca)
+  const ws = rows.find((w) => isWorkspaceOf(w, repo))
+  if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : 'This repository is not an Orca workspace, so a terminal cannot be opened for it')
   const state = await repoState(repo)
   const conflicted = (await git(repo, ['diff', '--name-only', '--diff-filter=U'])).trim().split('\n').filter(Boolean)
   const op = state || 'merge'
@@ -2374,13 +2397,16 @@ function setupCommand(step, host) {
   if (!command) throw new GitError('unknown setup step')
   return typeof command === 'function' ? command() : command
 }
-async function runSetup(orca, ws, step, host, title) {
+async function runSetup(orca, repo, step, host, title) {
   const command = setupCommand(step, host)
+  const { rows, scanFailed } = await listWorkspaces(orca)
+  // gh and glab run on this machine. Use the same scan for a remote repo's local terminal.
+  let ws = repo && rows.find((w) => isWorkspaceOf(w, repo))
+  if (!repo || ws?.host) ws = rows.find((w) => !w.host)
+  if (!ws && scanFailed) throw new GitError(WORKSPACES_UNAVAILABLE)
   toolMemo.clear() // signed in or installed afterwards: look again
   credCache.clear()
   authStyle.clear()
-  // gh and glab run on this machine: sign in here, in a terminal of a workspace on this machine
-  if (ws?.host) ws = (await listWorkspaces(orca)).find((w) => !w.host)
   if (!ws || !orca.host.has('terminal.create')) return { ran: false, command }
   await orca.host.call('terminal.create', { workspaceId: ws.id, title, command })
   return { ran: true, command }
@@ -2390,28 +2416,27 @@ async function runSetup(orca, ws, step, host, title) {
 async function mrSetup(orca, repo, { step }) {
   const info = await mrInfo(repo, 'HEAD').catch(() => null)
   const host = info?.host || (/^gh-/.test(step) ? 'github.com' : /^bb-/.test(step) ? 'bitbucket.org' : 'gitlab.com')
-  const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, repo))
-  return runSetup(orca, ws, step, host, 'Merge request setup')
+  return runSetup(orca, repo, step, host, 'Merge request setup')
 }
 
 // ---------- review inbox: pull/merge requests waiting for you, across every repository ----------
 
 /** Every GitHub/GitLab host the person's Orca workspaces push to, plus github.com and the open repo's host. */
 let hostsCache = null
-async function forgeHosts(orca, where) {
+async function forgeHosts(workspaces, where) {
   // kept a minute, but only once Orca listed some workspaces (right after starting it may list none)
   const list = hostsCache && Date.now() - hostsCache.at < 60_000 ? hostsCache.list : await (async () => {
     // github.com always (its inbox, once gh or a Git login is signed in); implied: no open repository is there
     const found = new Map([['github|github.com', { kind: 'github', host: 'github.com', hostname: 'github.com', protocol: 'https', path: '', implied: true }]])
-    const ws = orca ? await listWorkspaces(orca) : []
+    const { rows, scanFailed } = await workspaces()
     await Promise.all(
-      ws.slice(0, 60).map(async (w) => {
+      rows.slice(0, 60).map(async (w) => {
         const r = await inRepo(w.path, (dir) => defaultRemote(dir).then((rm) => rm && remoteWhere(dir, rm))).catch(() => null)
         if (r) found.set(`${r.kind}|${r.host}`, { ...r, path: '' })
       })
     )
     const value = [...found.values()]
-    if (ws.length) hostsCache = { at: Date.now(), list: value }
+    if (!scanFailed && rows.length) hostsCache = { at: Date.now(), list: value }
     return value
   })()
   const out = new Map(list.map((h) => [`${h.kind}|${h.host}`, h]))
@@ -3436,9 +3461,10 @@ function barTip(lines, last) {
 
 /** Where the repositories open in Orca live (host and project), kept for five minutes. */
 let remotesCache = null
-async function orcaRemotes(orca) {
+async function orcaRemotes(workspaces) {
   if (remotesCache && Date.now() - remotesCache.at < 5 * 60_000) return remotesCache.value
-  const ws = (await listWorkspaces(orca).catch(() => [])).filter((w) => w.path && (!w.hostId || w.hostId === 'local'))
+  const { rows, scanFailed } = await workspaces()
+  const ws = rows.filter((w) => w.path && (!w.hostId || w.hostId === 'local'))
   const seen = new Set()
   const value = []
   const { byPath, groups } = await orcaGroups().catch(() => ({ byPath: new Map(), groups: new Map() }))
@@ -3458,30 +3484,43 @@ async function orcaRemotes(orca) {
   })
   for (const w of found) if (w && !seen.has(`${w.host}|${w.path}`)) seen.add(`${w.host}|${w.path}`), value.push(w)
   // nothing found (Orca not ready yet, as right after the plugin starts): asked again next time
-  if (value.length) remotesCache = { at: Date.now(), value }
+  if (!scanFailed && value.length) remotesCache = { at: Date.now(), value }
   return value
 }
 
 // One answer shared for 45 s, and one load in flight at a time: the status bar poll and an open
 // MR / PR tab ask for the same list, so GitHub and GitLab are asked once, not twice.
-const listShared = new Map() // key → { at, p, value, behind }
+const listShared = new Map() // key → { at, p, value, behind, scanFailed }
 /** The list for a repository. An answer is shared for 45 s; after that the last one still answers at once and a new one
  * is read behind it (the panel is told when it differs), so a tab opened later does not wait for GitHub and GitLab.
  * wait: the caller needs what the hosts say now (the poll). fresh: the Refresh button, past the shared answer.
  * shortcut: after an account switch the last list of the previous account shows until the read behind it ends (seconds); key the entries by account if that matters. */
-function reviewsList(orca, repo, opts = {}) {
+async function reviewsList(orca, repo, opts = {}) {
   // per machine: the same path on two servers is two repositories
   const key = hostKey(`${repo || ''}|${opts.page || 1}|${!!opts.mergedOnly}|${!!opts.merged}`)
   const hit = listShared.get(key)
   const age = hit ? Date.now() - hit.at : Infinity
-  if (hit && !opts.fresh && age < (process.env.GITX_REVIEWS_POLL ? 0 : 45_000)) return hit.p
+  if (hit && !opts.fresh && !process.env.GITX_REVIEWS_POLL && age < (hit.scanFailed ? 30_000 : 45_000)) {
+    if (!hit.scanFailed) return hit.p
+    // Check only discovery during backoff. A recovered scan can add hosts immediately.
+    const { scanFailed } = await listWorkspaces(orca)
+    if (listShared.get(key) !== hit) return reviewsList(orca, repo, opts)
+    // Older merged pages are not interchangeable: the next click depends on this page's completeness.
+    if (scanFailed) return opts.mergedOnly ? hit.p : hit.value || hit.p
+  }
+  const backoff = (entry) => {
+    entry.scanFailed = true
+    entry.at = Date.now() // never replace a good value with partial discovery
+  }
   const read = () => {
     const entry = { at: Date.now(), p: reviewsListUncached(orca, repo, opts), value: hit?.value }
     remember(listShared, key, entry, 20)
-    entry.p.then(
-      (v) => (entry.value = v),
-      () => listShared.get(key) === entry && (entry.value ? (entry.at = 0) : listShared.delete(key)) // a failed read: the last list stays, and the next call reads again
-    )
+    const failed = () => {
+      if (listShared.get(key) !== entry) return
+      if (entry.value) entry.at = 0 // keep the last good list and retry on the next read
+      else listShared.delete(key)
+    }
+    entry.p.then((v) => v.scanFailed ? backoff(entry) : (entry.value = v), failed)
     return entry
   }
   // GITX_REVIEWS_POLL (tests): nothing is shared, each call reads
@@ -3490,7 +3529,8 @@ function reviewsList(orca, repo, opts = {}) {
     hit.behind = true
     reviewsListUncached(orca, repo, opts)
       .then((v) => {
-        if (listShared.get(key) !== hit) return // cleared meanwhile (an approval, a merge): that read is the newer one
+        if (listShared.get(key) !== hit) return
+        if (v.scanFailed) return backoff(hit)
         remember(listShared, key, { at: Date.now(), p: Promise.resolve(v), value: v }, 20)
         const shown = (r) => JSON.stringify([r.items, r.errors, r.providers]) // what the panel draws: an error or a sign-in that changed counts too
         if (shown(v) !== shown(hit.value)) orca.panels.post?.('reviews.changed', {})
@@ -3498,7 +3538,7 @@ function reviewsList(orca, repo, opts = {}) {
       .catch(() => {})
       .finally(() => (hit.behind = false))
   }
-  return Promise.resolve(hit.value) // the last list stays the answer until the read behind it ends
+  return hit.value // the last list stays the answer until the read behind it ends
 }
 async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, merged = mergedOnly } = {}) {
   const where = await repoWhere(repo)
@@ -3506,8 +3546,13 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   const errors = []
   let moreMerged = false
   let mergedTotal = null
-  const others = await orcaRemotes(orca).catch(() => []) // the repos open in Orca: their open ones, and their merged ones for All
-  const hosts = await forgeHosts(orca, where)
+  // Both discovery caches must see the same scan, even on failure. A hit in both needs no scan.
+  let scan
+  const workspaces = () => (scan ??= listWorkspaces(orca))
+  const others = await orcaRemotes(workspaces).catch(() => [])
+  const hosts = await forgeHosts(workspaces, where)
+  const scanFailed = (await scan)?.scanFailed
+  if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
   const install = canInstall()
   // via: 'gh' | 'glab' (the CLI is signed in) or 'git' (the saved Git login), null when neither
   const providers = (await Promise.all(
@@ -3569,7 +3614,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   await pool(items.filter((it) => it.state === 'open').slice(0, 80), 4, async (it) => {
     it.canMerge = await canMergeIn(it).catch(() => null)
   })
-  return { items, providers, errors, moreMerged, mergedTotal, repoPath: where?.path || null, repoHost: where?.host || null }
+  return { items, providers, errors, moreMerged, mergedTotal, repoPath: where?.path || null, repoHost: where?.host || null, scanFailed }
 }
 
 /** A review item as an API target, and how to reach it (gh/glab or the saved Git login). */
@@ -4819,7 +4864,8 @@ const ops = {
     // A worktree Orca shows as a workspace: let Orca remove it first. It stops the workspace's
     // terminals (on Windows git cannot delete a folder a terminal is still in) and drops it from the sidebar.
     // (Orca's CLI names worktrees on this machine by path; one on a remote host is removed with git there)
-    if (ORCA && !currentHost() && (await listWorkspaces(ORCA)).some((x) => norm(x.path) === norm(p))) {
+    const scan = ORCA && !currentHost() && await listWorkspaces(ORCA)
+    if (scan && (scan.scanFailed || scan.rows.some((x) => norm(x.path) === norm(p)))) {
       const cli = ['worktree', 'rm', '--worktree', `path:${p}`, '--json']
       if (a.force) cli.push('--force')
       const res = await runProc(ORCA_BIN, cli, { timeout: 60_000 })
@@ -5275,31 +5321,31 @@ export default function activate(orca) {
   // The repository the status bar last showed: what the person sees when they press it, used when
   // the focused workspace cannot be told apart at that moment (no terminal yet, same name and branch).
   let lastRepo = null
-  async function resolveFocused() {
-    const workspaces = await listWorkspaces(orca)
+  async function resolveFocused(withNames = false) {
+    const { rows, scanFailed } = await listWorkspaces(orca)
+    const workspaces = withNames ? await namedWorkspaces(orca, rows) : rows
     let focused = null
     let ctx = null
     try {
       ctx = await orca.host.call('workspace.readContext', {})
     } catch {}
     if (ctx) {
-      // Best: a terminal of the focused workspace tells us its exact worktree path.
-      if (ctx.terminals?.length) {
+      if (ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
+      if (!focused && ctx.terminals?.length) {
         const map = await terminalWorktrees()
         focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
       }
-      // A paired server's workspace has no terminal Orca lists here: its id names it.
-      if (!focused && ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
-      // Otherwise match by name and branch, but only when that is unambiguous.
-      if (!focused) {
+      // Old rows can identify a workspace by ID, but a new one can reuse its name and branch.
+      if (!focused && !scanFailed) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
         if (hits.length === 1) focused = hits[0].path
       }
     }
     if (focused) lastRepo = focused
+    else if (scanFailed) return { focused, workspaces, unresolved: true, error: WORKSPACES_UNAVAILABLE }
     return { focused, workspaces }
   }
-  orca.panels.handle('repo.resolve', () => resolveFocused())
+  orca.panels.handle('repo.resolve', (input) => resolveFocused(!input?.focusOnly))
 
   // servers: list, add, change, remove, and the repositories found on them
   orca.panels.handle('servers.repos', ({ refresh } = {}) => serverRepos({ refresh: !!refresh, wait: refresh ? 20_000 : 1500 }))
@@ -5426,8 +5472,10 @@ Click to open Git Control`
   let lastFocused = null
   let opening = Promise.resolve()
   // Older Orca builds have no worker events; the rest of the plugin works without them.
-  orca.events?.on?.('workspace.changed', () => {
-    forgetFocusCaches() // a new focus: look it up again, and update the status bar now
+  orca.events?.on?.('workspace.changed', (event) => {
+    termCache = null
+    const id = event?.context?.workspaceId
+    if (!id || !wsCache?.list?.some((w) => w.id === id)) wsCache = null
     barDelay = 4000
     updateStatusBar()
     scheduleBar()
@@ -5515,8 +5563,7 @@ Click to open Git Control`
   orca.panels.handle('reviews.queueState', () => mergeQueueState())
   orca.panels.handle('reviews.setup', async ({ host, step } = {}) => {
     // same terminal setup as the merge request dialog, for a host instead of a repository
-    setupCommand(step, host) // validates before looking up workspaces
-    return runSetup(orca, (await listWorkspaces(orca)).find((w) => !w.host), step, host, 'Review inbox setup')
+    return runSetup(orca, null, step, host, 'Review inbox setup')
   })
   orca.panels.handle('ai.mrDescription', async (input = {}) => aiMrDescription(req(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('reviews.diff', async (input = {}) => {
@@ -5657,7 +5704,7 @@ Click to open Git Control`
         scan = (await orca.host.call('settings.get', {})).settings.scanFolders || ''
       } catch {}
       // in the background: no ssh to the servers' found projects every two minutes
-      const { repos } = await reposOverview(await listWorkspaces(orca).catch(() => []), scan, { servers: false })
+      const { repos } = await reposOverview(await namedWorkspaces(orca).catch(() => []), scan, { servers: false })
       const ok = repos.filter((r) => !r.error)
       const busy = ok.filter((r) => r.changes || r.ahead || r.behind || r.conflicts || r.state)
       const bad = ok.some((r) => r.conflicts || r.state)
@@ -5703,7 +5750,7 @@ Click to open Git Control`
     try {
       scan = (await orca.host.call('settings.get', {})).settings.scanFolders || ''
     } catch {}
-    return reposOverview(await listWorkspaces(orca).catch(() => []), scan)
+    return reposOverview(await namedWorkspaces(orca).catch(() => []), scan)
   })
 
   orca.panels.handle('repos.tagPatterns', ({ repos = [] } = {}) => tagPatterns(repos.map((r) => req(r, 'repo'))))
@@ -5724,9 +5771,17 @@ Click to open Git Control`
     }
   })
 
-  // Show a worktree in Orca when Orca knows it as a workspace.
-  orca.panels.handle('worktree.open', async ({ path: p } = {}) => {
-    const ws = (await listWorkspaces(orca)).find((w) => isWorkspaceOf(w, p))
+  // Let the panel check its choice after the potentially slow workspace lookup.
+  orca.panels.handle('worktree.resolve', async ({ path: p } = {}) => {
+    const { rows, scanFailed } = await listWorkspaces(orca)
+    // Focusing a worktree needs a verified ID. worktree.open can still use one resolved earlier.
+    if (scanFailed) return { workspaceId: null, error: WORKSPACES_UNAVAILABLE }
+    const ws = rows.find((w) => isWorkspaceOf(w, p))
+    return { workspaceId: ws?.id ?? null }
+  })
+  orca.panels.handle('worktree.open', async ({ path: p, workspaceId } = {}) => {
+    // Never wait for a fresh list between the panel's check and host navigation.
+    const ws = lastWorkspaceList.find((w) => w.id === workspaceId && isWorkspaceOf(w, p))
     if (!ws || !orca.host.has('workspace.open')) return { opened: false }
     try {
       await orca.host.call('workspace.open', { workspaceId: ws.id })

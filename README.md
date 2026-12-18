@@ -196,6 +196,10 @@ Workspaces on a paired Orca server (a remote server Orca runs on another machine
 the server over, or the address it is paired at. Git hooks on a server run with your login shell's `PATH`,
 so what they call from a version manager (`pnpm`, `node`) is found.
 
+When you switch workspaces, Git Control checks the selected repository first. While Git responds,
+the sidebar can show a read-only preview of recent file names or commit subjects. Repository actions
+become available when the live status arrives.
+
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
 ↑ ↓ (or j k) move, Enter opens, / searches and Esc closes. **Ctrl+Z** undoes the last action.

@@ -7,6 +7,19 @@
 // Anything else fails.
 import fs from 'node:fs'
 const [a, b] = process.argv.slice(2)
+// remote-ops also uses this binary for forge discovery. One fake GitLab host has an empty inbox.
+if (process.env.FAKE_GITLAB_HOST) {
+  if (a === '--version') process.exit(0)
+  if (process.argv.includes(process.env.FAKE_GITLAB_HOST)) {
+    if (a === 'auth' && b === 'status') process.exit(0)
+    if (a === 'api') {
+      fs.appendFileSync(process.env.FAKE_ORCA_LOG, 'glab ' + process.argv.at(-1) + '\n')
+      process.stdout.write(process.argv.at(-1) === 'user' ? '{"username":"tester"}' : '[]')
+      process.exit(0)
+    }
+  }
+}
+if (a === 'worktree' && b === 'rm' && process.env.FAKE_ORCA_LOG) fs.appendFileSync(process.env.FAKE_ORCA_LOG, `worktree rm ${process.argv[5]}\n`)
 if (`${a} ${b}` === 'environment list') {
   process.stdout.write(JSON.stringify({ ok: true, result: { environments: JSON.parse(process.env.FAKE_ORCA_ENVS || '[]') } }) + '\n')
   process.exit(0)
