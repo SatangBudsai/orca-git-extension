@@ -278,6 +278,7 @@ const bot = [
   mdHtml('x <!--\n'.repeat(20000) + '> -->')
   mdHtml('x <!--\n-->\n'.repeat(20000))
   mdHtml('https://x.dev/a_ '.repeat(20000))
+  mdHtml('_' + 'a'.repeat(100000) + ' https://x.dev/' + '_'.repeat(100000))
   ok(performance.now() - t0 < 800, 'speed: backtick runs and many comments render fast', `${Math.round(performance.now() - t0)} ms`)
   const r1 = mdHtml('Use <!-- to open a comment\n---\nClose it with --> later.')
   ok(r1.includes('to open a comment') && r1.includes('Close it with'), 'comment: an inline <!-- stops at a rule or underline', r1)

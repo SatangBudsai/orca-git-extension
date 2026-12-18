@@ -9270,7 +9270,8 @@ function mdHtml(src) {
           if (url && img) return `\u0001${urls.push(unent(url)) - 1}\u0001${put(`<span class="md-img">${text.replace(/\u0001\d+\u0001|[\u0002\u0003]/g, '') || 'image'}</span>`)}\u0002`
           if (url) return text ? `\u0001${urls.push(unent(url)) - 1}\u0001${text}\u0002` : m
           if (auto) return put(`<a href="${unent(auto)}" data-ext="1">${auto}</a>`)
-          const link = bare.slice(0, mdUrlEnd(bare, (ch) => pre === ch || whole.lastIndexOf(ch, at) >= 0))
+          const seen = {} // each delimiter is looked up once per URL
+          const link = bare.slice(0, mdUrlEnd(bare, (ch) => (seen[ch] ??= pre === ch || whole.lastIndexOf(ch, at) >= 0)))
           return `${pre}${put(`<a href="${unent(link)}" data-ext="1">${link}</a>`)}${bare.slice(link.length)}`
         }
       )
