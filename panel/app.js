@@ -9165,7 +9165,7 @@ function mdStripComments(src) {
   const ends = (l) => !l.trim() || l.includes('|') || MD_BLOCK.test(l) || MD_HR.test(l) || /^\s{0,3}(=+|-+)\s*$/.test(l)
   // Code spans masked out; in a table row each cell pairs its own backticks, as the table renderer reads them.
   const sp = (c) => ' '.repeat(c.length)
-  const maskOf = (t) => (t.includes('|') ? t.split('|').map((cell) => mdCode(cell, sp)).join('|') : mdCode(t, sp))
+  const maskOf = (t, row) => (row ? t.split('|').map((cell) => mdCode(cell, sp)).join('|') : mdCode(t, sp))
   const lineAt = (k) => src.slice(k, src.indexOf('\n', k) < 0 ? src.length : src.indexOf('\n', k))
   const parts = [] // the output, joined once at the end
   let head = '' // the first characters of the current output line, enough to spot a block marker
@@ -9178,8 +9178,7 @@ function mdStripComments(src) {
   let close = -1 // the last --> search: searches only move forward, so its answer is reused while it holds
   let from = Infinity
   const nextClose = (k) => (k >= from && (close < 0 || close >= k) ? close : ((from = k), (close = src.indexOf('-->', k))))
-  // pipe: the current output line already holds a |
-  let pipe = false
+  let row = false // the current line is a table row
   let shown = -1 // up to here an opener after text is known to have no --> in reach
   while (pos < src.length) {
     let eol = src.indexOf('\n', pos)
@@ -9189,7 +9188,12 @@ function mdStripComments(src) {
     const nl = eol < src.length ? '\n' : ''
     const isFence = lineStart && /^```/.test(seg)
     if (isFence) fence = !fence
-    let masked = fence || isFence ? '' : maskOf(seg)
+    // A table row: a line with | that is a separator, sits right above one, or follows another row.
+    if (lineStart) {
+      const nextLine = lineAt(eol + 1)
+      row = seg.includes('|') && (MD_SEP.test(seg.trim()) || MD_SEP.test(nextLine.trim()) || row)
+    }
+    let masked = fence || isFence ? '' : maskOf(seg, row)
     let next = -1 // where the text goes on after a comment that closed on a later line
     let done = 0 // the part of this line already written out
     let remask = 0
@@ -9206,31 +9210,30 @@ function mdStripComments(src) {
         if (ok && c > eol) {
           // A block line or a table row keeps its comment on the line; no later opener here closes on it either.
           if (block === undefined) {
-            block = MD_BLOCK.test((lineStart ? '' : head) + seg) || (!lineStart && pipe) || seg.includes('|')
+            block = MD_BLOCK.test((lineStart ? '' : head) + seg) || row
           }
           if (block) break
           // Every line after the opener's, up to the one holding -->, must still belong to the paragraph.
           for (let k = eol + 1; ok && k <= c; k = src.indexOf('\n', k) + 1 || src.length + 1)
             if (ends(lineAt(k))) (ok = false), (shown = k)
-        } else if (ok && seg.slice(open, c - pos).includes('|')) ok = false
+        } else if (ok && row && seg.slice(open, c - pos).includes('|')) ok = false
       }
       if (!ok) continue
       write(seg.slice(done, open) + ' ')
-      if (seg.slice(done, open).includes('|')) pipe = true
       // A comment closed on this line: go on in the same scan. A backtick inside it no longer pairs with later
       // ones, so the rest is masked again; after 50 such comments on one line the rest is shown as written.
       if (c < eol) {
         done = c + 3 - pos
         if (seg.slice(open, done).includes('`')) {
           if (++remask > 50) break
-          masked = ' '.repeat(done) + maskOf(seg.slice(done))
+          masked = ' '.repeat(done) + maskOf(seg.slice(done), row)
         }
       } else {
         next = c + 3
         break
       }
     }
-    if (next < 0) write(seg.slice(done) + nl), (pos = eol + 1), (head = ''), (pipe = false)
+    if (next < 0) write(seg.slice(done) + nl), (pos = eol + 1), (head = '')
     else pos = next
   }
   return parts.join('')

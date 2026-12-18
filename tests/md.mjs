@@ -325,5 +325,11 @@ const bot = [
   has(mdHtml('_https://x.dev/b_'), 'href="https://x.dev/b"', 'link: underscores around a URL are still cut')
 }
 
+// PR bot review 3.
+{
+  has(mdHtml('Run `printf "<!-- hidden -->" | cat` to reproduce'), '<code>printf &quot;&lt;!-- hidden --&gt;&quot; | cat</code>', 'code: a pipe inside code outside a table keeps the span whole')
+  lacks(mdHtml('Note <!-- a | b --> done'), 'a | b', 'comment: a pipe inside a comment outside a table still hides it')
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')
 process.exit(fails ? 1 : 0)
