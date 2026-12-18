@@ -9108,12 +9108,14 @@ const MD_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const MD_MAX_COLS = 64
 // Where a bare URL ends: trailing punctuation and closing marks belong to the sentence (as on GitHub). A loop, not a
 // trailing regex, so a long run of dots stays linear.
-const mdUrlEnd = (u) => {
+// Where a bare URL ends: trailing punctuation and quotes are text. A trailing *, _ or ~ is only cut when the
+// same character appears earlier on the line (seen), so it can close emphasis; otherwise it is part of the URL.
+const mdUrlEnd = (u, seen = () => false) => {
   let end = u.length
   for (;;) {
     if (u.endsWith('&quot;', end)) end -= 6
     else if (u.endsWith('&#39;', end)) end -= 5
-    else if (/[*_~.,:;!?]/.test(u[end - 1] || '')) end--
+    else if (/[.,:;!?]/.test(u[end - 1] || '') || (/[*_~]/.test(u[end - 1] || '') && seen(u[end - 1]))) end--
     else return end
   }
 }
@@ -9262,13 +9264,13 @@ function mdHtml(src) {
       // URLs keep one level of balanced parentheses, and never contain [ or an unbalanced ( so a failed match ends early.
       .replace(
         /(\u0001\d+\u0001[^\u0001\u0002]*\u0002)|(!?)\[([^[\]]*)\]\((https?:\/\/(?:[^\s()[\]\u0000-\u0003]|\([^\s()[\]\u0000-\u0003]*\))+)\)|&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s\u0000-\u0003])+)&gt;|(^|[\s(*_~]|&gt;)(https?:\/\/(?:(?!&lt;|&gt;)[^\s<()[\]\u0000-\u0003]|\((?:(?!&lt;|&gt;)[^\s<()[\]\u0000-\u0003])*\))+)/g,
-        (m, anchor, img, text, url, auto, pre, bare) => {
+        (m, anchor, img, text, url, auto, pre, bare, at, whole) => {
           // An HTML link already set aside keeps its label as written: nothing inside it is linked again.
           if (anchor) return anchor
           if (url && img) return `\u0001${urls.push(unent(url)) - 1}\u0001${put(`<span class="md-img">${text.replace(/\u0001\d+\u0001|[\u0002\u0003]/g, '') || 'image'}</span>`)}\u0002`
           if (url) return text ? `\u0001${urls.push(unent(url)) - 1}\u0001${text}\u0002` : m
           if (auto) return put(`<a href="${unent(auto)}" data-ext="1">${auto}</a>`)
-          const link = bare.slice(0, mdUrlEnd(bare))
+          const link = bare.slice(0, mdUrlEnd(bare, (ch) => pre === ch || whole.lastIndexOf(ch, at) >= 0))
           return `${pre}${put(`<a href="${unent(link)}" data-ext="1">${link}</a>`)}${bare.slice(link.length)}`
         }
       )

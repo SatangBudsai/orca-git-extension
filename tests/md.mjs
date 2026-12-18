@@ -277,6 +277,7 @@ const bot = [
   mdHtml('a <!--\n' + '--> <!--\n'.repeat(100000))
   mdHtml('x <!--\n'.repeat(20000) + '> -->')
   mdHtml('x <!--\n-->\n'.repeat(20000))
+  mdHtml('https://x.dev/a_ '.repeat(20000))
   ok(performance.now() - t0 < 800, 'speed: backtick runs and many comments render fast', `${Math.round(performance.now() - t0)} ms`)
   const r1 = mdHtml('Use <!-- to open a comment\n---\nClose it with --> later.')
   ok(r1.includes('to open a comment') && r1.includes('Close it with'), 'comment: an inline <!-- stops at a rule or underline', r1)
@@ -313,6 +314,14 @@ const bot = [
   has(r, 'Important', 'table: a comment never spans cells')
   const rows = mdHtml('| Token | Meaning |\n| --- | --- |\n| <!-- | Opens comment |\n| Important | Must stay visible |\n| --> | Closes comment |')
   ok(rows.includes('Must stay visible') && rows.includes('Opens comment'), 'table: a comment never spans rows', rows)
+}
+
+// PR bot review.
+{
+  has(mdHtml('See https://github.com/org/repo/tree/release_ now'), 'href="https://github.com/org/repo/tree/release_"', 'link: a trailing _ that opens no emphasis stays in the URL')
+  has(mdHtml('Branch https://x.dev/a~ and https://x.dev/b*'), 'href="https://x.dev/a~"', 'link: a trailing ~ stays in the URL')
+  has(mdHtml('**https://x.dev/a** and _https://x.dev/b_'), 'href="https://x.dev/a"', 'link: emphasis around a URL is still cut')
+  has(mdHtml('_https://x.dev/b_'), 'href="https://x.dev/b"', 'link: underscores around a URL are still cut')
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')
