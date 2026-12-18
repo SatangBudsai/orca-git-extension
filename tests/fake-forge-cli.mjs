@@ -1,21 +1,93 @@
 // A stand-in for gh and glab in tests (any OS), started by the worker with Node because its path ends
-// in .mjs. It answers what the worker asks of the tools: `--version`, `auth status --hostname <host>`
-// and `api --hostname <host> -X <method> <path>`, the last one by asking the stand-in service at
-// FAKE_FORGE_URL with the test token. FAKE_FORGE_KIND (github or gitlab) picks the token header and the
-// path prefix; FAKE_FORGE_CLI_LOG names a file that gets each call's arguments as one JSON line.
+// in .mjs. It answers what the worker asks of the tools: `--version`, `auth status --hostname <host>`,
+// `api ...` (with or without `-X`, forwarding every `-H`), and `gh pr view` / `gh pr diff`, by asking
+// the stand-in service at FAKE_FORGE_URL with the test token. FAKE_FORGE_KIND (github or gitlab) picks
+// the token header and the path prefix; FAKE_FORGE_CLI_LOG names a file that gets each call's arguments
+// as one JSON line.
 import fs from 'node:fs'
 
 const args = process.argv.slice(2)
 if (process.env.FAKE_FORGE_CLI_LOG) fs.appendFileSync(process.env.FAKE_FORGE_CLI_LOG, JSON.stringify(args) + '\n')
 if (args[0] === '--version' || args[0] === 'auth') process.exit(0)
-if (args[0] !== 'api') process.exit(1)
+
+process.stdout.on('error', () => process.exit(0))
 
 const github = process.env.FAKE_FORGE_KIND === 'github'
-const method = args[args.indexOf('-X') + 1] || 'GET'
-const apiPath = args[args.indexOf('-X') + 2]
-const res = await fetch(process.env.FAKE_FORGE_URL + (github ? '/' : '/api/v4/') + apiPath, {
-  method,
-  headers: github ? { Authorization: 'Bearer TESTTOKEN' } : { 'PRIVATE-TOKEN': 'TESTTOKEN' }
-})
-process.stdout.write(await res.text())
-process.exit(res.status >= 400 ? 1 : 0)
+const base = process.env.FAKE_FORGE_URL || ''
+const authHeaders = github ? { Authorization: 'Bearer TESTTOKEN' } : { 'PRIVATE-TOKEN': 'TESTTOKEN' }
+
+async function streamOrFail(res) {
+  if (res.status >= 400) {
+    const text = await res.text().catch(() => '')
+    process.stderr.write(`HTTP ${res.status}${text ? ': ' + text : ''}\n`)
+    process.exitCode = 1
+    return
+  }
+  if (res.body) {
+    for await (const chunk of res.body) {
+      if (!process.stdout.write(chunk)) await new Promise((r) => process.stdout.once('drain', r))
+    }
+  }
+}
+
+if (args[0] === 'api') {
+  let method = 'GET'
+  let apiPath = ''
+  const headers = { ...authHeaders }
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--hostname' || a === '--input' || a === '-f' || a === '-F') {
+      i++
+      continue
+    }
+    if (a === '-X' || a === '--method') {
+      method = args[++i] || 'GET'
+      continue
+    }
+    if (a === '-H' || a === '--header') {
+      const h = args[++i] || ''
+      const colon = h.indexOf(':')
+      if (colon > 0) headers[h.slice(0, colon).trim()] = h.slice(colon + 1).trim()
+      continue
+    }
+    if (!a.startsWith('-')) apiPath = a
+  }
+  if (!apiPath) process.exit(1)
+  let body
+  if (args.includes('--input')) {
+    body = ''
+    for await (const chunk of process.stdin) body += chunk
+  }
+  const res = await fetch(base + (github ? '/' : '/api/v4/') + apiPath.replace(/^\/+/, ''), { method, headers, body })
+  await streamOrFail(res)
+} else if (github && args[0] === 'pr' && (args[1] === 'view' || args[1] === 'diff')) {
+  const m = String(args[2] || '').match(/\/([^/]+\/[^/]+)\/pull\/(\d+)/)
+  if (!m) process.exit(1)
+  const apiUrl = `${base}/repos/${m[1]}/pulls/${m[2]}`
+  if (args[1] === 'diff') {
+    const res = await fetch(apiUrl, { headers: { ...authHeaders, Accept: 'application/vnd.github.diff' } })
+    await streamOrFail(res)
+  } else {
+    const res = await fetch(apiUrl, { headers: { ...authHeaders } })
+    if (res.status >= 400) {
+      await streamOrFail(res)
+    } else {
+      const p = await res.json()
+      const full = p.head?.repo?.full_name || null
+      const [owner, name] = full ? full.split('/') : [null, null]
+      process.stdout.write(
+        JSON.stringify({
+          title: p.title || '',
+          body: p.body || '',
+          baseRefName: p.base?.ref || '',
+          headRefName: p.head?.ref || '',
+          headRefOid: p.head?.sha || '',
+          headRepository: name ? { name } : null,
+          headRepositoryOwner: owner ? { login: owner } : null
+        })
+      )
+    }
+  }
+} else {
+  process.exit(1)
+}

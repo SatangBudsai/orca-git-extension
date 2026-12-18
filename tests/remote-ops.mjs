@@ -170,6 +170,21 @@ try {
   await op('writeWorkFile', { file: 'dir one/b.txt', text: 'hello\n', stage: true })
   ok(fs.readFileSync(path.join(repo, 'dir one/b.txt'), 'utf8') === 'hello\n' && /dir one\/b.txt/.test(g(repo, 'diff', '--cached', '--name-only')), 'writeWorkFile on the host, staged')
   ok((await op('readWorkFile', { file: 'dir one/b.txt' })) === 'hello\n', 'readWorkFile on the host')
+  {
+    const { fsx, onHost } = await import(pathToFileURL(path.resolve(ROOT, '../worker/hosts.mjs')).href)
+    const remoteSize = await onHost(HOST, () => fsx.size(sp(path.join(repo, 'dir one/b.txt'))))
+    ok(remoteSize === 6, 'fsx.size on the host', String(remoteSize))
+    write('a.txt', 'edited\n')
+    const [rHead, lHead, rWork, lWork] = await Promise.all([
+      op('fileText', { ref: 'HEAD', file: 'a.txt' }, R),
+      op('fileText', { ref: 'HEAD', file: 'a.txt' }, repo),
+      op('fileText', { ref: '', file: 'a.txt' }, R),
+      op('fileText', { ref: '', file: 'a.txt' }, repo)
+    ])
+    ok(JSON.stringify(rHead) === JSON.stringify(lHead) && rHead.text === '2\n', 'fileText HEAD matches local over ssh', JSON.stringify(rHead))
+    ok(JSON.stringify(rWork) === JSON.stringify(lWork) && rWork.text === 'edited\n', 'fileText working tree matches local over ssh', JSON.stringify(rWork))
+    g(repo, 'checkout', '--', 'a.txt')
+  }
   const outside = await op('readWorkFile', { file: '../outside.txt' }).then(() => null, (e) => e)
   ok(outside && /outside the repository/.test(outside.message), 'outside path rejected on the host', outside?.message)
   fs.writeFileSync(path.join(W, 'secret.txt'), 's')

@@ -59,6 +59,10 @@ comments, its commits and changes. Under the description sits the merge box, lai
 pipeline, the approvals with **Approve** on the right (or **Revoke**), then **Merge now** with *Delete source
 branch* and *Squash commits* (or **Merge when pipeline passes**), or the reason it cannot be merged yet.
 **Explain**, **AI review**, **Comment** and **Request changes** are at the bottom.
+The open page refreshes every 15 seconds while visible. Click **Refresh** at the top to check sooner.
+Activity shows the newest comments first. Click **Newest first** to reverse the order.
+On open GitLab merge requests, click **Edit** beside **Reviewers** to add or remove project members.
+On GitLab Community Edition, choosing a different reviewer replaces the current one when you click **Save**.
 
 On a branch that is not the default branch, the branch row has a **Create MR** (**Create PR** on GitHub and Bitbucket) button next to Repo Overview that opens the create dialog for the current branch; once the branch has an open merge request, a pill with its number (and **Draft**) takes its place and opens that merge request's page.
 
@@ -199,6 +203,7 @@ so what they call from a version manager (`pnpm`, `node`) is found.
 the sidebar each keep their own level.
 
 ### And also
+- **Diff views**: read any diff as **Unified**, **Split** or **Compare**, where Compare shows a file list beside the whole file, old and new side by side, with unchanged parts folded
 - **Fetch, Pull, Push** show how many commits wait (↑ green to push, ↓ amber to pull, red when the branch
   and its remote have gone separate ways), animate while they run and say what changed
 - **Branches, tags and remotes** in the sidebar; **Worktrees**, **Stash** and **Reflog** tabs
