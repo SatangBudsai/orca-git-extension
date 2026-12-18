@@ -1286,6 +1286,17 @@ html.light .tip { background: #fff; }
 .md blockquote { margin: 0 0 8px; padding: 0 12px; border-left: 2px solid var(--line-hi); color: var(--t2); }
 .md a { color: var(--ren); text-decoration: none; }
 .md a:hover { text-decoration: underline; }
+.md .md-table { margin: 0 0 8px; overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 12px; line-height: 18px; overflow-wrap: normal; }
+.md th, .md td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.md th { background: var(--raised); font-weight: 600; }
+.md th:empty { padding: 0; }
+.md hr { margin: 12px 0; border: 0; border-top: 1px solid var(--line); }
+.md details { margin: 0 0 8px; }
+.md summary { cursor: pointer; color: var(--t2); }
+.md .md-img { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; line-height: 16px; color: var(--t2); }
+.md a .md-img { color: var(--ren); border-color: currentColor; }
+.md sub, .md sup, .md small { font-size: 11px; color: var(--t2); }
 @media (max-width: 820px) {
   .sheet.mr-detail { width: 100%; }
   .mrd-overview { grid-template-columns: 1fr; padding: 16px; }
@@ -11248,25 +11259,225 @@ async function reviewDialog(it, preset = 'approve') {
 /* =========================================================================
    Merge request detail: read it first, decide inside (like GitHub / GitLab)
    ========================================================================= */
-/** Small, safe Markdown: everything is escaped first, then a few marks become tags. Links open outside. */
-function mdRender(src) {
+/*@md*/
+const MD_EMOJI = {
+  hourglass_flowing_sand: '⏳', hourglass: '⌛', white_check_mark: '✅', heavy_check_mark: '✔️', ballot_box_with_check: '☑️',
+  x: '❌', negative_squared_cross_mark: '❎', warning: '⚠️', no_entry: '⛔', no_entry_sign: '🚫', stop_sign: '🛑',
+  red_circle: '🔴', orange_circle: '🟠', yellow_circle: '🟡', green_circle: '🟢', large_blue_circle: '🔵', blue_circle: '🔵',
+  white_circle: '⚪', black_circle: '⚫', rocket: '🚀', tada: '🎉', sparkles: '✨', bug: '🐛', fire: '🔥', zap: '⚡', boom: '💥',
+  construction: '🚧', memo: '📝', pencil: '📝', pencil2: '✏️', mag: '🔍', bulb: '💡', lock: '🔒', unlock: '🔓', key: '🔑',
+  robot: '🤖', eyes: '👀', thumbsup: '👍', '+1': '👍', thumbsdown: '👎', '-1': '👎', information_source: 'ℹ️',
+  question: '❓', grey_question: '❔', exclamation: '❗', heavy_exclamation_mark: '❗', checkered_flag: '🏁',
+  wrench: '🔧', hammer: '🔨', hammer_and_wrench: '🛠️', gear: '⚙️', package: '📦', link: '🔗', clipboard: '📋',
+  chart_with_upwards_trend: '📈', chart_with_downwards_trend: '📉', bar_chart: '📊', star: '⭐', recycle: '♻️',
+  arrow_right: '➡️', arrow_left: '⬅️', arrow_up: '⬆️', arrow_down: '⬇️', clock3: '🕒', stopwatch: '⏱️', timer_clock: '⏲️',
+  hourglass_done: '⌛', skull: '💀', shield: '🛡️', test_tube: '🧪', broom: '🧹', speech_balloon: '💬', point_right: '👉'
+}
+const MD_INLINE_TAGS = 'sub|sup|b|i|em|strong|kbd|u|s|del|ins|small|mark'
+// Innermost pair only (no allowed tag inside), so nested tags open up one level per pass.
+const MD_TAG_PAIR = new RegExp(`&lt;(${MD_INLINE_TAGS})&gt;((?:(?!&lt;\\/?(?:${MD_INLINE_TAGS})&gt;)[\\s\\S])*?)&lt;\\/\\1&gt;`, 'gi')
+const MD_SEP = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/
+// A line that starts another block ends a table, as on GitHub and GitLab.
+const MD_BLOCK = /^\s*(>|#{1,6}\s|```|<!--|<\/?details|<\/?summary|[-*+]\s|\d+[.)]\s)/i
+const MD_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
+// More columns than this is not drawn as a table: short rows are padded, so cells would grow as columns × rows.
+const MD_MAX_COLS = 64
+// Where a bare URL ends: trailing punctuation and closing marks belong to the sentence (as on GitHub). A loop, not a
+// trailing regex, so a long run of dots stays linear.
+const mdUrlEnd = (u) => {
+  let end = u.length
+  for (;;) {
+    if (u.endsWith('&quot;', end)) end -= 6
+    else if (u.endsWith('&#39;', end)) end -= 5
+    else if (/[*_~.,:;!?]/.test(u[end - 1] || '')) end--
+    else return end
+  }
+}
+// One attribute of an escaped tag. Attributes are read in order, so a quoted value never counts as an attribute
+// of its own; values may be double-, single- or unquoted.
+// Code spans of a line, in one pass: a backtick run opens a span that the next run of the same length closes;
+// a run with no partner is plain text. Returns [start, end, content] for each span.
+const mdCodeSpans = (str) => {
+  const runs = [...str.matchAll(/`+/g)]
+  const next = new Map() // run length -> indices of runs of that length, and how far they were used
+  runs.forEach((r, k) => {
+    const q = next.get(r[0].length) || { at: 0, list: [] }
+    q.list.push(k)
+    next.set(r[0].length, q)
+  })
+  const spans = []
+  for (let k = 0; k < runs.length; k++) {
+    const q = next.get(runs[k][0].length)
+    while (q.at < q.list.length && q.list[q.at] <= k) q.at++
+    if (q.at >= q.list.length) continue
+    const close = runs[q.list[q.at]]
+    const start = runs[k].index
+    spans.push([start, close.index + close[0].length, str.slice(start + runs[k][0].length, close.index)])
+    while (k + 1 < runs.length && runs[k + 1].index < close.index + close[0].length) k++
+  }
+  return spans
+}
+// The line with each code span replaced by fn(span text, content).
+const mdCode = (str, fn) => {
+  let out = ''
+  let pos = 0
+  for (const [a, b, c] of mdCodeSpans(str)) (out += str.slice(pos, a) + fn(str.slice(a, b), c)), (pos = b)
+  return out + str.slice(pos)
+}
+const mdAttr = (attrs, name) => {
+  for (const m of attrs.matchAll(/([^ \t\n\f\r=]+)(?:[ \t\n\f\r]*=[ \t\n\f\r]*(?:&quot;((?:(?!&quot;)[^<>])*)&quot;|&#39;((?:(?!&#39;)[^<>])*)&#39;|((?:(?!&quot;|&#39;)[^ \t\n\f\r<>])+)))?/g))
+    if (m[1].toLowerCase() === name) return m[2] ?? m[3] ?? m[4] ?? ''
+  return ''
+}
+/** Small, safe Markdown: everything is escaped first, then a few marks and plain tags (no attributes) become tags. */
+// HTML comments, removed from the whole text in one pass before anything else reads it. A <!-- outside code
+// opens a comment that the first --> after it closes, inside code or not. One that starts a line (an HTML
+// block) may span lines, or hide the rest when never closed. One after text stays inside its line when that
+// line is a block (heading, list, quote), else inside its paragraph; unclosed there, it is shown as text.
+function mdStripComments(src) {
+  // A line that ends a paragraph for an opener after text. A table row counts, so no comment crosses cells.
+  const ends = (l) => !l.trim() || l.includes('|') || MD_BLOCK.test(l) || MD_HR.test(l) || /^\s{0,3}(=+|-+)\s*$/.test(l)
+  // Code spans masked out; in a table row each cell pairs its own backticks, as the table renderer reads them.
+  const sp = (c) => ' '.repeat(c.length)
+  const maskOf = (t) => (t.includes('|') ? t.split('|').map((cell) => mdCode(cell, sp)).join('|') : mdCode(t, sp))
+  const lineAt = (k) => src.slice(k, src.indexOf('\n', k) < 0 ? src.length : src.indexOf('\n', k))
+  const parts = [] // the output, joined once at the end
+  let head = '' // the first characters of the current output line, enough to spot a block marker
+  const write = (t) => {
+    parts.push(t)
+    if (head.length < 64) head += t.slice(0, 64)
+  }
+  let pos = 0
+  let fence = false
+  let close = -1 // the last --> search: searches only move forward, so its answer is reused while it holds
+  let from = Infinity
+  const nextClose = (k) => (k >= from && (close < 0 || close >= k) ? close : ((from = k), (close = src.indexOf('-->', k))))
+  // pipe: the current output line already holds a |
+  let pipe = false
+  let shown = -1 // up to here an opener after text is known to have no --> in reach
+  while (pos < src.length) {
+    let eol = src.indexOf('\n', pos)
+    if (eol < 0) eol = src.length
+    const lineStart = pos === 0 || src[pos - 1] === '\n'
+    const seg = src.slice(pos, eol)
+    const nl = eol < src.length ? '\n' : ''
+    const isFence = lineStart && /^```/.test(seg)
+    if (isFence) fence = !fence
+    let masked = fence || isFence ? '' : maskOf(seg)
+    let next = -1 // where the text goes on after a comment that closed on a later line
+    let done = 0 // the part of this line already written out
+    let remask = 0
+    let block // the logical line (what is left of it after an earlier comment) starts a block; read once
+    for (let open = masked.indexOf('<!--'); open >= 0; open = masked.indexOf('<!--', Math.max(open + 4, done))) {
+      const at = pos + open
+      const c = nextClose(at + 4)
+      let ok
+      if (lineStart && !done && /^\s{0,3}$/.test(seg.slice(0, open))) {
+        if (c < 0) return parts.join('') + seg.slice(0, open)
+        ok = true
+      } else {
+        ok = at >= shown && c >= 0
+        if (ok && c > eol) {
+          // A block line or a table row keeps its comment on the line; no later opener here closes on it either.
+          if (block === undefined) {
+            block = MD_BLOCK.test((lineStart ? '' : head) + seg) || (!lineStart && pipe) || seg.includes('|')
+          }
+          if (block) break
+          // Every line after the opener's, up to the one holding -->, must still belong to the paragraph.
+          for (let k = eol + 1; ok && k <= c; k = src.indexOf('\n', k) + 1 || src.length + 1)
+            if (ends(lineAt(k))) (ok = false), (shown = k)
+        } else if (ok && seg.slice(open, c - pos).includes('|')) ok = false
+      }
+      if (!ok) continue
+      write(seg.slice(done, open) + ' ')
+      if (seg.slice(done, open).includes('|')) pipe = true
+      // A comment closed on this line: go on in the same scan. A backtick inside it no longer pairs with later
+      // ones, so the rest is masked again; after 50 such comments on one line the rest is shown as written.
+      if (c < eol) {
+        done = c + 3 - pos
+        if (seg.slice(open, done).includes('`')) {
+          if (++remask > 50) break
+          masked = ' '.repeat(done) + maskOf(seg.slice(done))
+        }
+      } else {
+        next = c + 3
+        break
+      }
+    }
+    if (next < 0) write(seg.slice(done) + nl), (pos = eol + 1), (head = ''), (pipe = false)
+    else pos = next
+  }
+  return parts.join('')
+}
+
+function mdHtml(src) {
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-  const inline = (s) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
-      .replace(/(^|[\s(])_([^_\s][^_]*)_(?=$|[\s).,:;!?])/g, '$1<em>$2</em>')
+  // A whole [text](url) link while it is a placeholder: emphasis may wrap it but never cross its edge.
+  const L = '\\u0001\\d+\\u0001[^\\u0001\\u0002]*\\u0002'
+  // A link target is used only when it is plain http(s) text: no placeholder, quote or angle bracket can reach an href.
+  const safeUrl = (u) => /^https?:\/\/[^\s<>"\u0000-\u0003]+$/.test(u)
+  const unent = (u) => u.replace(/&amp;(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi, '&$1;')
+  const inline = (raw) => {
+    // Code spans, bare URLs and link targets are set aside as placeholders, so no later rule can change them.
+    const keep = []
+    const urls = []
+    const put = (html) => `\u0000${keep.push(html) - 1}\u0000`
+    let s = esc(mdCode(raw.replace(/[\u0000-\u0003]/g, ''), (m, c) => put(`<code>${esc(c)}</code>`)))
+      // HTML that GitHub and GitLab draw: comments hidden, images as their alt text, http links kept, wrappers dropped.
+      // Each pattern stops at the next opening of its own kind, so a crafted line stays linear.
+      .replace(/&lt;img\b((?:(?!&gt;|&lt;)[^<>])*)&gt;/gi, (m, at) => (mdAttr(at, 'alt') ? put(`<span class="md-img">${unent(mdAttr(at, 'alt'))}</span>`) : ''))
+      .replace(/&lt;a\b((?:(?!&gt;|&lt;)[^<>])*)&gt;((?:(?!&lt;\/?a\b)[\s\S])*?)&lt;\/a&gt;/gi, (m, at, inner) => {
+        const href = mdAttr(at, 'href')
+        return safeUrl(href) ? `\u0001${urls.push(unent(href)) - 1}\u0001${inner}\u0002` : inner
+      })
+      .replace(/&lt;\/?(?:div|p|center|section)\b(?:(?!&gt;|&lt;)[^<>])*&gt;/gi, ' ')
+      .replace(/&lt;\/?(?:span|picture|source|font)\b(?:(?!&gt;|&lt;)[^<>])*&gt;/gi, '\u0003')
+      .replace(/&lt;br\b(?:(?!&gt;|&lt;)[^<>])*&gt;/gi, '<br>')
       // One pass for both link forms: a second pass matched the URL inside the href written by the first
       // and broke out of its quotes, so a PR description could add an event handler to the link.
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, text, url, pre, bare) =>
-        url ? `<a href="${url}" data-ext="1">${text}</a>` : `${pre}<a href="${bare}" data-ext="1">${bare}</a>`)
-  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n')
+      // URLs keep one level of balanced parentheses, and never contain [ or an unbalanced ( so a failed match ends early.
+      .replace(
+        /(\u0001\d+\u0001[^\u0001\u0002]*\u0002)|(!?)\[([^[\]]*)\]\((https?:\/\/(?:[^\s()[\]\u0000-\u0003]|\([^\s()[\]\u0000-\u0003]*\))+)\)|&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s\u0000-\u0003])+)&gt;|(^|[\s(*_~]|&gt;)(https?:\/\/(?:(?!&lt;|&gt;)[^\s<()[\]\u0000-\u0003]|\((?:(?!&lt;|&gt;)[^\s<()[\]\u0000-\u0003])*\))+)/g,
+        (m, anchor, img, text, url, auto, pre, bare) => {
+          // An HTML link already set aside keeps its label as written: nothing inside it is linked again.
+          if (anchor) return anchor
+          if (url && img) return `\u0001${urls.push(unent(url)) - 1}\u0001${put(`<span class="md-img">${text.replace(/\u0001\d+\u0001|[\u0002\u0003]/g, '') || 'image'}</span>`)}\u0002`
+          if (url) return text ? `\u0001${urls.push(unent(url)) - 1}\u0001${text}\u0002` : m
+          if (auto) return put(`<a href="${unent(auto)}" data-ext="1">${auto}</a>`)
+          const link = bare.slice(0, mdUrlEnd(bare))
+          return `${pre}${put(`<a href="${unent(link)}" data-ext="1">${link}</a>`)}${bare.slice(link.length)}`
+        }
+      )
+    for (let n = 0, prev; n < 8 && prev !== s; n++) (prev = s), (s = s.replace(MD_TAG_PAIR, (m, tag, inner) => `<${tag.toLowerCase()}>${inner}</${tag.toLowerCase()}>`))
+    s = s
+      .replace(new RegExp(`\\*\\*((?:${L}|[^*\\u0001\\u0002])+)\\*\\*`, 'g'), '<strong>$1</strong>')
+      .replace(new RegExp(`(^|[\\s(>\\u0001])\\*((?:${L}|[^*\\s\\u0001\\u0002])(?:${L}|[^*\\u0001\\u0002])*)\\*`, 'g'), '$1<em>$2</em>')
+      .replace(new RegExp(`(^|[\\s(>\\u0001])_((?:${L}|[^_\\s\\u0001\\u0002])(?:${L}|[^_\\u0001\\u0002])*)_(?=$|[\\s).,:;!?<\\u0002])`, 'g'), '$1<em>$2</em>')
+      .replace(/:([a-z0-9_+-]+):/g, (m, k) => (Object.hasOwn(MD_EMOJI, k) ? MD_EMOJI[k] : m))
+      // Last, so an entity written as text (&lt;b&gt;) never turns into a tag above.
+      .replace(/&amp;(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi, '&$1;')
+    return s
+      .replace(/\u0001(\d+)\u0001/g, (m, n) => `<a href="${urls[n]}" data-ext="1">`)
+      .replace(/\u0002/g, '</a>')
+      .replace(/\u0003/g, '')
+      .replace(/\u0000(\d+)\u0000/g, function back(m, n) {
+        return keep[n].replace(/\u0000(\d+)\u0000/g, back)
+      })
+  }
+  const cells = (ln) => {
+    let s = ln.trim()
+    if (s.startsWith('|')) s = s.slice(1)
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1)
+    return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'))
+  }
+  // Placeholder characters become spaces first, so every step below reads the same text.
+  const lines = mdStripComments(String(src || '').replace(/\r\n/g, '\n').replace(/[\u0000-\u0003]/g, ' ')).split('\n')
   let html = ''
   let list = null
   let code = null
   const closeList = () => list && ((html += `</${list}>`), (list = null))
-  for (const ln of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i]
     if (code !== null) {
       if (/^```/.test(ln)) (html += `<pre><code>${esc(code)}</code></pre>`), (code = null)
       else code += (code ? '\n' : '') + ln
@@ -11277,11 +11488,32 @@ function mdRender(src) {
       code = ''
       continue
     }
-    let m
-    if ((m = ln.match(/^(#{1,6})\s+(.*)/))) {
+    // <!-- outside code (code spans masked as inline() reads them) with no --> after it on this line.
+    let m, t
+    const sepLine = i + 1 < lines.length && ln.includes('|') && lines[i + 1].includes('|') && !MD_BLOCK.test(ln) ? lines[i + 1].trim() : ''
+    const width = sepLine && MD_SEP.test(sepLine) ? cells(ln).length : 0
+    if (width && width <= MD_MAX_COLS && width === cells(sepLine).length) {
+      closeList()
+      const head = cells(ln)
+      const align = cells(sepLine).map((c) => (/^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : /^:-/.test(c) ? 'left' : ''))
+      const cell = (tag, text, k) => `<${tag}${align[k] ? ` style="text-align:${align[k]}"` : ''}>${inline(text || '')}</${tag}>`
+      html += `<div class="md-table"><table><thead><tr>${head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>`
+      for (i += 2; i < lines.length && lines[i].trim() && !MD_BLOCK.test(lines[i]) && !MD_HR.test(lines[i]); i++) {
+        const row = cells(lines[i])
+        html += `<tr>${head.map((_, k) => cell('td', row[k], k)).join('')}</tr>`
+      }
+      i--
+      html += '</tbody></table></div>'
+    } else if ((t = ln.trim()).startsWith('<') && (m = t.match(/^(<details(?:\s+open)?>)?(?:\s*<summary>(.*?)<\/summary>)?(?:\s*(<\/details>))?$/i)) && (m[1] || m[2] !== undefined || m[3])) {
+      closeList()
+      html += (m[1] ? `<details${/open/i.test(m[1]) ? ' open' : ''}>` : '') + (m[2] !== undefined ? `<summary>${inline(m[2])}</summary>` : '') + (m[3] ? '</details>' : '')
+    } else if ((m = ln.match(/^(#{1,6})\s+(.*)/))) {
       closeList()
       const lvl = Math.min(6, m[1].length + 2)
       html += `<h${lvl}>${inline(m[2])}</h${lvl}>`
+    } else if (MD_HR.test(ln)) {
+      closeList()
+      html += '<hr>'
     } else if ((m = ln.match(/^\s*[-*+]\s+(\[[ xX]\]\s+)?(.*)/))) {
       if (list !== 'ul') closeList(), (html += '<ul>'), (list = 'ul')
       const box = m[1] ? `<input type="checkbox" disabled ${/x/i.test(m[1]) ? 'checked' : ''}> ` : ''
@@ -11295,13 +11527,21 @@ function mdRender(src) {
     } else if (!ln.trim()) closeList()
     else {
       closeList()
-      html += `<p>${inline(ln)}</p>`
+      const body = inline(ln)
+      const under = body.trim() && lines[i + 1]?.match(/^\s{0,3}(=+|-+)\s*$/)
+      if (under) (html += `<h${under[1][0] === '=' ? 3 : 4}>${body}</h${under[1][0] === '=' ? 3 : 4}>`), i++
+      else if (body.trim()) html += `<p>${body}</p>`
     }
   }
   if (code !== null) html += `<pre><code>${esc(code)}</code></pre>`
   closeList()
+  return html
+}
+/*@md-end*/
+
+function mdRender(src) {
   const el = h('div', { class: 'md' })
-  el.innerHTML = html
+  el.innerHTML = mdHtml(src)
   el.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-ext]')
     if (!a) return
