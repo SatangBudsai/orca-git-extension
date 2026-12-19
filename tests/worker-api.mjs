@@ -152,6 +152,13 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/comments')) return send(200, [{ user: { login: 'bob' }, body: 'rename', path: 'x.js', line: 4, created_at: '2026-01-01T02:00:00Z' }])
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/commits')) return send(200, [{ sha: 'c0ffee1234', commit: { message: 'Do it\n\nbody', author: { name: 'Me', date: '2026-01-01T00:00:00Z' } } }])
       if (e.method === 'POST' && u === '/repos/o/r/pulls/7/comments') return send(201, { id: 2 })
+      // pipelines (R15): run 7 is in the recent list, run 8 only by its id
+      const run = (id, status, conclusion) => ({ id, name: 'CI', display_title: 'Add b', status, conclusion, head_branch: 'feature', head_sha: HEAD_SHA, event: 'push', actor: { login: 'me' }, run_started_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:05:00Z', html_url: `${B}/o/r/actions/runs/${id}` })
+      if (e.method === 'GET' && u.startsWith('/repos/o/r/actions/runs?')) return send(200, { workflow_runs: [run(7, 'completed', 'failure')] })
+      if (e.method === 'GET' && u === '/repos/o/r/actions/runs/8') return send(200, run(8, 'completed', 'success'))
+      if (e.method === 'GET' && u.startsWith('/repos/o/r/actions/runs/7/jobs')) return send(200, { jobs: [{ id: 9, name: 'build', workflow_name: 'CI', status: 'completed', conclusion: 'failure', html_url: `${B}/o/r/actions/runs/7/job/9`, steps: [] }] })
+      if (e.method === 'GET' && u === '/repos/o/r/actions/jobs/9/logs') return send(200, 'building\nerror: boom\n', 'text/plain')
+      if (e.method === 'POST' && u === '/repos/o/r/actions/runs/7/rerun') return send(201, {})
       if (/\/commits\/\w+\/check-runs$/.test(u)) return send(200, { check_runs: [{ conclusion: 'success' }] })
       if (/\/commits\/\w+\/status$/.test(u)) return send(200, { statuses: [] })
     } else if (KIND === 'bitbucket') {
@@ -190,6 +197,10 @@ const server = http.createServer((rq, rs) => {
         return serveFile(sm[1], sm[3], sm[2])
       }
       if (/\/commit\/\w+\/statuses/.test(path0)) return send(200, { values: [{ state: 'FAILED' }] })
+      // pipelines (R15): one recent run, and run {aaaaaaaa-0000-0000-0000-000000000008} only by its id
+      const bbRun = (uuid, n) => ({ uuid, build_number: n, state: { name: 'COMPLETED', result: { name: 'SUCCESSFUL' } }, target: { type: 'pipeline_ref_target', ref_name: 'feature', commit: { hash: HEAD_SHA } }, trigger: { name: 'PUSH' }, creator: meU, created_on: '2026-01-01T00:00:00Z', completed_on: '2026-01-01T00:05:00Z', duration_in_seconds: 300 })
+      if (e.method === 'GET' && path0 === `${R}/pipelines/`) return send(200, { values: [bbRun('{aaaaaaaa-0000-0000-0000-000000000007}', 7)] })
+      if (e.method === 'GET' && u === `${R}/pipelines/${encodeURIComponent('{aaaaaaaa-0000-0000-0000-000000000008}')}`) return send(200, bbRun('{aaaaaaaa-0000-0000-0000-000000000008}', 8))
     } else {
       const P = '/api/v4'
       const mr = { web_url: `${B}/group/sub/proj/-/merge_requests/3`, iid: 3, project_id: 42, title: 'MR', references: { full: 'group/sub/proj!3' }, author: { username: 'me' }, updated_at: '2026-01-01T00:00:00Z' }
@@ -226,6 +237,14 @@ const server = http.createServer((rq, rs) => {
       if (u.startsWith(`${P}/projects/42/merge_requests/3/notes?`)) return send(200, [{ system: true, body: 'changed', author: { username: 'me' } }, { body: 'Nice', author: { username: 'bob' }, created_at: '2026-01-01T00:00:00Z', position: { new_path: 'b.txt', new_line: 1 } }])
       if (u.startsWith(`${P}/projects/42/merge_requests/3/commits`)) return send(200, [{ id: 'c0ffee1234', title: 'Do it', author_name: 'Me', created_at: '2026-01-01T00:00:00Z' }])
       if (u.startsWith(`${P}/projects/group%2Fsub%2Fproj/repository/commits/`)) return send(200, { last_pipeline: { status: 'failed', web_url: 'x' } })
+      // pipelines (R15): pipeline 7 is in the recent list, pipeline 8 only by its id
+      const GP = `${P}/projects/group%2Fsub%2Fproj`
+      const pipe = (id, status) => ({ id, status, ref: 'feature', sha: HEAD_SHA, source: 'push', name: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:05:00Z', web_url: `${B}/group/sub/proj/-/pipelines/${id}`, user: { username: 'me' } })
+      if (e.method === 'GET' && u.startsWith(`${GP}/pipelines?`)) return send(200, [pipe(7, 'failed')])
+      if (e.method === 'GET' && u === `${GP}/pipelines/8`) return send(200, pipe(8, 'success'))
+      if (e.method === 'GET' && u.startsWith(`${GP}/pipelines/7/jobs`)) return send(200, [{ id: 9, name: 'build', stage: 'test', status: 'failed', web_url: `${B}/group/sub/proj/-/jobs/9` }])
+      if (e.method === 'GET' && u === `${GP}/jobs/9/trace`) return send(200, 'building\nerror: boom\n', 'text/plain')
+      if (e.method === 'POST' && u === `${GP}/pipelines/7/retry`) return send(201, {})
     }
     send(404, { message: 'no route ' + u })
   })
@@ -265,7 +284,8 @@ const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft =
 const cliLog = path.join(W, 'cli.log')
 if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
 const handlers = {}
-const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
+let scanFolders = '' // the Scan folders setting, for reviews.checkout only
+const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async (m) => (m === 'settings.get' && scanFolders ? { settings: { scanFolders } } : {}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 const call = (n, a) => handlers[n](a)
@@ -605,6 +625,37 @@ try {
     await op('pipelines', {}).catch(() => null)
     ok(log.some((x) => x.method === 'GET' && x.url.startsWith('/2.0/repositories/ws/repo/pipelines/?') && x.url.includes('target.branch=')), 'bitbucket pipelines asked of Bitbucket', JSON.stringify(log.map((x) => x.url)))
   }
+  // pipelines read from and act on only the project they were opened for (R15)
+  {
+    const PROJ = { provider: KIND, host: `127.0.0.1:${port}`, path: remotePath }
+    const listed = await op('pipelines', { branch: 'feature' }).catch((e) => ({ failed: e.message }))
+    ok(listed.project?.provider === PROJ.provider && listed.project?.host === PROJ.host && listed.project?.path === PROJ.path, 'pipelines says which project it read', JSON.stringify(listed.project || listed))
+    const ids = KIND === 'bitbucket' ? { run: '{aaaaaaaa-0000-0000-0000-000000000007}', only: '{aaaaaaaa-0000-0000-0000-000000000008}', unknown: '{aaaaaaaa-0000-0000-0000-000000000404}' } : { run: 7, only: 8, unknown: 404404, job: 9 }
+    const four = [
+      ['pipelines', { branch: 'feature' }],
+      ['pipelineJobs', { id: ids.run }],
+      ['jobLog', { id: ids.job ?? `${ids.run}~{bbbbbbbb-0000-0000-0000-000000000001}` }],
+      ['pipelineAct', { id: ids.run, action: 'retry' }]
+    ]
+    if (KIND !== 'bitbucket') {
+      log.length = 0
+      const sent = []
+      for (const [o, a] of four) sent.push(await op(o, { ...a, project: PROJ }).then(() => 'ok', (e) => e.message))
+      ok(sent.every((x) => x === 'ok') && log.some((x) => x.method === 'POST'), 'list, jobs, log and retry with the remote\'s own project are sent', JSON.stringify([sent, log.map((x) => x.method + ' ' + x.url)]))
+    }
+    const one = await op('pipeline', { id: ids.only, project: PROJ }).catch((e) => ({ failed: e.message }))
+    ok(String(one.item?.id) === String(ids.only) && one.item?.state === 'passed' && one.project?.path === PROJ.path, 'pipeline reads a run that is no longer in the recent list', JSON.stringify(one))
+    const miss = await op('pipeline', { id: ids.unknown, project: PROJ }).then(() => null, (e) => e.message)
+    ok(miss === 'not found', 'pipeline says not found for a run the forge does not have', String(miss))
+    // the remote now points at another project: nothing reaches the forge (R15-S2)
+    const here = g(repo, 'remote', 'get-url', 'origin')
+    g(repo, 'remote', 'set-url', 'origin', here.replace(remotePath, KIND === 'gitlab' ? 'group/other' : remotePath.split('/')[0] + '/other'))
+    log.length = 0
+    const refused = []
+    for (const [o, a] of [...four, ['pipeline', { id: ids.only }]]) refused.push(await op(o, { ...a, project: PROJ }).then(() => 'sent', (e) => e.message))
+    g(repo, 'remote', 'set-url', 'origin', here)
+    ok(refused.every((x) => x === 'The original project cannot be reached') && !log.length, 'after the remote moved to another project, the pipeline calls are refused and nothing is sent (R15-S2)', JSON.stringify([refused, log.map((x) => x.url)]))
+  }
   // the open merge requests of the checked-out branch
   {
     const lookup = (items) => ((branchMrs = items), call('mr.branch', { repo }))
@@ -853,6 +904,16 @@ try {
     ok(slow.failed === false && slow.items.length === 1 && Date.now() - t0 < 10_000, 'mr.branch does not wait for a slow identity call', JSON.stringify([slow.failed, slow.items.length, Date.now() - t0]))
     branchMrs = []
     await call('mr.branch', { repo })
+  }
+  if (KIND === 'gitlab') {
+    // a detached merge request tab opens files only in a checkout of the request's own project
+    scanFolders = W
+    const hostP = `127.0.0.1:${port}`
+    const co = await call('reviews.checkout', { provider: 'gitlab', host: hostP, repo: 'group/sub/proj' })
+    ok(co?.path && fs.realpathSync(co.path).startsWith(fs.realpathSync(W)) && g(co.path, 'remote', 'get-url', 'origin').endsWith('/group/sub/proj.git'), 'reviews.checkout finds a local repository of the project', JSON.stringify(co))
+    const none = await call('reviews.checkout', { provider: 'gitlab', host: hostP, repo: 'group/other' })
+    ok(none && none.path === null, 'reviews.checkout answers null for a project with no checkout', JSON.stringify(none))
+    scanFolders = ''
   }
   // SSH / enterprise remote parsing
   if (KIND === 'bitbucket') delete process.env.GITX_API_KIND // bitbucket.org is recognised by its name

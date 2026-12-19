@@ -1020,6 +1020,12 @@ mark.hit { background: color-mix(in srgb, var(--mod) 38%, transparent); color: v
 .sheet-host > .sheet { bottom: 0; }
 .sheet-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; }
 .sheet-grip:hover, .sheet-grip:active { background: color-mix(in srgb, var(--ren) 45%, transparent); }
+/* a detached tab: one view filling the tab, without the panel's header, tab bar and branch side */
+body.detached > header, body.detached #banner, body.detached #side, body.detached .side-backdrop, body.detached #tabs { display: none; }
+body.detached .sheet-host > .sheet { position: fixed; inset: 0; width: auto; border-left: 0; box-shadow: none; animation: none; }
+body.detached .sheet-grip { display: none; }
+.not-loaded { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 48px 16px; text-align: center; }
+.not-loaded-title { font-weight: 600; color: var(--t1); }
 @media (max-width: 820px) { .sheet-grip { display: none; } .sheet-host > .sheet { width: 100% !important; } }
 
 /* ---------- toolbar on the right: where you are on the left, what you can do on the right ---------- */
@@ -1117,6 +1123,9 @@ mark.hit { background: color-mix(in srgb, var(--mod) 38%, transparent); color: v
 .crumb:hover { background: var(--hover); text-decoration: underline; }
 .pipe-failed { display: flex; align-items: center; gap: 12px; margin: 12px 16px 4px; padding: 12px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--del) 45%, var(--line)); background: color-mix(in srgb, var(--del) 10%, var(--card)); }
 .pipe-failed > span:first-child { color: var(--del); }
+/* the crumbs and the error bar scroll as one header: two bars sticky at the same top would cover each other */
+.pipe-top { position: sticky; top: 0; z-index: 3; }
+.pipe-top > .history-bar, .pipe-top > .pipe-logbar { position: static; }
 .pipe-logbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--raised); position: sticky; top: 0; z-index: 2; }
 .pl-errnav { display: flex; align-items: center; gap: 8px; color: var(--del); }
 .pl-errnav.ok { color: var(--add); }

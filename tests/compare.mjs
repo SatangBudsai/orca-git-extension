@@ -1441,6 +1441,8 @@ try {
     }
     const dragSheetGripTo = async (targetWidth) => {
       await until(() => page.$('.sheet .sheet-grip'), 'sheet grip visible')
+      // a sheet shown again (Back) slides in once more: measured mid-slide, the grip is no longer there when pressed
+      await page.evaluate(() => Promise.all((document.querySelector('.sheet-host > .sheet')?.getAnimations() || []).map((a) => a.finished)))
       const geom = await page.evaluate(() => {
         const host = document.querySelector('.sheet-host')
         const sheet = document.querySelector('.sheet-host > .sheet')
@@ -1776,8 +1778,11 @@ try {
 
     // 3.1.6: Cut diff (\n… (truncated)): last file (tracked, added, deleted) gets cut note & 0 fileText; earlier file shown whole
     const primaryRealDiff = await handlers.git({ repo: REPO, op: 'stashShow', args: { ref: 'stash@{0}' } })
+    // the stash list reads a stash by its commit
+    const primaryHash = execFileSync('git', ['rev-parse', 'stash@{0}'], { cwd: REPO, encoding: 'utf8' }).trim()
+    const isPrimary = (args) => args?.ref === 'stash@{0}' || args?.hash === primaryHash
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return primaryRealDiff + '\n… (truncated)'
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return primaryRealDiff + '\n… (truncated)'
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -1800,7 +1805,7 @@ try {
     // Cut diff where last file is a tracked changed file (b.txt)
     const cutTrackedPatch = primaryRealDiff.slice(0, primaryRealDiff.indexOf('diff --git a/dir/wide.txt')) + '\n… (truncated)'
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return cutTrackedPatch
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return cutTrackedPatch
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -1823,7 +1828,7 @@ try {
       primaryRealDiff.slice(0, primaryRealDiff.indexOf('diff --git a/b.txt')) +
       'diff --git a/gone_cut.txt b/gone_cut.txt\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/gone_cut.txt\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-d1\n-d2\n-d3\n… (truncated)'
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return cutDeletedPatch
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return cutDeletedPatch
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -2431,7 +2436,8 @@ try {
     const compareReqs = fileTextReqsSince(reqIdxCompare).map((r) => ({ ref: r.input.args?.ref, file: r.input.args?.file }))
     await closeSheets()
     check(
-      compareViewCheck.folds >= 1 && !compareViewCheck.note && eq(compareReqs, [{ ref: 'cmp-branch', file: 'cmp_file.txt' }]),
+      // the second branch by the commit it was when the comparison was built
+      compareViewCheck.folds >= 1 && !compareViewCheck.note && eq(compareReqs, [{ ref: g('rev-parse', 'cmp-branch'), file: 'cmp_file.txt' }]),
       '3.2: branch comparison view loads whole file with folded bar, no note, and fileText ref = second branch',
       JSON.stringify({ compareViewCheck, compareReqs })
     )
@@ -4042,6 +4048,7 @@ try {
       stats: { files: 3, add: 4, del: 4 },
       merge: {}
     })
+    overrides['reviews.checkout'] = async () => ({ path: REPO }) // the request's project is checked out here: Open file opens there
     overrides['reviews.diff'] = async () => ({
       diff: mrP5Diff,
       title: mrP5Item.title,
@@ -4143,6 +4150,7 @@ try {
     await page.$eval('.sheet .dv-bar .dv-wrap', (b) => b.click())
     await closeSheets()
     delete overrides['file.open']
+    delete overrides['reviews.checkout']
     delete overrides['reviews.list']
     delete overrides['reviews.detail']
     delete overrides['reviews.diff']
