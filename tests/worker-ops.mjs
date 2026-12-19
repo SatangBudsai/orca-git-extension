@@ -258,11 +258,49 @@ try {
     const d1 = await handlers['tab.detach']({ repo: tr, sheet, label: 'Commit abc1234' })
     ok(d1.opened && d1.file === path.join(dir, `Commit abc1234 ${key}.gitgraph`), 'detach writes the label and key file in .git-control', JSON.stringify(d1))
     const saved = JSON.parse(fs.readFileSync(d1.file, 'utf8'))
-    ok(saved.repo === tr && saved.sheet.kind === 'commit' && saved.sheet.hash === hash && saved.key === key && Object.keys(saved).join() === 'repo,sheet,key', 'the tab file holds repo, sheet and key', JSON.stringify(saved))
+    ok(saved.repo === tr && saved.sheet.kind === 'commit' && saved.sheet.hash === hash && saved.key === key && Object.keys(saved).join() === 'repo,sheet,key,sig', 'the tab file holds repo, sheet, key and its signature', JSON.stringify(saved))
+    // the signature covers the repository, the view and the key: the file as written passes, a changed one does not
+    const verify = (desc) => handlers['tab.verify']({ desc }).then((r) => r.ok)
+    const { sig, ...unsigned } = saved
+    ok((await verify(saved)) === true, 'the tab file the worker wrote passes its check')
+    ok(!(await verify(unsigned)) && !(await verify({ ...saved, repo: tr + '-other' })) && !(await verify({ ...saved, sheet: { ...saved.sheet, hash: 'f'.repeat(40) } })) && !(await verify({ ...saved, key: '0123456789' })) && !(await verify({ ...saved, folder: tr })) && !(await verify({ ...saved, sig: 'a'.repeat(64) })) && !(await verify({ ...saved, sig: 'zz' })) && !(await verify(null)), 'an unsigned or changed tab file fails its check')
     ok(opens().length === before + 1 && opens().at(-1) === `file open ${d1.file} path:${tr}`, 'detach opens the file once in its worktree', opens().at(-1))
     ok(g(tr, 'status', '--porcelain') === '', 'detach leaves git status empty (R6-S1)', g(tr, 'status', '--porcelain'))
     const d2 = await handlers['tab.detach']({ repo: tr, sheet, label: 'Commit abc1234' })
     ok(d2.file === d1.file && opens().length === before + 2, 'a second detach opens the same file again', d2.file)
+    // the secret lives in the plugin's storage: a worker started later opens the tabs an earlier one signed, a
+    // secret that cannot be kept signs nothing, and a failed read never makes a new one
+    const freshWorker = async (n, store) => {
+      const hs = {}
+      const sets = []
+      const m = await import(new URL(`../worker/main.mjs?fresh=${n}`, import.meta.url).href)
+      m.default({ ...orca, panels: { handle: (k, f) => (hs[k] = f), post() {} }, host: { has: (x) => x === 'storage.get' || x === 'storage.set', call: async (x, p) => (x === 'storage.get' ? store.get(p) : x === 'storage.set' ? (sets.push(p.key), store.set(p)) : {}) } })
+      return { hs, sets }
+    }
+    const kept = new Map()
+    const mem = { get: async ({ key }) => ({ value: kept.get(key) ?? null }), set: async ({ key, value }) => (kept.set(key, value), { ok: true }) }
+    const w1 = await freshWorker(1, mem)
+    const made = await w1.hs['tab.detach']({ repo: tr, sheet: { kind: 'commit', hash, title: 'kept' }, label: 'Kept secret' })
+    const madeDoc = JSON.parse(fs.readFileSync(made.file, 'utf8'))
+    const w2 = await freshWorker(2, mem)
+    ok(w1.sets.length === 1 && (await w1.hs['tab.verify']({ desc: madeDoc })).ok && (await w2.hs['tab.verify']({ desc: madeDoc })).ok && w2.sets.length === 0, 'a worker started later opens the tab an earlier one signed, with the one stored secret', JSON.stringify({ sets1: w1.sets, sets2: w2.sets }))
+    ok(!(await verify(madeDoc)), 'a tab signed with another secret fails the check')
+    const w3 = await freshWorker(3, { get: async () => ({ value: null }), set: async () => { throw new Error('storage is full') } })
+    // the full tab's file is signed too; with a secret that cannot be kept nothing is written or opened, for a new
+    // item and for the full tab, and the files signed before stay as they are
+    await handlers['tab.open']({ repo: tr })
+    const fullFile = path.join(tr, 'Git.control')
+    const fullText = fs.readFileSync(fullFile, 'utf8')
+    ok((await verify(JSON.parse(fullText))) === true && Object.keys(JSON.parse(fullText)).join() === 'repo,sig', 'the full tab file is signed and passes its check', fullText)
+    const listed = () => fs.readdirSync(dir).sort().join('|')
+    const [opens0, dir0] = [opens().length, listed()]
+    const refused = await w3.hs['tab.detach']({ repo: tr, sheet: { kind: 'worktree', file: 'unkept.txt' }, label: 'Unkept secret' }).then(() => 'opened', (e) => e.message)
+    const refusedFull = await w3.hs['tab.open']({ repo: tr }).then(() => 'opened', (e) => e.message)
+    ok(refused === 'storage is full' && refusedFull === 'storage is full' && listed() === dir0 && opens().length === opens0 && fs.readFileSync(fullFile, 'utf8') === fullText, 'a secret that cannot be kept writes and opens no tab, and leaves the signed files as they are', JSON.stringify({ refused, refusedFull, opened: opens().length - opens0 }))
+    let reads = 0
+    const w4 = await freshWorker(4, { get: async () => { if (reads++ === 0) throw new Error('storage not ready'); return { value: kept.get('tabSecret.v1') } }, set: mem.set })
+    const early = await w4.hs['tab.verify']({ desc: madeDoc }).then((r) => r.ok, (e) => e.message)
+    ok(early === 'storage not ready' && w4.sets.length === 0 && (await w4.hs['tab.verify']({ desc: madeDoc })).ok, 'a failed read of the secret makes no new one, and the next check reads it again', JSON.stringify({ early, sets: w4.sets }))
     const d3 = await handlers['tab.detach']({ repo: tr, sheet: { ...sheet, title: 'new' }, label: 'Commit renamed' })
     ok(d3.file === d1.file && fs.readdirSync(dir).length === 1, 'a renamed item keeps its file (R5-S4)', JSON.stringify(fs.readdirSync(dir)))
     if (process.platform !== 'win32') {

@@ -1,6 +1,6 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -1362,13 +1362,17 @@ async function openGraphTab(repo, { focus = true } = {}) {
     top = path.resolve(repo)
   }
   const file = P.join(top, TAB_FILE)
+  // signed, so the tab takes the repository from it. Signed first: when that fails nothing is written or opened,
+  // and a file signed earlier stays as it is
+  const desc = { repo: toLocator(top) }
+  const sig = await signTab(desc)
   if (await fsx.exists(P.join(top, '.git'))) await ignoreGraphFiles(top) // ignored before the file exists, so it never shows as a change
   // tab files of earlier versions; removed first, since on Windows and macOS "Git.Control" and
   // "Git.control" are one file and writing would keep the old spelling
   const names = await fsx.readdir(top).catch(() => [])
   for (const old of OLD_TAB_FILES) if (names.includes(old)) await fsx.rm(P.join(top, old)).catch(() => {})
   // the tab reads which repository it shows from its file: a locator for one on a remote host
-  await fsx.write(file, JSON.stringify({ repo: toLocator(top) }) + '\n')
+  await fsx.write(file, JSON.stringify({ ...desc, sig }) + '\n')
   await openInOrca(file, top, { focus, what: 'the tab' })
   return { opened: true }
 }
@@ -1424,6 +1428,33 @@ export function tabKey(repo, sheet) {
   }
   const fields = Object.keys(id).sort().map((k) => [k, id[k]])
   return createHash('sha256').update(JSON.stringify([repo, fields])).digest('hex').slice(0, 10)
+}
+// A tab file is opened only when this plugin wrote it. A file is just text in a folder, and a repository can
+// ship one: its view would send requests to the host it names and run git in the folder it names. So each file
+// carries a signature made with a secret that stays in the plugin's own storage, and the tab checks it first.
+const TAB_SECRET_KEY = 'tabSecret.v1'
+let tabSecret
+// shortcut: a host without storage keeps the secret for this run only, so its tabs stop opening after a restart
+const tabSecretOnce = () =>
+  (tabSecret ||= (async () => {
+    // a read that fails is an error, never "no secret yet": a new one would close every tab made before
+    const saved = ORCA?.host.has('storage.get') ? (await ORCA.host.call('storage.get', { key: TAB_SECRET_KEY }))?.value : null
+    if (typeof saved === 'string' && /^[0-9a-f]{64}$/.test(saved)) return saved
+    const made = randomBytes(32).toString('hex')
+    // a secret that could not be kept is not used: a tab signed with it would stop opening at the next start.
+    // Without storage at all it lives as long as the plugin runs
+    await storageSet(TAB_SECRET_KEY, made)
+    return made
+  })().catch((e) => {
+    tabSecret = null
+    throw e
+  }))
+/** What is signed: the repository, the folder, the view and the key, in the order the file is written. */
+const tabBody = ({ repo, folder, sheet, key }) => JSON.stringify({ repo, ...(folder ? { folder } : {}), sheet, key })
+export const signTab = async (desc) => createHmac('sha256', await tabSecretOnce()).update(tabBody(desc)).digest('hex')
+async function verifyTab(desc) {
+  if (!desc || typeof desc !== 'object' || typeof desc.sig !== 'string' || !/^[0-9a-f]{64}$/.test(desc.sig)) return { ok: false }
+  return { ok: timingSafeEqual(Buffer.from(await signTab(desc)), Buffer.from(desc.sig)) }
 }
 /** A readable start of the tab's file name: safe characters only, at most 40 of them. */
 export const tabLabel = (label) =>
@@ -1503,7 +1534,8 @@ async function detachTab({ repo, folder, sheet, label }) {
   const file = existing || P.join(dir, `${tabLabel(label)} ${key}${TAB_EXT}`)
   await safeTabDir(top, file, { kind, inRepo })
   // a repository inside a folder workspace keeps its tab in the folder: the tab needs it to mark its file as used
-  const content = JSON.stringify({ repo: loc, ...(folder ? { folder: toLocator(folder) } : {}), sheet, key }) + '\n'
+  const desc = { repo: loc, ...(folder ? { folder: toLocator(folder) } : {}), sheet, key }
+  const content = JSON.stringify({ ...desc, sig: await signTab(desc) }) + '\n'
   // the same item keeps its file, but what it opens on is the latest: the selected file, the forge's address and login
   const same = existing && (await fsx.read(existing, 'utf8').then((t) => t === content, () => false))
   if (!same) await fsx.write(file, content) // new, changed since, or damaged: write it whole
@@ -6086,6 +6118,7 @@ Click to open Git Control`
   // one detach at a time: two at once for one item would both find no file and write two
   // one tab folder at a time (detachTab queues by folder): two Detaches never write the same file together
   orca.panels.handle('tab.detach', ({ repo, folder, sheet, label } = {}) => detachTab({ repo: reqPath(repo, 'repo'), folder, sheet, label }))
+  orca.panels.handle('tab.verify', ({ desc } = {}) => verifyTab(desc))
   orca.panels.handle('tab.touch', async ({ repo, folder, key } = {}) => touchTab({ repo: reqPath(repo, 'repo'), folder, key }))
 
   // Repos overview: every local repository at once (Orca's workspaces, plus the sub-folders of the

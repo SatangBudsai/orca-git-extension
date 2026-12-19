@@ -41,8 +41,9 @@ g('switch', '-q', 'main')
 writeFileSync(path.join(repo, 'f1.txt'), 'changed\n')
 const REPO = repo.replace(/\\/g, '/')
 
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 activate({
   api: { major: 1, minor: 3 },
   log() {},
@@ -80,7 +81,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })

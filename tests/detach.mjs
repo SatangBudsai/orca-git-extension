@@ -105,7 +105,7 @@ try {
   const FIRST = g('rev-parse', 'HEAD~1')
 
   // ---------- the worker, with a stand-in Orca host ----------
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
   activate({
     api: { major: 1, minor: 3 },
@@ -132,7 +132,12 @@ try {
    * for no document); `shell`: whether Orca gives the frame `shell` (desktop isolated frames only).
    * Every request is noted in `log` as its name, or `git:<op>`.
    */
-  async function openPage({ file = 'graph.html', doc = null, shell = true, width = 1200, height = 800, pin = null, docFail = 0, stubs = {} } = {}) {
+  async function openPage({ file = 'graph.html', doc = null, shell = true, width = 1200, height = 800, pin = null, docFail = 0, stubs = {}, sign = true } = {}) {
+    // a tab file as the worker writes it: signed, unless the test is about a file it did not write
+    try {
+      const d = sign && doc ? JSON.parse(doc) : null
+      if (d && typeof d === 'object' && (d.repo || d.sheet || d.key) && !d.sig) doc = JSON.stringify({ ...d, sig: await signTab(d) })
+    } catch {}
     const page = await browser.newPage()
     await page.setViewport({ width, height })
     const log = []
@@ -220,7 +225,7 @@ try {
     ok((await page.$$('.sheet .sheet-close')).length === 0, 'the base view has no close button')
     await page.screenshot({ path: path.join(SHOTS, 'commit-tab.png') })
     await sleep(10_000)
-    const ALLOWED = new Set(['ui.language', 'tab.touch', 'git:commitShow'])
+    const ALLOWED = new Set(['ui.language', 'tab.verify', 'tab.touch', 'git:commitShow'])
     const extra = log.filter((n) => !ALLOWED.has(n))
     ok(!extra.length, 'over 10 s the tab sends only its own view requests (R12-S1, R12-S2)', extra.join(', '))
     ok(['graph.visible', 'ui.pending', 'git:status', 'git:refs', 'reviews.list', 'mr.branch', 'git:ciStatus'].every((n) => !log.includes(n)), 'no full-tab request is sent', log.join(', '))
@@ -273,6 +278,56 @@ try {
     ok(badText.includes('This tab could not be loaded') && badText.includes('open it again from Git Control'), 'an unreadable tab file shows the not-loaded message', badText.slice(0, 200))
     ok(!bad.log.includes('graph.visible') && !bad.log.includes('git:status'), 'an unreadable tab file starts no full tab', bad.log.join(', '))
     await bad.page.close()
+
+    // only a file the worker signed opens its view: an unsigned one, one changed after signing and one signed for
+    // another view all show the not-loaded message, and nothing is asked of git or a forge for them
+    const signedDoc = JSON.parse(tabDoc({ kind: 'commit', hash: HEAD }))
+    const sigOf = await signTab(signedDoc)
+    for (const [what, doc] of [
+      ['an unsigned tab file', tabDoc({ kind: 'commit', hash: HEAD })],
+      ['a tab file changed after it was signed', JSON.stringify({ ...signedDoc, repo: REPO + '/elsewhere', sig: sigOf })],
+      ['a tab file with another view under an old signature', JSON.stringify({ ...signedDoc, sheet: { kind: 'mrDetail', provider: 'gitlab', host: 'forge.invalid', protocol: 'http', projectId: 1, number: 1, url: 'http://forge.invalid/a/b/-/merge_requests/1' }, sig: sigOf })],
+      ['a tab file with a made-up signature', JSON.stringify({ ...signedDoc, sig: 'a'.repeat(64) })]
+    ]) {
+      const forged = await openPage({ doc, sign: false })
+      const forgedText = await until(() => text(forged.page).then((t) => t.includes('could not be loaded') && t), 'not-loaded for ' + what).catch(() => text(forged.page))
+      await sleep(500)
+      const asked = forged.log.filter((n) => !['ui.language', 'tab.verify'].includes(n))
+      ok(forgedText.includes('This tab could not be loaded') && !forgedText.includes('Change a and add b') && !asked.length, what + ' opens no view and asks nothing', forgedText.slice(0, 80) + ' | ' + asked.join(', '))
+      await forged.page.close()
+    }
+    // the full tab's own file names a repository too: unsigned, that name is not used (nothing is asked for it)
+    const ELSE = REPO + '-elsewhere'
+    for (const [what, doc] of [['an unsigned full-tab file', JSON.stringify({ repo: ELSE })], ['a full-tab file under a tab signature', JSON.stringify({ repo: ELSE, sig: sigOf })]]) {
+      const plain = await openPage({ doc, sign: false })
+      // the full tab did start: it asked Orca which workspace is focused
+      await until(() => plain.log.includes('tab.verify') && plain.log.includes('repo.resolve'), 'full tab started').catch(() => {})
+      await sleep(1500)
+      const named = plain.calls.filter((c) => c.n !== 'tab.verify' && JSON.stringify(c.input ?? null).includes(ELSE)).map((c) => c.n)
+      ok(plain.log.includes('tab.verify') && plain.log.includes('repo.resolve') && !named.length && !(await text(plain.page)).includes('could not be loaded'), what + ' opens the full tab without the repository it names', named.join(', '))
+      await plain.page.close()
+    }
+    const fullDoc = { repo: REPO }
+    const signedFull = await openPage({ doc: JSON.stringify({ ...fullDoc, sig: await signTab(fullDoc) }), sign: false })
+    await until(() => signedFull.calls.some((c) => c.n === 'git:status' && c.input?.repo === REPO), 'status of the named repository').then(() => ok(true, 'a signed full-tab file opens on the repository it names'), (e) => ok(false, 'a signed full-tab file opens on the repository it names', e.message))
+    await signedFull.page.close()
+    // Refresh pressed while the check is still out: a tab that turns out detached starts no full-tab work
+    const held = await openPage({ doc: JSON.stringify(signedDoc), sign: false, stubs: { 'tab.verify': async (input) => (await sleep(1200), handlers['tab.verify'](input)) } })
+    await until(() => held.log.includes('tab.verify'), 'check asked')
+    await held.page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5' })))
+    await until(() => text(held.page).then((t) => t.includes('could not be loaded')), 'not loaded after the held check')
+    await sleep(600)
+    const full = held.log.filter((n) => ['repo.resolve', 'repo.inside', 'repo.ignoreGraphFiles', 'git:status'].includes(n))
+    ok(!full.length, 'a refresh during the check starts no full-tab work in a detached tab', full.join(', '))
+    await held.page.close()
+    // a check that fails twice is asked again, and the tab opens
+    let tries = 0
+    const shaky = await openPage({ doc: JSON.stringify({ ...signedDoc, sig: sigOf }), sign: false, stubs: { 'tab.verify': (input) => { if (++tries < 3) throw new Error('not ready'); return handlers['tab.verify'](input) } } })
+    await until(() => text(shaky.page).then((t) => t.includes('Change a and add b')), 'tab after two failed checks', 6000).then(() => ok(tries === 3, 'a check that fails twice is asked again and the tab opens', String(tries)), (e) => ok(false, 'a check that fails twice is asked again and the tab opens', e.message))
+    await shaky.page.close()
+    const okTab = await openPage({ doc: JSON.stringify({ ...signedDoc, sig: sigOf }), sign: false })
+    await until(() => text(okTab.page).then((t) => t.includes('Change a and add b')), 'signed tab shows the commit').then(() => ok(true, 'a tab file with its own signature opens'), (e) => ok(false, 'a tab file with its own signature opens', e.message))
+    await okTab.page.close()
 
     // review fixes of phase 1
     const nohash = await openPage({ doc: tabDoc({ kind: 'commit' }) })
@@ -625,6 +680,7 @@ try {
     // the checkout found after the detail is drawn: its commits then open here (title says so)
     const late = await openPage({ doc: JSON.stringify({ repo: REPO, key: 'l000000001', sheet: { kind: 'mrDetail', ...item(42, 315), roles: undefined } }), stubs: { 'reviews.checkout': () => new Promise((r) => setTimeout(() => r({ path: REPO }), 1500)) } })
     await until(() => text(late.page).then((t) => t.includes('Connection rules')), 'late detail')
+    await until(() => late.page.evaluate(() => [...document.querySelectorAll('.mrd-tab')].some((b) => b.textContent.startsWith('Commits'))), 'late detail tabs') // the title is drawn before the tabs
     await late.page.evaluate(() => [...document.querySelectorAll('.mrd-tab')].find((b) => b.textContent.startsWith('Commits')).click())
     const titleOf = () => late.page.evaluate(() => document.querySelector('.mrd-commit')?.title || '')
     ok((await titleOf()) === 'Open this commit in the browser', 'before the checkout is found, a commit opens in the browser', await titleOf())

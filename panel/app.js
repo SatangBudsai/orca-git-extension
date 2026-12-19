@@ -179,6 +179,39 @@ const hasOrca = typeof window.orca !== 'undefined'
 // Opened as a full editor tab (custom editor for .gitgraph files) rather than the sidebar panel.
 const IN_TAB = hasOrca && !!window.orca.document
 let docRepo = null
+let docTrust = null
+/**
+ * The tab file's content, and whether this plugin wrote it. A file is text anyone can put in a folder (a
+ * repository can ship one), and what it names is acted on: git runs in its repository, and a view's requests
+ * go to the host it names. So nothing is taken from it unless the worker's signature on it checks out.
+ * `{ failed }` when the file cannot be read, `{ bad }` when it is not JSON, else `{ desc, ok }`.
+ */
+const trustedDoc = () =>
+  (docTrust ||= (async () => {
+    const doc = await readDoc()
+    if (doc?.failed) return (docTrust = null), { failed: true }
+    const text = doc?.content?.text
+    if (!text?.trim()) return { desc: null, ok: false }
+    let desc
+    try {
+      desc = JSON.parse(text)
+    } catch {
+      return { bad: true }
+    }
+    if (!desc || typeof desc !== 'object') return { desc: null, ok: false }
+    // a check that cannot be made is tried three times, like the read; after that the answer stands for this
+    // page (Reload asks again), so a repository never changes under a tab that already started without it
+    for (let i = 0; ; i++) {
+      try {
+        return { desc, ok: (await request('tab.verify', { desc }, 15000))?.ok === true }
+      } catch {
+        if (i >= 2) return { desc, ok: false }
+        await new Promise((r) => setTimeout(r, 300 * (i + 1)))
+      }
+    }
+  })())
+/** The repository a signed tab file names, or null. */
+const trustedRepo = () => trustedDoc().then((t) => (t.ok && typeof t.desc.repo === 'string' && t.desc.repo) || null)
 const ignoredGraphIn = new Set()
 // A detached tab (a file in .git-control/): its { repo, folder?, sheet, key } once read. The tab shows that
 // one view and starts none of the full tab's timers, listeners or requests.
@@ -1017,11 +1050,9 @@ function renderFolderBar() {
 async function resolveRepo(seq, pinned = state.pinned) {
   if (IN_TAB && !docRepo) {
     // The tab's file names the repository it was opened from: a fallback when focus is unknown.
-    const doc = await readDoc()
-    if (seq !== pickSeq) return
-    try {
-      docRepo = JSON.parse(doc?.content?.text || '{}').repo || null
-    } catch {}
+    const named = await trustedRepo()
+    if (seq !== pickSeq || DETACHED) return // the file turned out to be a detached view: no repository to choose
+    docRepo = named
   }
   let res = { focused: null, workspaces: state.workspaces }
   // A tab whose file names its project (or that the person pointed elsewhere) has nothing to look up:
@@ -11949,6 +11980,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.sheets.length && !document.querySelector('.overlay, .menu')) closeSheet()
   if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key === 'r')) {
     e.preventDefault()
+    if (IN_TAB && !tabBooted) return // not known yet whether this tab is a detached view: nothing to refresh
     if (DETACHED) location.reload() // a detached tab has no refresh of its own: load its view again
     else manualRefresh()
   }
@@ -11961,34 +11993,27 @@ fullTab(() => {
   initialLoadPending = true
   chooseRepo({ full: true, startup })
 })
-if (IN_TAB) readDoc().then(bootTab)
+if (IN_TAB) trustedDoc().then(bootTab)
 else startFullTab()
 function startFullTab() {
   for (const fn of fullTabStarts.splice(0)) fn()
 }
 /** A tab file with a `sheet` is a detached view; an empty or plain one (Git.control) is the full tab. */
-function bootTab(doc) {
-  if (doc?.failed) return startDetached(null) // never the full tab for a file that cannot be read
-  const text = doc?.content?.text
-  if (!text?.trim()) return startFullTab()
-  let desc
-  try {
-    desc = JSON.parse(text)
-  } catch {
-    return startDetached(null)
-  }
-  if (desc && typeof desc === 'object' && (desc.sheet || desc.key)) return startDetached(desc) // a key: a tab file, even with its view missing
-  startFullTab()
+let tabBooted = false
+function bootTab(t) {
+  tabBooted = true
+  if (t.failed || t.bad) return startDetached(null) // never the full tab for a file that cannot be read
+  // a key: a tab file, even with its view missing. Its view opens only when the worker's signature holds
+  if (t.desc && (t.desc.sheet || t.desc.key)) return startDetached(t.ok ? t.desc : null)
+  startFullTab() // an unsigned file names no repository: the full tab follows the focused workspace
 }
 async function startup(seq) {
   // opened from the status bar (MR/PR, Overview): asked before anything is drawn, so the tab opens
   // straight on it instead of showing the tab used last first
   let pending = null
   if (IN_TAB) {
-    const [doc, ui] = await Promise.all([readDoc(), hasOrca ? request('ui.pending', {}, 3000).catch(() => null) : null])
-    try {
-      docRepo ||= JSON.parse(doc?.content?.text || '{}').repo || null
-    } catch {}
+    const [named, ui] = await Promise.all([trustedRepo(), hasOrca ? request('ui.pending', {}, 3000).catch(() => null) : null])
+    docRepo ||= named
     // ui.pending is consumed once, independently of which repository wins.
     if (seq !== pickSeq) {
       if (ui) queuedUi ??= ui
