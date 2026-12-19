@@ -2,7 +2,7 @@
 // Chrome, wired to the real worker (worker/main.mjs) in this Node process. The test only clicks, types
 // and reads the page, then checks the repository from outside with plain git.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -45,8 +45,9 @@ g('switch', '-q', 'main')
 const REPO = repo.replace(/\\/g, '/')
 
 // ---------- the worker, with a stand-in Orca host ----------
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 const settings = { aiAgent: 'claude', keepGraphOpen: false }
 activate({
   api: { major: 1, minor: 3 },
@@ -97,7 +98,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })
@@ -1934,9 +1935,28 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   await clickSel('#repoBtn')
   await page.evaluate(() => [...document.querySelectorAll('.menu .menu-item, .menu button, .menu [role=menuitem]')].find((x) => x.textContent.includes('Open path')).click())
   await until(() => exists('.overlay .dialog input[type=text]'), 'path dialog')
-  await page.$eval('.overlay .dialog input[type=text]', (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, REPO)
+  // spaces typed after the path: no folder has that name, so the path without them opens
+  await page.$eval('.overlay .dialog input[type=text]', (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, REPO + '  ')
   await page.evaluate(() => [...document.querySelectorAll('.overlay .dialog .btn')].find((b) => b.textContent.trim() === 'Open').click())
-  await until(() => page.$eval('#repoName', (n) => n.textContent === 'app').catch(() => false), 'back on app', 20000)
+  await until(() => page.$eval('#repoName', (n) => n.textContent === 'app').catch(() => false), 'back on app (path typed with trailing spaces)', 20000)
+})
+
+await step("a file row's Stage on a file that is a folder now is refused and stages nothing", async () => {
+  write('zswap.md', 'a\n')
+  g('add', 'zswap.md')
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Add zswap', '--', 'zswap.md')
+  rmSync(path.join(repo, 'zswap.md'))
+  mkdirSync(path.join(repo, 'zswap.md'))
+  write('zswap.md/inner.txt', 'x\n')
+  await refresh()
+  await tab('Commit')
+  await until(() => page.evaluate(() => { const r = [...document.querySelectorAll('.view .item')].find((x) => x.textContent.includes('zswap.md') && !x.textContent.includes('inner.txt')); const b = r?.querySelector('[title="Stage"]'); b?.click(); return !!b }), "the row's Stage for zswap.md")
+  await until(async () => (await toastText()).includes('zswap.md is a folder now; nothing was staged'), 'refusal shown')
+  const staged = g('diff', '--cached', '--name-only')
+  rmSync(path.join(repo, 'zswap.md'), { recursive: true })
+  g('rm', '-q', 'zswap.md')
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Drop zswap')
+  if (staged) throw new Error('staged: ' + staged)
 })
 
 await step('no stray "false", "null" or "[object" text anywhere', async () => {
@@ -1994,6 +2014,40 @@ await step('a folder of repositories (ABC with A, B, C): opens one, its repos as
   await until(() => page.$eval('#repoName', (n) => n.textContent === 'ABC › B'), 'ABC opens on B, used last', 20000)
   await shot('folder-of-repos')
   await phoneCheck('folder-of-repos')
+  // a folder whose name ends in a space, beside an empty one without it: the folder as typed opens (Windows has no such names)
+  if (process.platform !== 'win32') {
+  mkdirSync(path.join(root, 'WS'), { recursive: true })
+  const spr = path.join(root, 'WS ', 'R')
+  mkdirSync(spr, { recursive: true })
+  run(spr, 'init', '-q', '-b', 'main')
+  writeFileSync(path.join(spr, 'r.txt'), 'r\n')
+  run(spr, 'add', '.')
+  run(spr, 'commit', '-qm', 'Start R')
+  await openPath(path.join(root, 'WS '))
+  await until(() => page.$$eval('#folderBar .folder-tab:not(.more)', (t) => t.map((x) => x.querySelector('.folder-tab-name').textContent).join(',')).then((t) => t === 'R'), 'the folder ending in a space opens with R as its tab', 20000)
+  // git init on an empty folder whose name ends in a space (no folder without it): that folder is initialized
+  mkdirSync(path.join(root, 'EM '))
+  await openPath(path.join(root, 'EM '))
+  await until(() => page.evaluate(() => (document.querySelector('.overlay')?.textContent || '').includes('EM\u00a0"')), 'the question quotes a folder ending in a space and shows that space', 20000)
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'git init'); b?.click(); return !!b }), 'git init question', 20000)
+  await until(() => existsSync(path.join(root, 'EM ', '.git')), 'git init in the folder as typed', 20000)
+  // a file at the path as typed, beside a folder of the name without the space: the file was meant, so not a folder
+  mkdirSync(path.join(root, 'PF'))
+  writeFileSync(path.join(root, 'PF '), 'x\n')
+  await openPath(path.join(root, 'PF '))
+  await until(async () => (await toastText()).includes('PF  is not a folder'), 'a file at the exact path is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('a dialog is open for a file at the exact path')
+  // nothing at the path as typed, a file at it without the space: the file was meant, so not a folder (no git init offered)
+  writeFileSync(path.join(root, 'PG'), 'x\n')
+  await openPath(path.join(root, 'PG '))
+  await until(async () => (await toastText()).includes(`${path.join(root, 'PG')} is not a folder`), 'a file at the trimmed path is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('git init offered beside a file at the trimmed path')
+  }
+  // a regular file is no folder: said so, no git init offered
+  writeFileSync(path.join(root, 'plain.txt'), 'x\n')
+  await openPath(path.join(root, 'plain.txt'))
+  await until(async () => (await toastText()).includes('plain.txt is not a folder'), 'a file is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('a dialog is open for a regular file')
   await openPath(REPO)
   await until(() => page.$eval('#repoName', (n) => n.textContent === 'app'), 'back on app', 20000)
 })

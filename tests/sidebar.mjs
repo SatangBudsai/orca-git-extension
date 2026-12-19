@@ -68,8 +68,9 @@ try {
   let rewrite = null // { from, to }: requests naming the locator `from` run on the local repository `to`, except the ones recorded as sent
   const RAW = new Set(['reviews.detail', 'reviews.act', 'reviews.queue'])
 
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
+  handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   activate({
     api: { major: 1, minor: 3 },
     log() {},
@@ -132,7 +133,7 @@ try {
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: 'en',
-      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : { repo }) } }) } : undefined,
+      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : (await window.__orcaRequest('test.sign', { repo })).out) } }) } : undefined,
       plugin: {
         on: (name, fn) => {
           if (name === 'reviews.changed') window.reviewsChanged = fn

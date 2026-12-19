@@ -216,7 +216,8 @@ const REPO = repo.replace(/\\/g, '/')
 
 // ---------- the worker, with a stand-in Orca ----------
 const handlers = {}
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 activate({
   api: { major: 1, minor: 3 },
   log() {},
@@ -378,7 +379,7 @@ try {
           return r.out
         }
       },
-      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
       host: { has: () => false, call: async () => ({}) },
       on: () => ({ dispose() {} })
     })
