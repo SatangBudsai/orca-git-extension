@@ -128,17 +128,17 @@ const gitLines = (out) => String(out).replace(/\r?\n$/, '').split(/\r?\n/)
 
 // --git-dir and --show-toplevel never change for a folder: ask git once per repository.
 const repoPaths = new Map()
-async function paths(repo) {
+function paths(repo, { scan = false, fresh = false } = {}) {
   const k = hostKey(repo)
-  let p = repoPaths.get(k)
-  if (!p) {
-    p = git(repo, ['rev-parse', '--git-dir', '--show-toplevel']).then((out) => {
-      const [d, top] = gitLines(out)
-      return { gitDir: hpath().resolve(repo, d), toplevel: top || repo }
-    })
-    repoPaths.set(k, p)
-    p.catch(() => repoPaths.delete(k))
-  }
+  const hit = repoPaths.get(k)
+  // A folder scan shares discovery with status, but still rechecks after a minute or on Refresh.
+  if (!fresh && hit && (!scan || Date.now() - hit.at < 60_000)) return hit.p
+  const p = git(repo, ['rev-parse', '--git-dir', '--show-toplevel'], scan ? { timeout: 8000 } : {}).then((out) => {
+    const [d, top] = gitLines(out)
+    return { gitDir: hpath().resolve(repo, d), toplevel: top || repo }
+  })
+  repoPaths.set(k, { p, at: Date.now() })
+  p.catch(() => repoPaths.get(k)?.p === p && repoPaths.delete(k))
   return p
 }
 async function gitDir(repo) {
@@ -972,7 +972,9 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
 }
 
 async function commitShow(repo, args) {
-  const key = hostKey((await commonDir(repo)) + '|' + req(args.hash, 'hash'))
+  // A direct open can precede History. Use this worktree until its common directory is known.
+  const dir = norm(repo)
+  const key = hostKey((commonDirs.get(hostKey(dir)) || dir) + '|' + req(args.hash, 'hash'))
   const hit = showCache.get(key)
   if (hit && /^[0-9a-f]{40}$/.test(args.hash)) {
     // refs move; read the current ones (cheap) instead of trusting the cache
@@ -999,35 +1001,32 @@ function parseNameStatus(raw) {
 
 async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
-  const meta = await git(repo, [
-    'show',
-    '-s',
-    `--format=%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%cn${SEP}%ct${SEP}%D${SEP}%B`,
-    h
-  ])
-  const [full, parents, author, email, atime, committer, ctime, refs, body] = meta.split(SEP)
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
-  const parentList = parents ? parents.split(' ') : []
-  const target = parentList.length > 1 ? [parentList[0], h] : ['--root', h]
-  const [numstat, nameStatus] = await Promise.all([
-    git(repo, ['diff-tree', '--no-commit-id', '-r', '-M', '--numstat', '-z', ...target]),
-    git(repo, ['diff-tree', '--no-commit-id', '-r', '-M', '--name-status', '-z', ...target])
+  const raw = await git(repo, [
+    'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
+    '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
+    h, '--'
   ])
-  const filesOut = parseNameStatus(nameStatus)
-  // numstat -z: "add\tdel\tpath\0" or "add\tdel\t\0old\0new\0"
-  const nm = numstat.split('\0')
-  const stats = {}
-  for (let i = 0; i < nm.length; i++) {
-    const m = nm[i].match(/^(\S+)\t(\S+)\t(.*)$/)
-    if (!m) continue
-    let p = m[3]
-    if (!p) {
-      i++
-      p = nm[++i]
-    }
-    stats[p] = { add: m[1], del: m[2] }
+  const fields = raw.split('\0')
+  const [full, parents, author, email, atime, committer, ctime, refs, body] = fields
+  // Only the first raw header has a leading newline. Paths are separate NUL-delimited fields.
+  const filesOut = []
+  let i = 9
+  while (fields[i]?.trimStart().startsWith(':')) {
+    const status = fields[i++].split(' ').pop()[0]
+    if (status === 'R' || status === 'C') filesOut.push({ status, orig: fields[i++], path: fields[i++] })
+    else filesOut.push({ status, path: fields[i++] })
   }
-  for (const f of filesOut) Object.assign(f, stats[f.path] || {})
+  // numstat -z: "add\tdel\tpath\0" or "add\tdel\t\0old\0new\0"
+  const stats = new Map()
+  while (i < fields.length) {
+    const m = fields[i++].match(/^(\S+)\t(\S+)\t(.*)$/s)
+    if (!m) continue
+    if (!m[3]) i++ // old name
+    stats.set(m[3] || fields[i++], { add: m[1], del: m[2] })
+  }
+  for (const f of filesOut) Object.assign(f, stats.get(f.path))
   return {
     hash: full,
     parents: parents ? parents.split(' ') : [],
@@ -1096,11 +1095,11 @@ async function commitFileDiff(repo, { hash, file }) {
 // ---------- branches & tags ----------
 
 const refsCache = new Map() // repo -> { sig, value }
-async function refs(repo) {
+async function refs(repo, { fresh = false } = {}) {
   const [sig, head] = await Promise.all([refsFingerprint(repo), headInfo(repo)])
   const key = sig + '|' + (head.branch || head.oid)
   const hit = refsCache.get(hostKey(repo))
-  if (hit && hit.key === key) return hit.value
+  if (!fresh && hit && hit.key === key) return hit.value
   const value = await refsUncached(repo)
   remember(refsCache, hostKey(repo), { key, value }, 30)
   return value
@@ -1826,6 +1825,20 @@ function apiBase(where) {
 }
 
 const authStyle = new Map() // GitLab host → 'pat' | 'bearer': how its token is sent
+// What costs a round trip to learn again after a restart, kept in the plugin's own storage: how a GitLab host takes its
+// token and the user name a login last answered with. No token; both are checked again by the first answer that follows.
+const FACTS_KEY = 'forge.facts'
+let factsReady
+async function saveFacts() {
+  await factsReady
+  await storageSet(FACTS_KEY, { auth: Object.fromEntries([...authStyle].filter(([, v]) => v === 'pat' || v === 'bearer')), users: Object.fromEntries(gitlabUsers) }).catch(() => {})
+}
+async function loadFacts() {
+  const f = await storageGet(FACTS_KEY)
+  const text = (v) => typeof v === 'string' && v.length < 200
+  for (const [k, v] of Object.entries(f?.auth || {})) if ((v === 'pat' || v === 'bearer') && !authStyle.has(k)) authStyle.set(k, v)
+  for (const [k, v] of Object.entries(f?.users || {})) if (text(v) && !gitlabUsers.has(k)) gitlabUsers.set(k, v)
+}
 const bbHold = new Map() // Bitbucket host → when its rate limit lifts (ms)
 
 /** Send one authenticated REST request to GitHub, GitLab or Bitbucket with the saved Git login. */
@@ -1850,6 +1863,7 @@ async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
   try {
     // GitLab: an OAuth token works as Bearer; a personal access token only as PRIVATE-TOKEN. Remember
     // which one this host took, so every later request is one request, not a refused one and a retry.
+    if (where.kind !== 'github') await factsReady
     const styleKey = `${where.protocol}://${where.host}`
     const pat = where.kind === 'gitlab' && authStyle.get(styleKey) === 'pat'
     if (where.kind === 'bitbucket') return await bitbucketSend(send, styleKey, cred, cwd)
@@ -1857,7 +1871,7 @@ async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
     if (res.status === 401 && where.kind === 'gitlab') {
       res.body?.cancel().catch(() => {})
       res = await send(pat ? { Authorization: `Bearer ${cred.token}` } : { 'PRIVATE-TOKEN': cred.token })
-      if (res.status !== 401) authStyle.set(styleKey, pat ? 'bearer' : 'pat')
+      if (res.status !== 401) authStyle.set(styleKey, pat ? 'bearer' : 'pat'), saveFacts()
     }
     return res
   } catch (e) {
@@ -1917,8 +1931,15 @@ async function readBodyBytes(res, max) {
   return { bytes: Buffer.concat(chunks, total) }
 }
 
+const whoCache = new Map() // API + host + the saved login → who that is
 /** Call the GitHub/GitLab REST API with the saved Git login. Resolves the JSON (or text with `raw`). */
 async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total } = {}) {
+  // who the saved login is: asked once per login for five minutes, whoever asks (a replaced login is another key)
+  if (method === 'GET' && apiPath === '/user' && !accept && !raw && !total) {
+    const cred = await gitCredential(where, cwd).catch(() => null)
+    if (cred) return cached(whoCache, `${apiBase(where)}|${where.host}|${createHash('sha1').update(`${cred.username}:${cred.token}`).digest('hex')}`, 5 * 60_000, () => forgeApi(where, 'GET', '/user?', { cwd }))
+  }
+  if (apiPath === '/user?') apiPath = '/user' // the one read behind that memory
   const res = await forgeFetch(where, method, apiPath, { body, accept, cwd })
   const text = await res.text()
   if (!res.ok) throw forgeError(where, res, text)
@@ -2284,8 +2305,8 @@ const secs = (a, b) => (a && b ? Math.max(0, Math.round((Date.parse(b) - Date.pa
 
 const projectOf = (w) => ({ provider: w.kind, host: w.host, path: w.path })
 /**
- * The forge and login for the repository's pipelines. `project` (a detached tab's): the project the view was
- * opened for; when the remote now points elsewhere, nothing is sent (a tab never acts on another project).
+ * The forge and login for the repository's pipelines. A detached tab or a row from a list supplies its
+ * original project. When the remote now points elsewhere, nothing is sent (R15).
  */
 async function pipeTarget(repo, project) {
   const remote = await defaultRemote(repo)
@@ -2780,7 +2801,9 @@ async function runSetup(orca, repo, step, host, title) {
   if (!ws && scanFailed) throw new GitError(WORKSPACES_UNAVAILABLE)
   toolMemo.clear() // signed in or installed afterwards: look again
   credCache.clear()
+  await factsReady
   authStyle.clear()
+  await saveFacts()
   if (!ws || !orca.host.has('terminal.create')) return { ran: false, command }
   await orca.host.call('terminal.create', { workspaceId: ws.id, title, command })
   return { ran: true, command }
@@ -2814,6 +2837,7 @@ async function forgeHosts(workspaces, where) {
     return value
   })()
   const out = new Map(list.map((h) => [`${h.kind}|${h.host}`, h]))
+  where = await where
   if (where) out.set(`${where.kind}|${where.host}`, { ...where, path: '' })
   return [...out.values()]
 }
@@ -3004,6 +3028,7 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
   const meKey = hostKey(`${via}|${h.protocol}|${h.host}`)
   const asking = answered ? (answered.error ? Promise.reject(answered.error) : Promise.resolve(answered.me)) : gitlabGet(h, via, 'user')
   asking.catch(() => {})
+  await factsReady
   const guess = answered ? null : gitlabUsers.get(meKey)
   const me = guess ? { username: guess } : await asking
   if (!me?.username) throw new GitError(`${via === 'cli' ? 'glab is' : 'the saved Git login is'} not signed in to ${h.host}`)
@@ -3055,9 +3080,10 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
     const real = await asking.then((me) => ({ me }), (error) => ({ error }))
     if (real.me?.username !== guess) {
       gitlabUsers.delete(meKey)
+      saveFacts()
       return gitlabInbox(h, where, via, { page, mergedOnly, merged: merged_, others }, real)
     }
-  } else gitlabUsers.set(meKey, me.username)
+  } else if (gitlabUsers.get(meKey) !== me.username) gitlabUsers.set(meKey, me.username), saveFacts()
   const [rev, asg, mine, repo, dRev, dAsg, dMine, dRepo] = await listsAsked
   if (mergedOnly ? dRepo === null : rev === null && asg === null && mine === null) throw new GitError(`could not list merge requests on ${h.host} (it did not answer); showing the last list`)
   const more = [dRev, dAsg, dMine, dRepo].some((l) => l?.length >= MERGED_PAGE)
@@ -3518,7 +3544,7 @@ async function reposInside(dir, { fresh = false } = {}) {
   if (hit && Date.now() - hit.at < 60_000) return hit.value
   let value
   try {
-    const top = gitLines(await gitOnce(p, ['rev-parse', '--show-toplevel'], { timeout: 8000 }))[0]
+    const { toplevel: top } = await paths(p, { scan: true, fresh })
     const at = currentHost() ? toLocator : (x) => x // on a server, answered by locator (the host is part of a folder's identity)
     value = { path: at(p), isDir: true, isRepo: !!top, toplevel: top ? at(top) : null, children: [] }
   } catch {
@@ -3893,14 +3919,17 @@ async function orcaRemotes(workspaces) {
   const ws = rows.filter((w) => w.path && (!w.hostId || w.hostId === 'local'))
   const seen = new Set()
   const value = []
-  const { byPath, groups } = await orcaGroups().catch(() => ({ byPath: new Map(), groups: new Map() }))
+  // the groups are asked of Orca while the remotes are read, not before
+  const groupsAsked = orcaGroups().catch(() => ({ byPath: new Map(), groups: new Map() }))
   const found = await pool(ws, 4, async (w) => {
+    const commonAsked = gitOnce(w.path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim(), () => '')
     const where = await repoWhere(w.path)
     if (!where) return null
+    const { byPath, groups } = await groupsAsked
     // its Orca Project Group: by the repository it belongs to (a worktree through its shared .git)
     let group = null
     if (byPath.size) {
-      const common = await gitOnce(w.path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim(), () => '')
+      const common = await commonAsked
       const main = path.resolve(common ? path.dirname(common.replace(/[\\/]+$/, '')) : w.path).toLowerCase()
       let hit = byPath.get(main) || byPath.get(path.resolve(w.path).toLowerCase())
       if (!hit) for (const [p, g] of byPath) if (main.startsWith(p + path.sep)) hit = g
@@ -3938,8 +3967,11 @@ async function reviewsList(orca, repo, opts = {}) {
     entry.scanFailed = true
     entry.at = Date.now() // never replace a good value with partial discovery
   }
-  const read = () => {
-    const entry = { at: Date.now(), p: reviewsListUncached(orca, repo, opts), value: hit?.value }
+  const read = (quick) => {
+    let base = null
+    const first = quick && new Promise((res) => (base = res))
+    const entry = { at: Date.now(), p: reviewsListUncached(orca, repo, quick ? { ...opts, onBase: (b) => base(b) } : opts), value: hit?.value }
+    if (first) entry.quick = Promise.race([entry.p, first]) // the lists alone, or the whole answer when it is there first
     remember(listShared, key, entry, 20)
     const failed = () => {
       if (listShared.get(key) !== entry) return
@@ -3950,7 +3982,10 @@ async function reviewsList(orca, repo, opts = {}) {
     return entry
   }
   // GITX_REVIEWS_POLL (tests): nothing is shared, each call reads
-  if (!hit?.value || opts.fresh || opts.wait || opts.mergedOnly || process.env.GITX_REVIEWS_POLL) return read().p
+  if (!hit?.value || opts.fresh || opts.wait || opts.mergedOnly || process.env.GITX_REVIEWS_POLL) {
+    const entry = read(!!opts.quick && !opts.fresh && !opts.wait && !opts.mergedOnly)
+    return entry.quick || entry.p
+  }
   if (!hit.behind) {
     hit.behind = true
     reviewsListUncached(orca, repo, opts)
@@ -3966,8 +4001,8 @@ async function reviewsList(orca, repo, opts = {}) {
   }
   return hit.value // the last list stays the answer until the read behind it ends
 }
-async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, merged = mergedOnly } = {}) {
-  const where = await repoWhere(repo)
+async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, merged = mergedOnly, onBase } = {}) {
+  const whereAsked = repoWhere(repo)
   const items = []
   const errors = []
   let moreMerged = false
@@ -3975,10 +4010,9 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   // Both discovery caches must see the same scan, even on failure. A hit in both needs no scan.
   let scan
   const workspaces = () => (scan ??= listWorkspaces(orca))
-  const others = await orcaRemotes(workspaces).catch(() => [])
-  const hosts = await forgeHosts(workspaces, where)
-  const scanFailed = (await scan)?.scanFailed
-  if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
+  // the other repositories and the hosts are looked up at the same time: neither needs the other
+  const othersAsked = orcaRemotes(workspaces).catch(() => [])
+  const [where, hosts] = await Promise.all([whereAsked, forgeHosts(workspaces, whereAsked)])
   const install = canInstall()
   // via: 'gh' | 'glab' (the CLI is signed in) or 'git' (the saved Git login), null when neither
   const providers = (await Promise.all(
@@ -3989,6 +4023,9 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
       return { provider: h.kind, host: h.host, cli: setupName(h.kind), installed: cli ? inst : true, signedIn: cliIn || login, via: cliIn ? cli : login ? 'git' : null, canInstall: cli ? await install : false, _h: h }
     })
   )).filter((p, _, all) => !(p._h.implied && !p.signedIn && all.length > 1)) // no "Connect github.com" for someone whose repositories are all elsewhere (Bitbucket, GitLab)
+  const others = await othersAsked
+  const scanFailed = (await scan)?.scanFailed
+  if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
   await Promise.all(
     providers
       .filter((p) => p.signedIn)
@@ -4013,6 +4050,15 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   )
   providers.forEach((p) => delete p._h)
   items.sort((a, b) => b.updated - a.updated)
+  // grouped like Orca's sidebar: the Project Group of the repository each one belongs to
+  const byRepo = new Map(others.map((o) => [`${o.host}|${String(o.path).toLowerCase()}`, o]))
+  const grouped = (it) => {
+    const o = byRepo.get(`${it.host}|${String(it.repo).toLowerCase()}`)
+    return o ? Object.assign(it, { inOrca: true, group: o.group || null }) : it
+  }
+  items.forEach(grouped)
+  // a caller with nothing to show takes the lists as the hosts gave them, before the checks, approvals and merge rights
+  if (onBase && !scanFailed && items.length) onBase(structuredClone({ items, providers, errors, moreMerged, mergedTotal, repoPath: where?.path || null, repoHost: where?.host || null, scanFailed, partial: true }))
   // whether I may merge each open one: asked once per project (and remembered), never per MR; beside the checks
   const rights = pool(items.filter((it) => it.state === 'open').slice(0, 80), 6, async (it) => {
     it.canMerge = await canMergeIn(it).catch(() => null)
@@ -4031,14 +4077,8 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
     const watch = [...mergeJobs.values()].filter((j) => j.state === 'merged' && !seen.has(j.it.url) && Date.now() - j.at < 2 * 3600_000).slice(0, 10)
     await pool(watch, 4, async (j) => {
       const ci = await onHost(j.host, () => reviewCi(j.it, 15_000)).catch(() => null) // where it was merged
-      if (ci === 'running' || ci === 'pending') items.push({ ...j.it, roles: j.it.roles?.length ? j.it.roles : ['repo'], state: 'merged', recent: true, watched: true, mergedAt: j.at / 1000, ci })
+      if (ci === 'running' || ci === 'pending') items.push(grouped({ ...j.it, roles: j.it.roles?.length ? j.it.roles : ['repo'], state: 'merged', recent: true, watched: true, mergedAt: j.at / 1000, ci }))
     })
-  }
-  // grouped like Orca's sidebar: the Project Group of the repository each one belongs to
-  const byRepo = new Map(others.map((o) => [`${o.host}|${String(o.path).toLowerCase()}`, o]))
-  for (const it of items) {
-    const o = byRepo.get(`${it.host}|${String(it.repo).toLowerCase()}`)
-    if (o) Object.assign(it, { inOrca: true, group: o.group || null })
   }
   await rights
   return { items, providers, errors, moreMerged, mergedTotal, repoPath: where?.path || null, repoHost: where?.host || null, scanFailed }
@@ -5111,7 +5151,7 @@ const ops = {
   commitShow: (r, a) => commitShow(r, a),
   commitFileDiff: (r, a) => commitFileDiff(r, a),
 
-  refs: (r) => refs(r),
+  refs: (r, a) => refs(r, a),
   checkout: async (r, a) => {
     let ref = req(a.ref, 'ref')
     let local = null
@@ -5706,7 +5746,7 @@ export default function activate(orca) {
   const MAX_ANSWER = 960 * 1024
   const MAX_TOTAL = 48 * 1024 * 1024
   // Oversized answers wait here for the panel to fetch their remaining parts (answer.part)
-  const parts = new Map() // id -> { chunks, at }
+  const parts = new Map() // id -> { chunks, at, sent }
   let partSeq = 0
   const chunkAnswer = (text) => {
     const now = Date.now()
@@ -5723,7 +5763,7 @@ export default function activate(orca) {
       i += piece.length
     }
     const id = `${now.toString(36)}.${++partSeq}`
-    parts.set(id, { chunks, at: now })
+    parts.set(id, { chunks, at: now, sent: new Set() })
     return { __parts: { id, count: chunks.length }, part: chunks[0] }
   }
   const tooLarge = (name, raw, text) => {
@@ -5738,7 +5778,7 @@ export default function activate(orca) {
     if (!p || !Number.isInteger(index) || index < 1 || index >= p.chunks.length) throw new GitError('That answer is no longer available; refresh')
     p.at = Date.now()
     const part = p.chunks[index]
-    if (index === p.chunks.length - 1) parts.delete(id)
+    if (p.sent.add(index).size === p.chunks.length - 1) parts.delete(id)
     return { part }
   })
   orca = {
@@ -5762,6 +5802,7 @@ export default function activate(orca) {
     }
   }
   ORCA = orca
+  factsReady = loadFacts().catch(() => {})
   orca.panels.handle('git', async (input) => {
     const { op, repo } = input || {}
     const args = input?.args || {}
@@ -6007,7 +6048,7 @@ Click to open Git Control`
   })
   orca.panels.handle('mr.people', async ({ repo, query } = {}) => mrPeople(reqPath(repo, 'repo'), { query }))
   orca.panels.handle('mr.setup', async ({ repo, step } = {}) => mrSetup(orca, reqPath(repo, 'repo'), { step }))
-  orca.panels.handle('reviews.list', ({ repo, fresh } = {}) => reviewsList(orca, repo, { fresh }))
+  orca.panels.handle('reviews.list', ({ repo, fresh, quick } = {}) => reviewsList(orca, repo, { fresh, quick: !!quick }))
   // Show more under All: the next page of merged ones only
   orca.panels.handle('reviews.moreMerged', ({ repo, page } = {}) => reviewsList(orca, repo, { page, mergedOnly: true }))
   orca.panels.handle('ai.review', async (input = {}) => aiReview(input, AI[input.agent] ? input.agent : await agentSetting()))

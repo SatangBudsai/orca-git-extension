@@ -1281,6 +1281,7 @@ html.light .tip { background: #fff; }
 .mrd-when { width: 72px; text-align: right; }
 /* the last answer of an earlier visit: decisions wait for the fresh read */
 .mrd-stale .mrw button, .mrd-stale .mrd-bar button { opacity: 0.55; }
+.rv-partial .review-actions, .rv-partial .rv-check { opacity: 0.55; }
 .mrd-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--raised); margin-top: auto; }
 /* markdown */
 .md { font-size: 13px; line-height: 20px; color: var(--t1); overflow-wrap: anywhere; }
@@ -2203,6 +2204,7 @@ function h(tag, props, ...children) {
       if (v == null || v === false) continue
       if (k === 'class') el.className = v
       else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v)
+      else if (k === '_aim') aim(el, v) // what to read on the way to a click
       else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v)
       else if (k in el && typeof v !== 'string') el[k] = v
       else el.setAttribute(k, v === true ? '' : v)
@@ -2422,6 +2424,32 @@ const fullTabStarts = []
 /** Boot work of the full tab and the sidebar (timers, listeners, requests): started once the page is known not to be a detached tab. */
 const fullTab = (fn) => fullTabStarts.push(fn)
 
+// Older reads can still fill a preview while the click checks for changes.
+const AHEAD_MS = 4000
+const aheadReads = lastAnswers(8) // what is read -> { at, p }
+let aheadTimes = [] // when the last ones a resting pointer started: one swept over a long list asks for a few, not for all
+// The focused path's status and refs, asked while it is still checked for being a folder of repositories (most paths
+// are a repository). Only a path Orca has confirmed as the focus is read, and nothing is shown from the answers before
+// its first refresh takes them, within two seconds.
+let repoAhead = null // { repo, at, status, refs }
+function readRepoAhead(repo) {
+  if (DETACHED || !repo || (repoAhead?.repo === repo && Date.now() - repoAhead.at < 2000)) return
+  const ask = (op) => {
+    const p = request('git', { op, repo, args: {} })
+    p.catch(() => {})
+    return p
+  }
+  repoAhead = { repo, at: Date.now(), status: ask('status'), refs: ask('refs') }
+}
+/** The read of `op` ('status' or 'refs') started ahead for this repository, once; null when there is none to take. */
+function takeRepoAhead(repo, op) {
+  const a = repoAhead
+  if (!a || a.repo !== repo || Date.now() - a.at > 2000 || !a[op]) return null
+  const p = a[op]
+  a[op] = null
+  return p
+}
+
 async function request(name, input, timeoutMs = 30000) {
   if (!hasOrca) throw new Error(t('Open this panel inside Orca'))
   input = JSON.parse(JSON.stringify(input ?? {})) // drop undefined values: Orca rejects them as invalid input
@@ -2430,14 +2458,23 @@ async function request(name, input, timeoutMs = 30000) {
     const r = await window.orca.host.call('plugin.request', { name, input, timeoutMs })
     return r.output
   }
+  // anything that may change what a read started ahead would answer drops those reads, when it starts and when it ends
+  const changes = !AHEAD_KEEPS.has(name === 'git' ? `git:${input.op}` : name)
+  if (changes) aheadReads.clear(), (repoAhead = null)
   try {
     const out = await send(name, input)
     // An answer over Orca's 1 MiB limit (refs with many tags) comes in parts: fetch the rest and join them
     if (!out || typeof out !== 'object' || !out.__parts) return out
     const { id, count } = out.__parts
-    let text = out.part
-    for (let index = 1; index < count; index++) text += (await send('answer.part', { id, index })).part
-    return JSON.parse(text)
+    const parts = [out.part]
+    let next = 1
+    await Promise.all(Array.from({ length: Math.min(3, count - 1) }, async () => {
+      while (next < count) {
+        const index = next++
+        parts[index] = (await send('answer.part', { id, index })).part
+      }
+    }))
+    return JSON.parse(parts.join(''))
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
@@ -2446,8 +2483,17 @@ async function request(name, input, timeoutMs = 30000) {
       e.refusal = true // the worker's own words: never read as git's conflict text
     }
     throw e
+  } finally {
+    if (changes) aheadReads.clear(), (repoAhead = null)
   }
 }
+// The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
+const AHEAD_KEEPS = new Set([
+  'answer.part', 'ui.language', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'servers.repos', 'repos.overview',
+  'repo.resolve', 'repo.inside', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
+  ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
+    'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
+])
 /**
  * The worker's own refusals, which answer in English, in the panel's language; null for any other message.
  * The ones that end in a file name are matched by that ending first: the name may hold any text.
@@ -3121,6 +3167,7 @@ async function applyChoice(choice, seq) {
   if (choice.startup) await choice.startup(seq)
   if (typeof choice === 'function') choice = await choice(seq)
   if (!choice) return
+  const allowAhead = !choice.full || !!choice.startup
   while (seq === pickSeq) {
     if (!repoBlocked() && (choice.full || !overlayOpen())) {
       // When an action held both requests, Refresh can read the new destination.
@@ -3134,7 +3181,7 @@ async function applyChoice(choice, seq) {
         if (!applyPin(choice.path, choice.tab)) return
         break
       }
-      const resolved = await resolveRepo(seq, choice.pinned)
+      const resolved = await resolveRepo(seq, choice.pinned, allowAhead)
       if (seq !== pickSeq) return
       if (pick.recheck && !fixedRepo()) continue // never make a superseded startup result live
       if (!focusBlocked()) {
@@ -3156,7 +3203,7 @@ async function applyChoice(choice, seq) {
   initialLoadPending = false // committed to reading status, even if focus resolved to no repository
   finishPick() // Focus can move while the new status loads.
   const generation = repoGeneration
-  await refreshAll(choice.full)
+  await refreshAll(choice.full, allowAhead)
   return generation === repoGeneration && !!state.status
 }
 
@@ -3234,7 +3281,7 @@ function renderFolderBar() {
 }
 
 /** Resolve against a proposed pin without changing the displayed or remembered repository. */
-async function resolveRepo(seq, pinned = state.pinned) {
+async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
   if (IN_TAB && !docRepo) {
     // The tab's file names the repository it was opened from: a fallback when focus is unknown.
     const named = await trustedRepo()
@@ -3262,6 +3309,8 @@ async function resolveRepo(seq, pinned = state.pinned) {
   // a folder that is not a repository but holds some (ABC with A, B, C): show the one used there last
   let folder = null
   if (target) {
+    // the focus Orca just named (not a pin, not a tab's own file), with nothing of it read yet
+    if (allowAhead && res.focused === target && !folderCache.has(target) && (target !== state.repo || (!state.status && !state.statusError))) readRepoAhead(target)
     const inside = await folderInside(target, seq)
     if (seq !== pickSeq) return
     if (inside && !inside.isRepo && inside.children.length) {
@@ -3281,8 +3330,9 @@ function applyRepo({ target, folder, workspaces, error }, pinned) {
     repoGeneration++ // a late status or poll must not make the old workspace writable again
     state.followPreview = true
     state.loadingRepo = false
-    state.status = state.refs = null
-    state.history.stale = true // same-path recovery has no previous HEAD or refs to compare
+    state.status = null
+    setRefs(null)
+    invalidateHistory() // same-path recovery has no previous HEAD or refs to compare
     state.statusError = error
     if (pendingPick) clearSheets()
     renderAll()
@@ -3310,10 +3360,12 @@ function applyRepo({ target, folder, workspaces, error }, pinned) {
 let repoGeneration = 0
 /** Show cached text while loading, never install a snapshot as the live repository. */
 function setRepo(p, followPreview = false) {
-  if (DETACHED) return
+  if (DETACHED || (p && p === state.repo && state.status && !state.followPreview)) return
   const preview = !!p && (!!state.repo || !!snap.load(p)?.status)
   if (p !== state.repo) {
     repoGeneration++
+    reviewsLoading = null
+    state.rvPartial = null
     mergedLoading = null // let the new repository load immediately and ignore the old page
     clearTimeout(scrollSaveTimer)
     rowCache?.clear()
@@ -3323,7 +3375,7 @@ function setRepo(p, followPreview = false) {
   state.loadingRepo = preview
   document.body.classList.toggle('is-loading-repo', preview)
   state.status = null
-  state.refs = null
+  setRefs(null)
   resetHistory()
   state.history.open = null
   clearSheets()
@@ -4521,7 +4573,7 @@ function renderHeader() {
   append(bl, [
     h(
       'button',
-      { class: 'branch-chip', title: t('Switch branch'), onClick: (e) => quickSwitch(e.currentTarget) },
+      { class: 'branch-chip', title: t('Switch branch'), disabled: !refsReady, onClick: (e) => quickSwitch(e.currentTarget) },
       icon('branch', 12),
       h('span', { class: 'ellipsis' }, st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })),
       icon('down', 11)
@@ -4549,6 +4601,7 @@ async function openTab() {
 /** Refresh from the button or F5: the icon spins, then a short tick and what changed. */
 async function manualRefresh() {
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
+  repoAhead = null
   const refresh = chooseRepo({ full: true })
   const seq = lastCommand
   setWorking('refresh', true)
@@ -4604,6 +4657,7 @@ const quickSwitch = repoAction(async (anchor) => {
   } catch (e) {
     return toast(e.message, 'error')
   }
+  if (!refsReady) return
   const local = r.local.filter((b) => !b.current).slice(0, 15)
   menu(anchor, [
     { header: t('Switch to') },
@@ -4695,7 +4749,83 @@ function setTab(id) {
    refresh
    ========================================================================= */
 let refreshing = null
-async function refreshAll(full = false) {
+let pendingRefs = null
+// Polls and views reuse this result until the branch, commit or refs change, or the user presses Refresh.
+const mismatchedRefs = Promise.resolve(null)
+let refsReady = false
+function enableRefActions(ready) {
+  refsReady = ready
+  if (DETACHED) return
+  const chip = $('.branch-chip')
+  if (chip) chip.disabled = !ready
+  for (const { el } of state.sheets) {
+    for (const item of el.querySelectorAll('.commit-detail, .commit-row')) item.inert = !ready
+  }
+}
+function setRefs(refs) {
+  pendingRefs = null
+  state.refs = refs
+  state.localNames = refs ? new Set(refs.local.map((b) => b.name)) : null
+  enableRefActions(!!refs)
+}
+// Git may qualify a short ref as heads/name when a tag shares the branch name. Status never adds it.
+const matchesBranch = (name, branch) => name === branch || name === 'heads/' + branch
+function refsMatch(refs, { branch, oid }) {
+  const current = refs?.local.find((b) => b.current)
+  // An unborn branch, like a detached HEAD, has no current local ref.
+  return refs && (branch && oid ? matchesBranch(current?.name, branch) && current.hash && oid.startsWith(current.hash) : !current)
+}
+// Changes needs only status. The branch picker, sidebar and graph must wait for this refresh's refs.
+function installRefs(read = call('refs').catch(() => null)) {
+  const generation = repoGeneration
+  enableRefActions(false) // keep this repository's last labels visible but inert, even if the retry fails
+  const active = () => pendingRefs === pending && generation === repoGeneration && state.status
+  const pending = pendingRefs = read.then(async (refs) => {
+    if (!active()) return
+    if (!refsMatch(refs, state.status)) {
+      refs = await call('refs', { fresh: true }).catch(() => null)
+      if (!active()) return
+    }
+    if (!refs) {
+      pendingRefs = null // a later poll or tab visit may try again even if status hasn't changed
+      return
+    }
+    // A checkout may have happened after status was read. Catch up once without starting another refs read.
+    const before = state.status
+    let st = before
+    if (!refsMatch(refs, before)) {
+      st = await call('status', { fresh: true }).catch(() => null)
+      if (!active()) return
+      // If the checkout already switched back, confirm the mismatch once before waiting for a change.
+      if (st && state.status === before && !refsMatch(refs, st)) {
+        refs = await call('refs', { fresh: true }).catch(() => null)
+        if (!active()) return
+      }
+    }
+    if (state.status !== before || !st || !refs) {
+      pendingRefs = null
+      return
+    }
+    if (!refsMatch(refs, st)) {
+      pendingRefs = mismatchedRefs
+      return
+    }
+    setRefs(refs)
+    if (st !== before) {
+      pollingStatus = null
+      state.status = st
+      invalidateHistory()
+      loadBranchMr()
+      renderAll()
+    } else if (IN_TAB) renderSide()
+    return refs
+  })
+  return pending
+}
+function refsForView() {
+  return refsReady ? state.refs : pendingRefs || installRefs()
+}
+async function refreshAll(full = false, allowAhead = !full) {
   if (DETACHED) {
     // after an action or before a menu only: the view's actions need the current branch and changes
     state.status = await call('status').catch(() => state.status)
@@ -4719,28 +4849,35 @@ async function refreshAll(full = false) {
     if (repo) {
       try {
         pollingStatus = null // a poll asked before this refresh must not overwrite its answer
+        // this repository's first read may have been started before it was chosen
+        const early = (op) => allowAhead && !state.status ? takeRepoAhead(repo, op) : null
+        const status = early('status')?.catch(() => job.generation === repoGeneration && call('status')) || call('status', full ? { fresh: true } : {})
+        const refs = pendingRefs === mismatchedRefs && !full ? undefined : (early('refs') || call('refs')).catch(() => null)
+        if (full && !allowAhead) invalidateHistory() // ignore an idle page still in flight, even for the same repository
         // the History tab with nothing to show yet: its first page is read beside the status, not after it
         const ahead = state.tab === 'history' && !state.history.commits.length && !state.history.done && !state.history.search
         if (ahead) loadHistory().catch(() => {})
-        const [st, refs] = await Promise.all([call('status', full ? { fresh: true } : {}), call('refs').catch(() => state.refs)])
-        if (job.generation !== repoGeneration) return
+        const st = await status
+        if (job.generation !== repoGeneration || job.full) return
         // any branch, tag or remote moving (our own push, fetch, commit…) redraws the graph's labels
-        if (state.status && (st.oid !== state.status.oid || st.refsSig !== state.status.refsSig)) state.history.stale = true
+        const headMoved = st.oid !== state.status?.oid || st.branch !== state.status?.branch || st.refsSig !== state.status?.refsSig
+        if (state.status && headMoved) invalidateHistory()
         // it may have been read a moment before this status: checked once, quietly, past the worker's short memory
-        if (ahead) setTimeout(() => state.repo === repo && job.generation === repoGeneration && (state.tab === 'history' ? reloadHistoryQuietly() : (state.history.stale = true)), 400)
+        if (ahead) setTimeout(() => state.repo === repo && job.generation === repoGeneration && (state.tab === 'history' ? reloadHistoryQuietly() : invalidateHistory()), 400)
         state.status = st
-        state.refs = refs
+        if (refs || headMoved) installRefs(refs)
         state.loadingRepo = false
         prefetchReviews()
+        readHistoryAhead()
       } catch (e) {
         if (job.generation !== repoGeneration) return
-        state.status = null
+        state.status = pendingRefs = null
+        enableRefActions(false)
         state.statusError = e.message
         state.loadingRepo = false
       }
     } else state.status = null
     loadBranchMr({ force: full })
-    if (full) state.history.stale = true // reload quietly instead of emptying the list
     if (full) state.ci = null // an explicit Refresh asks CI again too
     await renderAll()
     if (job.generation !== repoGeneration) return
@@ -4778,20 +4915,22 @@ async function pollStatus(force) {
     if (poll !== pollingStatus || poll.generation !== repoGeneration) return
     if (JSON.stringify(st) !== JSON.stringify(state.status)) {
       // HEAD moving, or any branch/tag/remote moving (an agent committing, a fetch), redraws the graph
-      const headMoved = st.oid !== state.status?.oid || st.refsSig !== state.status?.refsSig
-      let refs = state.refs
-      if (headMoved) refs = await call('refs').catch(() => state.refs)
-      if (poll !== pollingStatus || poll.generation !== repoGeneration) return
+      const headMoved = st.oid !== state.status?.oid || st.branch !== state.status?.branch || st.refsSig !== state.status?.refsSig
       state.status = st
       if (headMoved) {
-        state.history.stale = true
-        state.refs = refs
+        invalidateHistory()
+        installRefs()
       }
       if (IN_TAB && headMoved) renderSide()
       renderHeader()
       renderBanner()
       renderTabs()
-      if ((!state.sheets.length || force) && (state.tab === 'changes' || headMoved)) renderView()
+      if ((!state.sheets.length || force || state.tab === 'history' || state.tab === 'branches') && (state.tab === 'changes' || headMoved)) renderView()
+    }
+    if (!refsReady && !pendingRefs) {
+      const refs = await installRefs()
+      if (poll !== pollingStatus || poll.generation !== repoGeneration) return
+      if (refs && (state.tab === 'history' || state.tab === 'branches')) renderView()
     }
     loadBranchMr()
   } catch {} finally {
@@ -4851,6 +4990,11 @@ async function renderView({ force = false } = {}) {
     )
     return
   }
+  // An old graph or branch list can stay visible during refresh, but its controls belong to the old refs.
+  if ((lastTabRendered === 'history' || lastTabRendered === 'branches') && (!refsReady || state.history.stale)) {
+    const old = main.querySelector('.view')
+    if (old) old.inert = true
+  }
   const views = { changes: viewChanges, history: viewHistory, branches: viewBranches, worktrees: viewWorktrees, stash: viewStash, reflog: viewReflog, reviews: viewReviews, pipelines: viewPipelinesTab, repos: viewRepos, settings: viewSettings }
   if (!views[state.tab]) state.tab = 'history'
   // Nothing on screen yet (first open, no snapshot): show placeholder rows instead of a blank area.
@@ -4869,6 +5013,7 @@ async function renderView({ force = false } = {}) {
     const snap = tabSnaps.get(snapKey)
     if (snap) {
       snap.classList.remove('view-enter')
+      snap.inert = true
       // looked at, not used, until the fresh one lands: a click or edit here would act on old data
       main.classList.add('stale')
       clearTimeout(staleTimer)
@@ -4921,7 +5066,7 @@ function applyViewRestore() {
   const m = viewRestore
   if (!m) return
   const main = $('#main')
-  if (state.tab === 'history' && !state.history.commits.length) return // wait for the list
+  if (state.tab === 'history' && (!refsReady || !state.history.commits.length)) return // wait for the list
   viewRestore = null
   if (m.scroll && (m.scrollTab || m.tab) === state.tab) main.scrollTop = m.scroll
   if (state.tab === 'history' && m.open && dockMode() && !state.sheets.length) {
@@ -7519,11 +7664,16 @@ function refPills(refs, lane) {
  * the generation, so a page or quiet reload that was in flight for the old list is dropped.
  */
 let historyGen = 0
-function resetHistory() {
+function invalidateHistory() {
   historyGen++
+  firstPage = loadingMorePromise = null
+  state.history.stale = true
+}
+function resetHistory() {
+  invalidateHistory()
   state.history.commits = []
   state.history.done = false
-  loadingMorePromise = null
+  state.history.stale = false
 }
 let loadingMorePromise = null
 let searchBox = null
@@ -7565,7 +7715,11 @@ async function loadHistory(more = false) {
     if (more) {
       const seen = new Set(H.commits.map((c) => c.hash)) // safety net against an overlapping page
       H.commits = H.commits.concat(commits.filter((c) => !seen.has(c.hash)))
-    } else H.commits = commits
+    } else {
+      H.commits = commits
+      H.stale = false
+      if (historyHeadChanged(commits, page)) reloadHistoryQuietly(true)
+    }
     H.done = commits.length < page
   })()
   if (!more) {
@@ -7581,16 +7735,38 @@ async function loadHistory(more = false) {
   }
 }
 
+// Warm History's first page while another tab is in front.
+const historyAheadAt = new Map() // repository -> when it was last asked ahead
+function readHistoryAhead() {
+  const repo = state.repo
+  const H = state.history
+  const gen = historyGen
+  const idle = () => gen === historyGen && state.repo === repo && state.tab !== 'history' && !H.commits.length && !H.done && !H.search && isShown()
+  if (DETACHED || !repo || !idle() || Date.now() - (historyAheadAt.get(repo) || 0) < 10_000) return
+  historyAheadAt.set(repo, Date.now())
+  setTimeout(() => idle() && loadHistory().catch(() => {}), 400)
+}
+
 /** Built graph rows by commit, reused across renders while their look is unchanged. */
 const rowCache = new Map()
 // The "3m ago" text and the set of local branch names (which pills show as local) are part of the look.
 const rowSignature = (c, row, width, open, names) =>
   [c.refs.join(','), open ? 1 : 0, width, names, ago(c.time), row ? row.color + ':' + row.col + ':' + JSON.stringify(row.edges) : '-'].join('|')
 
+// Status and the graph can straddle a checkout. Keep the rows visible while checking both again.
+function historyHeadChanged(commits, limit) {
+  const st = state.status
+  if (!st || state.history.search) return false
+  const head = commits.find((c) => c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))
+  if (head) return head.hash !== st.oid || !head.refs.some((r) => st.branch ? r.startsWith('HEAD -> ') && matchesBranch(r.slice(8), st.branch) : r === 'HEAD')
+  // On All branches the checked-out commit may be beyond this page.
+  return !!st.oid && (!state.history.all || commits.length < limit || commits.some((c) => c.hash === st.oid))
+}
+
 /** Reload the first page in the background; redraw only when something changed. */
 let reloadingHistory = false
 let reloadAgain = false
-async function reloadHistoryQuietly() {
+async function reloadHistoryQuietly(fresh = false) {
   const H = state.history
   // A reload already running may have read the repository before the latest change: run once more after it.
   if (reloadingHistory) return void (reloadAgain = true)
@@ -7602,10 +7778,14 @@ async function reloadHistoryQuietly() {
     if (repo !== state.repo || gen !== historyGen) return // left meanwhile: nothing is asked for the repository now open
     // as many commits as are on screen (at least a page), so a reload never shortens the list
     const limit = Math.min(1000, Math.max(300, H.commits.length))
-    const commits = await call('log', { all: H.all, limit, skip: 0, search: H.search, mode: H.mode || 'message' })
+    const commits = await call('log', { all: H.all, limit, skip: 0, search: H.search, mode: H.mode || 'message', fresh })
     if (repo !== state.repo || gen !== historyGen) return
     if (loadingMorePromise) await loadingMorePromise.catch(() => {}) // let a page in flight land first
     if (repo !== state.repo || gen !== historyGen) return
+    if (historyHeadChanged(commits, limit)) {
+      if (!fresh) reloadAgain = true
+      pollStatus()
+    }
     const sig = (list) => list.map((c) => c.hash + c.refs.join()).join()
     if (sig(commits) !== sig(H.commits.slice(0, commits.length)) || commits.length !== Math.min(H.commits.length, limit)) {
       H.commits = commits
@@ -7618,7 +7798,7 @@ async function reloadHistoryQuietly() {
     reloadingHistory = false
     if (reloadAgain) {
       reloadAgain = false
-      reloadHistoryQuietly()
+      reloadHistoryQuietly(true)
     }
   }
 }
@@ -7668,19 +7848,16 @@ function loadMoreSentinel() {
 async function viewHistory() {
   const H = state.history
   const seq = renderSeq
+  const refs = refsForView()
   if (!H.commits.length && !H.done) await loadHistory()
   else if (H.stale) {
     H.stale = false
     reloadHistoryQuietly()
   }
+  if (!refsReady) await refs
   // overtaken while waiting (another project, a newer draw): building on would take the rows now on screen
   if (seq !== renderSeq) return h('div', { class: 'view' })
-  if (!state.refs) {
-    const refs = await call('refs').catch(() => null)
-    if (seq !== renderSeq) return h('div', { class: 'view' }) // nor are these the refs of the project now shown
-    state.refs = refs
-  }
-  if (state.refs) state.localNames = new Set(state.refs.local.map((b) => b.name))
+  if (!refsReady) throw new Error(t('Could not read this repository'))
   const root = h('div', { class: 'view', style: { paddingTop: '8px' } })
   H.mode = 'all'
   let typing = null
@@ -7810,7 +7987,7 @@ async function viewHistory() {
   function buildRow(c, i) {
     const row = h(
         'div',
-        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
+        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
@@ -7914,7 +8091,7 @@ function commitBody(c, { inline = false } = {}) {
   body.append(
     h(
       'div',
-      { class: 'detail' },
+      { class: 'detail commit-detail', inert: !DETACHED && !refsReady },
       !inline && h('div', { style: { fontWeight: 600 } }, subject),
       rest.join('\n').trim() && h('div', { class: 'msg dim' }, rest.join('\n').trim()),
       c.refs.length ? h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, refPills(c.refs, laneOfCommit.get(c.hash))) : null,
@@ -7951,8 +8128,7 @@ function commitBody(c, { inline = false } = {}) {
                 // the menu acts on the branch checked out now: an old status could name the wrong one
                 if (!st) return toast(t('The repository could not be read just now, so its actions are not offered. Try again.'), 'error')
                 state.status = st
-                state.refs = refs
-                if (refs) state.localNames = new Set(refs.local.map((b) => b.name))
+                setRefs(refs)
                 now = { ...c, refs: fresh ? fresh.refs || [] : undefined } // unread now: no branches, and HEAD from the status
               }
               commitMenu(at, now)
@@ -7970,7 +8146,7 @@ function commitBody(c, { inline = false } = {}) {
     filesBox.append(
       h(
         'div',
-        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
+        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, _aim: (pressed) => allowAhead(pressed) && commitFileDiffAt(c.hash, f.path).catch(() => {}), onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
         h('span', { class: `status-letter s-${f.status}` }, f.status),
         h('span', { class: 'file-name' }, basename(f.path)),
         h('span', { class: 'file-dir grow' }, dirname(f.path)),
@@ -7990,7 +8166,9 @@ async function openCommit(hash) {
   sheet = state.sheets[state.sheets.length - 1]
   let c
   try {
-    c = await commitDetails(hash)
+    const [detail] = await Promise.all([commitDetails(hash), !DETACHED && refsForView()])
+    if (!DETACHED && !refsReady) throw new Error(t('Could not read this repository'))
+    c = detail
   } catch (e) {
     if (sheet.base) return notLoaded('commit')
     if (state.sheets.includes(sheet)) closeSheet()
@@ -8017,6 +8195,7 @@ const commitContextMenu = repoAction(async (e, c) => {
  * actions on the current branch, the branches and tags at this commit, inspecting, and copying.
  */
 function commitMenu(anchor, c, clicked) {
+  if (!DETACHED && !refsReady) return
   const cur = state.status?.branch || 'HEAD'
   const short = c.hash.slice(0, 7)
   // the graph's own labels say which commit is checked out; the status can lag a commit made outside the app
@@ -8165,7 +8344,7 @@ async function checkoutRemoteOverLocal(remote, local) {
     const ok = await checkout(local, { resolved: true, quietJump: true })
     if (ok !== true) return // the switch failed or was cancelled: change nothing else
     if (fn) await fn()
-    state.history.stale = true
+    invalidateHistory()
     await refreshAll()
     showCheckout()
   }
@@ -8287,7 +8466,7 @@ const checkout = repoAction(async (name, opts = {}) => {
   // origin/x while a local x exists at another commit: ask what to do, as Git Extensions does.
   if (opts.track && !opts.resolved) {
     const local = name.replace(/^[^/]+\//, '')
-    const refs = state.refs || (await call('refs').catch(() => null))
+    const refs = refsReady ? state.refs : await call('refs').catch(() => null)
     if (refs?.local.some((b) => b.name === local)) return checkoutRemoteOverLocal(name, local)
   }
   const label = opts.track ? name.replace(/^[^/]+\//, '') : name
@@ -8343,7 +8522,7 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
   } else if (loc && loc.behind > 0)
     toast(t('Local {branch} and {remote} have diverged ({ahead} ahead, {behind} behind). Merge or rebase when you are ready.', { branch: loc.name, remote: loc.remote, ahead: loc.ahead, behind: loc.behind }), 'ok', 8000)
   if (opts.quietJump) return true
-  state.history.stale = true
+  invalidateHistory()
   await refreshAll()
   showCheckout()
   return true
@@ -8425,7 +8604,8 @@ async function newTag(hash) {
 }
 
 async function viewBranches() {
-  const r = await call('refs')
+  const r = await refsForView()
+  if (!r) throw new Error(t('Could not read this repository'))
   const root = h('div', { class: 'view', style: { paddingTop: '8px' } })
   const filter = h('input', { type: 'text', placeholder: t('Filter branches and tags…'), value: state.branchFilter || '' })
   filter.value = state.branchFilter || ''
@@ -9931,12 +10111,13 @@ async function maintenanceSection() {
 
 /* ---------- full-tab sidebar (branches, remotes, tags); the repository is chosen from the header ---------- */
 const sideOpen = store.get('sideOpen', { local: true, remote: false, tags: false })
-async function renderSide() {
+function renderSide() {
   const side = $('#side')
   if (!side) return
-  let refs = state.refs || { local: [], remote: [], tags: [] }
-  if (!state.refs && state.repo && state.status) refs = state.refs = (await call('refs').catch(() => null)) || refs
-  state.localNames = new Set(refs.local.map((b) => b.name))
+  const refs = state.refs
+  side.inert = !refsReady
+  if (!refs) return clear(side)
+  if (!refsReady) return
   const scroll = side.scrollTop
   clear(side)
   const section = (key, title, count, items, extra) => {
@@ -9953,7 +10134,6 @@ async function renderSide() {
     )
     if (open) side.append(items())
   }
-  if (!state.status) return
   section('local', t('Branches'), refs.local.length, () => h('div', null, refs.local.map((b) => localBranchRow(b))), [
     iconBtn('trash', t('Clean up merged and gone branches'), (e) => (e.stopPropagation(), cleanupBranches())),
     iconBtn('plus', t('New branch'), (e) => (e.stopPropagation(), newBranch()))
@@ -10553,7 +10733,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       } else if (web) finished(t('Ready on {service}', { service }), r.url, pushed + t('Open the page and press Create.'), t('Open {service}', { service }))
       else if (r.created) finished(isGh ? t('Pull request created') : t('Merge request created'), r.url, `${pushed}${sent_.source} → ${sent_.target}`, t('Open {noun}', { noun }), true)
       else finished(t('A {noun} for {branch} already exists', { noun, branch: sent_.source }), r.url, pushed, t('Open {noun}', { noun }), true)
-      state.history.stale = true
+      invalidateHistory()
       refreshAll()
       loadBranchMr({ force: true })
     } catch (e) {
@@ -10777,24 +10957,47 @@ function mergedStillRunning(it) {
 }
 const freshReviews = (ttl = 120000) =>
   state.reviews && state.reviews.repo === state.repo && Date.now() - state.reviews.at < (state.reviews.scanFailed ? 60_000 : ttl)
+const cachedReviews = () => store.get('reviewsCache', null)
 /**
  * The Review & MR count without opening the tab: the last list at once (from this device), then a
  * fresh one in the background, at most every two minutes per repository.
  */
+const reviewsAhead = new Set() // repositories whose list the side panel asked ahead
 function prefetchReviews() {
-  if (!IN_TAB || !state.repo) return
+  if (!state.repo) return
+  if (!IN_TAB) {
+    // the side panel with no list at all, not even one of an earlier visit: read a moment after the repository has
+    // loaded, so the MR / PR tab's first visit has its rows (a list of an earlier visit shows at once there anyway)
+    const repo = state.repo
+    if (DETACHED || reviewsAhead.has(repo) || !isShown() || state.reviews || cachedReviews()) return
+    reviewsAhead.add(repo)
+    setTimeout(() => state.repo === repo && isShown() && !freshReviews() && !reviewsLoading && loadReviews(true).catch(() => {}), 600)
+    return
+  }
   if (!state.reviews || state.reviews.repo !== state.repo) {
-    const cached = store.get('reviewsCache', null)
+    const cached = cachedReviews()
     if (cached?.repo === state.repo) (state.reviews = cached), renderTabs()
   }
   if (!freshReviews() && !reviewsLoading) loadReviews(true).catch(() => {})
 }
 async function loadReviews(force, fresh = false) {
   if (!force && freshReviews()) return state.reviews
+  if (reviewsLoading && !fresh) return reviewsLoading
   if (force && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null // a fresh list: merged ones again too
   const repo = state.repo
-  reviewsLoading ||= request('reviews.list', { repo, fresh }, 90000) // fresh: the Refresh button, past the shared answer
+  const ask = (quick) => request('reviews.list', { repo, fresh, quick }, 90000) // fresh: the Refresh button, past the shared answer
+  // nothing to show yet: the rows as the hosts list them come first, to read only; checks, approvals and merge rights follow
+  const pending = ask(!fresh && !state.reviews && !cachedReviews())
     .then((r) => {
+      if (reviewsLoading !== pending || !r.partial) return r
+      if (!state.reviews) {
+        state.rvPartial = { ...r, repo, at: Date.now() }
+        if (state.tab === 'reviews' && state.repo === repo && !document.querySelector('.overlay, .sheet')) renderView({ force: true })
+      }
+      return ask(false)
+    })
+    .then((r) => {
+      if (reviewsLoading !== pending) return
       // a host that did not answer this time keeps its last list (and its error shows above it)
       const failed = new Set((r.errors || []).map((e) => String(e).split(': ')[0]))
       const prev = state.reviews?.items || []
@@ -10806,8 +11009,14 @@ async function loadReviews(force, fresh = false) {
       renderTabs()
       return state.reviews
     })
-    .finally(() => (reviewsLoading = null))
-  return reviewsLoading
+    .finally(() => {
+      if (reviewsLoading === pending) {
+        state.rvPartial = null
+        reviewsLoading = null
+      }
+    })
+  reviewsLoading = pending
+  return pending
 }
 
 let queueChecked = false
@@ -10817,17 +11026,22 @@ async function viewReviews() {
   state.rvSel ||= new Set()
   const root = h('div', { class: 'view reviews' })
   // Show at once: the last list (even from an earlier session) while a fresh one loads behind it.
-  if (!state.reviews) state.reviews = store.get('reviewsCache', null)
+  if (!state.reviews) state.reviews = cachedReviews()
+  const data = state.reviews || (state.rvPartial?.repo === state.repo && state.rvPartial)
   if (!freshReviews()) {
-    const p = loadReviews(true).then(() => state.tab === 'reviews' && renderView({ force: true }))
-    if (!state.reviews) {
-      p.catch((e) => state.tab === 'reviews' && clear(root).append(h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))))
+    const p = loadReviews(true).then((result) => result && state.tab === 'reviews' && renderView({ force: true }))
+    // The partial rows replace the skeleton, so the new view must handle a failed follow-up too.
+    p.catch((e) => {
+      if (state.tab !== 'reviews' || state.reviews || reviewsLoading) return
+      root.classList.remove('rv-partial')
+      clear(root).append(h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message)))
+    })
+    if (!data) {
       root.append(h('div', { class: 'skeleton-list' }, h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })), h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })), h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' }))))
       return root
     }
-    p.catch(() => {})
   }
-  const data = state.reviews
+  const partial = !state.reviews
   const filter = RV_TABS.some(([k]) => k === state.reviewFilter) ? state.reviewFilter : 'todo'
   // Open: everyone's by default; For me = asked of me or assigned, Mine = opened by me
   const who = filter === 'todo' ? store.get('rvWho', 'all') : 'all'
@@ -11064,6 +11278,11 @@ async function viewReviews() {
   }
   root.append(bulk)
   drawBulk()
+  // the rows before their checks, approvals and merge rights are known: they open, and nothing else can be used yet
+  if (partial) {
+    root.classList.add('rv-partial')
+    for (const el of root.querySelectorAll('.review-actions, .rv-check, .rv-bulk')) el.inert = true
+  }
   return root
 }
 
@@ -11342,7 +11561,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
   const done = !isOpenMr(it)
   const row = h(
     'div',
-    { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
+    { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
     done ? h('span', { class: 'rv-check-gap' }) : check,
     h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open') }, icon('merge', done ? 13 : 15)),
     h(
@@ -11868,6 +12087,7 @@ function lastAnswers(max) {
   return {
     get: (k) => m.get(k),
     delete: (k) => m.delete(k),
+    clear: () => m.clear(),
     set(k, v) {
       m.delete(k)
       m.set(k, v)
@@ -11875,6 +12095,61 @@ function lastAnswers(max) {
     }
   }
 }
+function allowAhead(pressed) {
+  if (!isShown()) return false
+  if (pressed) return true
+  const now = Date.now()
+  aheadTimes = aheadTimes.filter((at) => now - at < 60_000)
+  if (aheadTimes.length >= 8) return false
+  aheadTimes.push(now)
+  return true
+}
+function readAhead(key, fn, pressed = false) {
+  const now = Date.now()
+  if (now - (aheadReads.get(key)?.at || 0) < AHEAD_MS || !allowAhead(pressed)) return
+  const p = fn()
+  p.catch(() => {})
+  aheadReads.set(key, { at: now, p })
+}
+function readNow(key, fn) {
+  const a = aheadReads.get(key)
+  aheadReads.delete(key)
+  const age = a ? Date.now() - a.at : Infinity
+  if (age >= 0 && age <= 1000) return { fresh: a.p.catch(fn) }
+  return { preview: age >= 0 && age < AHEAD_MS ? a.p : null, fresh: fn() }
+}
+// A slow preview must never replace the fresh answer or its error.
+async function withPreview({ preview, fresh }, draw) {
+  if (!preview) return fresh
+  let waiting = true
+  preview.then((value) => waiting && draw(value), () => {})
+  try {
+    return await fresh
+  } finally {
+    waiting = false
+  }
+}
+/** `fn(pressed)` runs when the pointer rests on `el` for a moment (false) or presses it (true). */
+function aim(el, fn) {
+  if (!el) return el
+  let timer = null
+  const go = (e) => {
+    clearTimeout(timer)
+    timer = null
+    // a press on a control inside it (a checkbox, Approve) is not on its way to opening it
+    const inner = e?.target?.closest?.('button, input, a, select')
+    if (inner && inner !== el && el.contains(inner)) return
+    try {
+      fn(e?.type === 'pointerdown')
+    } catch {}
+  }
+  el.addEventListener('pointerenter', (e) => e.pointerType !== 'touch' && (clearTimeout(timer), (timer = setTimeout(go, 50))))
+  el.addEventListener('pointerleave', () => clearTimeout(timer))
+  el.addEventListener('pointerdown', go)
+  return el
+}
+const mrDetailKey = (it) => `mr|${it.url}`
+const mrDetailRead = (it) => request('reviews.detail', { ...it, ci: undefined }, 90000)
 const mrDetailLast = lastAnswers(12) // a request's address -> { at, d }: its detail as last read
 const mrNoun = (it) => (it.provider === 'gitlab' ? t('merge request') : t('pull request'))
 const mrRef = (it) => `${it.provider === 'gitlab' ? '!' : '#'}${it.number}`
@@ -11895,10 +12170,12 @@ async function reviewDetailSheet(it, tab = 'overview') {
   sheet.el.classList.add('wide-sheet', 'mr-detail')
   placeSheet(sheet.el)
   let d
-  let fresh = true // false while `d` is the last answer of an earlier visit
-  let wantTab = null // Changes or Pipeline, pressed while the last answer of an earlier visit showed
-  /** While the last answer of an earlier visit shows, nothing but the tabs can be used (mouse or keyboard). */
+  let fresh = true // false while `d` is a preview or the last answer of an earlier visit
+  let wantTab = null // Changes or Pipeline, pressed while that earlier answer showed
+  const actions = sheet.el.querySelectorAll('.sheet-head .btn:not(.mrd-refresh), .sheet-head .detach-btn')
+  /** Until the fresh answer arrives, only the tabs and Refresh can be used (mouse or keyboard). */
   function lock() {
+    for (const button of actions) button.inert = !fresh
     body.classList.toggle('mrd-stale', !fresh)
     for (const el of body.children) el.inert = !fresh && el !== tabs
   }
@@ -11941,7 +12218,13 @@ async function reviewDetailSheet(it, tab = 'overview') {
       ['pipeline', t('Pipeline')]
     ]
     clear(tabs)
-    for (const [id, label, n] of TABS_MR) tabs.append(h('button', { class: `mrd-tab ${cur === id ? 'on' : ''}`, role: 'tab', 'aria-selected': cur === id, onClick: () => go(id) }, label, n != null && h('span', { class: 'mrd-count mono' }, String(n))))
+    for (const [id, label, n] of TABS_MR) {
+      const b = h('button', { class: `mrd-tab ${cur === id ? 'on' : ''}`, role: 'tab', 'aria-selected': cur === id, onClick: () => go(id) }, label, n != null && h('span', { class: 'mrd-count mono' }, String(n)))
+      // on the way to Changes or Pipeline: read meanwhile, for what the fresh answer names
+      if (id === 'changes') aim(b, (pressed) => fresh && readAhead(mrDiffKey(it), () => mrDiffRead(it), pressed))
+      if (id === 'pipeline') aim(b, (pressed) => fresh && localRepo && d.headSha && pipesAheadOf({ sha: d.headSha, branch: d.source }, pressed))
+      tabs.append(b)
+    }
   }
   function go(id) {
     // Changes and Pipeline open their own page over this one (Back returns here)
@@ -11998,7 +12281,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       clear(refresh).append(h('span', { class: 'spinner sm' }), t('Refresh'))
     }
     try {
-      const now = await request('reviews.detail', { ...it, ci: undefined }, 90000)
+      const read = () => mrDetailRead(it)
+      const now = reason === 'initial' ? await withPreview(readNow(mrDetailKey(it), read), (value) => {
+        if (seq === revision && !mergeBusy) previewDetail(value)
+      }) : await read()
       if (seq !== revision || mergeBusy) return
       if (d && fresh && now.commentsUnavailable) {
         now.comments = d.comments
@@ -12031,6 +12317,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // the answer of an earlier visit is not left on screen, locked, when this visit's read fails: the reason shows
       if (d && !fresh) {
         mrDetailLast.delete(it.url)
+        for (const button of actions) button.inert = false
         d = null
       }
       if (!d && sheet.base) return notLoaded('mr', t('This {noun} could not be loaded', { noun: mrNoun(it) }))
@@ -12312,15 +12599,15 @@ async function reviewDetailSheet(it, tab = 'overview') {
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
   }
-  // opened before: its last answer shows at once, to read only: every control but the tabs waits for the fresh
-  // answer, which redraws what changed
-  const last = mrDetailLast.get(it.url)
-  if (last && Date.now() - last.at < 30 * 60_000) {
-    d = structuredClone(last.d)
+  function previewDetail(value) {
+    d = value
     if (d.me) own = d.author === d.me
     fresh = false
     drawDetail()
   }
+  // Opened before: its last answer shows at once, read-only, until the fresh answer redraws what changed.
+  const last = mrDetailLast.get(it.url)
+  if (last && Date.now() - last.at < 30 * 60_000) previewDetail(structuredClone(last.d))
   await reread('initial')
 }
 
@@ -12449,7 +12736,7 @@ async function viewPipelinesTab() {
       list.append(
         h(
           'button',
-          { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, runSha: p.sha, runProject: data.project }) },
+          { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
           // status, with how long it took and when
           h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time' }, p.duration != null && [icon('history', 10), dur(p.duration)]), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, ago(p.finished || p.at))),
           // what it ran on: the commit's message, the pipeline number, what started it
@@ -12471,13 +12758,20 @@ async function viewPipelinesTab() {
 }
 
 /** Open the pipeline sheet: the list for the branch, or straight into one pipeline. */
-async function openPipelines({ branch, sha, openId, jobId, project, runSha, runProject } = {}) {
+// The reads of a Pipelines page, by what they ask: started ahead by the row or tab that leads to it
+const pipesKey = (args) => `pipes|${state.repo}|${JSON.stringify([args.branch ?? null, args.sha ?? null, args.project ?? null])}`
+const pipeJobsKey = (id, project) => `jobs|${state.repo}|${JSON.stringify(project ?? null)}|${id}`
+const jobLogKey = (id, project) => `log|${state.repo}|${JSON.stringify(project ?? null)}|${id}`
+function pipesAheadOf({ branch, sha, openId, project } = {}, pressed = false) {
+  // Spend the last hover read on the jobs the row opens.
+  if (openId != null) readAhead(pipeJobsKey(openId, project), () => call('pipelineJobs', { id: openId, project }), pressed)
+  readAhead(pipesKey({ branch, sha, project }), () => call('pipelines', { branch, sha, project }), pressed)
+}
+async function openPipelines({ branch, sha, openId, jobId, project, run, runProject } = {}) {
   const body = h('div', { class: 'pipes' }, h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span')))
-  // a detached tab reads from and acts on only the project it was opened for (R15)
-  const P = project ? { project } : {}
   let listBranch = null
   // the view on screen, for Detach: the list, a run or a job's log, with the project of the answer it came from
-  const onScreen = { pipelineId: openId ?? null, jobId: jobId ?? null, runBranch: openId != null ? branch || null : null, runSha: openId != null ? runSha || null : null, project: project || (openId != null && runProject) || null }
+  const onScreen = { pipelineId: openId ?? null, jobId: jobId ?? null, runBranch: openId != null ? branch || null : null, runSha: run?.sha || null, project: project || (openId != null && runProject) || null }
   const descNow = () => {
     // a scope the tab can open again: a run's own branch, else its commit; the list's branch, else the checked-out commit
     const onRun = onScreen.pipelineId != null
@@ -12488,7 +12782,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
   }
   const detach = detachBtn(
     async () => {
-      if (!onScreen.project) onScreen.project = (await call('pipelines', { branch, sha, ...P })).project || null // still loading: ask once
+      if (!onScreen.project) onScreen.project = (await call('pipelines', { branch, sha, project })).project || null // still loading: ask once
       if (!onScreen.project) throw new Error(t('This pipeline could not be loaded'))
       return descNow()
     },
@@ -12508,39 +12802,71 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
     timer = setTimeout(() => alive() && fn(), ms)
   }
 
-  // a run opened by its id: its jobs are read beside the list, not after it
-  let jobsAsked = openId != null ? { id: String(openId), p: call('pipelineJobs', { id: openId, ...P }) } : null
-  jobsAsked?.p.catch(() => {})
+  // a detached tab reads from and acts on only the project it was opened for (R15)
+  // Later list refreshes may follow a new remote unless this is a detached tab.
+  const firstProject = project || runProject
+  let listAhead = true
+  // the last answer: nothing but the way back can be used, and the fresh draw sets the next poll
+  function lockPreview() {
+    for (const el of body.children) for (const x of el.classList.contains('history-bar') ? el.querySelectorAll(':scope > :not(.crumb)') : [el]) x.inert = true
+    if (detach) detach.inert = true
+  }
   async function showList() {
     const seq = ++showSeq
     clearTimeout(timer) // the view left behind sets no more reads
     let data
+    const target = listAhead ? firstProject : project
+    // Only the initial list opens a run. Going back during its preview supersedes both reads.
+    const id = listAhead ? openId : null
+    // a run opened by its id: its jobs are read beside the list, not after it
+    const jobsKey = id == null ? null : pipeJobsKey(id, target)
+    const jobsAsked = jobsKey && { key: jobsKey, ...readNow(jobsKey, () => call('pipelineJobs', { id, project: target })) }
+    jobsAsked?.fresh.catch(() => {})
     try {
-      data = await call('pipelines', { branch, sha, ...P })
+      const read = () => call('pipelines', { branch, sha, project: target })
+      const list = listAhead ? readNow(pipesKey({ branch, sha, project: target }), read) : { fresh: read() }
+      listAhead = false
+      // The hover budget may have covered the jobs alone, so don't wait for the list to preview them.
+      let showingJobs = false
+      if (jobsAsked && run) {
+        const preview = jobsAsked.preview || (list.preview && jobsAsked.fresh)
+        preview?.then((jobs) => {
+          if (data || !alive() || seq !== showSeq) return // the fresh list owns the view even if the run is gone
+          showingJobs = true
+          drawPipeline(run, { project: target }, jobs, true)
+        }, () => {})
+      }
+      data = await withPreview(list, (value) => {
+        if (alive() && seq === showSeq && !showingJobs) drawList(value, true)
+      })
     } catch (e) {
       if (seq !== showSeq) return
+      showSeq++
       return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
     }
     if (!alive() || seq !== showSeq) return
     listBranch = data.branch || null
-    if (openId != null) {
-      const id = openId
-      openId = null
+    if (id != null) {
       const it = data.items.find((x) => String(x.id) === String(id))
-      if (it) return showPipeline(it, data)
+      if (it) return showPipeline(it, data, jobsAsked)
       // a run that has left the recent list: read it by its id
       let one
       try {
-        one = await call('pipeline', { id, ...P })
+        one = await call('pipeline', { id, project: target || data.project })
       } catch (e) {
-        if (!alive()) return
+        if (!alive() || seq !== showSeq) return
         if (sheet.base && e.message === 'not found') return notLoaded('pipeline')
         if (sheet.base) return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
       }
       if (!alive() || seq !== showSeq) return
-      if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project })
+      if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project }, jobsAsked)
     }
-    Object.assign(onScreen, { pipelineId: null, jobId: null, runBranch: null, runSha: null, project: project || data.project || null })
+    if (detach) detach.inert = false
+    drawList(data, false)
+  }
+  function drawList(data, preview) {
+    const target = project || data.project
+    if (!preview) Object.assign(onScreen, { pipelineId: null, jobId: null, runBranch: null, runSha: null, project: project || data.project || null })
     append(clear(body), [
       h('div', { class: 'history-bar' }, h('span', { class: 'dim' }, data.branch ? t('{n} recent on {branch}', { n: data.items.length, branch: data.branch }) : t('{n} recent on all branches', { n: data.items.length })), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm', onClick: showList }, icon('refresh', 12), t('Refresh'))),
       data.items.length
@@ -12550,7 +12876,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
             data.items.map((p) =>
               h(
                 'button',
-                { class: `pipe-row s-${p.state}`, onClick: () => showPipeline(p, data) },
+                { class: `pipe-row s-${p.state}`, onClick: () => showPipeline(p, data), _aim: (pressed) => readAhead(pipeJobsKey(p.id, target), () => call('pipelineJobs', { id: p.id, project: target }), pressed) },
                 pipeBadge(p.state),
                 h('div', { class: 'pipe-main' }, h('div', { class: 'pipe-title' }, h('b', null, p.name), p.title && h('span', { class: 'dim' }, p.title)), h('div', { class: 'dim pipe-meta' }, [p.branch, p.sha?.slice(0, 7), p.by && `@${p.by}`, p.event, ago(p.at)].filter(Boolean).join(' · '))),
                 h('span', { class: 'dim mono' }, dur(p.duration)),
@@ -12560,56 +12886,48 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
           )
         : h('div', { class: 'empty' }, icon('commit', 28), h('div', null, t('No pipelines for this branch yet')))
     ])
-    if (data.items.some((p) => p.state === 'running' || p.state === 'pending')) later(showList, 10000)
+    if (preview) lockPreview()
+    else if (data.items.some((p) => p.state === 'running' || p.state === 'pending')) later(showList, 10000)
   }
 
   let showSeq = 0 // the newest draw of this sheet: an answer for an older one is dropped
-  async function showPipeline(p, data, known) {
+  async function showPipeline(p, data, asked) {
     const seq = ++showSeq
     clearTimeout(timer)
-    Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: project || data.project || null })
-    const key = JSON.stringify([state.repo, project || data.project || null, p.id])
-    const asked = jobsAsked?.id === String(p.id) ? jobsAsked.p : null
-    jobsAsked = null
-    const notRead = (e) => {
+    const target = project || data.project
+    Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
+    const key = pipeJobsKey(p.id, target)
+    const read = asked?.key === key ? asked : readNow(key, () => call('pipelineJobs', { id: p.id, project: target }))
+    // read before (the way back from a job's log): its jobs show at once, to read only, until read again
+    const had = pipeJobsLast.get(key)
+    if (had) drawPipeline(p, data, had, true)
+    else append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
+    let jobs
+    try {
+      jobs = await withPreview(read, (value) => {
+        if (alive() && seq === showSeq) drawPipeline(p, data, value, true)
+      })
+    } catch (e) {
+      if (!alive() || seq !== showSeq) return
+      pipeJobsLast.delete(key)
       // the tab's own run, gone since the list was read: not loaded, as for an unknown run
       if (sheet.base && !shown && e.message === 'not found') return notLoaded('pipeline')
-      append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+      return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
     }
-    // read before (the way back from a job's log): its jobs show at once, to read only, until read again
-    const had = known || asked ? null : pipeJobsLast.get(key)
-    let jobs = known || had
-    if (had)
-      call('pipelineJobs', { id: p.id, ...P }).then(
-        (now) => {
-          if (!alive() || seq !== showSeq) return
-          pipeJobsLast.set(key, now)
-          showPipeline(p, data, now)
-        },
-        (e) => {
-          if (!alive() || seq !== showSeq) return
-          pipeJobsLast.delete(key)
-          notRead(e)
-        }
-      )
-    else if (!jobs) append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
-    try {
-      if (!jobs) {
-        jobs = await (asked || call('pipelineJobs', { id: p.id, ...P }))
-        pipeJobsLast.set(key, jobs)
-      }
-    } catch (e) {
-      if (seq !== showSeq) return
-      return notRead(e)
-    }
-    shown = true
     if (!alive() || seq !== showSeq) return
+    pipeJobsLast.set(key, jobs)
+    if (detach) detach.inert = false
+    shown = true
     if (jobId != null) {
       // a tab detached on a job's log opens on it (a job no longer in the run leaves the run on screen)
       const j = jobs.find((x) => String(x.id) === String(jobId))
       jobId = null
       if (j) return showLog(p, j, data)
     }
+    drawPipeline(p, data, jobs, false)
+  }
+  function drawPipeline(p, data, jobs, preview) {
+    const target = project || data.project
     // every action shows it is working on its own button, then reloads the pipeline
     const act = async (action, label, extra = {}, btn) => {
       const was = btn ? [...btn.childNodes] : null
@@ -12618,7 +12936,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
         append(clear(btn), [h('span', { class: 'spinner' }), t('Sending…')])
       }
       try {
-        await call('pipelineAct', { id: p.id, action, ...extra, ...P })
+        await call('pipelineAct', { id: p.id, action, ...extra, project: target })
         toast(t('{action}. The pipeline updates here as it runs.', { action: label }))
         p = { ...p, state: action === 'cancel' ? 'canceled' : 'pending' }
         later(() => showPipeline(p, data), 1200)
@@ -12670,7 +12988,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
               .map((j) =>
                 h(
                   'div',
-                  { class: `pipe-job s-${j.state}`, role: 'button', tabindex: 0, onClick: () => showLog(p, j, data), onKeydown: (e) => e.key === 'Enter' && showLog(p, j, data) },
+                  { class: `pipe-job s-${j.state}`, role: 'button', tabindex: 0, onClick: () => showLog(p, j, data), onKeydown: (e) => e.key === 'Enter' && showLog(p, j, data), _aim: (pressed) => !(JOB_ENDED.has(j.state) && jobLogLast.get(jobLogKey(j.id, target))) && readAhead(jobLogKey(j.id, target), () => call('jobLog', { id: j.id, project: target }), pressed) },
                   h('span', { class: `ci ci-${j.state} pipe-dot`, title: PIPE_LABEL[j.state] || j.state }, ciIcon(j.state)),
                   h('span', { class: 'pipe-job-name' }, j.name, j.allowFailure && h('span', { class: 'dim' }, ' ' + t('(allowed to fail)'))),
                   h('span', { class: 'dim mono' }, dur(j.duration)),
@@ -12682,25 +13000,32 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
       ),
       !jobs.length && h('div', { class: 'empty' }, t('No jobs'))
     ])
-    // the last answer: nothing but the way back can be used, and the fresh draw sets the next poll
-    if (had) for (const el of body.children) for (const x of el.classList.contains('history-bar') ? el.querySelectorAll(':scope > :not(.crumb)') : [el]) x.inert = true
+    if (preview) lockPreview()
     else if (running) later(() => showPipeline(p, data), 10000)
   }
 
   async function showLog(p, j, data) {
-    showSeq++
+    const seq = ++showSeq
     clearTimeout(timer)
-    Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: project || data.project || null })
+    const target = project || data.project
+    Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
     append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
-    let r
-    const logKey = JSON.stringify([state.repo, project || data.project || null, j.id])
+    const logKey = jobLogKey(j.id, target)
+    let r = JOB_ENDED.has(j.state) && jobLogLast.get(logKey)
     try {
-      r = (JOB_ENDED.has(j.state) && jobLogLast.get(logKey)) || (await call('jobLog', { id: j.id, ...P }))
+      if (!r) r = await withPreview(readNow(logKey, () => call('jobLog', { id: j.id, project: target })), (value) => {
+        if (alive() && seq === showSeq) drawLog(p, j, data, value, true)
+      })
       if (JOB_ENDED.has(j.state)) jobLogLast.set(logKey, r)
     } catch (e) {
+      if (!alive() || seq !== showSeq) return
       return append(clear(body), [h('div', { class: 'history-bar' }, h('button', { class: 'btn sm', onClick: () => showPipeline(p, data) }, icon('left', 12), p.name), h('span', { class: 'grow' }), j.url && h('button', { class: 'btn sm pipe-log-open', onClick: () => openLink(j.url) }, icon('open', 12), t('Open in browser'))), h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
     }
-    if (!alive()) return
+    if (!alive() || seq !== showSeq) return
+    if (detach) detach.inert = false
+    drawLog(p, j, data, r, false)
+  }
+  function drawLog(p, j, data, r, preview) {
     const BAD = /(##\[error\]|\berror\b|\bfailed\b|\bfailure\b|exception|✗|✖|ERR!|FATAL|exit code [1-9])/i
     const lines = r.log.split('\n')
     let firstBad = -1
@@ -12779,7 +13104,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
         h('b', null, j.name),
         live && h('span', { class: 'pl-live' }, h('i'), t('live')),
         h('span', { class: 'grow' }),
-        j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, ...P }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
+        j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
         false && h('button', { class: 'btn sm', title: t('Jump to the first error line'), onClick: () => pre.querySelector('.pl.bad')?.scrollIntoView({ block: 'center' }) }, icon('alert', 12), errors > 1 ? t('{n} error lines', { n: errors }) : t('{n} error line', { n: errors })),
         h('button', { class: 'btn sm', onClick: () => copy(r.log).then(() => toast(t('Log copied'))) }, icon('copy', 12), t('Copy log')),
         h('button', { class: 'btn sm', onClick: () => openLink(j.url) }, icon('open', 12), t('Open'))
@@ -12801,7 +13126,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
     ])
     if (store.get('pipeOnlyErrors', false) && errors) (onlyErr.checked = true), pre.classList.add('only-bad')
     // a running job: follow its log (stays at the bottom unless scrolled up)
-    if (live) {
+    if (preview) lockPreview()
+    else if (live) {
       const stick = () => pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40
       later(async () => {
         const wasBottom = stick()
@@ -12935,7 +13261,7 @@ const undoLast = repoAction(async () => {
   const keep = u.mode === 'soft' ? t('Its changes stay staged, ready to commit again.') : u.mode === 'switch' ? '' : t('Uncommitted changes are kept.')
   const what = u.description || t('The branch goes back to {sha}.', { sha: u.to.slice(0, 7) }) + ' ' + keep
   if (!(await confirmBox(t('Undo the last action?'), `${u.what}\n${ago(u.at)}\n\n${what}\n` + t('The Reflog tab can take you forward again.'), t('Undo')))) return
-  state.history.stale = true
+  invalidateHistory()
   run('undoLast', {}, { success: t('Undone: {what}', { what: u.what.split(':')[0] }) })
 })
 
@@ -13584,6 +13910,8 @@ function nextConflict(done) {
 }
 
 /** A pull/merge request's diff; click a line to comment on it. */
+const mrDiffKey = (it) => `mrdiff|${it.url}`
+const mrDiffRead = (it) => request('reviews.diff', { ...it, ci: undefined }, 90000)
 async function reviewDiffSheet(it, { file } = {}) {
   const ref = `${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number}`
   const keep = { path: file || null } // the selected file, for Detach and a detached tab's start
@@ -13600,7 +13928,16 @@ async function reviewDiffSheet(it, { file } = {}) {
   // looked for meanwhile: the diff shows without waiting for it
   const openIn = checkoutOf(it)
   try {
-    res = await request('reviews.diff', { ...it, ci: undefined }, 90000)
+    const read = readNow(mrDiffKey(it), () => mrDiffRead(it))
+    const actions = sheet.el.querySelectorAll('.sheet-head .btn, .sheet-head .detach-btn')
+    if (read.preview) for (const button of actions) button.inert = true
+    res = await withPreview(read, (value) => {
+      if (!sheet.el.isConnected) return
+      const preview = renderDiff(value.diff || '', null)
+      preview.inert = true
+      clear(sheet.el.querySelector('.sheet-body')).append(preview)
+    })
+    for (const button of actions) button.inert = false
   } catch (e) {
     const active = sheet.el.isConnected || state.sheets.includes(sheet)
     if (sheet.base) return notLoaded('diff')
@@ -14172,7 +14509,7 @@ $('#main')?.addEventListener(
 
 /** ↑/↓ (or j/k) move through the graph; Enter opens; / searches; Esc closes. Ctrl+.: commands (Ctrl+K belongs to Orca). */
 fullTab(() => document.addEventListener('keydown', (e) => {
-  if (state.followPreview || state.loadingRepo) return
+  if (state.followPreview || state.loadingRepo || !state.status) return
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !e.target.closest?.('input, textarea, [contenteditable]') && !document.querySelector('.overlay, .menu') && state.repo) {
     e.preventDefault()
     return undoLast()
@@ -14182,7 +14519,7 @@ fullTab(() => document.addEventListener('keydown', (e) => {
     e.preventDefault()
     return commandPalette()
   }
-  if (!IN_TAB || state.tab !== 'history' || e.ctrlKey || e.metaKey || e.altKey) return
+  if (!IN_TAB || !refsReady || state.tab !== 'history' || $('#main .view')?.inert || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu, .sheet:not(.dock), .dv') || document.querySelector('.overlay, .menu')) return
   const H = state.history
   if (e.key === '/') {
@@ -14238,7 +14575,7 @@ function commandPalette() {
     [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') })],
     [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
     [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length],
-    [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar'))],
+    [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
     [t('Merge request…'), 'pr', () => mergeRequestDialog()],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
