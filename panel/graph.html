@@ -1279,6 +1279,8 @@ html.light .tip { background: #fff; }
 .mrd-commit { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--t1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .mrd-commit:hover { background: var(--hover); }
 .mrd-when { width: 72px; text-align: right; }
+/* the last answer of an earlier visit: decisions wait for the fresh read */
+.mrd-stale .mrw button, .mrd-stale .mrd-bar button { opacity: 0.55; }
 .mrd-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--raised); margin-top: auto; }
 /* markdown */
 .md { font-size: 13px; line-height: 20px; color: var(--t1); overflow-wrap: anywhere; }
@@ -4717,10 +4719,15 @@ async function refreshAll(full = false) {
     if (repo) {
       try {
         pollingStatus = null // a poll asked before this refresh must not overwrite its answer
+        // the History tab with nothing to show yet: its first page is read beside the status, not after it
+        const ahead = state.tab === 'history' && !state.history.commits.length && !state.history.done && !state.history.search
+        if (ahead) loadHistory().catch(() => {})
         const [st, refs] = await Promise.all([call('status', full ? { fresh: true } : {}), call('refs').catch(() => state.refs)])
         if (job.generation !== repoGeneration) return
         // any branch, tag or remote moving (our own push, fetch, commit…) redraws the graph's labels
         if (state.status && (st.oid !== state.status.oid || st.refsSig !== state.status.refsSig)) state.history.stale = true
+        // it may have been read a moment before this status: checked once, quietly, past the worker's short memory
+        if (ahead) setTimeout(() => state.repo === repo && job.generation === repoGeneration && (state.tab === 'history' ? reloadHistoryQuietly() : (state.history.stale = true)), 400)
         state.status = st
         state.refs = refs
         state.loadingRepo = false
@@ -4739,6 +4746,7 @@ async function refreshAll(full = false) {
     if (job.generation !== repoGeneration) return
     snap.save()
     loadCi()
+    readPipesAhead()
   })()
   try {
     await job.promise
@@ -6599,9 +6607,36 @@ function splitWrap(root, hint) {
   root.classList.remove('view')
   return h('div', { class: 'view changes-split' }, root, pane)
 }
+const commitDiffs = lastAnswers(12) // repository|commit|file -> its diff, read or on its way: a commit does not change
+/** One file's diff in a commit. A picture is read beside its diff, not after it. */
+function commitFileDiffAt(hash, file) {
+  if (!/^[0-9a-f]{40,64}$/.test(String(hash))) return call('commitFileDiff', { hash, file })
+  if (IMAGE_RE.test(file)) pictureAt(hash, file).catch(() => {})
+  const key = `${state.repo}|${hash}|${file}`
+  let p = commitDiffs.get(key)
+  if (!p) {
+    p = call('commitFileDiff', { hash, file })
+    commitDiffs.set(key, p)
+    p.catch(() => commitDiffs.get(key) === p && commitDiffs.delete(key))
+  }
+  return p
+}
 // Before/after preview of a changed image. images = { old, new }: the revision of each side
 // ('' working tree, ':' index, a commit), or null when that side does not exist.
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i
+const pictures = lastAnswers(8) // repository|commit|file -> the read under way or done: a commit's picture never changes
+/** A picture at a revision ('' the working file, ':' the staged one). Only a full commit hash is kept. */
+function pictureAt(ref, file) {
+  if (!/^[0-9a-f]{40,64}$/.test(String(ref))) return call('fileImage', { ref, file })
+  const key = `${state.repo}|${ref}|${file}`
+  let p = pictures.get(key)
+  if (!p) {
+    p = call('fileImage', { ref, file })
+    pictures.set(key, p)
+    p.catch(() => pictures.get(key) === p && pictures.delete(key))
+  }
+  return p
+}
 function imagePreview(f, images) {
   if (!IMAGE_RE.test(f.path)) return null
   const oldRef = f.badges.includes('new') ? null : images.old
@@ -6610,7 +6645,7 @@ function imagePreview(f, images) {
     const box = h('div', { class: 'img-side' }, h('div', { class: 'img-label ' + (del ? 'del' : 'add') }, label), h('div', { class: 'img-frame' }, h('div', { class: 'inline-skeleton' }, h('span'), h('span'))))
     const meta = h('div', { class: 'img-meta dim' })
     box.append(meta)
-    call('fileImage', { ref, file }).then(
+    pictureAt(ref, file).then(
       ({ src, size }) => {
         const img = h('img', { src, alt: file })
         img.onload = () => (meta.textContent = `${img.naturalWidth} × ${img.naturalHeight} · ${size < 1024 ? size + ' B' : size < 1048576 ? (size / 1024).toFixed(1) + ' KB' : (size / 1048576).toFixed(1) + ' MB'}`)
@@ -6737,7 +6772,7 @@ const diffLabel = (s) =>
 function diffFromSpec(spec) {
   const file = spec.file
   if (spec.kind === 'commitFile')
-    return { title: `${basename(file)} @ ${spec.rev.slice(0, 7)}`, loader: () => call('commitFileDiff', { hash: spec.rev, file }), actions: [], images: { old: 'parent' in spec ? spec.parent : `${spec.rev}^`, new: spec.rev }, whole: { ref: spec.rev }, live: false }
+    return { title: `${basename(file)} @ ${spec.rev.slice(0, 7)}`, loader: () => commitFileDiffAt(spec.rev, file), actions: [], images: { old: 'parent' in spec ? spec.parent : `${spec.rev}^`, new: spec.rev }, whole: { ref: spec.rev }, live: false }
   if (spec.kind === 'compareFile')
     return { title: basename(file), loader: () => call('compareFileDiff', { a: spec.a, b: spec.b, file }), actions: [], images: { old: spec.a, new: spec.b }, whole: { ref: spec.b }, live: false }
   // working tree or index: the file's state, asked at each read, says how to read its diff, or that there is none
@@ -7513,6 +7548,7 @@ function marked(text, q) {
   return out
 }
 
+let firstPage = null // the first page being read: { want, p }
 async function loadHistory(more = false) {
   const H = state.history
   // One "load more" at a time: the scroll sentinel, the button and goToHead share it.
@@ -7520,6 +7556,9 @@ async function loadHistory(more = false) {
   const repo = state.repo
   const gen = historyGen
   const page = 300
+  // the first page asked twice (a refresh starts it beside the status, the view asks when it draws) is read once
+  const want = JSON.stringify([repo, gen, H.all, H.search, H.mode])
+  if (!more && firstPage?.want === want) return firstPage.p
   const p = (async () => {
     const commits = await call('log', { all: H.all, limit: page, skip: more ? H.commits.length : 0, search: H.search, mode: H.mode || 'message' })
     if (repo !== state.repo || gen !== historyGen) return
@@ -7529,7 +7568,11 @@ async function loadHistory(more = false) {
     } else H.commits = commits
     H.done = commits.length < page
   })()
-  if (!more) return p
+  if (!more) {
+    const mine = (firstPage = { want, p })
+    p.catch(() => {}).then(() => firstPage === mine && (firstPage = null))
+    return p
+  }
   loadingMorePromise = p
   try {
     return await p
@@ -7555,6 +7598,8 @@ async function reloadHistoryQuietly() {
   const repo = state.repo
   const gen = historyGen
   try {
+    if (firstPage) await firstPage.p.catch(() => {}) // a first page still on its way lands first, never over this answer
+    if (repo !== state.repo || gen !== historyGen) return // left meanwhile: nothing is asked for the repository now open
     // as many commits as are on screen (at least a page), so a reload never shortens the list
     const limit = Math.min(1000, Math.max(300, H.commits.length))
     const commits = await call('log', { all: H.all, limit, skip: 0, search: H.search, mode: H.mode || 'message' })
@@ -7925,7 +7970,7 @@ function commitBody(c, { inline = false } = {}) {
     filesBox.append(
       h(
         'div',
-        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => call('commitFileDiff', { hash: c.hash, file: f.path }), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
+        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
         h('span', { class: `status-letter s-${f.status}` }, f.status),
         h('span', { class: 'file-name' }, basename(f.path)),
         h('span', { class: 'file-dir grow' }, dirname(f.path)),
@@ -11817,6 +11862,20 @@ function mdRender(src) {
   return el
 }
 
+/** The last few answers of one kind of read, newest kept: a view opened again draws from them while it reads anew. */
+function lastAnswers(max) {
+  const m = new Map()
+  return {
+    get: (k) => m.get(k),
+    delete: (k) => m.delete(k),
+    set(k, v) {
+      m.delete(k)
+      m.set(k, v)
+      if (m.size > max) m.delete(m.keys().next().value)
+    }
+  }
+}
+const mrDetailLast = lastAnswers(12) // a request's address -> { at, d }: its detail as last read
 const mrNoun = (it) => (it.provider === 'gitlab' ? t('merge request') : t('pull request'))
 const mrRef = (it) => `${it.provider === 'gitlab' ? '!' : '#'}${it.number}`
 const isOwnMr = (it) => it.roles?.length > 0 && it.roles.every((r) => r === 'mine' || r === 'repo') && it.roles.includes('mine')
@@ -11836,6 +11895,13 @@ async function reviewDetailSheet(it, tab = 'overview') {
   sheet.el.classList.add('wide-sheet', 'mr-detail')
   placeSheet(sheet.el)
   let d
+  let fresh = true // false while `d` is the last answer of an earlier visit
+  let wantTab = null // Changes or Pipeline, pressed while the last answer of an earlier visit showed
+  /** While the last answer of an earlier visit shows, nothing but the tabs can be used (mouse or keyboard). */
+  function lock() {
+    body.classList.toggle('mrd-stale', !fresh)
+    for (const el of body.children) el.inert = !fresh && el !== tabs
+  }
   let newest = true
   let reading = false
   let mergeBusy = false
@@ -11879,6 +11945,13 @@ async function reviewDetailSheet(it, tab = 'overview') {
   }
   function go(id) {
     // Changes and Pipeline open their own page over this one (Back returns here)
+    // Changes and Pipeline open their own page, with its own actions, for what the fresh answer names
+    if (!fresh && (id === 'changes' || id === 'pipeline')) {
+      wantTab = id
+      if (!reading) reread('manual')
+      return
+    }
+    wantTab = null
     if (id === 'changes') return reviewDiffSheet(it)
     if (id === 'pipeline') {
       if (localRepo && d.headSha) return openPipelines({ sha: d.headSha, branch: d.source })
@@ -11920,14 +11993,14 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const seq = ++revision
     reading = true
     lastRead = Date.now()
-    if (reason === 'manual' || !d) {
+    if (reason === 'manual' || !d || !fresh) {
       refresh.disabled = true
       clear(refresh).append(h('span', { class: 'spinner sm' }), t('Refresh'))
     }
     try {
       const now = await request('reviews.detail', { ...it, ci: undefined }, 90000)
       if (seq !== revision || mergeBusy) return
-      if (d && now.commentsUnavailable) {
+      if (d && fresh && now.commentsUnavailable) {
         now.comments = d.comments
       } else {
         // GitLab's notes list can lag behind a successful POST.
@@ -11937,6 +12010,11 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const { comments, ...meta } = now
       const { comments: oldComments, ...oldMeta } = d || {}
       d = now
+      fresh = true
+      lock()
+      mrDetailLast.set(it.url, { at: Date.now(), d: structuredClone(now) })
+      const want = wantTab
+      wantTab = null
       if (d.me) own = d.author === d.me
       checkout ||= checkoutOf(it).then((p) => {
         // found after the detail was drawn: Pipeline and the commits open here, not in the browser
@@ -11946,8 +12024,15 @@ async function reviewDetailSheet(it, tab = 'overview') {
       })
       if (reason === 'action' || JSON.stringify(meta) !== JSON.stringify(oldMeta)) drawDetail()
       else if (JSON.stringify(comments) !== JSON.stringify(oldComments)) pane.querySelector('.mrd-activity')?.replaceWith(activityBlock())
+      if (want && state.sheets.at(-1) === sheet) go(want)
     } catch (e) {
       if (seq !== revision) return
+      wantTab = null
+      // the answer of an earlier visit is not left on screen, locked, when this visit's read fails: the reason shows
+      if (d && !fresh) {
+        mrDetailLast.delete(it.url)
+        d = null
+      }
       if (!d && sheet.base) return notLoaded('mr', t('This {noun} could not be loaded', { noun: mrNoun(it) }))
       if (!d) append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message), h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', onClick: () => openLink(it.url) }, icon('open', 12), t('Open in the browser'))))])
       else if (reason !== 'poll') toast(e.message, 'error')
@@ -12223,8 +12308,18 @@ async function reviewDetailSheet(it, tab = 'overview') {
       d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
     )
     append(clear(body), [heading(), tabs, pane, bar])
+    lock()
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
+  }
+  // opened before: its last answer shows at once, to read only: every control but the tabs waits for the fresh
+  // answer, which redraws what changed
+  const last = mrDetailLast.get(it.url)
+  if (last && Date.now() - last.at < 30 * 60_000) {
+    d = structuredClone(last.d)
+    if (d.me) own = d.author === d.me
+    fresh = false
+    drawDetail()
   }
   await reread('initial')
 }
@@ -12237,6 +12332,9 @@ const ciIcon = (st) => icon(st === 'passed' ? 'check' : st === 'failed' ? 'x' : 
    Pipelines: GitHub Actions runs / GitLab pipelines, their jobs and logs
    ========================================================================= */
 
+const pipeJobsLast = lastAnswers(20) // repository|project|run -> its jobs as last read
+const jobLogLast = lastAnswers(4) // repository|project|job -> the log of a job that has ended (it does not change)
+const JOB_ENDED = new Set(['passed', 'failed', 'canceled', 'skipped'])
 const PIPE_LABEL = { passed: t('Passed'), failed: t('Failed'), running: t('Running'), pending: t('Pending'), canceled: t('Canceled'), manual: t('Manual') }
 const dur = (s) => (s == null ? '' : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
 const pipeBadge = (st) => h('span', { class: `ci ci-${st} pipe-state` }, ciIcon(st), PIPE_LABEL[st] || st)
@@ -12257,23 +12355,41 @@ function refChip(p) {
 // The last list per repository: the tab shows it at once, then refreshes in the background.
 const pipesCache = new Map() // repo → { at, data, full }
 let pipesLoading = null
+const pipesAhead = new Set() // repositories whose rows were asked ahead
+/** The Pipelines tab's rows, asked once per repository after it has loaded (one light request), so its first visit has them. */
+function readPipesAhead() {
+  const repo = state.repo
+  if (DETACHED || !repo || !state.status?.oid || !isShown() || pipesCache.has(repo) || pipesAhead.has(repo)) return
+  pipesAhead.add(repo)
+  setTimeout(() => {
+    if (state.repo !== repo || pipesCache.has(repo) || pipesLoading?.repo === repo) return
+    call('pipelines', { all: true, light: true }).then(
+      (data) => !pipesCache.has(repo) && pipesLoading?.repo !== repo && pipesCache.set(repo, { at: Date.now(), data, full: false }),
+      () => {} // the tab asks itself, and says why it cannot
+    )
+  }, 300)
+}
 function refreshPipes(repo) {
   if (pipesLoading?.repo === repo) return pipesLoading.p
   const had = pipesCache.get(repo)
   // first time: the bare list first (one request), so rows show while the details load
-  const steps = had?.full ? [{ all: true }] : [{ all: true, light: true }, { all: true }]
+  // rows read moments ago (ahead of the visit): the details only. Older rows are read again first
+  const steps = had?.full || (had?.data && Date.now() - had.at < 5000) ? [{ all: true }] : [{ all: true, light: true }, { all: true }]
   const redraw = () => state.repo === repo && state.tab === 'pipelines' && !document.querySelector('.overlay, .sheet') && renderView({ force: true })
   const p = (async () => {
     try {
       for (const args of steps) {
-        const data = await call('pipelines', args)
+        const data = await request('git', { op: 'pipelines', repo, args }, 120000) // this repository's, also when another one opened meanwhile
         pipesCache.set(repo, { at: Date.now(), data, full: !args.light })
         if (args.light) redraw() // the rows now; the details follow
       }
     } catch (e) {
       // no list yet: the tab says why; a list already shown stays, with a toast
       if (!pipesCache.get(repo)?.data) pipesCache.set(repo, { at: Date.now(), error: e.message })
-      else if (state.tab === 'pipelines' && state.repo === repo) toast(e.message, 'error') // not for a repo left behind
+      else {
+        pipesCache.set(repo, { ...pipesCache.get(repo), at: Date.now(), tried: Date.now() }) // not asked again at once
+        if (state.tab === 'pipelines' && state.repo === repo) toast(e.message, 'error') // not for a repo left behind
+      }
     } finally {
       pipesLoading = null
       redraw()
@@ -12288,7 +12404,7 @@ async function viewPipelinesTab() {
   const repo = state.repo
   const c = pipesCache.get(repo)
   // stale (or details missing): refresh in the background; a failure waits for Try again
-  if (!pipesLoading && !c?.error && (!c || !c.full || Date.now() - c.at > 4000)) refreshPipes(repo)
+  if (!pipesLoading && !c?.error && (!c || (!c.full && Date.now() - (c.tried || 0) > 4000) || Date.now() - c.at > 4000)) refreshPipes(repo)
   if (!c?.data) {
     if (c?.error && !pipesLoading) {
       root.append(h('div', { class: 'empty' }, icon('pipeline', 28), h('div', null, c.error), h('div', { class: 'dim' }, t('Pipelines show for repositories on GitHub, GitLab or Bitbucket that your Git login can reach.')), h('button', { class: 'btn sm', style: { marginTop: '10px' }, onClick: () => (pipesCache.delete(repo), renderView({ force: true })) }, icon('refresh', 12), t('Try again'))))
@@ -12392,14 +12508,20 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
     timer = setTimeout(() => alive() && fn(), ms)
   }
 
+  // a run opened by its id: its jobs are read beside the list, not after it
+  let jobsAsked = openId != null ? { id: String(openId), p: call('pipelineJobs', { id: openId, ...P }) } : null
+  jobsAsked?.p.catch(() => {})
   async function showList() {
+    const seq = ++showSeq
+    clearTimeout(timer) // the view left behind sets no more reads
     let data
     try {
       data = await call('pipelines', { branch, sha, ...P })
     } catch (e) {
+      if (seq !== showSeq) return
       return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
     }
-    if (!alive()) return
+    if (!alive() || seq !== showSeq) return
     listBranch = data.branch || null
     if (openId != null) {
       const id = openId
@@ -12415,7 +12537,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
         if (sheet.base && e.message === 'not found') return notLoaded('pipeline')
         if (sheet.base) return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
       }
-      if (!alive()) return
+      if (!alive() || seq !== showSeq) return
       if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project })
     }
     Object.assign(onScreen, { pipelineId: null, jobId: null, runBranch: null, runSha: null, project: project || data.project || null })
@@ -12441,19 +12563,47 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
     if (data.items.some((p) => p.state === 'running' || p.state === 'pending')) later(showList, 10000)
   }
 
-  async function showPipeline(p, data) {
+  let showSeq = 0 // the newest draw of this sheet: an answer for an older one is dropped
+  async function showPipeline(p, data, known) {
+    const seq = ++showSeq
+    clearTimeout(timer)
     Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: project || data.project || null })
-    append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
-    let jobs
-    try {
-      jobs = await call('pipelineJobs', { id: p.id, ...P })
-    } catch (e) {
+    const key = JSON.stringify([state.repo, project || data.project || null, p.id])
+    const asked = jobsAsked?.id === String(p.id) ? jobsAsked.p : null
+    jobsAsked = null
+    const notRead = (e) => {
       // the tab's own run, gone since the list was read: not loaded, as for an unknown run
       if (sheet.base && !shown && e.message === 'not found') return notLoaded('pipeline')
-      return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+      append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+    }
+    // read before (the way back from a job's log): its jobs show at once, to read only, until read again
+    const had = known || asked ? null : pipeJobsLast.get(key)
+    let jobs = known || had
+    if (had)
+      call('pipelineJobs', { id: p.id, ...P }).then(
+        (now) => {
+          if (!alive() || seq !== showSeq) return
+          pipeJobsLast.set(key, now)
+          showPipeline(p, data, now)
+        },
+        (e) => {
+          if (!alive() || seq !== showSeq) return
+          pipeJobsLast.delete(key)
+          notRead(e)
+        }
+      )
+    else if (!jobs) append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
+    try {
+      if (!jobs) {
+        jobs = await (asked || call('pipelineJobs', { id: p.id, ...P }))
+        pipeJobsLast.set(key, jobs)
+      }
+    } catch (e) {
+      if (seq !== showSeq) return
+      return notRead(e)
     }
     shown = true
-    if (!alive()) return
+    if (!alive() || seq !== showSeq) return
     if (jobId != null) {
       // a tab detached on a job's log opens on it (a job no longer in the run leaves the run on screen)
       const j = jobs.find((x) => String(x.id) === String(jobId))
@@ -12532,15 +12682,21 @@ async function openPipelines({ branch, sha, openId, jobId, project, runSha, runP
       ),
       !jobs.length && h('div', { class: 'empty' }, t('No jobs'))
     ])
-    if (running) later(() => showPipeline(p, data), 10000)
+    // the last answer: nothing but the way back can be used, and the fresh draw sets the next poll
+    if (had) for (const el of body.children) for (const x of el.classList.contains('history-bar') ? el.querySelectorAll(':scope > :not(.crumb)') : [el]) x.inert = true
+    else if (running) later(() => showPipeline(p, data), 10000)
   }
 
   async function showLog(p, j, data) {
+    showSeq++
+    clearTimeout(timer)
     Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: project || data.project || null })
     append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
     let r
+    const logKey = JSON.stringify([state.repo, project || data.project || null, j.id])
     try {
-      r = await call('jobLog', { id: j.id, ...P })
+      r = (JOB_ENDED.has(j.state) && jobLogLast.get(logKey)) || (await call('jobLog', { id: j.id, ...P }))
+      if (JOB_ENDED.has(j.state)) jobLogLast.set(logKey, r)
     } catch (e) {
       return append(clear(body), [h('div', { class: 'history-bar' }, h('button', { class: 'btn sm', onClick: () => showPipeline(p, data) }, icon('left', 12), p.name), h('span', { class: 'grow' }), j.url && h('button', { class: 'btn sm pipe-log-open', onClick: () => openLink(j.url) }, icon('open', 12), t('Open in browser'))), h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
     }

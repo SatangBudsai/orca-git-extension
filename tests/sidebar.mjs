@@ -2266,6 +2266,37 @@ try {
     if (rec.detail[0].number !== 12) throw new Error('detail got ' + JSON.stringify(rec.detail[0]))
     await closeSheets()
   })
+  await step('pill: opened again, the last answer is to read only until read again, and Changes waits for that', async () => {
+    let release
+    const diffs = []
+    const realDiff = handlers['reviews.diff']
+    handlers['reviews.detail'] = async (i) => (rec.detail.push(i), await new Promise((r) => (release = r)), detailOf())
+    handlers['reviews.diff'] = async (i) => (diffs.push(i), Promise.reject(new Error('no diff in this test')))
+    try {
+      await pressPill(mrItem())
+      await until(() => rec.detail.length === 1 && page.$('.sheet .mrd-stale .mrd-head'), 'the last answer, marked as such')
+      const locked = await page.evaluate(() => {
+        const body = document.querySelector('.sheet .mrd-stale')
+        return [...body.children].filter((el) => !el.inert).map((el) => el.className)
+      })
+      if (locked.length !== 1) throw new Error('only the tab row may be live: ' + JSON.stringify(locked))
+      await page.evaluate(() => [...document.querySelectorAll('.sheet .mrd-tab')].find((b) => b.textContent.startsWith('Changes')).click())
+      await sleep(300)
+      if (diffs.length || rec.detail.length !== 1) throw new Error(`asked before the fresh answer: ${diffs.length} diffs, ${rec.detail.length} details`)
+      release()
+      await until(() => diffs.length === 1, 'Changes opened by the fresh answer')
+      await sleep(400)
+      if (diffs.length !== 1) throw new Error('Changes opened ' + diffs.length + ' times')
+      // the detail under it is live again
+      const live = await page.evaluate(() => !document.querySelector('.mrd-stale') && [...document.querySelector('.mrd-bar').parentElement.children].every((el) => !el.inert))
+      if (!live) throw new Error('the detail stayed locked after its fresh answer')
+    } finally {
+      handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf())
+      handlers['reviews.diff'] = realDiff
+      await closeSheets()
+      await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.remove()))
+    }
+  })
   await step('pill: approve works without the list', async () => {
     await page.evaluate(() => localStorage.clear())
     await page.reload({ waitUntil: 'domcontentloaded' })
