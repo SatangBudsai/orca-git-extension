@@ -1,7 +1,7 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { spawn } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { baseEnv, collect as collectProc, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
@@ -820,6 +820,7 @@ async function log(repo, opts = {}) {
   // Search results and single-file history are not shared; the plain graph is.
   const shareable = !opts.search && !opts.file
   if (!shareable) return logUncached(repo, opts)
+  if (opts.all) headInfo(repo).catch(() => {}) // only the answer's HEAD mark needs it: asked now, beside the rest
   const [common, sig] = await Promise.all([commonDir(repo), refsFingerprint(repo)])
   // The current-branch view depends on this worktree's HEAD; the all-branches view does not.
   const headKey = opts.all ? '' : (await headInfo(repo)).oid || ''
@@ -1714,18 +1715,72 @@ const cliSignedIn = (kind, host) =>
  * `git config gitcontrol.provider github` says so or gh is signed in to it; otherwise GitLab.
  */
 async function remoteWhere(repo, remote) {
-  const where = parseRemote((await git(repo, ['remote', 'get-url', remote])).trim())
+  const facts = await remoteFacts(repo)
+  const where = parseRemote(remote === 'origin' && facts.origin ? facts.origin : (await git(repo, ['remote', 'get-url', remote])).trim())
   if (!where) return null
-  const set = (await git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')).trim().toLowerCase()
+  const set = facts.provider
   if (FORGES.includes(set)) where.kind = set
   else if (!process.env.GITX_API_KIND && !/github|gitlab|bitbucket/i.test(where.hostname) && (await cliSignedIn('github', where.host))) where.kind = 'github'
   return where
 }
 
 /** The remote to use: `preferred` when given, else the branch's own, else origin, else the first one. */
+const configFiles = new Map() // a local repository -> its config file (a worktree's is its main repository's), or null
+/** A local repository's config file as it is now, or null when it cannot be looked at for free (a server, a bare path). */
+function configStamp(repo) {
+  if (currentHost()) return null
+  let file = configFiles.get(repo)
+  if (file === undefined) {
+    file = null
+    try {
+      const dot = path.join(repo, '.git')
+      if (statSync(dot).isDirectory()) file = path.join(dot, 'config')
+      else {
+        const dir = path.resolve(repo, readFileSync(dot, 'utf8').match(/^gitdir: (.+)$/m)[1].trim())
+        let common = dir
+        try {
+          common = path.resolve(dir, readFileSync(path.join(dir, 'commondir'), 'utf8').trim())
+        } catch {}
+        file = path.join(common, 'config')
+      }
+    } catch {}
+    if (configFiles.size > 500) configFiles.clear()
+    configFiles.set(repo, file)
+  }
+  if (!file) return null
+  // the person's own config can rewrite an address (insteadOf) or name the provider: part of the stamp
+  const own = [process.env.GIT_CONFIG_GLOBAL || path.join(os.homedir(), '.gitconfig'), path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git', 'config')]
+  const stamp = (f) => {
+    try {
+      const st = statSync(f)
+      return `${st.mtimeMs}|${st.size}|${st.ino}`
+    } catch {
+      return '-'
+    }
+  }
+  const mine = stamp(file)
+  return mine === '-' ? null : [mine, ...own.map(stamp)].join('/')
+}
+/**
+ * A repository's remote names, origin's address and the provider setting: three git reads at the same time, since
+ * every request to a forge starts with them. Kept, for at most 30 seconds, while the repository's config file and
+ * the person's own are unchanged. On a server, where a change cannot be seen without a trip, for 300 ms only: one
+ * request to a forge asks for them twice in a row.
+ */
+function remoteFacts(repo) {
+  const stamp = configStamp(repo)
+  return memo(`rf|${repo}|${stamp}`, stamp ? 30_000 : 300, async () => {
+    const [names, origin, provider] = await Promise.all([
+      git(repo, ['remote']),
+      git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => ''), // 2: no remote of that name
+      git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')
+    ])
+    return { remotes: names.split(/\s+/).filter(Boolean), origin: origin.trim(), provider: provider.trim().toLowerCase() }
+  })
+}
 async function defaultRemote(repo, preferred) {
   if (preferred) return req(preferred, 'remote')
-  const remotes = (await git(repo, ['remote'])).split(/\s+/).filter(Boolean)
+  const { remotes } = await remoteFacts(repo)
   return remotes.includes('origin') ? 'origin' : remotes[0] || null
 }
 
@@ -2943,8 +2998,14 @@ const gitlabItem = (h, via, me) => (m) => ({
   noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
 })
 
-async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged: merged_ = mergedOnly, others = [] } = {}) {
-  const me = await gitlabGet(h, via, 'user')
+const gitlabUsers = new Map() // how a host is reached -> the user name it last answered with
+async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged: merged_ = mergedOnly, others = [] } = {}, answered) {
+  // the user name of the last visit starts the lists at once; the answer of this visit still decides
+  const meKey = hostKey(`${via}|${h.protocol}|${h.host}`)
+  const asking = answered ? (answered.error ? Promise.reject(answered.error) : Promise.resolve(answered.me)) : gitlabGet(h, via, 'user')
+  asking.catch(() => {})
+  const guess = answered ? null : gitlabUsers.get(meKey)
+  const me = guess ? { username: guess } : await asking
   if (!me?.username) throw new GitError(`${via === 'cli' ? 'glab is' : 'the saved Git login is'} not signed in to ${h.host}`)
   const q = 'merge_requests?state=opened&scope=all&per_page=50'
   const u = encodeURIComponent(me.username)
@@ -2957,7 +3018,29 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
   const done = (p) => p.replace('state=opened', 'state=merged').replace('per_page=50', `per_page=${MERGED_PAGE}&page=${page}&order_by=updated_at`)
   const open = (p) => (mergedOnly ? [] : soft(p))
   const old = (p) => (merged_ && !mergedOnly ? soft(done(p)) : []) // the All tab lists this repo's merged ones only
-  const [rev, asg, mine, repo, dRev, dAsg, dMine, dRepo] = await Promise.all([
+  // the other repositories open in Orca: every open merge request, whoever opened it
+  const otherProjects = others.filter((o) => o.kind === 'gitlab' && o.host === h.host && (!where || o.path !== where.path)).slice(0, 30)
+  const kept = (url) => `${meKey}|${me.username}|${url}` // a last list belongs to the login that read it
+  // the login turned out to be another one, or is refused: what is left of these lists is not asked
+  let dropped = false
+  asking.then((r) => r?.username !== me.username && (dropped = true), () => (dropped = true))
+  const othersAsked = pool(otherProjects, 4, async (o) => {
+    if (dropped) return []
+    const url = mergedOnly ? `projects/${projectPath(o.path)}/merge_requests?state=merged&per_page=${MERGED_PAGE}&page=${page}&order_by=updated_at` : `projects/${projectPath(o.path)}/merge_requests?state=opened&per_page=30`
+    const got = await soft(url)
+    // it did not answer this time (a slow network): its last list, so the count does not drop meanwhile
+    // kept only for the login the host confirms: this list may have been asked under the name of the last visit
+    if (got) return (await asking.catch(() => null))?.username === me.username ? remember(lastProjectLists, kept(url), got, 300) : got
+    return lastProjectLists.get(kept(url)) || []
+  })
+  // the ones of mine merged in the last 12 hours: a pipeline may still run after the merge, and they
+  // stay in Review until it is done; plus how many this repository has merged in all (the All count)
+  const since = encodeURIComponent(new Date(Date.now() - 12 * 3600_000).toISOString())
+  const r12 = (p) => (mergedOnly ? [] : soft(`${p.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=20')}&updated_after=${since}`).then((x) => x || []))
+  const recentAsked = Promise.all([r12(`${q}&reviewer_username=${u}`), r12(`${q}&assignee_username=${u}`), r12(`${q}&author_username=${u}`)])
+  const totalAsked = !mergedOnly && here && via === 'git' ? forgeApi(h, 'GET', '/' + here.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=1'), { total: true }).then((x) => x.total, () => null) : null
+  // all of them at the same time: none needs another's answer
+  const listsAsked = Promise.all([
     open(`${q}&reviewer_username=${u}`),
     open(`${q}&assignee_username=${u}`),
     open(`${q}&author_username=${u}`),
@@ -2967,28 +3050,19 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
     old(`${q}&author_username=${u}`),
     here && merged_ ? soft(done(here)) : []
   ])
+  if (guess) {
+    // the lists were asked for the name of the last visit: they count only when it is still this login's
+    const real = await asking.then((me) => ({ me }), (error) => ({ error }))
+    if (real.me?.username !== guess) {
+      gitlabUsers.delete(meKey)
+      return gitlabInbox(h, where, via, { page, mergedOnly, merged: merged_, others }, real)
+    }
+  } else gitlabUsers.set(meKey, me.username)
+  const [rev, asg, mine, repo, dRev, dAsg, dMine, dRepo] = await listsAsked
   if (mergedOnly ? dRepo === null : rev === null && asg === null && mine === null) throw new GitError(`could not list merge requests on ${h.host} (it did not answer); showing the last list`)
   const more = [dRev, dAsg, dMine, dRepo].some((l) => l?.length >= MERGED_PAGE)
-  // the ones of mine merged in the last 12 hours: a pipeline may still run after the merge, and they
-  // stay in Review until it is done; plus how many this repository has merged in all (the All count)
-  let recent = [[], [], []]
-  let mergedTotal = null
-  // the other repositories open in Orca: every open merge request, whoever opened it
-  const otherProjects = others.filter((o) => o.kind === 'gitlab' && o.host === h.host && (!where || o.path !== where.path)).slice(0, 30)
-  const othersLists = await pool(otherProjects, 4, async (o) => {
-    const url = mergedOnly ? `projects/${projectPath(o.path)}/merge_requests?state=merged&per_page=${MERGED_PAGE}&page=${page}&order_by=updated_at` : `projects/${projectPath(o.path)}/merge_requests?state=opened&per_page=30`
-    const got = await soft(url)
-    // it did not answer this time (a slow network): its last list, so the count does not drop meanwhile
-    if (got) return remember(lastProjectLists, `${h.host}|${url}`, got, 300)
-    return lastProjectLists.get(`${h.host}|${url}`) || []
-  })
+  const [othersLists, recent, mergedTotal] = await Promise.all([othersAsked, recentAsked, totalAsked])
   const othersMore = mergedOnly && othersLists.some((l) => l.length >= MERGED_PAGE)
-  if (!mergedOnly) {
-    const since = encodeURIComponent(new Date(Date.now() - 12 * 3600_000).toISOString())
-    const r12 = (p) => soft(`${p.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=20')}&updated_after=${since}`).then((x) => x || [])
-    recent = await Promise.all([r12(`${q}&reviewer_username=${u}`), r12(`${q}&assignee_username=${u}`), r12(`${q}&author_username=${u}`)])
-    if (here && via === 'git') mergedTotal = await forgeApi(h, 'GET', '/' + here.replace('state=opened', 'state=merged').replace('per_page=50', 'per_page=1'), { total: true }).then((x) => x.total, () => null)
-  }
   const list = collect([[rev, 'review'], [asg, 'assigned'], [mine, 'mine'], [repo, 'repo'], [dRev, 'review'], [dAsg, 'assigned'], [dMine, 'mine'], [dRepo, 'repo'], [recent[0], 'review'], [recent[1], 'assigned'], [recent[2], 'mine'], ...othersLists.map((l) => [l, 'repo'])], gitlabItem(h, via, me.username))
   for (const it of list) if (it.state === 'merged' && it.mergedAt && Date.now() / 1000 - it.mergedAt < 12 * 3600) it.recent = true
   return Object.assign(withMore(more || othersMore, list), { mergedTotal })
@@ -3749,6 +3823,29 @@ async function canMergeIn(it) {
   const key = `${it.provider}|${it.host}|${it.provider === 'gitlab' ? it.projectId : it.repo}`
   let hit = permCache.get(key)
   if (!hit || Date.now() - hit.at > 10 * 60_000) {
+    hit = await once(permAsking, hostKey(key), () => readMergeRights(it, key))
+  }
+  const v = hit.value
+  if (!v) return null
+  if (it.provider !== 'gitlab') return v.push
+  // a protected target needs its merge level (wildcards like release/* match too); otherwise Developer
+  const rx = (n) => new RegExp('^' + n.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$')
+  const rule = (v.protected || []).find((b) => it.target && rx(b.name).test(it.target))
+  return v.level >= (rule ? rule.merge : 30)
+}
+const permAsking = new Map() // project -> the read under way
+/** The same read asked twice at the same moment is made once. */
+function once(map, key, fn) {
+  let p = map.get(key)
+  if (!p) {
+    p = fn().finally(() => map.delete(key))
+    map.set(key, p)
+  }
+  return p
+}
+async function readMergeRights(it, key) {
+  let hit
+  {
     const { w, via } = await itemTarget(it)
     let value = null
     if (w.kind === 'bitbucket') {
@@ -3768,13 +3865,7 @@ async function canMergeIn(it) {
     hit = { at: Date.now(), value }
     remember(permCache, key, hit, 300)
   }
-  const v = hit.value
-  if (!v) return null
-  if (it.provider !== 'gitlab') return v.push
-  // a protected target needs its merge level (wildcards like release/* match too); otherwise Developer
-  const rx = (n) => new RegExp('^' + n.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$')
-  const rule = (v.protected || []).find((b) => it.target && rx(b.name).test(it.target))
-  return v.level >= (rule ? rule.merge : 30)
+  return hit
 }
 
 /** A status bar tooltip within Orca's 256 characters: whole lines while they fit, then "…and N more". */
@@ -3922,6 +4013,10 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   )
   providers.forEach((p) => delete p._h)
   items.sort((a, b) => b.updated - a.updated)
+  // whether I may merge each open one: asked once per project (and remembered), never per MR; beside the checks
+  const rights = pool(items.filter((it) => it.state === 'open').slice(0, 80), 6, async (it) => {
+    it.canMerge = await canMergeIn(it).catch(() => null)
+  })
   await Promise.all(
     items.filter((it) => it.state === 'open' || it.recent).slice(0, 40).map(async (it) => {
       const [ci, ap] = await Promise.all([reviewCi(it).catch(() => null), reviewApprovals(it).catch(() => null)])
@@ -3945,10 +4040,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
     const o = byRepo.get(`${it.host}|${String(it.repo).toLowerCase()}`)
     if (o) Object.assign(it, { inOrca: true, group: o.group || null })
   }
-  // whether I may merge each open one: asked once per project (and remembered), never per MR
-  await pool(items.filter((it) => it.state === 'open').slice(0, 80), 4, async (it) => {
-    it.canMerge = await canMergeIn(it).catch(() => null)
-  })
+  await rights
   return { items, providers, errors, moreMerged, mergedTotal, repoPath: where?.path || null, repoHost: where?.host || null, scanFailed }
 }
 
@@ -5905,6 +5997,7 @@ Click to open Git Control`
   orca.panels.handle('repo.ignoreGraphFiles', async ({ repo } = {}) => ignoreGraphFiles(reqPath(repo, 'repo')).then(() => ({ ok: true })))
   orca.panels.handle('mr.info', async ({ repo, target, source, defaultTarget } = {}) => {
     shortMemo.delete(hostKey('head|' + repo)) // the dialog opens right after a checkout
+    shortMemo.delete(hostKey(`rf|${repo}|${configStamp(repo)}`)) // and names where the push goes: read now
     return mrInfo(reqPath(repo, 'repo'), target, source, { defaultTarget: !!defaultTarget })
   })
   orca.panels.handle('mr.branch', ({ repo } = {}) => mrBranch(reqPath(repo, 'repo')))
