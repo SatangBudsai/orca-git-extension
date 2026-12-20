@@ -15,7 +15,7 @@ const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-api-' + KIN
 fs.rmSync(W, { recursive: true, force: true })
 fs.mkdirSync(W, { recursive: true })
 const gcfg = path.join(W, 'global.gitconfig')
-fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[credential]\n\thelper = ${CLI ? '' : '"!f() { echo username=u; echo password=TESTTOKEN; }; f"'}\n[init]\n\tdefaultBranch = main\n`)
+fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n`)
 process.env.GIT_CONFIG_GLOBAL = gcfg
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
@@ -251,6 +251,8 @@ const server = http.createServer((rq, rs) => {
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const port = server.address().port
+// Only this host has a login. Otherwise the implied GitHub inbox returns the same PR URL under a different host.
+if (!CLI) fs.appendFileSync(gcfg, `[credential "http://127.0.0.1:${port}"]\n\thelper = "!f() { echo username=u; echo password=TESTTOKEN; }; f"\n`)
 process.env.GITX_API_BASE = KIND === 'github' ? `http://127.0.0.1:${port}` : KIND === 'bitbucket' ? `http://127.0.0.1:${port}/2.0` : `http://127.0.0.1:${port}/api/v4`
 
 // ---- repo: pushed to a local bare remote, then the remote URL points at the fake server ----
@@ -280,12 +282,22 @@ const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft =
 }
 
 // ---- worker with a fake Orca ----
-// the command-line tools are a stand-in that asks the fake service; the Git config above has no saved login
+// HTTP tests have no CLI. Only the CLI child uses stand-ins and has no saved Git login.
+process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
+process.env.GIT_CONTROL_GH_BIN = path.join(W, 'no-gh')
+process.env.GIT_CONTROL_GLAB_BIN = path.join(W, 'no-glab')
 const cliLog = path.join(W, 'cli.log')
 if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
 const handlers = {}
 let scanFolders = '' // the Scan folders setting, for reviews.checkout only
-const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async (m) => (m === 'settings.get' && scanFolders ? { settings: { scanFolders } } : {}) }, commands: { register() {} }, events: { on() {} }, log() {} }
+// the plugin's storage, for the one key a restarted worker reads its hosts' facts from (every other key stays absent)
+const kept = new Map()
+const FACTS = 'forge.facts'
+const hostCall = async (m, a) =>
+  m === 'settings.get' && scanFolders ? { settings: { scanFolders } }
+    : m === 'storage.get' && a?.key === FACTS ? { value: kept.get(FACTS) }
+      : m === 'storage.set' && a?.key === FACTS ? (kept.set(FACTS, structuredClone(a.value)), {}) : {}
+const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: (m) => m === 'storage.get' || m === 'storage.set', call: hostCall }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 const call = (n, a) => handlers[n](a)
@@ -374,6 +386,42 @@ try {
     const posts = log.filter((x) => x.method === 'POST')
     // earlier calls found that this host takes PRIVATE-TOKEN (Bearer was refused once): sent that way at once
     ok(posts.length === 1 && posts[0].pt === 'TESTTOKEN' && !posts[0].auth, 'PRIVATE-TOKEN remembered: one request, no refused Bearer first', JSON.stringify(posts))
+    if (!CLI) {
+      // a restarted worker knows it too: kept in the plugin's storage, without the token
+      const facts = kept.get(FACTS)
+      ok(Object.values(facts?.auth || {}).includes('pat') && !JSON.stringify(facts).includes('TESTTOKEN'), 'how the host takes its token is kept, never the token', JSON.stringify(facts))
+      const users = { 'git|https|other.example': 'reviewer' }
+      kept.set(FACTS, { auth: { ...facts.auth, 'https://other.example': 'pat' }, users })
+      const again = {}
+      const restarted = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href + '?restarted')
+      restarted.default({ ...orca, panels: { handle: (n, f) => (again[n] = f), post() {} } })
+      log.length = 0
+      await again['mr.create']({ repo, target: 'main', title: 'Again', body: 'Body' })
+      ok(log.length > 0 && log.every((x) => x.pt === 'TESTTOKEN' && !x.auth), 'after a restart the first request is sent the way the host takes it', JSON.stringify(log.map((x) => [x.method, x.url, !!x.auth, !!x.pt])))
+
+      await again['reviews.list']({ repo })
+      const saved = kept.get(FACTS)
+      ok(saved.users[`git|http|${info.host}`] === 'me' && saved.users['git|https|other.example'] === 'reviewer' && saved.auth['https://other.example'] === 'pat', 'saving a new user keeps the other host’s facts')
+
+      // Setup during activation must keep other facts and must not let a late read restore the cleared style.
+      const cold = {}
+      let release
+      const loading = new Promise((resolve) => { release = resolve })
+      const setup = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href + '?setup')
+      setup.default({
+        ...orca, panels: { handle: (n, f) => (cold[n] = f), post() {} },
+        host: { ...orca.host, call: (m, a) => m === 'storage.get' && a.key === FACTS ? loading : hostCall(m, a) }
+      })
+      const clearing = cold['reviews.setup']({ step: 'glab-login', host: info.host })
+      await new Promise((resolve) => setImmediate(resolve)) // let setup reach the pending storage read
+      release({ value: saved })
+      await clearing
+      const cleared = kept.get(FACTS)
+      ok(!Object.keys(cleared.auth).length && cleared.users['git|https|other.example'] === 'reviewer', 'setup waits for stored facts and keeps other users')
+      log.length = 0
+      await cold['mr.create']({ repo, target: 'main', title: 'After setup', body: 'Body' })
+      ok(log[0]?.auth === 'Bearer TESTTOKEN' && log.some((x) => x.pt === 'TESTTOKEN'), 'a late load cannot undo setup')
+    }
     ok(JSON.stringify(posts[posts.length - 1].body) === JSON.stringify({ source_branch: 'feature', target_branch: 'main', title: 'Draft: Hello', description: 'Body' }), 'gitlab body', JSON.stringify(posts[posts.length - 1].body))
   }
   // denied
@@ -392,6 +440,7 @@ try {
     ok(it.provider === 'bitbucket' && it.number === 5 && it.repo === 'ws/repo' && it.source === 'feature' && it.target === 'main' && it.author === 'me', 'bitbucket item fields', JSON.stringify(it))
     ok(it.approvedCount === 1 && it.myApproved === false && it.canMerge === true, 'bitbucket approvals and permission', JSON.stringify([it.approvedCount, it.myApproved, it.canMerge]))
   }
+  ok(inbox.items.every((x) => x.host === prov.host), 'only the test host supplies inbox items')
   ok(it?.ci === 'passed', 'inbox item CI', it?.ci)
   ok(it?.me === 'me' && typeof it.approvedCount === 'number', 'inbox item knows me and approvals', JSON.stringify([it?.me, it?.approvedCount, it?.myApproved]))
   // review actions

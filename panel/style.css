@@ -1273,6 +1273,7 @@ html.light .tip { background: #fff; }
 .mrd-when { width: 72px; text-align: right; }
 /* the last answer of an earlier visit: decisions wait for the fresh read */
 .mrd-stale .mrw button, .mrd-stale .mrd-bar button { opacity: 0.55; }
+.rv-partial .review-actions, .rv-partial .rv-check { opacity: 0.55; }
 .mrd-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--raised); margin-top: auto; }
 /* markdown */
 .md { font-size: 13px; line-height: 20px; color: var(--t1); overflow-wrap: anywhere; }

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { fsx } from '../worker/hosts.mjs'
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
@@ -21,6 +21,8 @@ const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host:
 process.env.GIT_EDITOR = process.env.GIT_SEQUENCE_EDITOR = 'false'
 // never the person's real Orca: detached tabs open through the stand-in, which notes each open here
 process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
+process.env.GIT_CONTROL_GH_BIN = path.join(W, 'no-gh')
+process.env.GIT_CONTROL_GLAB_BIN = path.join(W, 'no-glab')
 const orcaLog = path.join(W, 'orca.log')
 fs.writeFileSync(orcaLog, '')
 process.env.FAKE_ORCA_LOG = orcaLog
@@ -36,6 +38,78 @@ g(W, 'init', repo)
 commit('a.txt', '1\n', 'one')
 commit('a.txt', '2\n', 'two')
 try {
+  {
+    const dir = path.join(W, 'history')
+    g(W, 'init', dir)
+    const git = (...args) => g(dir, ...args)
+    const read = (op, args = {}) => handlers.git({ repo: dir, op, args })
+    const odd = process.platform === 'win32' ? ' space name.txt' : ' space\tline\nname.txt'
+    fs.writeFileSync(path.join(dir, odd), 'base\n')
+    fs.writeFileSync(path.join(dir, 'binary'), Buffer.from([0, 1, 2]))
+    git('add', '.')
+    git('commit', '-m', 'root', '-m', 'body')
+    const root = git('rev-parse', 'HEAD')
+    const calls = []
+    const spawn = ChildProcess.prototype.spawn
+    try {
+      ChildProcess.prototype.spawn = function (opts) {
+        const result = spawn.call(this, opts)
+        if (opts.file === 'git' && opts.cwd === dir) {
+          calls.push(opts.args.slice(1))
+        }
+        return result
+      }
+      const detail = await read('commitShow', { hash: root })
+      ok(calls.length === 1 && calls[0].includes('--raw') && calls[0].includes('--numstat'), 'cold commit details use one git process')
+      ok(detail.hash === root && !detail.parents.length && detail.message === 'root\n\nbody' && detail.author === 'T' && detail.email === 't@e' &&
+        JSON.stringify(detail.files) === JSON.stringify([{ status: 'A', path: odd, add: '1', del: '0' }, { status: 'A', path: 'binary', add: '-', del: '-' }]), 'root metadata, unusual path and binary stats', JSON.stringify(detail))
+      git('switch', '-c', 'topic')
+      git('mv', odd, 'renamed')
+      git('commit', '-m', 'rename')
+      git('switch', 'main')
+      fs.writeFileSync(path.join(dir, 'only-main'), 'main')
+      git('add', '.')
+      git('commit', '-m', 'main')
+      git('merge', '--no-ff', 'topic', '-m', 'merge')
+      const merge = await read('commitShow', { hash: 'HEAD' })
+      ok(merge.parents.length === 2 && JSON.stringify(merge.files) === JSON.stringify([{ status: 'R', orig: odd, path: 'renamed', add: '0', del: '0' }]), 'merge against first parent retains both rename paths', JSON.stringify(merge.files))
+
+      git('commit', '--allow-empty', '-m', 'moved')
+      const empty = await read('commitShow', { hash: 'HEAD' })
+      ok(empty.message === 'moved' && empty.files.length === 0, 'empty commit has metadata and no files')
+      const subdir = path.join(dir, 'nested')
+      fs.mkdirSync(subdir)
+      fs.writeFileSync(path.join(dir, '.git/info/attributes'), 'binary diff=bin\n')
+      git('config', 'diff.bin.textconv', 'false')
+      git('config', 'diff.relative', 'true')
+      git('config', 'diff.ignoreSubmodules', 'all')
+      fs.writeFileSync(path.join(dir, 'binary'), Buffer.from([0, 3]))
+      git('add', 'binary')
+      git('update-index', '--add', '--cacheinfo', '160000', root, 'module')
+      git('commit', '-m', 'binary and gitlink')
+      const configured = await handlers.git({ repo: subdir, op: 'commitShow', args: { hash: 'HEAD' } })
+      ok(JSON.stringify(configured.files) === JSON.stringify([
+        { status: 'M', path: 'binary', add: '-', del: '-' },
+        { status: 'A', path: 'module', add: '1', del: '0' }
+      ]), 'commit details ignore textconv, relative paths and hidden submodules', JSON.stringify(configured.files))
+      calls.length = 0
+      const [inside, status] = await Promise.all([handlers['repo.inside']({ path: dir }), read('status')])
+      ok(inside.isRepo && inside.toplevel === status.toplevel && calls.filter((a) => a.includes('--show-toplevel')).length === 1, 'folder scan and status share path discovery')
+      await read('refs')
+      calls.length = 0
+      await read('refs', { fresh: true })
+      ok(calls.some((a) => a[0] === 'for-each-ref' && a.includes('refs/heads')), 'a fresh refs retry reads branches even with the same fingerprint')
+    } finally {
+      ChildProcess.prototype.spawn = spawn
+    }
+    git('switch', '-c', 'v1')
+    git('tag', 'v1')
+    const status = await read('status', { fresh: true })
+    const current = (await read('refs')).local.find((b) => b.current)
+    const [head] = await read('log')
+    ok(status.branch === 'v1' && current?.name === 'heads/v1' && status.oid.startsWith(current.hash) &&
+      head.hash === status.oid && head.refs.includes('HEAD -> heads/v1'), 'refs and History retain the qualified branch when a tag shares its name')
+  }
   // undo commit → soft
   let u = await op('undoInfo')
   ok(u.mode === 'soft' && /staged/.test(u.description), 'undo commit info', JSON.stringify(u))
@@ -147,8 +221,11 @@ try {
   const first = await op('refs')
   ok(first?.__parts?.count > 1 && JSON.stringify(first).length < 960 * 1024, 'big refs answer split in parts', JSON.stringify(first?.__parts))
   let joined = first.part
-  for (let index = 1; index < first.__parts.count; index++) {
-    const p = await handlers['answer.part']({ id: first.__parts.id, index })
+  const last = first.__parts.count - 1
+  const early = await handlers['answer.part']({ id: first.__parts.id, index: last })
+  ok(last > 1 && (await handlers['answer.part']({ id: first.__parts.id, index: last })).part === early.part, 'last part first, even twice, keeps the others available')
+  for (let index = 1; index <= last; index++) {
+    const p = index === last ? early : await handlers['answer.part']({ id: first.__parts.id, index })
     ok(Buffer.byteLength(JSON.stringify(p)) <= 960 * 1024, `part ${index} under the limit`)
     joined += p.part
   }
@@ -298,7 +375,7 @@ try {
     const refusedFull = await w3.hs['tab.open']({ repo: tr }).then(() => 'opened', (e) => e.message)
     ok(refused === 'storage is full' && refusedFull === 'storage is full' && listed() === dir0 && opens().length === opens0 && fs.readFileSync(fullFile, 'utf8') === fullText, 'a secret that cannot be kept writes and opens no tab, and leaves the signed files as they are', JSON.stringify({ refused, refusedFull, opened: opens().length - opens0 }))
     let reads = 0
-    const w4 = await freshWorker(4, { get: async () => { if (reads++ === 0) throw new Error('storage not ready'); return { value: kept.get('tabSecret.v1') } }, set: mem.set })
+    const w4 = await freshWorker(4, { get: async ({ key }) => { if (key === 'tabSecret.v1' && reads++ === 0) throw new Error('storage not ready'); return mem.get({ key }) }, set: mem.set })
     const early = await w4.hs['tab.verify']({ desc: madeDoc }).then((r) => r.ok, (e) => e.message)
     ok(early === 'storage not ready' && w4.sets.length === 0 && (await w4.hs['tab.verify']({ desc: madeDoc })).ok, 'a failed read of the secret makes no new one, and the next check reads it again', JSON.stringify({ early, sets: w4.sets }))
     const d3 = await handlers['tab.detach']({ repo: tr, sheet: { ...sheet, title: 'new' }, label: 'Commit renamed' })

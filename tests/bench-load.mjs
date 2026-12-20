@@ -98,7 +98,8 @@ const server = http.createServer((rq, rs) => {
     }, LATENCY)
   )
 })
-await new Promise((r) => server.listen(0, '127.0.0.1', r))
+// BENCH_PORT and BENCH_STORE (a file): a second run with the same two starts as the plugin does after a restart
+await new Promise((r) => server.listen(+process.env.BENCH_PORT || 0, '127.0.0.1', r))
 const port = server.address().port
 process.env.GITX_API_BASE = `http://127.0.0.1:${port}/api/v4`
 
@@ -155,7 +156,7 @@ const setFocus = (r) => (focused = r)
 const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
 if (signTab) handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) })
-const store = new Map()
+const store = new Map(process.env.BENCH_STORE && fs.existsSync(process.env.BENCH_STORE) ? JSON.parse(fs.readFileSync(process.env.BENCH_STORE, 'utf8')) : [])
 activate({
   api: { major: 1, minor: 3 },
   log() {},
@@ -311,6 +312,15 @@ try {
   await page.waitForSelector('#main .commit-box', { timeout: 20000 })
   ;(results['panel open: first content'] ||= []).push(Date.now() - t0)
   if (DEBUG) console.error(calls.map((c) => `      ${String(c.t0 - t0).padStart(5)} → ${String((c.t1 || Date.now()) - t0).padStart(5)}  ${c.n}`).join('\n'), '\npanel open', Date.now() - t0, gitLines().map((l) => '\n      git ' + l.slice(0, 90)).join(''))
+  // BENCH_EAGER: the MR / PR tab pressed the moment the panel shows, before anything could be read ahead; nothing else
+  if (process.env.BENCH_EAGER) {
+    await rec('MR/PR list: first rows, tab pressed as the panel opens', () => goTab(page, 'MR / PR', 'reviews eager'))
+    results['MR/PR list: panel creation to first rows'] = [Date.now() - t0]
+    await rec('MR/PR list: usable, tab pressed as the panel opens', () => timed(page, '() => 0', `() => !!document.querySelector('#main .review-row') && !document.querySelector('#main .rv-partial') && [...document.querySelectorAll('#main .review-row .ci, #main .review-row .rv-appr')].length > 0`, 'reviews eager full'))
+    results['MR/PR list: panel creation to usable'] = [Date.now() - t0]
+    await settle(page, 1500)
+    throw Object.assign(new Error('eager'), { eager: true })
+  }
   await settle(page, 1500)
 
   // tabs, first visit and again
@@ -399,6 +409,53 @@ try {
     await settle(page, 1200)
   }
 
+  // the pointer rests on a row for 150 ms before the click, as a hand does; rows not opened before
+  const rest = async (sel, i = 0) => {
+    const box = await page.evaluate((sel, i) => { const e = document.querySelectorAll(sel)[i]; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 } }, sel, i)
+    await page.mouse.move(box.x, box.y, { steps: 3 })
+    await sleep(150)
+  }
+  const park = () => page.mouse.move(1, 1)
+  const pointed = async (name, sel, i, done, label) => {
+    await rec(name, async () => {
+      await rest(sel, i)
+      return timed(page, click(sel, i), done, label)
+    })
+    await park()
+    await settle(page)
+  }
+  await goTab(page, 'MR / PR', 'reviews')
+  await settle(page)
+  await pointed('MR: open (first time), pointer rested 150 ms', '#main .review-row', 7, has('.sheet .mrd-comment'), 'mr open pointed')
+  await pointed('MR: Changes tab (first time), pointer rested 150 ms', '.sheet .mrd-tab', 2, has('.sheet .dv-file'), 'mr changes pointed')
+  await closeSheets(page)
+  await goTab(page, 'Pipelines', 'pipelines')
+  await settle(page)
+  await pointed('Pipeline: open (first time), pointer rested 150 ms', '#main .pipe-row', 8, has('.sheet .pipe-job'), 'pipeline pointed')
+  await pointed('Job log: open (first time), pointer rested 150 ms', '.sheet .pipe-job', 1, has('.sheet .pl'), 'job log pointed')
+  await closeSheets(page)
+  await goTab(page, 'History', 'history')
+  await settle(page)
+  const details = (i) => `() => document.querySelectorAll('#main .commit-row')[${i}]?.classList.contains('selected') && !!document.querySelector('#main .inline-files .item')`
+  await rec('Commit: open details (first time)', () => timed(page, click('#main .commit-row', 5), details(5), 'commit details 5'))
+  await settle(page)
+  await pointed('Commit: open details (first time), pointer rested 150 ms', '#main .commit-row', 9, details(9), 'commit details pointed')
+
+  // the panel opened again (Orca reloads it, or its tab is opened anew): what the page kept from this visit is there
+  await goTab(page, 'Changes', 'changes')
+  await settle(page)
+  closeCounts()
+  {
+    const r0 = requests, g0 = gitCalls()
+    open_ = { name: 'panel open again: first content', r0, g0 }
+    const at = Date.now()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('#main .commit-box', { timeout: 20000 })
+    ;(results['panel open again: first content'] ||= []).push(Date.now() - at)
+    if (DEBUG) console.error(calls.filter((c) => c.t0 >= at - 5).map((c) => `      ${String(c.t0 - at).padStart(5)} → ${String((c.t1 || Date.now()) - at).padStart(5)}  ${c.n}`).join('\n'), '\npanel open again', Date.now() - at)
+    await settle(page, 1500)
+  }
+
   // the worker keeps a repository's remote for 30 seconds: a pipeline opened after a pause reads it again
   if (process.env.BENCH_PAUSE) {
     await goTab(page, 'Pipelines', 'pipelines')
@@ -412,11 +469,13 @@ try {
   await page.close()
 
 } catch (e) {
+  if (!e.eager)
   console.error('BENCH FAILED', e.message, '\nunknown routes:', [...unknown].join(', '))
-  process.exitCode = 1
+  if (!e.eager) process.exitCode = 1
 }
 const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 console.log(JSON.stringify({ latency: LATENCY, gitLatency: GIT_LATENCY, git: Object.fromEntries(Object.entries(gits).map(([k, v]) => [k, med(v)])), ms: Object.fromEntries(Object.entries(results).map(([k, v]) => [k, Math.round(med(v))])), forge: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, med(v)])), unknown: [...unknown] }))
+if (process.env.BENCH_STORE) fs.writeFileSync(process.env.BENCH_STORE, JSON.stringify([...store]))
 await browser.close()
 server.close()
 try {
