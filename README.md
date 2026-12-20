@@ -192,6 +192,19 @@ Workspaces on a paired Orca server (a remote server Orca runs on another machine
 the server over, or the address it is paired at. Git hooks on a server run with your login shell's `PATH`,
 so what they call from a version manager (`pnpm`, `node`) is found.
 
+**WSL on Windows.** If Orca reaches WSL through a loopback relay, Git Control needs to know which SSH
+server leads to that distribution. In **Servers…**, check that an existing server connects to the same
+distribution and Linux account, or add one. Use `orca environment list --json` on the desktop to find
+the environment ID. In Git Control's plugin settings, set **WSL environments and SSH servers** to
+`wsl:ubuntu=dev-box`, replacing both sides with your environment ID and server name, SSH target ID
+or saved destination. Separate multiple pairs with a semicolon, for example
+`wsl:ubuntu=dev-box; wsl:debian=dev@localhost:2222`.
+
+Choose **Follow focused workspace** in the sidebar's repository menu and switch workspaces.
+Tabs opened for a specific repository stay there. Leave the setting empty to disable these mappings.
+Git Control ignores unknown, hidden or ambiguous servers and duplicate environment IDs. A mapping
+never overrides an SSH target Orca already supplies.
+
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
 ↑ ↓ (or j k) move, Enter opens, / searches and Esc closes. **Ctrl+Z** undoes the last action.
@@ -271,6 +284,7 @@ node tag-many.mjs                                 # tag several repos: newest ta
 node ai-review-local.mjs                          # Review with AI before a merge request or a commit
 node notify.mjs                                   # notifications: review asked, new MR (setting), pipeline, merged, partial polls
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
+node --test wsl-focus.test.mjs                    # WSL focus, host isolation and folder discovery
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
 node screenshots.mjs <plugin folder> <out folder> # the screenshots above, on a made-up project
 node promo.mjs <plugin folder>                    # marketplace posters from assets/screenshots → assets/promo
