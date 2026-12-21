@@ -3203,9 +3203,8 @@ async function pool(items, n, fn) {
  */
 let groupsCache = null
 async function orcaGroups() {
-  if (groupsCache && Date.now() - groupsCache.at < 60_000) return groupsCache.value
   const value = { byPath: new Map(), groups: new Map() }
-  // tests: groups from a file, and never the person's own Orca data
+  // tests: groups from a file, and never the person's own Orca data (checked before the cache)
   if (process.env.GITX_GROUPS_JSON || process.env.GITX_NO_BROWSER) {
     try {
       const t = JSON.parse(readFileSync(process.env.GITX_GROUPS_JSON, 'utf8'))
@@ -3214,6 +3213,7 @@ async function orcaGroups() {
     } catch {}
     return value // not cached: a test may write or change its groups file at any time
   }
+  if (groupsCache && Date.now() - groupsCache.at < 60_000) return groupsCache.value
   try {
     const r = await runProc(ORCA_BIN, ['repo', 'list', '--json'], { timeout: 15_000 })
     for (const repo of JSON.parse(r.stdout)?.result?.repos || [])
