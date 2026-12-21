@@ -211,10 +211,11 @@ AI features use the Claude Code or Codex CLI you have installed (Settings → Pl
 
 ## Languages
 
-Git Control speaks English, 简体中文 (Simplified Chinese), 日本語 (Japanese), Español (Spanish) and ไทย (Thai).
+Git Control speaks English, 简体中文 (Simplified Chinese), 日本語 (Japanese), 한국어 (Korean), Español (Spanish) and ไทย (Thai).
 English is the default; pick another with the globe button at the top right of Git Control. It is remembered.
 Words people type as Git commands (commit, push, rebase, stash…) stay in English where developers in that language
 usually say them in English (Thai, Spanish), and follow the VS Code language pack where they are translated (Chinese, Japanese).
+Korean writes them in Hangul the way Korean developers say them (커밋, 푸시, 브랜치, 리베이스), with merge as 병합.
 
 ### Add or improve a translation
 
