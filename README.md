@@ -265,6 +265,7 @@ node bitbucket-login.mjs                          # "Save it in Git" / "Replace 
 node bitbucket-live.mjs <plugin folder> <shots folder> # the real api.bitbucket.org, read only, on a public repository (no account)
 node merge-queue.mjs                              # Approve & merge on several: one at a time per project
 node statusbar.mjs                                # the status bar items: Git never disappears, Repos counts
+node orca-cli.mjs                                 # which Orca CLI runs: orca-ide on Linux, never the bare screen reader
 node github-ratelimit.mjs                         # GitHub searches shared, paused at the rate limit
 node pipelines-perf.mjs --check                   # Pipelines tab load time against a slow fake GitLab
 node tag-many.mjs                                 # tag several repos: newest tag, next version, already tagged

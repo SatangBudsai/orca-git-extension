@@ -502,14 +502,19 @@ async function serverAdd({ dest, roots }) {
 }
 
 // The Orca CLI knows the exact focused worktree (`--worktree active`); the host API does not.
-function orcaCli() {
-  const exe = process.platform === 'win32' ? 'orca.exe' : 'orca'
-  const dirs = [process.cwd(), path.dirname(process.execPath)]
+// On Linux Orca names its CLI `orca-ide`: a bare `orca` there is usually the GNOME screen reader (#18).
+export function orcaCli({ platform = process.platform, env = process.env, dirs = [process.cwd(), path.dirname(process.execPath)], exists = existsSync } = {}) {
+  const exes = platform === 'win32' ? ['orca.exe'] : platform === 'linux' ? ['orca-ide', 'orca'] : ['orca']
+  // the CLI that came with the running Orca first: it talks to this Orca and no other
   for (const d of dirs) {
-    for (const p of [path.join(d, 'resources', 'bin', exe), path.join(d, '..', 'bin', exe)])
-      if (existsSync(p)) return p
+    for (const exe of exes) {
+      for (const p of [path.join(d, 'resources', 'bin', exe), path.join(d, '..', 'bin', exe)]) if (exists(p)) return p
+    }
   }
-  return 'orca' // on PATH
+  // the one Orca names for its sessions; a .cmd cannot be started without a shell
+  const named = String(env.ORCA_CLI_COMMAND || '').trim()
+  if (named && !(platform === 'win32' && /\.(cmd|bat)$/i.test(named)) && (!path.isAbsolute(named) || exists(named))) return named
+  return platform === 'linux' ? 'orca-ide' : 'orca' // on PATH
 }
 const ORCA_BIN = process.env.GIT_CONTROL_ORCA_BIN || orcaCli() // tests use a stand-in
 
