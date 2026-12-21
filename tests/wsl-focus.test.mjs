@@ -89,7 +89,7 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   const resolve = () => handlers['repo.resolve']({})
   const switchTo = async (id) => {
     workspaceId = id
-    await events['workspace.changed']()
+    await events['workspace.changed']({ context: { workspaceId: id } }) // as Orca sends it
     return (await resolve()).focused
   }
   const inside = (path) => handlers['repo.inside']({ path })
@@ -116,6 +116,7 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.equal((await inside(beta(one))).toplevel, beta(one))
   assert.deepEqual(new Set(fs.readFileSync(sshLog, 'utf8').trim().split('\n')), new Set([dest, 'beta-box']))
   settings.wslSshMappings = 'wsl:beta=beta-box'
+  assert.equal(await switchTo('linked'), null, 'a removed mapping applies on the next switch, even within the cache window')
   assert.equal(await switchTo('identity:key-a'), null, 'never substitute a different host with the same name and branch')
   settings.wslSshMappings = 42
   assert.equal(await switchTo('identity:key-b'), null)

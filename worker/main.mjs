@@ -5220,7 +5220,10 @@ Click to open Git Control`
   orca.events?.on?.('workspace.changed', (event) => {
     termCache = null
     const id = event?.context?.workspaceId
-    if (!id || !wsCache?.list?.some((w) => w.id === id)) wsCache = null
+    // Keep a fresh list only for one known local or SSH row. A paired or WSL workspace is looked up
+    // again: its id can repeat across servers, and the WSL mapping setting may have changed.
+    const hits = id ? wsCache?.list?.filter((w) => w.id === id || w.identityId === id) || [] : []
+    if (hits.length !== 1 || hits[0].hostId?.startsWith('runtime:')) wsCache = null
     barDelay = 4000
     updateStatusBar()
     scheduleBar()
