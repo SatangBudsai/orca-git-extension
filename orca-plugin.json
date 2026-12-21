@@ -97,6 +97,13 @@
         "default": ""
       },
       {
+        "key": "wslSshMappings",
+        "title": "WSL environments and SSH servers",
+        "description": "Pair a WSL environment ID with an existing SSH server for the same distribution and Linux account. For example, wsl:ubuntu=dev-box. Separate multiple pairs with a semicolon.",
+        "type": "string",
+        "default": ""
+      },
+      {
         "key": "notifyPullRequests",
         "title": "Merge and pull request notifications",
         "description": "Involved: review requests, assigned to you, and pipelines and merges of yours. All: also every new merge or pull request in a repository open in Orca, whoever opened it. Off: none.",

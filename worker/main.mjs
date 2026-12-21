@@ -195,18 +195,23 @@ async function listWorkspacesUncached(orca) {
     // A paired Orca server ("runtime:") is listed when ssh has a way to its machine, see runtimeHosts.
     // Orca's list holds none of a paired server's workspaces, so those are asked from that server.
     const runtimes = await runtimeHosts()
-    const list = []
-    const seen = new Set() // should Orca's own list ever hold a paired server's rows, each shows once
+    const rows = new Map()
+    const labels = new Map()
     for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
       const host = sshTargetOf(w.hostId, runtimes)
-      if (host === undefined || (w.id && seen.has(w.id))) continue
-      if (w.id) seen.add(w.id)
-      list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
+      if (host === undefined) continue
+      if (host && !labels.has(host)) labels.set(host, (await serverName(host)).name)
+      const p = host ? locator(host, w.path) : w.path
+      // The desktop and CLI may report the same row. Keep the desktop fields and the
+      // CLI's identity and Git metadata. An id alone is not unique across machines.
+      const key = w.id ? JSON.stringify([w.id, p]) : w
+      rows.set(key, { ...w, ...rows.get(key), path: p, host: host || undefined, hostLabel: labels.get(host) })
     }
+    const list = [...rows.values()]
     // Orca names a workspace after its branch; the repository's name comes from its shared git folder
     // (".../ecustom-web/.git" → "ecustom-web"), the same for every worktree of that repository.
     await Promise.all(
-      list.map((w) =>
+      list.filter((w) => !w.repoName && !(w.kind === 'folder' && w.hostId?.startsWith('runtime:'))).map((w) =>
         inRepo(w.path, async (dir) => {
           const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
           const [common, top] = out.trim().split(/\r?\n/)
@@ -232,9 +237,13 @@ async function listWorkspacesUncached(orca) {
 /** The SSH target id of an Orca host id; null for this machine; undefined for a host Git Control cannot reach. */
 function sshTargetOf(hostId, runtimes = {}) {
   if (!hostId || hostId === 'local') return null
-  if (hostId.startsWith('runtime:')) return runtimes[hostId.slice(8)]
-  if (!hostId.startsWith('ssh:')) return undefined
   try {
+    if (hostId.startsWith('runtime:')) {
+      const raw = hostId.slice(8)
+      const id = Object.hasOwn(runtimes, raw) ? raw : decodeURIComponent(raw)
+      return Object.hasOwn(runtimes, id) ? runtimes[id] : undefined
+    }
+    if (!hostId.startsWith('ssh:')) return undefined
     return decodeURIComponent(hostId.slice(4)) || undefined
   } catch {
     return undefined
@@ -284,7 +293,8 @@ function lasting(ms, ask) {
  */
 const pairedServers = lasting(60_000, async () => {
   const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 })
-  const map = {}
+  const map = Object.create(null)
+  const wsl = new Set()
   for (const e of JSON.parse(r.stdout || '').result?.environments || []) {
     const ep = e.endpoints?.find((x) => x.id === e.preferredEndpointId) || e.endpoints?.[0]
     let addr = ''
@@ -294,10 +304,44 @@ const pairedServers = lasting(60_000, async () => {
     // a loopback address is a tunnel on this machine, not where the server is
     const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
     if (e.id && host) map[e.id] = String(host)
+    else if (addr && e.id?.startsWith('wsl:')) wsl.add(e.id)
   }
-  return map
+  return { map, wsl }
 })
-const runtimeHosts = async () => (await pairedServers()) || {}
+
+// A loopback endpoint identifies Orca's relay, not an SSH server. Only use an explicit
+// match to an existing server. Keep settings outside the long-lived environment cache.
+async function runtimeHosts() {
+  const paired = await pairedServers()
+  if (!paired) return {}
+  const { map, wsl } = paired
+  if (!wsl.size || !ORCA?.host.has('settings.get')) return map
+  const settings = await ORCA.host.call('settings.get', {}).catch(() => null)
+  const mappings = settings?.settings?.wslSshMappings
+  if (typeof mappings !== 'string' || !mappings.trim()) return map
+  const [targets, { manual, prefs }] = await Promise.all([sshTargets(), serverConfig()])
+  const resolved = { ...map }
+  const seen = new Set()
+  for (const entry of mappings.split(/[;\n]/)) {
+    const [id, name, extra] = entry.split('=').map((s) => s.trim())
+    if (!wsl.has(id)) continue
+    if (seen.has(id)) {
+      delete resolved[id]
+      continue
+    }
+    seen.add(id)
+    if (!name || extra !== undefined) continue
+    const matches = targets.filter((t) => !OWNED_TARGET.test(t.id) && (t.id === name || t.name === name)).map((t) => t.id)
+    try {
+      const dest = sshDestination(name)
+      if (manual.includes(dest)) matches.push(dest)
+    } catch {
+      continue
+    }
+    if (matches.length === 1 && !prefs[matches[0]]?.hidden) resolved[id] = matches[0]
+  }
+  return resolved
+}
 /** The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows (5 s at most per server). */
 const runtimeLists = new Map() // environment id -> its lasting list
 function runtimeWorkspacesOf(env) {
@@ -306,9 +350,26 @@ function runtimeWorkspacesOf(env) {
       env,
       lasting(60_000, async () => {
         const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 5000 })
-        return JSON.parse(r.stdout || '')
-          .result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
-          .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
+        const worktrees = JSON.parse(r.stdout || '').result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
+        // One CLI response already describes the main checkout and its linked worktrees.
+        // Avoid one SSH rev-parse per checkout on every workspace change.
+        const names = new Map()
+        for (const w of worktrees) {
+          if (w.repoId && w.isMainWorktree && w.head && !w.isBare) names.set(w.repoId, path.posix.basename(w.path).replace(/\.git$/i, ''))
+        }
+        return worktrees.map((w) => {
+          const repoName = w.head && !w.isBare && typeof w.isMainWorktree === 'boolean' && names.get(w.repoId)
+          return {
+            id: w.id,
+            identityId: w.identity?.key ? 'identity:' + w.identity.key : undefined,
+            kind: w.head === '' && w.branch === '' && !w.identity ? 'folder' : 'worktree',
+            ...(repoName ? { repoName, main: w.isMainWorktree } : {}),
+            name: w.displayName || '',
+            path: w.path,
+            branch: (w.branch || '').replace(/^refs\/heads\//, '') || null,
+            hostId: 'runtime:' + encodeURIComponent(env)
+          }
+        })
       })
     )
   return runtimeLists.get(env)()
@@ -2969,22 +3030,33 @@ function scanForRepos(roots) {
  */
 const insideCache = new Map()
 async function reposInside(dir) {
-  const p = path.resolve(String(dir || ''))
-  const hit = insideCache.get(p)
+  const P = hpath()
+  const p = P.resolve(String(dir || ''))
+  const key = toLocator(p)
+  const hit = insideCache.get(key)
   if (hit && Date.now() - hit.at < 60_000) return hit.value
   let value
   try {
     const top = (await gitOnce(p, ['rev-parse', '--show-toplevel'], { timeout: 8000 })).trim()
-    value = { path: p, isRepo: !!top, toplevel: top || null, children: [] }
-  } catch {
-    const found = existsSync(p) ? scanForRepos([p]).filter((c) => path.resolve(c) !== p) : []
+    value = { path: key, isRepo: !!top, toplevel: top ? toLocator(top) : null, children: [] }
+  } catch (error) {
+    // The .git entry itself is one level below its repository. Don't scan on a transport error.
+    if (currentHost() && !/not a git repository/i.test(error.message)) throw error
+    let found
+    if (currentHost()) {
+      const dirs = new Set(await findRepos([p], 3))
+      // Like scanForRepos, stop at the first repository under the folder.
+      found = [...dirs].filter((c) => c !== p && c.startsWith(P.join(p, '/')) && !dirs.has(P.dirname(c))).slice(0, 200)
+    } else {
+      found = existsSync(p) ? scanForRepos([p]).filter((c) => path.resolve(c) !== p) : []
+    }
     const children = await pool(found, 4, async (c) => {
       const branch = await gitOnce(c, ['branch', '--show-current'], { timeout: 8000 }).then((o) => o.trim(), () => '')
-      return { path: c, name: path.relative(p, c).replace(/\\/g, '/'), branch }
+      return { path: toLocator(c), name: P.relative(p, c).replace(/\\/g, '/'), branch }
     })
-    value = { path: p, isRepo: false, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
+    value = { path: key, isRepo: false, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
   }
-  remember(insideCache, p, { at: Date.now(), value }, 50)
+  remember(insideCache, key, { at: Date.now(), value }, 50)
   return value
 }
 
@@ -4950,15 +5022,16 @@ export default function activate(orca) {
       ctx = await orca.host.call('workspace.readContext', {})
     } catch {}
     if (ctx) {
-      // Best: a terminal of the focused workspace tells us its exact worktree path.
-      if (ctx.terminals?.length) {
+      // A paired workspace can have no desktop terminal. Prefer a unique id and
+      // avoid another CLI call when the workspace list already gives the path.
+      const hits = ctx.workspaceId ? workspaces.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
+      if (hits.length === 1) focused = hits[0].path
+      if (!focused && ctx.terminals?.length) {
         const map = await terminalWorktrees()
-        focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
+        focused = ctx.terminals.map((t) => map[t.id]).find((p) => p && (!hits.length || hits.some((w) => w.path === p))) || null
       }
-      // A paired server's workspace has no terminal Orca lists here: its id names it.
-      if (!focused && ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
-      // Otherwise match by name and branch, but only when that is unambiguous.
-      if (!focused) {
+      // Only older hosts without an id need the name fallback. Two hosts can share a branch.
+      if (!focused && !ctx.workspaceId) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
         if (hits.length === 1) focused = hits[0].path
       }
