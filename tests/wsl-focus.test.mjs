@@ -109,6 +109,9 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.equal(await switchTo('identity:key-a'), alpha(one))
   assert.equal(await switchTo('identity:key-b'), beta(one))
   assert.equal(await switchTo('linked'), alpha(two))
+  const realNow = Date.now
+  const frozen = realNow()
+  Date.now = () => frozen // the workspace cache cannot expire before the removed-mapping check below
   assert.equal(await switchTo('folder'), alpha(folder))
   assert.equal(fs.existsSync(sshLog), false, 'Orca metadata suffices without SSH probes on focus changes')
   assert.deepEqual((await inside(alpha(folder))).children.map((c) => c.path), [alpha(two), alpha(one)])
@@ -117,6 +120,7 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.deepEqual(new Set(fs.readFileSync(sshLog, 'utf8').trim().split('\n')), new Set([dest, 'beta-box']))
   settings.wslSshMappings = 'wsl:beta=beta-box'
   assert.equal(await switchTo('linked'), null, 'a removed mapping applies on the next switch, even within the cache window')
+  Date.now = realNow
   assert.equal(await switchTo('identity:key-a'), null, 'never substitute a different host with the same name and branch')
   settings.wslSshMappings = 42
   assert.equal(await switchTo('identity:key-b'), null)

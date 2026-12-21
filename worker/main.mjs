@@ -333,8 +333,10 @@ const pairedServers = lasting(60_000, async () => {
 
 // A loopback endpoint identifies Orca's relay, not an SSH server. Only use an explicit
 // match to an existing server. Keep settings outside the long-lived environment cache.
+let wslEnvironments = false // a WSL environment exists: its mapping setting is read again on each focus change
 async function runtimeHosts() {
   const paired = await pairedServers()
+  wslEnvironments = !!paired?.wsl.size
   if (!paired) return {}
   const { map, wsl } = paired
   if (!wsl.size || !ORCA?.host.has('settings.get')) return map
@@ -5073,7 +5075,9 @@ export default function activate(orca) {
     if (ctx) {
       // A paired workspace can have no desktop terminal. Prefer a unique id and
       // avoid another CLI call when the workspace list already gives the path.
-      const hits = ctx.workspaceId ? workspaces.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
+      // After a failed scan the old list cannot tell whether a paired or WSL row is still reachable.
+      const known = scanFailed ? workspaces.filter((w) => !w.hostId?.startsWith('runtime:')) : workspaces
+      const hits = ctx.workspaceId ? known.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
       if (hits.length === 1) focused = hits[0].path
       if (!focused && ctx.terminals?.length) {
         const map = await terminalWorktrees()
@@ -5220,10 +5224,10 @@ Click to open Git Control`
   orca.events?.on?.('workspace.changed', (event) => {
     termCache = null
     const id = event?.context?.workspaceId
-    // Keep a fresh list only for one known local or SSH row. A paired or WSL workspace is looked up
-    // again: its id can repeat across servers, and the WSL mapping setting may have changed.
+    // Keep a fresh list only for one known local or SSH row, and only without WSL environments: a paired
+    // or WSL workspace id can repeat across servers, and a changed WSL mapping can add rows with that id.
     const hits = id ? wsCache?.list?.filter((w) => w.id === id || w.identityId === id) || [] : []
-    if (hits.length !== 1 || hits[0].hostId?.startsWith('runtime:')) wsCache = null
+    if (hits.length !== 1 || hits[0].hostId?.startsWith('runtime:') || wslEnvironments) wsCache = null
     barDelay = 4000
     updateStatusBar()
     scheduleBar()
