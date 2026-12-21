@@ -32,6 +32,7 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
     repoId: 'repo-1', isMainWorktree: true, head: 'a'.repeat(40)
   })
   Object.assign(process.env, {
+    GIT_CEILING_DIRECTORIES: root, // On Windows the fixture is inside the plugin checkout.
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'),
     GIT_CONTROL_ORCA_BIN: path.join(here, 'fake-orca.mjs'),
     GIT_CONTROL_SSH: path.join(here, 'fake-ssh.mjs'), GIT_CONTROL_SSH_NO_MUX: '1',
