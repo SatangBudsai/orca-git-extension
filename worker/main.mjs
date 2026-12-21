@@ -3212,8 +3212,7 @@ async function orcaGroups() {
       for (const [p, id, order] of t.repos) value.byPath.set(path.resolve(p).toLowerCase(), { id, order })
       for (const g of t.groups) value.groups.set(g.id, g)
     } catch {}
-    groupsCache = { at: Date.now(), value }
-    return value
+    return value // not cached: a test may write or change its groups file at any time
   }
   try {
     const r = await runProc(ORCA_BIN, ['repo', 'list', '--json'], { timeout: 15_000 })
