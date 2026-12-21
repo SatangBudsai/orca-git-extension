@@ -46,6 +46,7 @@ const LANGS = [
   ['en', 'English'],
   ['zh-CN', '简体中文'],
   ['ja', '日本語'],
+  ['ko', '한국어'],
   ['es', 'Español'],
   ['th', 'ไทย']
 ]
@@ -68,7 +69,7 @@ function langPicker() {
   const code = LANG === 'zh-CN' ? '中' : LANG.toUpperCase()
   const pick = (v) => request('ui.language', { lang: v }, 10000).then(() => applyLang(v), () => applyLang(v))
   // the app's own menu (like every other one), the current language ticked, its English name beside it
-  const NAMES = { en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese', es: 'Spanish', th: 'Thai' }
+  const NAMES = { en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese', ko: 'Korean', es: 'Spanish', th: 'Thai' }
   const open = (e) =>
     menu(e.currentTarget, [
       { header: t('Language') },

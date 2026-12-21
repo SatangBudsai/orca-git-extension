@@ -12,6 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = path.dirname(fileURLToPath(import.meta.url)) // works on Windows too
 // Windows: not under Temp, which Git's sh shows as /tmp (git itself as C:/…/Temp): the paths would differ
 const W = fs.mkdtempSync(path.join(process.platform === 'win32' ? ROOT : os.tmpdir(), process.platform === 'win32' ? '.tmp-remote-' : 'gitx-remote-'))
+// Windows: W is inside this checkout, so Git must not find the checkout above it
+if (process.platform === 'win32') process.env.GIT_CEILING_DIRECTORIES = ROOT
 const gcfg = path.join(W, 'global.gitconfig')
 fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n`)
 process.env.GIT_CONFIG_GLOBAL = gcfg
