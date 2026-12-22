@@ -184,6 +184,20 @@ try {
     throw new Error('timed out: ' + label)
   }
   // No Git request on its way for a while: what the last step started (a pick's refresh) has finished
+  // The panel redraws the Changes view on its own polls: a handle found a moment earlier may be gone, and
+  // keys typed into it or a click at its place are lost. Act on the element that is on the page now.
+  const writeMessage = (text) => until(() => page.evaluate((text) => {
+    const ta = document.querySelector('.commit-box textarea')
+    if (!ta) return false
+    ta.focus()
+    ta.value = text
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }, text), 'commit message written')
+  const clickNow = (selector) => until(() => page.evaluate((s) => {
+    const b = document.querySelector(s)
+    return b && !b.disabled ? (b.click(), true) : false
+  }, selector), selector)
   const quiet = (ms = 800) => until(() => !gitInFlight && Date.now() - gitActivity >= ms, 'the panel settles', 20000)
   const step = async (name, fn) => {
     try {
@@ -279,11 +293,11 @@ try {
       return git(input)
     }
     try {
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await switchFocus(repo2)
-      await page.click('.dialog button[type=submit]')
+      await clickNow('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
       await new Promise((r) => setTimeout(r, 250))
       release()
@@ -378,8 +392,8 @@ try {
       await pick('app')
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'pinned changes shown')
       await new Promise((r) => setTimeout(r, 300))
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -409,8 +423,8 @@ try {
     handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
     try {
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -510,8 +524,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -558,8 +572,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -625,7 +639,7 @@ try {
     }
     scene.startCommit = async () => {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change before commit')
-      await page.type('.commit-box textarea', 'Message for app')
+      await writeMessage('Message for app')
       await clickCurrent('.commit-box .split .btn')
       await clickCurrent('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -2709,9 +2723,9 @@ try {
     }, 'Push tag')
     await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
     await until(() => page.$('.commit-box textarea'), 'the commit box')
-    await page.type('.commit-box textarea', 'Change f1')
+    await writeMessage('Change f1')
     await oneLookup(async () => {
-      await page.click('.commit-box [title="More commit options"]')
+      await clickNow('.commit-box [title="More commit options"]')
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Commit & push'); return b ? (b.click(), true) : false }), 'Commit & push in the menu')
       await confirmPress('Stage all & commit').catch(() => {})
     }, 'Commit & push')
