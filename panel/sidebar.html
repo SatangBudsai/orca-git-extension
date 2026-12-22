@@ -4775,10 +4775,18 @@ async function renderView({ force = false } = {}) {
   const caret = typing?.isConnected ? [typing.selectionStart, typing.selectionEnd] : null
   replaceView(main, el)
   el.querySelectorAll('.live-slot').forEach((s) => s.replaceWith(s._live))
-  if (typing && typing.isConnected && document.activeElement !== typing) {
-    typing.focus({ preventScroll: true })
+  // a field the new view built again (the commit message) takes over the focus and caret of the old one
+  const key = typing?.dataset.focusKey
+  const field = typing && !typing.isConnected && key ? el.querySelector(`[data-focus-key="${key}"]`) : typing
+  // with what was typed while the new view was being built
+  if (field && field !== typing && field.value !== typing.value) {
+    field.value = typing.value
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  if (field && field.isConnected && document.activeElement !== field) {
+    field.focus({ preventScroll: true })
     try {
-      if (caret) typing.setSelectionRange(caret[0], caret[1])
+      if (caret) field.setSelectionRange(caret[0], caret[1])
     } catch {}
   }
   if (state.sheets.length) placeSheet(state.sheets[state.sheets.length - 1].el)
@@ -6638,6 +6646,7 @@ async function viewChanges() {
 
   // commit box
   const ta = h('textarea', {
+    'data-focus-key': 'commit-message',
     placeholder: st.branch ? t('Message for {branch} · Ctrl+Enter', { branch: st.branch }) : t('Commit message'),
     value: state.commitDraft,
     onInput: (e) => {

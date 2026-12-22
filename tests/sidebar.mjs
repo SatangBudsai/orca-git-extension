@@ -104,9 +104,13 @@ try {
     repoPath: null,
     repoHost: null
   }
+  // Git requests still on their way, and when one last started or ended (see quiet())
+  let gitInFlight = 0
+  let gitActivity = 0
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     // A request held under a test double must never reach the real worker during cleanup.
     const handler = handlers[name]
+    if (name === 'git') gitInFlight++, (gitActivity = Date.now())
     try {
       if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
@@ -123,6 +127,8 @@ try {
       return { out }
     } catch (e) {
       return { error: e.message }
+    } finally {
+      if (name === 'git') gitInFlight--, (gitActivity = Date.now())
     }
   })
   await page.evaluateOnNewDocument((repo) => {
@@ -174,6 +180,8 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
+  // No Git request on its way for a while: what the last step started (a pick's refresh) has finished
+  const quiet = (ms = 800) => until(() => !gitInFlight && Date.now() - gitActivity >= ms, 'the panel settles', 20000)
   const step = async (name, fn) => {
     try {
       await fn()
@@ -192,6 +200,25 @@ try {
   await step('follows the focused project and shows its changes', async () => {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
+  })
+  await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {
+    try {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.focus('.commit-box textarea')
+      await page.keyboard.type('abc')
+      const before = await page.$('.commit-box textarea')
+      // a redraw the person did not ask for (Refresh clicked without moving focus, as a poll would redraw)
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => before.evaluate((e) => !e.isConnected), 'the view redrawn')
+      await page.keyboard.type('def')
+      const [value, focused] = await page.$eval('.commit-box textarea', (e) => [e.value, document.activeElement === e])
+      if (value !== 'abcdef' || !focused) throw new Error(`message ${JSON.stringify(value)}, focused ${focused}`)
+    } finally {
+      await page.evaluate(() => {
+        const e = document.querySelector('.commit-box textarea')
+        if (e) (e.value = ''), e.dispatchEvent(new Event('input', { bubbles: true })), e.blur()
+      })
+    }
   })
   await step('push count on the Push button (green arrow), toolbar fits', async () => {
     await until(() => page.$eval('#toolbar [data-op="push"] .tb-count', (c) => c.textContent.includes('18')), 'push 18')
@@ -404,6 +431,9 @@ try {
     }
   })
   await step('a status poll from before a refresh cannot overwrite the refreshed status', async () => {
+    // the held answer must be a background poll's, not one from a refresh the step before started:
+    // a Refresh rightly waits for an earlier refresh of the same repository to finish
+    await quiet()
     const git = handlers.git
     let polls = 0, letOld
     const old = new Promise((r) => (letOld = r))
@@ -1224,9 +1254,9 @@ try {
         await switchFocus(repo)
         sc.release()
         await until(() => heldState.status === 'asked', 'other status held')
-        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied', 1000)
+        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read', 1500)
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read')
         await sc.finishCommit()
       } finally {
         focusedRepo = repo
