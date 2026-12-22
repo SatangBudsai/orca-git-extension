@@ -200,6 +200,19 @@ When you switch workspaces, Git Control checks the selected repository first. Wh
 the sidebar can show a read-only preview of recent file names or commit subjects. Repository actions
 become available when the live status arrives.
 
+**WSL on Windows.** If Orca reaches WSL through a loopback relay, Git Control needs to know which SSH
+server leads to that distribution. In **Servers…**, check that an existing server connects to the same
+distribution and Linux account, or add one. Use `orca environment list --json` on the desktop to find
+the environment ID. In Git Control's plugin settings, set **WSL environments and SSH servers** to
+`wsl:ubuntu=dev-box`, replacing both sides with your environment ID and server name, SSH target ID
+or saved destination. Separate multiple pairs with a semicolon, for example
+`wsl:ubuntu=dev-box; wsl:debian=dev@localhost:2222`.
+
+Choose **Follow focused workspace** in the sidebar's repository menu and switch workspaces.
+Tabs opened for a specific repository stay there. Leave the setting empty to disable these mappings.
+Git Control ignores unknown, hidden or ambiguous servers and duplicate environment IDs. A mapping
+never overrides an SSH target Orca already supplies.
+
 ### Any view in its own tab
 **Detach** (in a view's header) opens that one view as its own Orca tab: a merge request or its diff, a
 commit, a working-tree, staged, commit or compared file diff, a stash, and a pipeline list, run or job log.
@@ -231,10 +244,11 @@ AI features use the Claude Code or Codex CLI you have installed (Settings → Pl
 
 ## Languages
 
-Git Control speaks English, 简体中文 (Simplified Chinese), 日本語 (Japanese), Español (Spanish) and ไทย (Thai).
+Git Control speaks English, 简体中文 (Simplified Chinese), 日本語 (Japanese), 한국어 (Korean), Español (Spanish) and ไทย (Thai).
 English is the default; pick another with the globe button at the top right of Git Control. It is remembered.
 Words people type as Git commands (commit, push, rebase, stash…) stay in English where developers in that language
 usually say them in English (Thai, Spanish), and follow the VS Code language pack where they are translated (Chinese, Japanese).
+Korean writes them in Hangul the way Korean developers say them (커밋, 푸시, 브랜치, 리베이스), with merge as 병합.
 
 ### Add or improve a translation
 
@@ -286,12 +300,14 @@ node bitbucket-login.mjs                          # "Save it in Git" / "Replace 
 node bitbucket-live.mjs <plugin folder> <shots folder> # the real api.bitbucket.org, read only, on a public repository (no account)
 node merge-queue.mjs                              # Approve & merge on several: one at a time per project
 node statusbar.mjs                                # the status bar items: Git never disappears, Repos counts
+node orca-cli.mjs                                 # which Orca CLI runs: orca-ide on Linux, never the bare screen reader
 node github-ratelimit.mjs                         # GitHub searches shared, paused at the rate limit
 node pipelines-perf.mjs --check                   # Pipelines tab load time against a slow fake GitLab
 node tag-many.mjs                                 # tag several repos: newest tag, next version, already tagged
 node ai-review-local.mjs                          # Review with AI before a merge request or a commit
 node notify.mjs                                   # notifications: review asked, new MR (setting), pipeline, merged, partial polls
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
+node --test wsl-focus.test.mjs                    # WSL focus, host isolation and folder discovery
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
 node screenshots.mjs <plugin folder> <out folder> # the screenshots above, on a made-up project
 node promo.mjs <plugin folder>                    # marketplace posters from assets/screenshots → assets/promo

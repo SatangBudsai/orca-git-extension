@@ -45,6 +45,7 @@ let createExists = false // creating answers "already exists"
 let holdUser = false // the call that says who is signed in never answers
 let diffOverride = null // string (GitHub/Bitbucket diff text) or object (GitLab /changes response)
 let prHeadRepo = undefined // override head/source repo on PR/MR (null = deleted fork)
+let oldGitLab = null // GitLab before 12.x (issue #21): the lists answer these, with no references.full
 // the source and target branch names inside one of the service's own merge request objects
 const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
 /** The branchMrs of one source branch (and target, when asked), as the service filters them. */
@@ -211,7 +212,7 @@ const server = http.createServer((rq, rs) => {
         return send(200, branchList(sp.get('source_branch'), sp.get('target_branch')))
       }
       if (u === `${P}/user`) return send(200, { username: 'me' })
-      if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, [mr])
+      if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, oldGitLab || [mr])
       if (u === `${P}/projects/42/merge_requests/3/changes?access_raw_diffs=true`) return send(200, diffOverride)
       if (u === `${P}/projects/42/merge_requests/3/changes`) {
         if (diffOverride && typeof diffOverride === 'object') return send(200, diffOverride)
@@ -287,7 +288,7 @@ process.env.GIT_CONTROL_ORCA_BIN = path.join(ROOT, 'fake-orca.mjs')
 process.env.GIT_CONTROL_GH_BIN = path.join(W, 'no-gh')
 process.env.GIT_CONTROL_GLAB_BIN = path.join(W, 'no-glab')
 const cliLog = path.join(W, 'cli.log')
-if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
+if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog, FAKE_FORGE_CLI_HOST_LOG: path.join(W, 'cli-host.log') })
 const handlers = {}
 let scanFolders = '' // the Scan folders setting, for reviews.checkout only
 // the plugin's storage, for the one key a restarted worker reads its hosts' facts from (every other key stays absent)
@@ -328,6 +329,20 @@ if (CLI) {
     ok(refused && !log.some((e) => e.method === 'PUT'), 'a second reviewer is blocked before a Community Edition write')
     await call('reviews.setReviewers', { ...cliItem, previous: [2, 3], ids: [4] })
     ok(members[0]?.username === 'qa' && log.at(-1).method === 'PUT' && log.at(-1).body?.reviewer_ids?.[0] === 4, 'glab reads members and sends reviewer IDs as JSON')
+  }
+  if (KIND === 'gitlab') {
+    // issue #22: glab api takes a host with a port from GITLAB_HOST (its --hostname refuses one);
+    // a host without a port is still passed with --hostname
+    const hostLog = path.join(W, 'cli-host.log')
+    const apiCalls = () => fs.readFileSync(hostLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.args[0] === 'api')
+    fs.writeFileSync(hostLog, '')
+    const withPort = await call('reviews.members', cliItem).catch((e) => ({ failed: e.message }))
+    const portCalls = apiCalls()
+    ok(withPort.people?.length > 0 && portCalls.length > 0 && portCalls.every((c) => !c.args.includes('--hostname') && c.GITLAB_HOST === `127.0.0.1:${port}`), 'glab api gets a host with a port through GITLAB_HOST', JSON.stringify([withPort, portCalls]))
+    fs.writeFileSync(hostLog, '')
+    await call('reviews.members', { ...cliItem, host: 'gitlab.example.com', protocol: 'https', url: 'https://gitlab.example.com/group/sub/proj/-/merge_requests/3' }).catch(() => null)
+    const plainCalls = apiCalls()
+    ok(plainCalls.length > 0 && plainCalls.every((c) => c.args[c.args.indexOf('--hostname') + 1] === 'gitlab.example.com' && c.args.includes('--hostname') && c.GITLAB_HOST === null), 'glab api keeps --hostname for a host without a port', JSON.stringify(plainCalls))
   }
   prHeadRepo = FORK_REPO
   const cdFork = await call('reviews.diff', cliItem)
@@ -443,6 +458,31 @@ try {
   ok(inbox.items.every((x) => x.host === prov.host), 'only the test host supplies inbox items')
   ok(it?.ci === 'passed', 'inbox item CI', it?.ci)
   ok(it?.me === 'me' && typeof it.approvedCount === 'number', 'inbox item knows me and approvals', JSON.stringify([it?.me, it?.approvedCount, it?.myApproved]))
+  if (KIND === 'gitlab') {
+    // issue #21: GitLab 10.x answers without references.full; the project comes from web_url, in the
+    // older form (no /-/) too; a missing or foreign link gives no project rather than a wrong one
+    const B = `http://127.0.0.1:${port}`
+    const old = (iid, web_url) => ({ ...mr0, iid, web_url, references: null })
+    const mr0 = { iid: 3, project_id: 42, title: 'MR', state: 'opened', author: { username: 'me' }, updated_at: '2026-01-01T00:00:00Z', source_branch: 'feature', target_branch: 'main' }
+    oldGitLab = [
+      old(3, `${B}/group/sub/proj/merge_requests/3`),
+      { ...old(4, `${B}/a.b/c-d/e_f/-/merge_requests/4/`), project_id: 43 },
+      { ...old(5, `${B}/team/%E5%B0%8F-app/merge_requests/5`), project_id: 44 },
+      { ...old(6, 'not a link'), project_id: 45 },
+      { ...old(7, undefined), project_id: 46 },
+      { ...old(8, `${B}/solo/merge_requests/8`), project_id: 47 },
+      { ...old(9, `${B}/team/app/-/issues/9`), project_id: 48 },
+      { ...old(10, `${B}/team/%2Fetc/merge_requests/10`), project_id: 49 }
+    ]
+    const ol = await call('reviews.list', { repo, fresh: true })
+    oldGitLab = null
+    const byN = new Map(ol.items.filter((x) => x.host === `127.0.0.1:${port}`).map((x) => [x.number, x]))
+    const repoOf = (n) => byN.get(n)?.repo
+    ok(repoOf(3) === 'group/sub/proj' && byN.get(3).roles.includes('repo'), 'old GitLab: the project from a link without /-/', JSON.stringify(byN.get(3)))
+    ok(repoOf(4) === 'a.b/c-d/e_f', 'old GitLab: nested groups from a link with /-/', repoOf(4))
+    ok(repoOf(5) === 'team/小-app', 'old GitLab: encoded characters are decoded', repoOf(5))
+    ok([6, 7, 8, 9, 10].every((n) => byN.has(n) && repoOf(n) === ''), 'old GitLab: a missing or odd link gives no project', JSON.stringify([6, 7, 8, 9, 10].map((n) => [n, repoOf(n)])))
+  }
   // review actions
   for (const action of ['approve', 'changes', 'comment']) {
     log.length = 0
@@ -798,13 +838,20 @@ try {
     const web = `http://127.0.0.1:${port}/${remotePath}`
     const oid = g(repo, 'rev-parse', 'HEAD')
     // what mr.info answered before the dialog could start on the default branch (the tools differ per machine)
-    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
+    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'refs/heads/feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
     const old = async (a, ...want) => {
       const { defaultBranch, remoteSource, setUpstream, targets, tools, ...rest } = await call('mr.info', a)
       return same(rest, before(...want)) && tools
     }
     ok(await old({ repo }, 'HEAD', [], { title: 'Feature', body: '', draft: false }), 'mr.info without the flag is unchanged', 'no target')
     ok(await old({ repo, target: 'main' }, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info with a target is unchanged')
+    // a tag of the branch's name, on another commit: the branch is what is merged
+    g(repo, 'tag', 'feature', 'main')
+    for (const a of [{ repo, target: 'main' }, { repo, target: 'main', source: 'feature' }])
+      ok(await old(a, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info beside a tag of that name' + (a.source ? ', source given' : ''))
+    const beside = await call('mr.branch', { repo })
+    ok(beside.branch === 'feature' && beside.eligible === true, 'mr.branch beside a tag of that name', JSON.stringify(beside))
+    g(repo, 'tag', '-d', 'feature')
     // the default branch is the target to start on
     g(repo, 'update-ref', 'refs/remotes/origin/develop', 'HEAD')
     g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')

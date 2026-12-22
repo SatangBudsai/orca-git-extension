@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
 const PLUGIN = process.argv[2]
 const SHOTS = process.argv[3]
@@ -20,6 +20,8 @@ const REPO = process.argv[4]
 const repo = REPO
 const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trim()
 // ---------- the worker, with a stand-in Orca host ----------
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
 const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
 handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
@@ -175,7 +177,7 @@ await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollT
 await until(() => page.$$eval('.commit-row', (r) => r.length).then((n) => n > n0), 'more rows', 20000)
 console.log('scroll: load 300 more         ', Date.now() - t, 'ms', '(rows', n0, '→', await page.$$eval('.commit-row', (r) => r.length) + ')')
 await page.evaluate(() => (document.querySelector('#main').scrollTop = 0))
-t = Date.now(); await page.evaluate(() => document.querySelectorAll('.commit-row')[3].click()); await until(() => page.$('.commit-inline .inline-files'), 'inline'); console.log('open commit details           ', Date.now() - t, 'ms')
+t = Date.now(); await page.evaluate(() => document.querySelectorAll('.commit-row')[3].click()); await until(() => page.$('.commit-inline .inline-files, .sheet.dock .item'), 'details'); console.log('open commit details           ', Date.now() - t, 'ms')
 const long1 = await page.evaluate(() => window.__long.splice(0))
 console.log('  long tasks (ms) after open  ', JSON.stringify(long1))
 const m = await page.metrics(); console.log('DOM nodes', m.Nodes, '| JS heap MB', (m.JSHeapUsedSize / 1e6).toFixed(1))

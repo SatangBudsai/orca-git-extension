@@ -74,7 +74,7 @@ try {
   process.env.GIT_CONTROL_SSH_CONFIG = sshConfig
   // Orca's SSH hosts: office-server and gpu-lab (build-box is added in the panel)
   process.env.FAKE_ORCA_HOSTS = JSON.stringify([{ kind: 'local', name: 'this machine', id: 'local' }, { kind: 'ssh', name: 'office-server', id: 'tgt-office' }, { kind: 'ssh', name: 'gpu-lab', id: 'tgt-gpu' }])
-  process.env.GIT_CONTROL_ORCA_BIN = path.join(HERE, 'fake-orca.mjs')
+  process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = path.join(HERE, 'fake-orca.mjs')
 
   // ---------- a local repository, open in Orca ----------
   const local = project(path.join(W, 'code'), 'acme-web', [
@@ -170,14 +170,36 @@ try {
   ok(await page.$eval('#repoHost', (e) => e.hidden), 'a local repository has no server badge')
 
   // 1. the repository menu lists the servers' projects, marked with the server
+  // (a slow server: the first answer comes before its projects are known, and the open menu gets them later)
+  const answer = handlers['servers.repos']
+  handlers['servers.repos'] = async (input) => {
+    handlers['servers.repos'] = answer
+    const r = await answer(input)
+    return { servers: r.servers.map((x) => ({ ...x, scanning: true })), repos: [] }
+  }
   await page.click('#repoBtn')
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((b) => b.textContent.startsWith('Servers')); b?.focus(); return !!b }), 'the menu')
   await until(async () => (await texts('.menu .label')).some((t) => t.includes('acme-api · office-server')), 'server projects in the menu')
+  ok(await page.evaluate(() => document.activeElement.matches('.menu button') && document.activeElement.textContent.startsWith('Servers')), 'menu: the item in focus keeps it when the projects and its own hint arrive')
   const heads = await texts('.menu .label')
   ok(heads.some((t) => t === 'infra · office-server') && !heads.some((t) => /left-pad/.test(t)), 'menu: projects found on the server, dependency folders skipped', heads.join(' | '))
   ok(!heads.some((t) => /gpu-lab/.test(t)), 'menu: nothing from the server that cannot be reached')
   const serversItem = await texts('.menu button')
   ok(serversItem.some((t) => /^Servers/.test(t) && /1 unreachable/.test(t)), 'menu: Servers… says one cannot be reached', serversItem.join(' | '))
   await shot('ssh-repo-menu', { x: 0, y: 0, width: 720, height: 560 })
+  // another project of the same name takes the place of the one in focus: Enter must not open that one
+  handlers['servers.repos'] = async (input) => {
+    handlers['servers.repos'] = answer
+    const r = await answer(input)
+    return { servers: r.servers.map((x) => ({ ...x, scanning: true })), repos: r.repos.map((x) => ({ ...x, path: x.path.replace(/acme-api$/, 'before/acme-api') })) }
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await until(() => page.$('#repoBtn:enabled'), 'panel ready again')
+  await page.click('#repoBtn')
+  await until(() => page.evaluate(() => { const b = document.querySelector('.menu button[data-id*="before/acme-api"]') || [...document.querySelectorAll('.menu .label')].find((l) => l.textContent.includes('acme-api · office-server'))?.nextElementSibling; b?.focus(); return !!b }), 'the project as it was')
+  const was = await page.evaluateHandle(() => document.activeElement)
+  await until(() => was.evaluate((b) => !b.isConnected), 'the menu drawn again')
+  ok(await page.evaluate(() => !document.activeElement.matches('.menu button')), 'menu: focus never moves to another project of the same name')
 
   // 2. the Servers page: name and status per row, the steps to fix only on the unreachable one
   await clickText('.menu button', 'Servers')
@@ -274,7 +296,7 @@ try {
   console.log('FAIL', e.stack)
 } finally {
   await browser?.close()
-  rmSync(W, { recursive: true, force: true })
+  rmSync(W, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) // on Windows a Git process on its way out still holds the folder
 }
 const failed = results.filter(([p]) => !p).length
 console.log(failed ? `${failed} failed` : `all ${results.length} passed`)

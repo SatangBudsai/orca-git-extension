@@ -4,7 +4,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { baseEnv, collect as collectProc, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
+import { baseEnv, collect as collectProc, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
 
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
 const BASE_ENV = baseEnv()
@@ -105,13 +105,15 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
 
 const net = { timeout: NET_TIMEOUT }
 const req = (v, name) => {
-  if (typeof v !== 'string' || !v.trim()) throw new GitError(`${name} is required`)
-  if (v.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
-  return v.trim()
+  const s = typeof v === 'string' ? v.trim() : ''
+  if (!s) throw new GitError(`${name} is required`)
+  if (s.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
+  return s
 }
 /** A repository or folder path, checked like req but kept exactly: a folder name may end in a space. */
 const reqPath = (v, name) => {
-  req(v, name)
+  if (typeof v !== 'string' || !v.trim()) throw new GitError(`${name} is required`)
+  if (v.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
   return v
 }
 const files = (list) => {
@@ -227,14 +229,24 @@ async function listWorkspacesUncached(orca) {
     // A paired Orca server ("runtime:") is listed when ssh has a way to its machine, see runtimeHosts.
     // Orca's list holds none of a paired server's workspaces, so those are asked from that server.
     const runtimes = await runtimeHosts()
-    const list = []
-    const seen = new Set() // should Orca's own list ever hold a paired server's rows, each shows once
+    const rows = new Map()
+    const labels = new Map()
+    const elsewhere = new Set()
     for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
       const host = sshTargetOf(w.hostId, runtimes)
-      if (host === undefined || (w.id && seen.has(w.id))) continue
-      if (w.id) seen.add(w.id)
-      list.push({ ...w, path: host ? locator(host, w.path) : w.path, host: host || undefined, hostLabel: host ? (await serverName(host)).name : undefined })
+      if (host === undefined) {
+        if (w.id) elsewhere.add(w.id)
+        continue
+      }
+      if (host && !labels.has(host)) labels.set(host, (await serverName(host)).name)
+      const p = host ? locator(host, w.path) : w.path
+      // The desktop and CLI may report the same row. Keep the desktop fields and the
+      // CLI's identity and Git metadata. An id alone is not unique across machines.
+      const key = w.id ? JSON.stringify([w.id, p]) : w
+      rows.set(key, { ...w, ...rows.get(key), path: p, host: host || undefined, hostLabel: labels.get(host) })
     }
+    const list = [...rows.values()] // repository names are read by namedWorkspaces, for the picker only
+    list.elsewhere = elsewhere // ids of workspaces on hosts Git Control cannot reach: one of those here too is no proof
     return list
   } catch {
     return null
@@ -246,6 +258,8 @@ const workspaceNames = new Map()
 async function namedWorkspaces(orca, rows) {
   const list = rows ?? (await listWorkspaces(orca)).rows
   return Promise.all(list.map(async (w) => {
+    // Orca's CLI already named it, or a paired server's plain folder: nothing to ask Git.
+    if (w.repoName || (w.kind === 'folder' && w.hostId?.startsWith('runtime:'))) return w
     const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
       // Plain folders and unavailable hosts also get a cache entry for this minute.
       const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
@@ -268,9 +282,13 @@ async function namedWorkspaces(orca, rows) {
 /** The SSH target id of an Orca host id; null for this machine; undefined for a host Git Control cannot reach. */
 function sshTargetOf(hostId, runtimes = {}) {
   if (!hostId || hostId === 'local') return null
-  if (hostId.startsWith('runtime:')) return runtimes[hostId.slice(8)]
-  if (!hostId.startsWith('ssh:')) return undefined
   try {
+    if (hostId.startsWith('runtime:')) {
+      const raw = hostId.slice(8)
+      const id = Object.hasOwn(runtimes, raw) ? raw : decodeURIComponent(raw)
+      return Object.hasOwn(runtimes, id) ? runtimes[id] : undefined
+    }
+    if (!hostId.startsWith('ssh:')) return undefined
     return decodeURIComponent(hostId.slice(4)) || undefined
   } catch {
     return undefined
@@ -320,7 +338,8 @@ function lasting(ms, ask) {
  */
 const pairedServers = lasting(60_000, async () => {
   const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 })
-  const map = {}
+  const map = Object.create(null)
+  const wsl = new Set()
   for (const e of JSON.parse(r.stdout || '').result?.environments || []) {
     const ep = e.endpoints?.find((x) => x.id === e.preferredEndpointId) || e.endpoints?.[0]
     let addr = ''
@@ -330,10 +349,48 @@ const pairedServers = lasting(60_000, async () => {
     // a loopback address is a tunnel on this machine, not where the server is
     const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
     if (e.id && host) map[e.id] = String(host)
+    else if (addr && e.id?.startsWith('wsl:')) wsl.add(e.id)
   }
-  return map
+  return { map, wsl }
 })
-const runtimeHosts = async () => (await pairedServers()) || {}
+
+// A loopback endpoint identifies Orca's relay, not an SSH server. Only use an explicit
+// match to an existing server. Keep settings outside the long-lived environment cache.
+let wslEnvironments = false // a WSL environment exists: its mapping setting is read again on each focus change
+async function runtimeHosts() {
+  const paired = await pairedServers()
+  wslEnvironments = !!paired?.wsl.size
+  if (!paired) return {}
+  const { map, wsl } = paired
+  if (!wsl.size || !ORCA?.host.has('settings.get')) return map
+  const settings = await ORCA.host.call('settings.get', {}).catch(() => null)
+  const mappings = settings?.settings?.wslSshMappings
+  if (typeof mappings !== 'string' || !mappings.trim()) return map
+  const [targets, { manual, prefs }] = await Promise.all([sshTargets(), serverConfig()])
+  const resolved = { ...map }
+  const seen = new Set()
+  for (const entry of mappings.split(/[;\n]/)) {
+    const [id, name, extra] = entry.split('=').map((s) => s.trim())
+    if (!wsl.has(id)) continue
+    if (seen.has(id)) {
+      delete resolved[id]
+      continue
+    }
+    seen.add(id)
+    if (!name || extra !== undefined) continue
+    const matches = targets.filter((t) => !OWNED_TARGET.test(t.id) && (t.id === name || t.name === name)).map((t) => t.id)
+    try {
+      const dest = sshDestination(name)
+      if (manual.includes(dest)) matches.push(dest)
+    } catch {
+      continue
+    }
+    // the name Servers… shows can be the ~/.ssh/config alias of an address, and another server's own name too
+    matches.push(...(await serverList()).filter((x) => x.label === name).map((x) => x.id))
+    if (new Set(matches).size === 1 && !prefs[matches[0]]?.hidden) resolved[id] = matches[0]
+  }
+  return resolved
+}
 /** The workspaces of the paired Orca servers in `runtimes`, as `workspace.list` rows (5 s at most per server). */
 const runtimeLists = new Map() // environment id -> its lasting list
 function runtimeWorkspacesOf(env) {
@@ -342,9 +399,26 @@ function runtimeWorkspacesOf(env) {
       env,
       lasting(60_000, async () => {
         const r = await runProc(ORCA_BIN, ['worktree', 'list', '--json', '--environment', env], { timeout: 5000 })
-        return JSON.parse(r.stdout || '')
-          .result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
-          .map((w) => ({ id: w.id, kind: 'worktree', name: w.displayName || '', path: w.path, branch: (w.branch || '').replace(/^refs\/heads\//, '') || null, hostId: `runtime:${env}` }))
+        const worktrees = JSON.parse(r.stdout || '').result.worktrees.filter((w) => w.id && w.path && !w.isArchived)
+        // One CLI response already describes the main checkout and its linked worktrees.
+        // Avoid one SSH rev-parse per checkout on every workspace change.
+        const names = new Map()
+        for (const w of worktrees) {
+          if (w.repoId && w.isMainWorktree && w.head && !w.isBare) names.set(w.repoId, path.posix.basename(w.path).replace(/\.git$/i, ''))
+        }
+        return worktrees.map((w) => {
+          const repoName = w.head && !w.isBare && typeof w.isMainWorktree === 'boolean' && names.get(w.repoId)
+          return {
+            id: w.id,
+            identityId: w.identity?.key ? 'identity:' + w.identity.key : undefined,
+            kind: w.head === '' && w.branch === '' && !w.identity ? 'folder' : 'worktree',
+            ...(repoName ? { repoName, main: w.isMainWorktree } : {}),
+            name: w.displayName || '',
+            path: w.path,
+            branch: (w.branch || '').replace(/^refs\/heads\//, '') || null,
+            hostId: 'runtime:' + encodeURIComponent(env)
+          }
+        })
       })
     )
   return runtimeLists.get(env)()
@@ -538,14 +612,21 @@ async function serverAdd({ dest, roots }) {
 }
 
 // The Orca CLI knows the exact focused worktree (`--worktree active`); the host API does not.
-function orcaCli() {
-  const exe = process.platform === 'win32' ? 'orca.exe' : 'orca'
-  const dirs = [process.cwd(), path.dirname(process.execPath)]
+// On Linux Orca names its CLI `orca-ide`: a bare `orca` there is usually the GNOME screen reader (#18).
+export function orcaCli({ platform = process.platform, env = process.env, dirs = [process.cwd(), path.dirname(process.execPath)], exists = existsSync } = {}) {
+  const exes = platform === 'win32' ? ['orca.exe'] : platform === 'linux' ? ['orca-ide', 'orca'] : ['orca']
+  // the CLI that came with the running Orca first: it talks to this Orca and no other
   for (const d of dirs) {
-    for (const p of [path.join(d, 'resources', 'bin', exe), path.join(d, '..', 'bin', exe)])
-      if (existsSync(p)) return p
+    for (const exe of exes) {
+      // beside a system Electron or Node, ../bin/orca is /usr/bin/orca: the screen reader
+      const beside = platform === 'linux' && exe === 'orca' ? [] : [path.join(d, '..', 'bin', exe)]
+      for (const p of [path.join(d, 'resources', 'bin', exe), ...beside]) if (exists(p)) return p
+    }
   }
-  return 'orca' // on PATH
+  // the one Orca names for its sessions; a .cmd cannot be started without a shell
+  const named = String(env.ORCA_CLI_COMMAND || '').trim()
+  if (named && !(platform === 'win32' && /\.(cmd|bat)$/i.test(named)) && (!path.isAbsolute(named) || exists(named))) return named
+  return platform === 'linux' ? 'orca-ide' : 'orca' // on PATH
 }
 const ORCA_BIN = process.env.GIT_CONTROL_ORCA_BIN || orcaCli() // tests use a stand-in
 
@@ -665,8 +746,8 @@ async function diff(repo, { file, staged, untracked, context = 3 }) {
   }
   const args = ['diff', '--no-color', `-U${+context || 3}`]
   if (staged) args.push('--cached')
-  args.push('--', f)
-  return trunc(await git(repo, ['--literal-pathspecs', ...args]))
+  args.push('--', ...onePath(f))
+  return trunc(await git(repo, args))
 }
 /** One path's state, for a detached diff that stays current: asked of git for that path only (no 3,000-file cap). */
 async function fileStatus(repo, { file }) {
@@ -789,9 +870,9 @@ function refsFingerprint(repo) {
 /** HEAD's commit and branch (null when detached or before the first commit), in one git call. */
 function headInfo(repo) {
   return memo('head|' + repo, 300, async () => {
-    const out = await git(repo, ['rev-parse', 'HEAD', '--abbrev-ref', 'HEAD', '--'], { okCodes: [0] }).catch(() => '') // no commits yet: nothing
-    const [oid, name] = out.trim().split(/\s+/)
-    return { oid: /^[0-9a-f]{40}$/.test(oid || '') ? oid : null, branch: name && name !== 'HEAD' ? name : null }
+    const out = await git(repo, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD', '--'], { okCodes: [0] }).catch(() => '') // no commits yet: nothing
+    const [oid, ref] = out.trim().split(/\s+/)
+    return { oid: /^[0-9a-f]{40}$/.test(oid || '') ? oid : null, branch: ref?.startsWith('refs/heads/') ? ref.slice(11) : null }
   })
 }
 const logCache = new Map() // key -> { sig, commits }
@@ -832,9 +913,17 @@ async function log(repo, opts = {}) {
   return applyHead(repo, commits)
 }
 
+/** A commit's labels from a full %D, short as the panel shows them; `remotes` says which are remote branches (a local one can have the same name). */
+function labelsOf(raw) {
+  const full = raw ? raw.split(', ') : []
+  const remotes = full.filter((r) => r.startsWith('refs/remotes/')).map((r) => r.slice(13))
+  return { refs: full.map((r) => r.replace(/^(HEAD -> |tag: )?refs\/(?:heads|tags|remotes)\//, '$1')), remotes: remotes.length ? remotes : undefined }
+}
+
 async function logUncached(repo, { all = false, limit = 200, skip = 0, search = '', mode = 'all', ref, file } = {}) {
   const args = [
     'log',
+    '--decorate=full', // for labelsOf, whatever log.decorate says
     '--date-order', // newest first across branches: a compact graph, as Git Extensions shows
     `--max-count=${Math.min(+limit || 200, 1000)}`,
     `--skip=${+skip || 0}`,
@@ -872,7 +961,7 @@ async function logUncached(repo, { all = false, limit = 200, skip = 0, search = 
         author,
         email,
         time: +time,
-        refs: refs ? refs.split(', ') : [],
+        ...labelsOf(refs),
         subject
       }
     })
@@ -959,7 +1048,7 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
   }
   const ordered = [...hits.entries()].sort((a, b) => b[1].at - a[1].at).slice(+skip || 0, want)
   if (!ordered.length) return []
-  const raw = await git(repo, ['log', '--no-walk=unsorted', '--stdin', `--format=%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%D${SEP}%s${REC}`], { input: ordered.map(([h]) => h).join('\n') + '\n' })
+  const raw = await git(repo, ['log', '--decorate=full', '--no-walk=unsorted', '--stdin', `--format=%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%D${SEP}%s${REC}`], { input: ordered.map(([h]) => h).join('\n') + '\n' })
   return raw
     .split(REC)
     .map((r) => r.replace(/^\n/, ''))
@@ -967,7 +1056,7 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
     .map((r) => {
       const [hash2, parents, author, email, time, refs2, subject] = r.split(SEP)
       const e = hits.get(hash2) || { match: new Set() }
-      return { hash: hash2, parents: parents ? parents.split(' ') : [], author, email, time: +time, refs: refs2 ? refs2.split(', ') : [], subject, match: [...e.match], matchFile: e.file, matchRef: e.ref }
+      return { hash: hash2, parents: parents ? parents.split(' ') : [], author, email, time: +time, ...labelsOf(refs2), subject, match: [...e.match], matchFile: e.file, matchRef: e.ref }
     })
 }
 
@@ -978,8 +1067,8 @@ async function commitShow(repo, args) {
   const hit = showCache.get(key)
   if (hit && /^[0-9a-f]{40}$/.test(args.hash)) {
     // refs move; read the current ones (cheap) instead of trusting the cache
-    const refs = (await git(repo, ['log', '-1', '--format=%D', hit.hash])).trim()
-    return { ...hit, refs: refs ? refs.split(', ') : [] }
+    const refs = (await git(repo, ['log', '-1', '--decorate=full', '--format=%D', hit.hash])).trim()
+    return { ...hit, ...labelsOf(refs) }
   }
   const out = await commitShowUncached(repo, args)
   if (!/^[0-9a-f]{40}$/.test(args.hash)) return out
@@ -1005,6 +1094,7 @@ async function commitShowUncached(repo, { hash }) {
   const raw = await git(repo, [
     'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
     '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
   ])
@@ -1035,7 +1125,7 @@ async function commitShowUncached(repo, { hash }) {
     time: +atime,
     committer,
     ctime: +ctime,
-    refs: refs ? refs.split(', ') : [],
+    ...labelsOf(refs),
     message: body.trim(),
     files: filesOut
   }
@@ -1045,7 +1135,8 @@ async function commitShowUncached(repo, { hash }) {
  * The pathspec of exactly one file: its name taken literally, and nothing under a folder of the same name
  * (a file that became a folder in the same commit would otherwise bring the folder's files along).
  */
-const onePath = (file) => [`:(literal)${file}`, `:(exclude,glob)${String(file).replace(/[*?[\]\\]/g, '\\$&')}/**`]
+// A special character stands in brackets: Git on Windows reads "\[" as a folder separator.
+const onePath = (file) => [`:(literal)${file}`, `:(exclude,glob)${String(file).replace(/\\/g, '\\\\').replace(/[*?[]/g, '[$&]')}/**`]
 
 /**
  * One file per name: a name that is a folder on disk now (another branch, a detached tab left open) would have
@@ -1134,18 +1225,34 @@ async function refsUncached(repo) {
     if (full.startsWith('refs/heads/')) {
       const ahead = +(track.match(/ahead (\d+)/)?.[1] || 0)
       const behind = +(track.match(/behind (\d+)/)?.[1] || 0)
-      local.push({ ...item, upstream, ahead, behind, gone: track === 'gone', current: head === '*' })
+      local.push({ ...item, branch: full.slice(11), upstream, ahead, behind, gone: track === 'gone', current: head === '*' })
     } else if (full.startsWith('refs/remotes/')) {
       if (full.endsWith('/HEAD')) continue
-      remote.push(item)
+      remote.push({ ...item, branch: full.slice(13) })
     } else tags.push(item)
   }
   return { local, remote, tags }
 }
 
+/**
+ * The branch (or tag) a listed name stands for. Git lists branch x as heads/x (tag x as tags/x) when both exist:
+ * that name reads the right commit, but where Git wants a branch or a tag it takes x only.
+ */
+async function plainName(repo, name, kind = 'heads') {
+  if (!name.startsWith(kind + '/')) return name
+  return (await git(repo, ['rev-parse', '--verify', '-q', `refs/${kind}/${name}`], { okCodes: [0, 1] })).trim() ? name : req(name.slice(kind.length + 1), 'name') // checked again: heads/-x is no name either
+}
+
+/** A branch by its full ref, so a tag of the same name is never read instead: the remote's copy, else the local one (or null). */
+async function branchRef(repo, name, remote) {
+  for (const ref of [remote && `refs/remotes/${remote}/${name}`, `refs/heads/${name}`])
+    if (ref && (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()) return ref
+  return null
+}
+
 async function push(repo, { force = false, tags = false, remote, branch, hash } = {}) {
   const st = parseStatus(await git(repo, ['status', '--porcelain=v2', '--branch', '-z']))
-  const b = branch ? req(branch, 'branch') : st.branch
+  const b = branch ? await plainName(repo, req(branch, 'branch')) : st.branch
   if (!b) throw new GitError('HEAD is detached; check out a branch to push')
   if (remote) req(remote, 'remote')
   const args = ['push']
@@ -1163,8 +1270,8 @@ async function push(repo, { force = false, tags = false, remote, branch, hash } 
   if (!st.upstream || branch) {
     const r = await defaultRemote(repo, remote)
     if (!r) throw new GitError('this repository has no remote; add one in Settings → Remotes')
-    args.push('-u', r, b)
-  }
+    args.push('-u', r, `refs/heads/${b}`) // in full: a tag may have the same name
+  } else if (remote) args.push(remote, `refs/heads/${b}`) // the remote asked for, not where a plain push would go; tracking stays
   return git(repo, args, net)
 }
 
@@ -1208,7 +1315,7 @@ async function worktreeAdd(repo, { path: p, branch, newBranch, base, detach }) {
   if (newBranch) args.push('-b', req(newBranch, 'branch name'))
   args.push(hpath().resolve(repo, target))
   if (newBranch && base) args.push(req(base, 'base'))
-  else if (branch) args.push(req(branch, 'branch'))
+  else if (branch) args.push(detach ? req(branch, 'branch') : await plainName(repo, req(branch, 'branch')))
   return git(repo, args, net)
 }
 
@@ -1282,8 +1389,19 @@ async function stashTarget(repo, a) {
 /** Run any program; resolves { code, stdout, stderr }. `shell` is needed for .cmd shims on Windows. */
 // Tests start a stand-in for gh and glab instead (the name shown to people stays gh or glab)
 const TOOL_BINS = { gh: process.env.GIT_CONTROL_GH_BIN || 'gh', glab: process.env.GIT_CONTROL_GLAB_BIN || 'glab' }
+/**
+ * `glab api --hostname` refuses a host with a port (gitlab.example.com:8081: "invalid hostname"), while
+ * glab takes the same host from GITLAB_HOST. So a host with a port goes to `glab api` that way instead.
+ */
+function glabHostArgs(name, args, env) {
+  if (name !== 'glab' || args[0] !== 'api') return { args, env }
+  const i = args.indexOf('--hostname')
+  if (i < 0 || !String(args[i + 1] || '').includes(':')) return { args, env }
+  return { args: [...args.slice(0, i), ...args.slice(i + 2)], env: { ...env, GITLAB_HOST: args[i + 1] } }
+}
 function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env, raw = false, maxBytes = 0 } = {}) {
   const bin = TOOL_BINS[name] || name
+  ;({ args, env } = glabHostArgs(name, args, env))
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
   if (cwd && currentHost()) cwd = os.tmpdir()
@@ -1657,7 +1775,7 @@ async function aiResolve(orca, repo, agent) {
   const safe = prompt.replace(/[^\w .,:;()'\/-]/g, ' ')
   const command = a.bin === 'codex' ? `codex "${safe}"` : `claude "${safe}"`
   const { terminalId } = await orca.host.call('terminal.create', {
-    workspaceId: ws.id,
+    workspaceId: ws.identityId || ws.id, // the same id may exist on another server
     title: `AI ${op} (${a.name})`,
     command
   })
@@ -1766,6 +1884,8 @@ function configStamp(repo) {
  * the person's own are unchanged. On a server, where a change cannot be seen without a trip, for 300 ms only: one
  * request to a forge asks for them twice in a row.
  */
+/** The names `git remote` lists; one that Git would read as an option is left out. */
+const remoteNames = (out) => out.split(/\s+/).filter((n) => n && !n.startsWith('-'))
 function remoteFacts(repo) {
   const stamp = configStamp(repo)
   return memo(`rf|${repo}|${stamp}`, stamp ? 30_000 : 300, async () => {
@@ -1774,7 +1894,7 @@ function remoteFacts(repo) {
       git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => ''), // 2: no remote of that name
       git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')
     ])
-    return { remotes: names.split(/\s+/).filter(Boolean), origin: origin.trim(), provider: provider.trim().toLowerCase() }
+    return { remotes: remoteNames(names), origin: origin.trim(), provider: provider.trim().toLowerCase() }
   })
 }
 async function defaultRemote(repo, preferred) {
@@ -2086,7 +2206,7 @@ async function publishedAt(repo, branch) {
   const rows = (await git(repo, ['for-each-ref', `--format=${format}`, `refs/heads/${branch}`])).split('\n')
   const [, up = '', upRemote = '', upRef = '', push = '', pushRemote = '', pushRef = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
   // a remote Git names may not exist here (remote.pushDefault from the person's own settings)
-  const remotes = (await git(repo, ['remote'])).split(/\s+/).filter(Boolean)
+  const remotes = remoteNames(await git(repo, ['remote']))
   const onRemote = remotes.includes(upRemote) && upRef.startsWith('refs/heads/')
   const pushTo = remotes.includes(pushRemote) ? pushRemote : ''
   const remote = pushTo || (onRemote ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] || null)
@@ -2107,6 +2227,20 @@ async function publishedAt(repo, branch) {
   return { remote, name, tracking: there ? ref.slice(13) : '', setUpstream: !up || !agreed, defaultBranch }
 }
 
+/** A target as the remote names it: as written when that is a branch there (one really named origin/release), else without the remote's name in front. */
+async function targetOn(repo, target, remote) {
+  if (!remote || (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${target}`], { okCodes: [0, 1] })).trim()) return target
+  return target.startsWith(remote + '/') ? target.slice(remote.length + 1) : target
+}
+/** What a merge request of this branch holds: the local branch, or the published one when that has all of it and more (nothing is pushed then). */
+async function sourceOn(repo, branch, { remote, tracking }) {
+  const local = `refs/heads/${branch}`
+  if (!(await git(repo, ['rev-parse', '--verify', '-q', local], { okCodes: [0, 1] })).trim()) return `refs/remotes/${remote}/${branch}`
+  const there = `refs/remotes/${tracking}`
+  const apart = tracking ? await git(repo, ['rev-list', '--left-right', '--count', `${local}...${there}`]) : ''
+  return /^0\s+[1-9]/.test(apart) ? there : local
+}
+
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const head = await headInfo(repo)
   // the branch to merge: the given one, else the checked-out one
@@ -2119,7 +2253,6 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   if (!remote) throw new GitError('This repository has no remote to open a merge request on')
   const where = await remoteWhere(repo, remote)
   if (!where) throw new GitError('Could not tell where the remote is hosted')
-  const isRemoteBranch = async (n) => !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${n}`], { okCodes: [0, 1] })).trim()
   const upstream = dest.tracking
   const remoteSource = dest.name
   const prefix = `refs/remotes/${remote}/`
@@ -2129,12 +2262,12 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     .filter((n) => n && n !== 'HEAD' && n !== remoteSource)
     .sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a < b ? -1 : a > b ? 1 : 0))
   if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
-  // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
-  const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
-  const targetRef = targetName === null ? null : (await isRemoteBranch(targetName)) ? `${remote}/${targetName}` : targetName
+  const targetName = target === null ? null : await targetOn(repo, String(target), remote)
+  if (targetName?.startsWith('-')) throw new GitError('bad branch name')
+  const targetRef = targetName === null ? null : (await branchRef(repo, targetName, remote)) || targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
-  const sourceRef = hasLocal ? branch : `${remote}/${branch}`
+  const sourceRef = await sourceOn(repo, branch, dest)
   const cli = cliFor(where.kind)
   const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall()])
   const full = (targetRef === null ? '' : await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
@@ -2147,7 +2280,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     })
   const commits = full.map((c) => c.subject)
   const defaults = await mrDefaults(repo, branch, full, where.kind, { targetRef, where })
-  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
+  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `refs/remotes/${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
   // commits the other way round (target has, source lacks): the person likely meant the reverse
   const reverse = targetRef === null ? 0 : +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
   const [inst, signedIn, gitLogin, install] = await toolsP
@@ -2712,7 +2845,7 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
   if (!web && !title) throw new GitError('A title is required')
   // -u where a plain `git push` would not reach this branch afterwards (see publishedAt)
-  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `${info.source}:${info.remoteSource}`], net)
+  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `refs/heads/${info.source}:refs/heads/${info.remoteSource}`], net)
   if (web) {
     const url = mrWebUrl(info, { title, body, ...extra })
     return { url, opened: await openInBrowser(url), pushed: info.needsPush }
@@ -2805,7 +2938,7 @@ async function runSetup(orca, repo, step, host, title) {
   authStyle.clear()
   await saveFacts()
   if (!ws || !orca.host.has('terminal.create')) return { ran: false, command }
-  await orca.host.call('terminal.create', { workspaceId: ws.id, title, command })
+  await orca.host.call('terminal.create', { workspaceId: ws.identityId || ws.id, title, command })
   return { ran: true, command }
 }
 
@@ -2995,6 +3128,31 @@ function gitlabGet(h, via, apiPath) {
   return forgeApi(h, 'GET', '/' + apiPath)
 }
 
+/**
+ * A merge request's project path (group/sub/project) from its web_url, for GitLab before 12.x, whose
+ * answers have no references.full. Both forms: .../group/project/-/merge_requests/7 and the older
+ * .../group/project/merge_requests/7. '' when the link is missing or not one. A GitLab served under a
+ * path (relative URL root, https://example.com/gitlab/...) is not told apart: this plugin always reaches
+ * the API at the host's root, so that prefix would be read as a group.
+ */
+function gitlabRepoFromUrl(u) {
+  let p
+  try {
+    p = new URL(String(u || '')).pathname
+  } catch {
+    return ''
+  }
+  const m = p.match(/^\/(.+?)\/(?:-\/)?merge_requests\/\d+\/?$/)
+  if (!m) return ''
+  let parts
+  try {
+    parts = m[1].split('/').map((x) => decodeURIComponent(x))
+  } catch {
+    return ''
+  }
+  return parts.length >= 2 && parts.every((x) => x && x !== '.' && x !== '..' && x !== '-' && !/[\/\\\s]/.test(x)) ? parts.join('/') : ''
+}
+
 /** The item the merge request tab shows for one GitLab merge request. */
 const gitlabItem = (h, via, me) => (m) => ({
   state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
@@ -3008,7 +3166,7 @@ const gitlabItem = (h, via, me) => (m) => ({
   number: m.iid,
   projectId: m.project_id,
   title: m.title,
-  repo: m.references?.full?.replace(/!\d+$/, '') || '',
+  repo: m.references?.full?.replace(/!\d+$/, '') || gitlabRepoFromUrl(m.web_url),
   author: m.author?.username || '',
   source: m.source_branch,
   target: m.target_branch,
@@ -3531,6 +3689,7 @@ function scanForRepos(roots) {
  * deep). Asked whenever the focus moves, so the answer is kept for a minute.
  */
 const insideCache = new Map()
+const insideTurn = new Map() // folder → its newest look: an older one that ends later is not kept
 /** 'dir' (a folder, or a link to one), 'other' (a file, a link to one or a broken link) or null (nothing there). */
 async function pathKind(p) {
   const kind = await fsx.kind(p) // a server that cannot be reached is an error, not "nothing there"
@@ -3542,19 +3701,29 @@ async function reposInside(dir, { fresh = false } = {}) {
   const p = hpath().resolve(String(dir || '')) // a server's path by that server's rules
   const hit = !fresh && insideCache.get(hostKey(p))
   if (hit && Date.now() - hit.at < 60_000) return hit.value
+  const turn = {}
+  remember(insideTurn, hostKey(p), turn, 50)
   let value
   try {
     const { toplevel: top } = await paths(p, { scan: true, fresh })
     const at = currentHost() ? toLocator : (x) => x // on a server, answered by locator (the host is part of a folder's identity)
     value = { path: at(p), isDir: true, isRepo: !!top, toplevel: top ? at(top) : null, children: [] }
-  } catch {
+  } catch (error) {
+    if (insideTurn.get(hostKey(p)) === turn) insideCache.delete(hostKey(p)) // what was found before may no longer hold
+    // the server did not answer: an error, never a second connection to look for repositories
+    if (currentHost() && (error instanceof HostError || /timed out/.test(error.message))) throw error
+    // nor does Git refusing a folder there (its owner, a broken config or worktree link) make it a plain one: a repository inside would be taken for it
+    if (currentHost() && !/not a git repository \(or any|must be run in a work tree/i.test(error.message) && (await pathKind(p)) === 'dir') throw error
     const P = hpath()
     // looked for where the folder is: on a server, by that server (answered by locator), never on this computer
     const host = currentHost()
     // on a server as here: .git up to two folders down, no repository inside another, at most 200
     const outer = (list) => list.filter((c) => !list.some((o) => o !== c && c.startsWith(o + '/')))
-    const found = host ? outer((await findRepos([p], 3)).filter((c) => c !== p)).slice(0, 200) : existsSync(p) ? scanForRepos([p]).filter((c) => path.resolve(c) !== p) : []
+    const there = host ? await findRepos([p], 3) : []
+    if (there.includes(p)) throw error // it has a .git of its own that Git cannot use: a damaged repository
+    const found = host ? outer(there).slice(0, 200) : existsSync(p) ? scanForRepos([p]).filter((c) => path.resolve(c) !== p) : []
     const kind = await pathKind(p) // before the branches: a server lost during them still gives the list
+    await testHooks.insideBetween?.()
     // a server answers the branches in one command; here each repository is asked. No branch is no reason to fail
     const branches = host ? await branchesOf(found) : await pool(found, 4, (c) => gitOnce(c, ['branch', '--show-current'], { timeout: 8000 }).then((o) => o.trim(), () => ''))
     const children = found.map((c, i) => ({ path: host ? toLocator(c) : c, name: P.relative(p, c).replace(/\\/g, '/'), branch: branches[i] }))
@@ -3562,7 +3731,7 @@ async function reposInside(dir, { fresh = false } = {}) {
     // by locator on a server, like its repositories: the folder's remembered choice is per host
     value = { path: host ? toLocator(p) : p, isDir: kind === 'dir', taken: kind === 'other', isRepo: false, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
   }
-  remember(insideCache, hostKey(p), { at: Date.now(), value }, 50)
+  if (insideTurn.get(hostKey(p)) === turn) remember(insideCache, hostKey(p), { at: Date.now(), value }, 50)
   return value
 }
 
@@ -3586,18 +3755,17 @@ async function pool(items, n, fn) {
  */
 let groupsCache = null
 async function orcaGroups() {
-  if (groupsCache && Date.now() - groupsCache.at < 60_000) return groupsCache.value
   const value = { byPath: new Map(), groups: new Map() }
-  // tests: groups from a file, and never the person's own Orca data
+  // tests: groups from a file, and never the person's own Orca data (checked before the cache)
   if (process.env.GITX_GROUPS_JSON || process.env.GITX_NO_BROWSER) {
     try {
       const t = JSON.parse(readFileSync(process.env.GITX_GROUPS_JSON, 'utf8'))
       for (const [p, id, order] of t.repos) value.byPath.set(path.resolve(p).toLowerCase(), { id, order })
       for (const g of t.groups) value.groups.set(g.id, g)
     } catch {}
-    groupsCache = { at: Date.now(), value }
-    return value
+    return value // not cached: a test may write or change its groups file at any time
   }
+  if (groupsCache && Date.now() - groupsCache.at < 60_000) return groupsCache.value
   try {
     const r = await runProc(ORCA_BIN, ['repo', 'list', '--json'], { timeout: 15_000 })
     for (const repo of JSON.parse(r.stdout)?.result?.repos || [])
@@ -3633,7 +3801,7 @@ async function orcaGroups() {
 }
 
 // ---------- tags on several repositories at once (Repo Overview) ----------
-const TAG_PATTERN = /^[\w.*/-]{1,80}$/
+const TAG_PATTERN = /^(?!-)[\w.*/-]{1,80}$/
 /** The tag naming patterns these repositories use (v*, dev_v*, uat_v*…), most used first. */
 async function tagPatterns(repos) {
   const count = new Map()
@@ -3692,7 +3860,7 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
     try {
       const tags = (await g(['tag', '--list', pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)
       row.latest = tags[0] || null
-      row.latestHash = row.latest ? (await g(['rev-list', '-n1', row.latest])).slice(0, 40) : null
+      row.latestHash = row.latest ? (await g(['rev-list', '-n1', `refs/tags/${row.latest}`])).slice(0, 40) : null
       // where the new tag goes
       if (base_.kind === 'branch' && fetch) {
         const err = await fetchBranch(repo, base_.name)
@@ -3700,18 +3868,19 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
         // origin's tags came with that fetch: the newest one again
         const tags2 = (await g(['tag', '--list', pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)
         row.latest = tags2[0] || null
-        row.latestHash = row.latest ? (await g(['rev-list', '-n1', row.latest])).slice(0, 40) : null
+        row.latestHash = row.latest ? (await g(['rev-list', '-n1', `refs/tags/${row.latest}`])).slice(0, 40) : null
       }
+      let ref = null // what row.at stands for, in full
       if (base_.kind === 'branch') {
-        const remote = await defaultRemote(repo).catch(() => null)
-        const remoteRef = remote ? `refs/remotes/${remote}/${base_.name}` : null
-        row.at = remoteRef && (await g(['rev-parse', '--verify', '-q', remoteRef])) ? `${remote}/${base_.name}` : (await g(['rev-parse', '--verify', '-q', `refs/heads/${base_.name}`])) ? base_.name : null
-        if (!row.at) throw new GitError(`no branch ${base_.name}`)
+        ref = await branchRef(repo, base_.name, await defaultRemote(repo).catch(() => null))
+        if (!ref) throw new GitError(`no branch ${base_.name}`)
+        row.at = ref.replace(/^refs\/(heads|remotes)\//, '')
       } else if (base_.kind === 'tag') {
         row.at = (await g(['tag', '--list', base_.pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)[0] || null
         if (!row.at) throw new GitError(`no tag like ${base_.pattern}`)
-      } else row.at = (await g(['branch', '--show-current'])) || 'HEAD' // the checked-out branch, by name
-      row.hash = await g(['rev-list', '-n1', row.at])
+        ref = `refs/tags/${row.at}`
+      } else (row.at = (await g(['branch', '--show-current'])) || 'HEAD'), (ref = 'HEAD') // the checked-out branch, by name
+      row.hash = await g(['rev-list', '-n1', ref])
       if (!row.hash) throw new GitError(`cannot read ${row.at}`)
       row.subject = await g(['log', '-1', '--format=%s', row.hash])
       // already done: that commit carries a tag of this pattern
@@ -4263,7 +4432,7 @@ async function reviewMerge(w, via, it) {
 const mergeJobs = new Map() // url -> job
 const mergeLanes = new Set() // projects with a runner going
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const laneOf = (it) => `${it.provider}|${it.host || ''}|${it.repo}`
+const laneOf = (it) => `${it.provider}|${it.host || ''}|${it.projectId ?? it.repo}` // an old GitLab may not name the project
 const jobView = (j) => ({ url: j.it.url, repo: j.it.repo, number: j.it.number, title: j.it.title, state: j.state, note: j.note, error: j.error || null, position: j.position ?? null, at: j.at })
 
 function queueMerges(items, { approve = true } = {}) {
@@ -4863,16 +5032,20 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
     if (!diff.trim()) throw new GitError('There are no changes to review')
   } else {
     // plain git, no GitHub/GitLab needed: works in any repository, with or without a remote
-    const tgt = req(target, 'target branch').replace(/^refs\/heads\//, '')
-    const src = source ? req(source, 'branch') : (await headInfo(repo)).branch
+    const tgt = req(req(target, 'target branch').replace(/^refs\/heads\//, ''), 'target branch')
+    const src = source ? await plainName(repo, req(source, 'branch')) : (await headInfo(repo)).branch
     if (!src) throw new GitError('HEAD is detached; pick the branch to review')
     const exists = async (ref) => !!(await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
-    // the target as the remote has it when there is one (what the merge request compares with)
-    const remote = await defaultRemote(repo).catch(() => null)
-    const base = remote && (await exists(`refs/remotes/${remote}/${tgt}`)) ? `${remote}/${tgt}` : tgt
-    const head = (await exists(`refs/heads/${src}`)) ? src : remote && (await exists(`refs/remotes/${remote}/${src}`)) ? `${remote}/${src}` : src
-    if (!(await exists(base))) throw new GitError(`There is no branch ${tgt}`)
-    if (!(await exists(head))) throw new GitError(`There is no branch ${src}`)
+    // where the merge request goes, and both branches as it will take them
+    const dest = await publishedAt(repo, src)
+    // always in full, never a tag of the same name; origin/x is taken as written too
+    const listed = async (n) => ((await exists(`refs/remotes/${n}`)) ? `refs/remotes/${n}` : null)
+    const named = async (n) => branchRef(repo, await targetOn(repo, n, dest.remote), dest.remote)
+    const base = (await named(tgt)) || (await named(await plainName(repo, tgt))) || (await listed(tgt)) // as written first: a branch can really be named heads/x
+    const from = await sourceOn(repo, src, dest)
+    const head = (await exists(from)) ? from : await listed(src)
+    if (!base) throw new GitError(`There is no branch ${tgt}`)
+    if (!head) throw new GitError(`There is no branch ${src}`)
     // from where the branch split off: exactly what the merge request will show
     diff = await git(repo, ['diff', '--no-color', '-U3', `${base}...${head}`]).catch(() => '')
     if (!diff.trim()) throw new GitError(`${src} has no changes compared with ${tgt}`)
@@ -4919,8 +5092,7 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
 async function aiMrDescription(repo, { target, source, instructions }, agent) {
   const a = AI[agent] || AI.claude
   const info = await mrInfo(repo, req(target, 'target branch'), source)
-  const remoteTarget = `${info.remote}/${info.target}`
-  const base = (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remoteTarget}`], { okCodes: [0, 1] })).trim() ? remoteTarget : info.target
+  const base = (await branchRef(repo, info.target, info.remote)) || info.target
   let diff = await git(repo, ['diff', '--no-color', '-U2', `${base}...${info.sourceRef}`]).catch(() => '')
   if (!diff.trim() && !info.commits.length) throw new GitError(`${info.source} has no changes compared with ${info.target}`)
   if (diff.length > 80_000) diff = diff.slice(0, 80_000) + '\n… (diff truncated)'
@@ -5158,15 +5330,16 @@ const ops = {
     if (a.track) {
       // origin/x when a local x already exists: switch to the local branch (as Git Extensions does)
       // and report how the two compare, so the panel can offer a fast-forward.
-      const name = ref.replace(/^[^/]+\//, '')
+      const name = (await plainName(r, ref, 'remotes')).replace(/^[^/]+\//, '')
       const exists = (await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${name}`], { okCodes: [0, 1] })).trim()
       if (exists) {
-        const [behind, ahead] = (await git(r, ['rev-list', '--left-right', '--count', `${ref}...${name}`])).trim().split(/\s+/).map(Number)
+        const [behind, ahead] = (await git(r, ['rev-list', '--left-right', '--count', `${ref}...refs/heads/${name}`])).trim().split(/\s+/).map(Number)
         local = { name, remote: ref, ahead, behind }
-        ref = name
+        ref = req(name, 'ref')
         a = { ...a, track: false }
       }
     }
+    if (!a.track && !a.detach) ref = await plainName(r, ref)
     const args = ['switch']
     if (a.discard) args.push('--discard-changes')
     else if (a.merge) args.push('--merge')
@@ -5222,14 +5395,15 @@ const ops = {
     const name = req(a.name, 'branch name')
     const args = a.checkout ? ['switch', '-c', name] : ['branch', name]
     if (a.start) args.push(req(a.start, 'start point'))
+    else if (!a.checkout) args.push('HEAD') // said: Git refuses to start from a branch that shares its name with a tag
     return git(r, args)
   },
-  branchRename: (r, a) => git(r, ['branch', '-m', req(a.from, 'branch'), req(a.to, 'new name')]),
-  branchDelete: (r, a) => git(r, ['branch', a.force ? '-D' : '-d', req(a.name, 'branch')]),
+  branchRename: async (r, a) => git(r, ['branch', '-m', await plainName(r, req(a.from, 'branch')), req(a.to, 'new name')]),
+  branchDelete: async (r, a) => git(r, ['branch', a.force ? '-D' : '-d', await plainName(r, req(a.name, 'branch'))]),
   remoteBranchDelete: (r, a) =>
-    git(r, ['push', req(a.remote, 'remote'), '--delete', req(a.name, 'branch')], net),
-  setUpstream: (r, a) =>
-    git(r, ['branch', `--set-upstream-to=${req(a.upstream, 'upstream')}`, req(a.branch, 'branch')]),
+    git(r, ['push', req(a.remote, 'remote'), '--delete', `refs/heads/${req(a.name, 'branch')}`], net), // in full: never a tag of that name
+  setUpstream: async (r, a) =>
+    git(r, ['branch', `--set-upstream-to=${req(a.upstream, 'upstream')}`, await plainName(r, req(a.branch, 'branch'))]),
   merge: (r, a) => {
     const args = ['merge']
     if (a.squash) args.push('--squash')
@@ -5280,8 +5454,8 @@ const ops = {
     if (a.hash) args.push(req(a.hash, 'commit'))
     return git(r, args)
   },
-  tagDelete: (r, a) => git(r, ['tag', '-d', req(a.name, 'tag')]),
-  tagPush: (r, a) => git(r, ['push', req(a.remote || 'origin', 'remote'), `refs/tags/${req(a.name, 'tag')}`], net),
+  tagDelete: async (r, a) => git(r, ['tag', '-d', await plainName(r, req(a.name, 'tag'), 'tags')]),
+  tagPush: async (r, a) => git(r, ['push', req(a.remote || 'origin', 'remote'), `refs/tags/${await plainName(r, req(a.name, 'tag'), 'tags')}`], net),
 
   // a.timeout (s): Repo Overview fetches many at once and gives up on a slow remote sooner
   fetch: (r, a = {}) => git(r, ['fetch', '--all', ...(a.prune === false ? [] : ['--prune'])], a.timeout ? { timeout: Math.min(110, Math.max(10, +a.timeout || 45)) * 1000 } : net),
@@ -5332,7 +5506,7 @@ const ops = {
       // force removes a dirty worktree; only forceBranch deletes an unmerged branch (-D)
       if (a.deleteBranch && w.branch) {
         try {
-          await git(r, ['branch', a.forceBranch ? '-D' : '-d', w.branch])
+          await git(r, ['branch', a.forceBranch ? '-D' : '-d', req(w.branch, 'branch')])
           extra.branchDeleted = w.branch
         } catch (e) {
           extra.branchKept = e.message.split('\n')[0]
@@ -5421,11 +5595,11 @@ const ops = {
   branchCleanup: async (r) => {
     const head = await headInfo(r)
     let base = (await git(r, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { okCodes: [0, 1] })).trim().replace(/^origin\//, '')
-    const locals = (await git(r, ['for-each-ref', '--format=%(refname:short)%09%(upstream:track)', 'refs/heads'])).split('\n').filter(Boolean).map((l) => l.split('\t'))
+    const locals = (await git(r, ['for-each-ref', '--format=%(refname:strip=2)%09%(upstream:track)', 'refs/heads'])).split('\n').filter(Boolean).map((l) => l.split('\t'))
     const names = locals.map(([n]) => n)
     if (!base || !names.includes(base)) base = ['main', 'master', 'develop', 'dev'].find((b) => names.includes(b)) || head.branch
     const keep = new Set([head.branch, base].filter(Boolean))
-    const merged = base ? (await git(r, ['branch', '--merged', base, '--format=%(refname:short)'])).split('\n').filter((b) => b && !keep.has(b)) : []
+    const merged = base ? (await git(r, ['branch', '--merged', `refs/heads/${base}`, '--format=%(refname:strip=2)'])).split('\n').filter((b) => b && !keep.has(b)) : []
     const gone = locals.filter(([n, t]) => t === '[gone]' && !keep.has(n)).map(([n]) => n)
     return { base, current: head.branch, merged, gone }
   },
@@ -5457,7 +5631,7 @@ const ops = {
     const co = s.match(/^checkout: moving from (\S+) to (\S+)$/)
     if (co) {
       const from = co[1]
-      const isBranch = !!(await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${from}`], { okCodes: [0, 1] })).trim()
+      const isBranch = !from.startsWith('-') && !!(await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${from}`], { okCodes: [0, 1] })).trim()
       const switchTo = isBranch ? from : prev.hash
       return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? `Switches back to ${from}. No branch moves; uncommitted changes go along.` : `Checks out ${short(prev.hash)} again (detached). No branch moves.` }
     }
@@ -5830,25 +6004,39 @@ export default function activate(orca) {
     const { rows, scanFailed } = await listWorkspaces(orca)
     const workspaces = withNames ? await namedWorkspaces(orca, rows) : rows
     let focused = null
+    let unknown = false // Orca names a workspace, and it is none of these
     let ctx = null
     try {
       ctx = await orca.host.call('workspace.readContext', {})
     } catch {}
     if (ctx) {
-      if (ctx.workspaceId) focused = workspaces.find((w) => w.id === ctx.workspaceId)?.path || null
-      if (!focused && ctx.terminals?.length) {
+      // A paired workspace can have no desktop terminal. Prefer a unique id and
+      // avoid another CLI call when the workspace list already gives the path.
+      // After a failed scan the old list cannot tell whether a paired or WSL row is still reachable.
+      const named = ctx.workspaceId ? workspaces.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
+      const hits = scanFailed ? named.filter((w) => !w.hostId?.startsWith('runtime:')) : named
+      const unclear = rows.elsewhere?.has(ctx.workspaceId) || (hits.length > 0 && hits.length < named.length)
+      if (hits.length === 1 && !unclear) focused = hits[0].path
+      if (!focused && !unclear && ctx.terminals?.length) {
         const map = await terminalWorktrees()
-        focused = ctx.terminals.map((t) => map[t.id]).find(Boolean) || null
+        focused = ctx.terminals.map((t) => map[t.id]).find((p) => p && (!hits.length || hits.some((w) => w.path === p))) || null
       }
-      // Old rows can identify a workspace by ID, but a new one can reuse its name and branch.
-      if (!focused && !scanFailed) {
+      // Only older hosts without an id need the name fallback, and only with a fresh list:
+      // a new workspace can reuse an old one's name and branch.
+      if (!focused && !ctx.workspaceId && !scanFailed) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
         if (hits.length === 1) focused = hits[0].path
       }
+      unknown = !focused && !!ctx.workspaceId
     }
     if (focused) lastRepo = focused
-    else if (scanFailed) return { focused, workspaces, unresolved: true, error: WORKSPACES_UNAVAILABLE }
-    return { focused, workspaces }
+    else if (scanFailed) return { focused, workspaces, unknown, unresolved: true, error: WORKSPACES_UNAVAILABLE }
+    return { focused, workspaces, unknown }
+  }
+  /** The repository a status bar item opens: the focused one, else the last one shown, unless Orca names another workspace. */
+  async function barRepo() {
+    const { focused, unknown } = await resolveFocused().catch(() => ({}))
+    return focused || (unknown ? null : lastRepo)
   }
   orca.panels.handle('repo.resolve', (input) => resolveFocused(!input?.focusOnly))
 
@@ -5869,7 +6057,7 @@ export default function activate(orca) {
 
   // Status bar: "⎇ branch ↑1 ↓2 • 3" for the focused worktree; pressing it opens Git Control in a tab.
   orca.commands.register('openGraph', async () => {
-    const repo = (await resolveFocused().catch(() => ({}))).focused || lastRepo
+    const repo = await barRepo()
     if (!repo) return 'No Git repository for the focused workspace'
     await openTabRetry(repo)
     return 'Opened Git Control'
@@ -5980,7 +6168,10 @@ Click to open Git Control`
   orca.events?.on?.('workspace.changed', (event) => {
     termCache = null
     const id = event?.context?.workspaceId
-    if (!id || !wsCache?.list?.some((w) => w.id === id)) wsCache = null
+    // Keep a fresh list only for one known local or SSH row, and only without WSL environments: a paired
+    // or WSL workspace id can repeat across servers, and a changed WSL mapping can add rows with that id.
+    const hits = id ? wsCache?.list?.filter((w) => w.id === id || w.identityId === id) || [] : []
+    if (hits.length !== 1 || hits[0].hostId?.startsWith('runtime:') || wslEnvironments) wsCache = null
     barDelay = 4000
     updateStatusBar()
     scheduleBar()
@@ -6193,10 +6384,11 @@ Click to open Git Control`
     return 'Checked merge and pull requests'
   })
   orca.commands.register('openReviews', async () => {
+    const repo = await barRepo()
+    if (!repo) return 'No Git repository for the focused workspace'
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
-    const { focused } = await resolveFocused()
-    if (focused || lastRepo) await openTabRetry(focused || lastRepo)
+    await openTabRetry(repo)
     return 'Opened Reviews'
   })
   // Several repositories open (or scanned): "⎇ 3 of 5 repos" in the status bar while some have
@@ -6277,6 +6469,8 @@ Click to open Git Control`
   orca.panels.handle('repo.check', async ({ path: p } = {}) => {
     try {
       const top = gitLines(await git(reqPath(p, 'path'), ['rev-parse', '--show-toplevel']))[0]
+      // It may have become a repository since these were filled, and a folder has several spellings: asked again, all of them.
+      for (const known of [insideCache, insideTurn, repoPaths, commonDirs]) known.clear()
       return { ok: true, toplevel: toLocator(top) }
     } catch (e) {
       return { ok: false, error: e.message }
@@ -6296,7 +6490,7 @@ Click to open Git Control`
     const ws = lastWorkspaceList.find((w) => w.id === workspaceId && isWorkspaceOf(w, p))
     if (!ws || !orca.host.has('workspace.open')) return { opened: false }
     try {
-      await orca.host.call('workspace.open', { workspaceId: ws.id })
+      await orca.host.call('workspace.open', { workspaceId: ws.identityId || ws.id }) // an id can repeat across paired servers
       return { opened: true }
     } catch {
       return { opened: false } // e.g. workspace:write not granted on this Orca version

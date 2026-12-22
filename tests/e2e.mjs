@@ -22,7 +22,7 @@ const GLOBAL_CFG = path.join(root, 'global.gitconfig')
 writeFileSync(GLOBAL_CFG, '[user]\n\tname = Global Tester\n\temail = global@e2e.test\n')
 process.env.GIT_CONFIG_GLOBAL = GLOBAL_CFG
 process.env.GIT_CONFIG_NOSYSTEM = '1'
-process.env.GIT_CONTROL_ORCA_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
 // Hide gh/glab: the test must never reach the person's real GitHub/GitLab accounts.
 process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
 process.env.GITX_NO_BROWSER = '1' // the merge request step must not open a real browser
@@ -429,8 +429,13 @@ await step('reopening comes back to the same tab; Refresh shows it worked', asyn
 
 await step('tooltips come from our own component, not the browser', async () => {
   await new Promise((r) => setTimeout(r, 400)) // the toolbar redraws after the previous refresh
-  await page.hover('#toolbar [title="Fetch all (prune)"]')
-  await until(() => page.$eval('.tip.on', (t) => t.textContent.includes('Fetch all')).catch(() => false), 'our tooltip shows')
+  // a redraw under a resting pointer takes the tooltip with it: leave and come back then
+  await until(async () => {
+    await page.mouse.move(5, 400)
+    await page.hover('#toolbar [title="Fetch all (prune)"]').catch(() => {})
+    await new Promise((r) => setTimeout(r, 900))
+    return page.$eval('.tip.on', (t) => t.textContent.includes('Fetch all')).catch(() => false)
+  }, 'our tooltip shows')
   if (await page.$('#toolbar [title="Fetch all (prune)"]')) throw new Error('the browser tooltip (title) is still active while hovered')
   await shot('02e-tooltip')
   await page.mouse.move(5, 400)
@@ -1250,9 +1255,18 @@ await step('Review & MR list: approve leaves To review, multi-select merge, real
   // MR review (11) was approved on its page: it is no longer waiting for me
   await until(() => page.evaluate(() => [...document.querySelectorAll('.reviews .rv-list .review-row')].some((r) => r.textContent.includes('MR review') && r.textContent.includes('waiting merge')) && document.querySelector('.reviews .rv-list').textContent.includes('MR assigned')), 'approved MR stays in To review, marked waiting merge', 20000)
   api.calls = []
-  await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((r) => r.textContent.includes('MR assigned')).querySelector('.rv-approve').click())
+  await page.evaluate(() => {
+    // the mark lasts only until the list is read again: noted when it appears, not looked for later
+    const seen = new MutationObserver(() => {
+      if (!document.querySelector('.review-row.rv-done-approve')) return
+      window.sawApproved = true
+      seen.disconnect()
+    })
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true })
+    ;[...document.querySelectorAll('.review-row')].find((r) => r.textContent.includes('MR assigned')).querySelector('.rv-approve').click()
+  })
   await until(() => api.calls.some((c) => c.method === 'POST' && c.path.endsWith('/merge_requests/12/approve')), 'row approve sent', 20000)
-  await until(() => exists('.review-row.rv-done-approve'), 'row shows it was approved')
+  await until(() => page.evaluate(() => window.sawApproved), 'row shows it was approved')
   await until(() => page.evaluate(() => [...document.querySelectorAll('.reviews .rv-list .review-row')].some((r) => r.textContent.includes('MR assigned') && r.textContent.includes('waiting merge'))), 'row stays, marked waiting merge', 20000)
   // All has them too, marked waiting merge after a real refresh
   await page.evaluate(() => [...document.querySelectorAll('.reviews .rv-tabs button')].find((b) => b.textContent.startsWith('All')).click())
@@ -1473,6 +1487,19 @@ await step('conflicts page: one file incoming, one by AI, the rest "accept all c
   g('add', '.'); g('commit', '-qm', 'many B')
   try { g('merge', 'many-a') } catch {}
   await refresh()
+  // a redraw behind the resolver never opens it a second time, over what was already chosen
+  await tab('Commit')
+  await clickSel('#main .item[data-path="m1.txt"]')
+  await until(() => exists('.sheet'), 'resolver of m1')
+  let reads = 0
+  fakes.git = (input) => (input.op === 'readWorkFile' && reads++, handlers.git(input))
+  await page.evaluate(() => (document.querySelector('.changes-split').dataset.old = '1'))
+  await refresh()
+  await until(() => exists('.changes-split:not([data-old])'), 'the list drawn again')
+  await new Promise((r) => setTimeout(r, 500))
+  delete fakes.git
+  if (reads || (await exists('.sheet .sheet-back'))) throw new Error('the resolver opened again over itself')
+  await clickSel('.sheet .sheet-close')
   await until(() => page.$$eval('#banner .btn', (b) => b.some((x) => x.textContent.includes('Resolve conflicts'))), 'banner offers Resolve conflicts')
   await clickText('#banner .btn', 'Resolve conflicts')
   await until(() => exists('.cf-hub .cf-all'), 'conflicts page with all-files actions')
@@ -1728,14 +1755,27 @@ await step('one page per file: its history with the diff, and who wrote each lin
   await refresh()
   await tab('Commit')
   await clickInRow('.item', 'b.txt', 'More')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => [...document.querySelectorAll('.item')].find((r) => r.textContent.includes('b.txt')).click())
+  await until(() => exists('.diff-pane .dv'), 'the file selected')
+  await clickInRow('.item', 'b.txt', 'More')
   await clickText('.menu button', 'File history')
   await until(() => page.$$eval('.fx-row', (r) => r.length > 0), 'history rows')
+  // a redraw behind the history shows the selected file in its pane again, never over the history
+  await page.evaluate(() => (document.querySelector('.diff-pane').dataset.old = '1'))
+  await refresh()
+  await until(() => exists('.diff-pane:not([data-old]) .dv'), 'the pane drawn again')
+  if (!(await exists('.sheet .fx-row')) || (await exists('.sheet .sheet-back'))) throw new Error('the diff opened over the history')
   await until(() => exists('.fx-diff .dv, .fx-diff .dv-file, .fx-diff-head'), 'diff of the newest change')
   await shot('21-file-history')
   await clickText('.fx-tabs .mrd-tab', 'Who wrote each line')
   await until(() => page.$$eval('.fx-blame .bl', (r) => r.length > 0), 'blame lines')
   await shot('22-file-blame')
   await clickSel('.sheet .sheet-close').catch(() => page.keyboard.press('Escape'))
+  // leaving Commit before it is drawn: its selected file does not follow to the next tab
+  await page.evaluate(() => { for (const n of ['Commit', 'Graph']) [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.trim().startsWith(n)).click() })
+  await new Promise((r) => setTimeout(r, 500))
+  if (await exists('.sheet')) throw new Error('the diff of the Commit tab opened over the graph')
   g('checkout', '--', 'b.txt')
   await refresh()
 })
@@ -1868,6 +1908,23 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   await dialogBtn('Switch')
   await until(() => ['api', 'web', 'docs'].every((n) => run(path.join(multi, n), 'branch', '--show-current') === 'main'), 'every repo back on main', 30000)
   if (run(path.join(multi, 'web'), 'status', '--porcelain') === '') throw new Error("web lost its uncommitted change while switching")
+  // a branch on origin whose full name a local branch has too: the remote one is taken
+  const api = path.join(multi, 'api')
+  const there = run(api, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'On origin')
+  run(api, 'push', '-q', 'origin', `${there}:refs/heads/twin`)
+  run(api, 'branch', 'origin/twin')
+  await clickSel('.rov-switch-all')
+  await until(() => page.$$eval('.overlay .dialog select option', (o) => o.some((x) => x.value === 'twin')).catch(() => false), 'twin offered', 20000)
+  await page.$eval('.overlay .dialog select', (s) => { s.value = 'twin'; s.dispatchEvent(new Event('change', { bubbles: true })) })
+  await dialogBtn('Next')
+  await until(() => page.$eval('.overlay .dialog', (d) => /Switch 1 repository to twin/.test(d.textContent)).catch(() => false), 'switch all confirms the 1 repo')
+  await dialogBtn('Switch')
+  await until(() => run(api, 'branch', '--show-current') === 'twin', 'api on twin', 30000)
+  if (run(api, 'rev-parse', 'HEAD') !== there) throw new Error('the local origin/twin was taken for the remote branch')
+  run(api, 'switch', '-q', 'main')
+  for (const b of ['twin', 'origin/twin']) run(api, 'branch', '-q', '-D', b)
+  run(api, 'push', '-q', 'origin', '--delete', 'refs/heads/twin')
+  await page.evaluate(() => document.querySelector('.rov-refresh')?.click())
   // grouped like Orca's sidebar
   await until(() => page.$$eval('.rov-grp-name', (g) => g.map((x) => x.textContent).join('|')).then((t) => t === 'Shop|Not in a project group').catch(() => false), 'grouped: Shop, then the rest', 20000)
   // narrow (Orca's side panels open): nothing in a row overlaps its buttons

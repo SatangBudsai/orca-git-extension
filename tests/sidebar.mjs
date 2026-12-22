@@ -56,6 +56,7 @@ try {
   // Hold Git or repository requests so the test can release the answers in a set order.
   const hold = {} // op → { repo, wait }
   const heldState = {} // op → 'asked' | 'answered'
+  const gateId = {} // op → the newest gate: a held answer from an older gate must not report into a newer one
   const gate = (op, forRepo, matches = () => true) => {
     let open
     const let_ = () => {
@@ -64,6 +65,7 @@ try {
     }
     hold[op] = { repo: forRepo, matches, wait: new Promise((r) => (open = r)), open: let_ }
     heldState[op] = null
+    gateId[op] = (gateId[op] || 0) + 1
     return let_
   }
   let slowReviews = 0
@@ -107,25 +109,34 @@ try {
     repoPath: null,
     repoHost: null
   }
+  // Git requests still on their way, and when one last started or ended (see quiet())
+  let gitInFlight = 0
+  let gitActivity = 0
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     // A request held under a test double must never reach the real worker during cleanup.
     const handler = handlers[name]
+    if (name === 'git') gitInFlight++, (gitActivity = Date.now())
     try {
       if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
       const key = name === 'git' ? input.op : name
       const target = name === 'git' ? input.repo ?? input.args?.path : name === 'repo.resolve' ? input.focusOnly : input?.path
       const held = hold[key] && hold[key].repo === target && hold[key].matches(input) ? key : null
+      const heldGate = held && gateId[held]
+      const heldBy = held && hold[held].open
       if (held) {
         heldState[held] = 'asked'
         await hold[held].wait
       }
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       const out = await handler(input)
-      if (held) heldState[held] = 'answered'
+      if (held) heldBy.answered = true // this gate's own answer, also when a newer gate holds the op
+      if (held && gateId[held] === heldGate) heldState[held] = 'answered'
       return { out }
     } catch (e) {
       return { error: e.message }
+    } finally {
+      if (name === 'git') gitInFlight--, (gitActivity = Date.now())
     }
   })
   await page.evaluateOnNewDocument((repo) => {
@@ -177,6 +188,22 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
+  // No Git request on its way for a while: what the last step started (a pick's refresh) has finished
+  // The panel redraws the Changes view on its own polls: a handle found a moment earlier may be gone, and
+  // keys typed into it or a click at its place are lost. Act on the element that is on the page now.
+  const writeMessage = (text) => until(() => page.evaluate((text) => {
+    const ta = document.querySelector('.commit-box textarea')
+    if (!ta) return false
+    ta.focus()
+    ta.value = text
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }, text), 'commit message written')
+  const clickNow = (selector) => until(() => page.evaluate((s) => {
+    const b = document.querySelector(s)
+    return b && !b.disabled ? (b.click(), true) : false
+  }, selector), selector)
+  const quiet = (ms = 800) => until(() => !gitInFlight && Date.now() - gitActivity >= ms, 'the panel settles', 20000)
   const step = async (name, fn) => {
     try {
       await fn()
@@ -195,6 +222,25 @@ try {
   await step('follows the focused project and shows its changes', async () => {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
+  })
+  await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {
+    try {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.focus('.commit-box textarea')
+      await page.keyboard.type('abc')
+      const before = await page.$('.commit-box textarea')
+      // a redraw the person did not ask for (Refresh clicked without moving focus, as a poll would redraw)
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => before.evaluate((e) => !e.isConnected), 'the view redrawn')
+      await page.keyboard.type('def')
+      const [value, focused] = await page.$eval('.commit-box textarea', (e) => [e.value, document.activeElement === e])
+      if (value !== 'abcdef' || !focused) throw new Error(`message ${JSON.stringify(value)}, focused ${focused}`)
+    } finally {
+      await page.evaluate(() => {
+        const e = document.querySelector('.commit-box textarea')
+        if (e) (e.value = ''), e.dispatchEvent(new Event('input', { bubbles: true })), e.blur()
+      })
+    }
   })
   await step('push count on the Push button (green arrow), toolbar fits', async () => {
     await until(() => page.$eval('#toolbar [data-op="push"] .tb-count', (c) => c.textContent.includes('18')), 'push 18')
@@ -252,11 +298,11 @@ try {
       return git(input)
     }
     try {
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await switchFocus(repo2)
-      await page.click('.dialog button[type=submit]')
+      await clickNow('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
       await new Promise((r) => setTimeout(r, 250))
       release()
@@ -270,6 +316,47 @@ try {
       handlers.git = git
       await switchFocus(repo)
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('Ctrl+Enter commits and empties the message, though its box kept the focus', async () => {
+    const git = handlers.git
+    let commits = 0
+    handlers.git = async (input) => (input.op === 'commit' ? (commits++, 'ok') : input.op === 'commitCheck' ? { warnings: [] } : git(input))
+    const refresh = () => page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+    let release
+    try {
+      g('add', 'f1.txt')
+      await refresh()
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="1"]'), 'f1 staged')
+      await writeMessage('Message by keyboard')
+      await page.focus('.commit-box textarea')
+      await page.keyboard.down('Control')
+      await page.keyboard.press('Enter')
+      await page.keyboard.up('Control')
+      await until(() => commits === 1, 'commit submitted')
+      await until(() => page.$eval('.commit-box textarea', (e) => !e.value), 'message emptied', 5000)
+      await new Promise((r) => setTimeout(r, 500)) // later redraws keep it empty
+      const [value, focused] = await page.$eval('.commit-box textarea', (e) => [e.value, document.activeElement === e])
+      if (value || !focused) throw new Error(`message ${JSON.stringify(value)}, focused ${focused}`)
+      // the next message, written while the commit is still running, is kept
+      release = gate('commit', repo)
+      await writeMessage('First')
+      await clickNow('.commit-box .split .btn')
+      await until(() => heldState.commit === 'asked', 'commit held')
+      await writeMessage('Next')
+      release()
+      await until(() => commits === 2, 'second commit')
+      await quiet()
+      const next = await page.$eval('.commit-box textarea', (e) => e.value)
+      if (next !== 'Next') throw new Error(`the next message became ${JSON.stringify(next)}`)
+    } finally {
+      release?.()
+      handlers.git = git
+      g('restore', '--staged', '--', 'f1.txt')
+      await writeMessage('')
+      await page.evaluate(() => document.activeElement?.blur())
+      await refresh()
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
     }
   })
   await step('Merge with AI conflict help stays in the workspace it started in', async () => {
@@ -351,8 +438,8 @@ try {
       await pick('app')
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'pinned changes shown')
       await new Promise((r) => setTimeout(r, 300))
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -382,8 +469,8 @@ try {
     handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
     try {
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -407,6 +494,9 @@ try {
     }
   })
   await step('a status poll from before a refresh cannot overwrite the refreshed status', async () => {
+    // the held answer must be a background poll's, not one from a refresh the step before started:
+    // a Refresh rightly waits for an earlier refresh of the same repository to finish
+    await quiet()
     const git = handlers.git
     let polls = 0, letOld
     const old = new Promise((r) => (letOld = r))
@@ -480,8 +570,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -528,8 +618,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -564,6 +654,7 @@ try {
       const items = [...document.querySelectorAll('.menu > *')]
       const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
       const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      if (!b && !document.querySelector('.menu')) document.querySelector('#repoBtn')?.click() // closed by a refresh that drew the header again
       return b ? (b.click(), true) : false
     }, label), label + ' in the picker')
   }
@@ -595,7 +686,7 @@ try {
     }
     scene.startCommit = async () => {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change before commit')
-      await page.type('.commit-box textarea', 'Message for app')
+      await writeMessage('Message for app')
       await clickCurrent('.commit-box .split .btn')
       await clickCurrent('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -804,7 +895,7 @@ try {
       try {
         sc.release()
         await until(() => sc.committed && heldState.status === 'asked', 'commit refresh held')
-        await page.click('#toolbar [data-op="refresh"]')
+        await clickNow('#toolbar [data-op="refresh"]')
         await sc.openPicker()
         await sc.choose('other')
         release()
@@ -1026,9 +1117,13 @@ try {
       if (input.op === 'checkout') throw new Error('checked out in another worktree: ' + target)
       return git(input)
     }
-    // the header redraws while a refresh lands, so click whatever node is there at that moment
-    await until(() => page.evaluate(() => { const b = document.querySelector('#branchLine .branch-chip:enabled'); return b ? (b.click(), true) : false }), 'branch chip')
-    await sc.choose('merge-me')
+    // the header redraws while a refresh lands, which also closes a menu just opened: open it again then
+    await until(() => page.evaluate(() => {
+      const item = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('merge-me'))
+      if (item) return item.click(), true
+      if (!document.querySelector('.menu')) document.querySelector('#branchLine .branch-chip:enabled')?.click()
+      return false
+    }), 'merge-me in the branch menu')
     await submitDialog('Checkout merge-me')
     await submitDialog('Open that worktree')
   }
@@ -1223,13 +1318,19 @@ try {
       const release = gate('status', repo2)
       try {
         await sc.startCommit()
-        await page.evaluate(() => [...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click())
+        await page.evaluate(() => {
+          // every title it had: the panel's own check of the focus (every 5 s) may move on before a slow machine looks
+          const el = document.querySelector('#repoName')
+          window.titles = []
+          new MutationObserver(() => window.titles.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true })
+          ;[...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click()
+        })
         await switchFocus(repo)
         sc.release()
         await until(() => heldState.status === 'asked', 'other status held')
-        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied', 1000)
+        await until(() => page.evaluate(() => window.titles.some((x) => x.endsWith('› other'))), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read', 1500)
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read')
         await sc.finishCommit()
       } finally {
         focusedRepo = repo
@@ -1363,6 +1464,7 @@ try {
       localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
       localStorage.setItem(keys[2], JSON.stringify(p))
+      window.__orcaRequest = () => new Promise(() => {}) // the page about to go asks nothing more: a late read of it would be counted as the new page's
       return saved
     }, repo, pinned, repo2)
     try {
@@ -1407,7 +1509,7 @@ try {
           document.querySelector('#repoName').textContent === 'other' && document.querySelector('.branch-chip')?.disabled), 'fresh status on first visit')
         if (reads[0] !== true) throw new Error('Refresh used speculative status')
         late()
-        await until(() => heldState.refs === 'answered', 'old refs returned')
+        await until(() => late.answered, 'old refs returned')
         await new Promise((r) => setTimeout(r, 150))
         if (!await page.$('.branch-chip:disabled')) throw new Error('old refs enabled the new picker')
         other()
@@ -1426,6 +1528,7 @@ try {
   await step('a tag named like the checked-out branch opens History without retries', () => withPreview(async () => {
     const git = handlers.git
     let refs = 0, logs = 0
+    for (const cmd of [['branch', 'side'], ['tag', 'side', 'HEAD~1']]) g(...cmd)
     await git({ repo, op: 'tagCreate', args: { name: 'main' } })
     handlers.git = (input) => {
       if (input.repo === repo && input.op === 'refs') refs++
@@ -1434,16 +1537,173 @@ try {
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('.branch-chip:enabled'), 'ambiguous branch ready', 2500)
+      await until(() => page.$('.branch-chip:enabled'), 'ambiguous branch ready')
       await visitTab('History')
       await until(() => page.$('#main .commit-row .current[data-ref="heads/main"]'), 'disambiguated HEAD')
       await visitTab('Branches')
       await until(() => page.$('#main .item.current[data-drag-ref="heads/main"]'), 'disambiguated local branch')
       if (refs !== 1 || logs !== 1) throw new Error(`unexpected reads: refs ${refs}, log ${logs}`)
+      const menuOf = async (ref) => {
+        await page.evaluate((r) => document.querySelector(`#main .item[data-drag-ref="${r}"] [title="More"]`).click(), ref)
+        await until(() => page.$('.menu button'), 'menu of ' + ref)
+        const text = await page.$$eval('.menu button', (b) => b.map((x) => x.textContent.trim()))
+        await page.keyboard.press('Escape')
+        await until(async () => !(await page.$('.menu')), 'menu closed')
+        return text.join(' | ')
+      }
+      const own = await menuOf('heads/main')
+      if (/Checkout|Delete|Merge|Rebase/.test(own) || !/Push/.test(own)) throw new Error('menu of the checked-out branch: ' + own)
+      const other = await menuOf('heads/side')
+      if (!/Checkout/.test(other) || !/Delete/.test(other)) throw new Error('menu of another branch: ' + other)
+      await page.evaluate(() => document.querySelector('#main .item[data-drag-ref="heads/side"] [title="More"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith('Merge request')); b?.click(); return !!b }), 'merge request submenu')
+      await until(() => page.$$eval('.menu button', (b) => b.some((x) => /^main → side\W*$/.test(x.textContent.trim()))), 'a merge request takes the branch name alone')
+      await page.keyboard.press('Escape')
+      // the graph's labels are short: what is asked for is still the branch
+      const merges = []
+      const counted = handlers.git
+      handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : counted(input))
+      await visitTab('History')
+      await until(() => page.$('#main .commit-row [data-ref="heads/side"]'), 'label of the other branch')
+      await until(async () => (await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // again when the rows were drawn anew under it
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /side.*→ main/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
+      await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
+      await until(() => merges.length, 'merge asked for')
+      if (merges[0] !== 'heads/side') throw new Error('merged ' + merges[0])
     } finally {
       handlers.git = git
+      for (const cmd of [['tag', '-d', 'side'], ['branch', '-D', 'side']]) g(...cmd)
       await git({ repo, op: 'tagDelete', args: { name: 'main' } })
     }
+  }))
+  await step('a remote branch named like a local one: each label merges its own commit', () => withPreview(async () => {
+    const git = handlers.git
+    const rev = (ref) => execFileSync('git', ['-C', repo, 'rev-parse', ref], { encoding: 'utf8' }).trim()
+    g('branch', 'origin/twin', 'HEAD~1')
+    g('update-ref', 'refs/remotes/origin/twin', 'HEAD~2')
+    const merges = []
+    handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : git(input))
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+      await visitTab('History')
+      for (const [ref, kind, at] of [['remotes/origin/twin', 'remote', 'HEAD~2'], ['heads/origin/twin', 'branch', 'HEAD~1']]) {
+        const label = `#main .commit-row [data-ref="${ref}"][data-kind="${kind}"][data-drop-ref="${ref}"]`
+        await until(() => page.$(label), 'label ' + ref)
+        await until(async () => (await page.click(label, { button: 'right' }), page.$('.menu button')), 'menu of the label')
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /twin.*→/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
+        await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
+        await until(() => merges.length, 'merge asked for')
+        const asked = merges.pop()
+        if (rev(asked) !== rev(at)) throw new Error(`the ${kind} label merged ${asked}`)
+        await until(async () => !(await page.$('form.dialog')), 'dialog closed')
+      }
+      // another branch dropped on the remote one: a local copy is checked out first, then merged into
+      g('branch', 'topic', 'HEAD~1')
+      const asked = []
+      handlers.git = (input) => (['checkout', 'merge'].includes(input.op) ? (asked.push([input.op, input.args.ref, !!input.args.track].join(' ')), input.op === 'merge' ? '' : git(input)) : git(input))
+      const dropTopic = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('.branch-chip:enabled'), 'panel ready again')
+        await visitTab('History')
+        await until(async () => (await page.$('#main [data-drag-ref="topic"]')) && page.$('#main [data-drop-ref="remotes/origin/twin"]'), 'both labels')
+        await page.evaluate(() => {
+          const [from, to] = [document.querySelector('#main [data-drag-ref="topic"]'), document.querySelector('#main [data-drop-ref="remotes/origin/twin"]')]
+          const opt = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientX: 40, clientY: 40 }
+          from.dispatchEvent(new DragEvent('dragstart', opt))
+          to.dispatchEvent(new DragEvent('drop', opt))
+          from.dispatchEvent(new DragEvent('dragend', opt))
+        })
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes('Switch to')); b?.click(); return !!b }), 'switch and merge offered')
+      }
+      await dropTopic()
+      await until(() => asked.length || page.evaluate(() => { document.querySelector('form.dialog .btn.primary')?.click() }), 'switch asked for')
+      await until(() => asked.length > 1 || page.evaluate(() => { const d = document.querySelector('form.dialog'); if (/Merge/.test(d?.textContent)) d.querySelector('.btn.primary').click() }), 'merge asked for after it')
+      if (asked.join() !== 'checkout remotes/origin/twin true,merge topic false') throw new Error('asked for ' + asked.join())
+      if (rev('HEAD') !== rev('refs/remotes/origin/twin')) throw new Error('the local copy is not at the remote commit')
+      // the local copy and the remote went separate ways: Cancel in that question ends it, nothing is merged
+      const far = execFileSync('git', ['-C', repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'there'], { encoding: 'utf8' }).trim()
+      g('update-ref', 'refs/remotes/origin/twin', far)
+      g('commit', '-q', '--allow-empty', '-m', 'here')
+      asked.length = 0
+      await dropTopic()
+      await until(() => page.$('form.dialog select'), 'what to do with the local copy')
+      await page.evaluate(() => [...document.querySelectorAll('form.dialog .btn')].find((b) => b.textContent.trim() === 'Cancel').click())
+      await new Promise((r) => setTimeout(r, 500))
+      if (asked.length || (await page.$('form.dialog'))) throw new Error('went on after Cancel: ' + asked.join())
+    } finally {
+      handlers.git = git
+      g('switch', '-q', 'main')
+      for (const b of ['topic', 'twin']) try { g('branch', '-D', b) } catch {}
+      g('branch', '-D', 'origin/twin')
+      g('update-ref', '-d', 'refs/remotes/origin/twin')
+    }
+  }))
+  await step('Amend: the last message, read late, never replaces what was typed meanwhile', () => withPreview(async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await visitTab('Changes')
+    await until(() => page.$('.commit-box textarea'), 'commit box')
+    const amend = () => until(() => page.evaluate(() => {
+      const box = [...document.querySelectorAll('.commit-box label.check')].find((l) => l.textContent.includes('Amend last commit'))
+      box?.querySelector('input').click()
+      return !!box
+    }), 'Amend box')
+    const value = () => page.$eval('.commit-box textarea', (x) => x.value)
+    const type = (text) => page.$eval('.commit-box textarea', (x, text) => { x.value = text; x.dispatchEvent(new Event('input', { bubbles: true })) }, text)
+    const asked = gate('lastMessage', repo)
+    try {
+      await amend()
+      await until(() => heldState.lastMessage === 'asked', 'last message asked for')
+      await type('mine')
+    } finally {
+      asked()
+    }
+    await until(() => heldState.lastMessage !== 'asked', 'last message answered')
+    await new Promise((r) => setTimeout(r, 200))
+    if ((await value()) !== 'mine') throw new Error('typed text replaced by: ' + (await value()))
+    await amend() // off
+    await type('')
+    await amend()
+    await until(async () => (await value()) === g('log', '-1', '--format=%B').trim(), 'the last message, when nothing was typed')
+    await amend()
+    await type('')
+    // Amend belongs to the project it was ticked in
+    const late = gate('lastMessage', repo)
+    await amend()
+    await until(() => heldState.lastMessage === 'asked', 'last message asked for again')
+    try {
+      await switchFocus(repo2)
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'the other project')
+      await visitTab('Changes')
+      await until(() => page.$('.commit-box textarea'), 'its commit box')
+    } finally {
+      late()
+    }
+    await new Promise((r) => setTimeout(r, 300))
+    const left = await page.evaluate(() => [document.querySelector('.commit-box input[type=checkbox]').checked, document.querySelector('.commit-box textarea').value])
+    await visitTab('History')
+    await until(() => page.$('#main .commit-row'), 'its History')
+    await visitTab('Changes') // drawn again: also what was kept, not only what the old box shows
+    await until(() => page.$('.commit-box textarea'), 'its commit box again')
+    left.push(await page.$eval('.commit-box textarea', (x) => x.value))
+    if (left.some(Boolean)) throw new Error('Amend went along to the other project: ' + JSON.stringify(left))
+    await switchFocus(repo)
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back to app')
+  }, { pinned: false }))
+  await step('Settings shows loading rows at once when Git takes a while', () => withPreview(async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await visitTab('History')
+    await until(() => page.$('#main .commit-row'), 'history')
+    const go = gate('configList', repo)
+    try {
+      await visitTab('Settings')
+      await until(() => page.$('#main .skeleton-list'), 'loading rows')
+    } finally {
+      go()
+    }
+    await until(() => page.$('#main .segmented'), 'the settings')
   }))
   await step('a persistent refs mismatch waits for a changed refs signature or Refresh', () => withPreview(async () => {
     const git = handlers.git
@@ -1544,7 +1804,7 @@ try {
       }
       const out = await git(input)
       if (input.op !== 'refs' || ++reads > 2) return out
-      return { ...out, local: out.local.map((b) => b.current ? { ...b, name: 'previous' } : b) }
+      return { ...out, local: out.local.map((b) => b.current ? { ...b, name: 'previous', branch: 'previous' } : b) }
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
@@ -1604,7 +1864,7 @@ try {
           if (!b.current) return b
           if (reads.length === 1) {
             if (change === 'commit') return { ...b, hash: g('rev-parse', 'HEAD^') }
-            if (change === 'same-commit switch') return { ...b, name: 'previous' }
+            if (change === 'same-commit switch') return { ...b, name: 'previous', branch: 'previous' }
             if (change === 'attach') return { ...b, current: false }
           } else if (change === 'detach') return { ...b, current: false }
           return b
@@ -1613,7 +1873,7 @@ try {
       }
       try {
         await page.reload({ waitUntil: 'domcontentloaded' })
-        await until(() => page.$('.branch-chip:enabled'), 'picker recovered', 2500)
+        await until(() => page.$('.branch-chip:enabled'), 'picker recovered')
         if (reads.length !== 2 || !reads[1]) throw new Error('expected one fresh refs retry')
         await visitTab('Branches')
         await until(() => page.$('#main [data-drag-ref="main"]'), 'branches ready')
@@ -1641,7 +1901,7 @@ try {
       await until(() => page.$('.branch-chip:enabled'), 'unchanged poll recovered refs', 2500)
       await visitTab('History')
       await until(() => page.$('#main .commit-row'), 'warmed History')
-      if (reads !== 3 || logs !== 1) throw new Error('History did not reuse the recovered refs and first page')
+      if (reads !== 3 || logs !== 1) throw new Error(`History did not reuse the recovered refs and first page: refs ${reads}, log ${logs}`)
     } finally {
       handlers.git = git
     }
@@ -3033,9 +3293,9 @@ try {
     }, 'Push tag')
     await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
     await until(() => page.$('.commit-box textarea'), 'the commit box')
-    await page.type('.commit-box textarea', 'Change f1')
+    await writeMessage('Change f1')
     await oneLookup(async () => {
-      await page.click('.commit-box [title="More commit options"]')
+      await clickNow('.commit-box [title="More commit options"]')
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Commit & push'); return b ? (b.click(), true) : false }), 'Commit & push in the menu')
       await confirmPress('Stage all & commit').catch(() => {})
     }, 'Commit & push')

@@ -12,6 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = path.dirname(fileURLToPath(import.meta.url)) // works on Windows too
 // Windows: not under Temp, which Git's sh shows as /tmp (git itself as C:/…/Temp): the paths would differ
 const W = fs.mkdtempSync(path.join(process.platform === 'win32' ? ROOT : os.tmpdir(), process.platform === 'win32' ? '.tmp-remote-' : 'gitx-remote-'))
+// Windows: W is inside this checkout, so Git must not find the checkout above it
+if (process.platform === 'win32') process.env.GIT_CEILING_DIRECTORIES = ROOT
 const gcfg = path.join(W, 'global.gitconfig')
 fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n`)
 process.env.GIT_CONFIG_GLOBAL = gcfg
@@ -143,7 +145,8 @@ const orca = {
   events: { on: (name, fn) => (events[name] = fn) },
   log() {}
 }
-;(await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)).default(orca)
+const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
+worker.default(orca)
 const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
@@ -433,7 +436,9 @@ try {
     const before = dests().length
     const lot = await handlers['repo.inside']({ path: loc(many), fresh: true })
     const asked = dests().length - before
-    ok(lot.children.length === 52 && lot.children.every((c) => c.branch === `b${names.indexOf(c.name)}`) && asked === 5, 'a server folder of 52 repositories gets every branch, in two questions', JSON.stringify({ asked, bad: lot.children.filter((c) => c.branch !== `b${names.indexOf(c.name)}`).slice(0, 3) }))
+    // not on Windows: Git's sh, the server here, starts git too slowly for the 10 s budget and gives git.exe no usable path with a quote
+    if (process.platform === 'win32') ok(lot.children.length === 52, 'a server folder of 52 repositories lists them all', String(lot.children.length))
+    else ok(lot.children.length === 52 && lot.children.every((c) => c.branch === `b${names.indexOf(c.name)}`) && asked === 5, 'a server folder of 52 repositories gets every branch, in two questions', JSON.stringify({ asked, bad: lot.children.filter((c) => c.branch !== `b${names.indexOf(c.name)}`).slice(0, 3) }))
     if (process.platform !== 'win32') {
       // the server's shell fails one branch command (FAIL_AT): that batch and every later one get no branch, the server
       // is not asked again, the folder still opens; the paths travel on stdin, never in the command
@@ -637,6 +642,61 @@ try {
   const before = dests().filter((d) => d === 'down-host').length
   const e2 = await op('status', {}, down).then(() => null, (e) => e)
   ok(e2 && dests().filter((d) => d === 'down-host').length === before, 'unreachable host fails fast without dialing again')
+  // a repository Git refuses to read there (here a broken config; also another owner) is not a plain folder with one inside
+  const refused = path.join(W, '.refused')
+  for (const d of [refused, path.join(refused, 'sub')]) g(W, 'init', '-q', d)
+  fs.writeFileSync(path.join(refused, '.git', 'config'), '[core\n')
+  const no = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(no instanceof Error && /bad config/.test(no.message), 'repo.inside on a server says why Git refuses a repository, never the one inside it', JSON.stringify(no.message || no))
+  fs.rmSync(path.join(refused, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(refused, '.git'), 'gitdir: /gone/worktrees/app\n')
+  const cut = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(cut instanceof Error && /not a git repository|gitfile/.test(cut.message), 'nor a worktree whose repository is gone', JSON.stringify(cut.message || cut))
+  fs.rmSync(path.join(refused, '.git'))
+  fs.mkdirSync(path.join(refused, '.git', 'objects'), { recursive: true }) // no HEAD
+  const hurt = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(hurt instanceof Error && /not a git repository/.test(hurt.message), 'nor a damaged .git folder', JSON.stringify(hurt.message || hurt))
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  const plain = await handlers['repo.inside']({ path: loc(refused), fresh: true })
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
+  const later = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(plain.children.length === 1 && later instanceof Error, 'an answer from before the damage is not used again', JSON.stringify([plain.children.length, later.message || later]))
+  // a look begun before the damage that ends after it is not kept either
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  let between, goOn
+  const reached = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const older = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await reached
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
+  goOn()
+  await older
+  const last = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(last instanceof Error, 'nor one that was still being looked for', JSON.stringify(last.message || last))
+  // a folder with a repository inside that becomes one itself while it is looked at
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  const seen = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const looking = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await seen
+  g(refused, 'init')
+  const now = await handlers['repo.check']({ path: loc(refused) })
+  goOn()
+  const was = await looking
+  const is = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(now.ok && was.children.length === 1 && is.isRepo === true, 'a folder made a repository is one at once', JSON.stringify([now, is.message || is]))
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-new'))
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
   const e3 = await handlers['repo.inside']({ path: `ssh://down-host/nowhere`, fresh: true }).then(() => null, (e) => e)
   ok(e3 && /Could not reach down-host/.test(e3.message), 'repo.inside on an unreachable host says so (never "not a folder")', e3?.message)
 
