@@ -264,21 +264,36 @@ export function sshConfigAlias(dest) {
 
 // a few commands at a time per destination
 const lanes = new Map()
-function slot(dest) {
+function slot(dest, signal) {
   let l = lanes.get(dest)
   if (!l) lanes.set(dest, (l = { busy: 0, queue: [] }))
-  return new Promise((res) => {
+  return new Promise((res, rej) => {
     const go = () => {
+      signal?.removeEventListener('abort', drop)
       l.busy++
       res(() => {
         l.busy--
         l.queue.shift()?.()
       })
     }
+    // a request given up while it waits leaves the queue: it never takes a slot
+    const drop = () => {
+      const k = l.queue.indexOf(go)
+      if (k >= 0) l.queue.splice(k, 1)
+      rej(cancelled())
+    }
+    if (signal?.aborted) return rej(cancelled())
     if (l.busy < MAX_SESSIONS) go()
-    else l.queue.push(go)
+    else {
+      l.queue.push(go)
+      signal?.addEventListener('abort', drop, { once: true })
+    }
   })
 }
+const cancelled = () => new HostError('the request was given up')
+/** Wait for `p` unless `signal` gives up first; `p` itself goes on (it may be shared). */
+const unless = (p, signal) =>
+  !signal ? p : signal.aborted ? (Promise.resolve(p).catch(() => {}), Promise.reject(cancelled())) : Promise.race([p, new Promise((_, rej) => signal.addEventListener('abort', () => rej(cancelled()), { once: true }))])
 
 function unreachable(dest, why) {
   const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
@@ -338,11 +353,14 @@ function loginPath(dest) {
 
 /** Run a shell command line on `host`; resolves like `collect`. */
 export async function remote(host, cmd, opts = {}) {
-  const dest = sshDestination(await resolveDestination(host))
-  await connect(dest)
-  const lp = await loginPath(dest)
-  const release = await slot(dest)
+  const { signal } = opts
+  if (signal?.aborted) throw cancelled()
+  const dest = sshDestination(await unless(resolveDestination(host), signal))
+  await unless(connect(dest), signal)
+  const lp = await unless(loginPath(dest), signal)
+  const release = await slot(dest, signal)
   try {
+    if (signal?.aborted) throw cancelled()
     const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], opts)
     if (r.code === 255 && !r.killedFor) {
       connecting.delete(dest) // the connection dropped: open it again next time
@@ -458,6 +476,86 @@ export const fsx = {
     const out = (await remoteOk(sh(script, p))).toString('utf8')
     return out || '/'
   },
+  /** Set a file's modification time to now; never through a link, never creating the file. */
+  async touch(p) {
+    if (!currentHost()) {
+      if (fs.lstatSync(p).isSymbolicLink()) throw symlinkRefused(p)
+      const now = new Date()
+      return fs.utimesSync(p, now, now)
+    }
+    const r = await remote(currentHost(), sh('[ -L "$1" ] && exit 4; [ -f "$1" ] || exit 3; touch -c -- "$1"', p))
+    if (r.code === 4) throw symlinkRefused(p)
+    if (r.code === 3) throw notFound(p)
+    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not touch ${p}`)
+  },
+  /** What is at a path, links not followed: 'file', 'dir', 'link', 'other' or null. */
+  async kind(p) {
+    if (!currentHost()) {
+      let st
+      try {
+        st = fs.lstatSync(p)
+      } catch {
+        return null
+      }
+      return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'
+    }
+    const out = await remoteOk(sh('if [ -L "$1" ]; then echo link; elif [ -d "$1" ]; then echo dir; elif [ -f "$1" ]; then echo file; elif [ -e "$1" ]; then echo other; fi; exit 0', p))
+    return out.toString('utf8').trim() || null
+  },
+  /**
+   * Which of these names under `top` are folders (not links): one look for all of them, one command on a server,
+   * where the names stay relative so the command line is no longer than the git command that follows.
+   */
+  async dirs(top, names) {
+    if (!names.length) return []
+    if (!currentHost())
+      return names.filter((n) => {
+        try {
+          return fs.lstatSync(path.join(top, n)).isDirectory()
+        } catch {
+          return false
+        }
+      })
+    const out = await remoteOk(sh('cd "$1" || exit 3; shift; for p in "$@"; do if [ -d "$p" ] && [ ! -L "$p" ]; then printf "%s\\0" "$p"; fi; done; exit 0', top, ...names))
+    return out.toString('utf8').split('\0').filter(Boolean)
+  },
+  /**
+   * Delete the regular files of `dir` (links never followed, sub-folders left) whose names end in `suffix`
+   * and that were last modified more than `olderThanMs` ago, except `keep`. A file `remove` cannot delete
+   * is left and listed in `failed`.
+   */
+  async prune(dir, suffix, olderThanMs, keep, remove = fsx.rm) {
+    const P = hpath()
+    const cutoff = Date.now() - olderThanMs
+    let old = []
+    if (!currentHost()) {
+      for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+        if (!n.endsWith(suffix)) continue
+        const st = fs.lstatSync(P.join(dir, n), { throwIfNoEntry: false })
+        if (st?.isFile() && st.mtimeMs < cutoff) old.push(P.join(dir, n))
+      }
+    } else {
+      // seconds since 1970 and the path, one per line: GNU stat, else BSD stat
+      const script = 'find "$1" -maxdepth 1 -type f -name "*$2" -exec stat -c "%Y %n" {} + 2>/dev/null || find "$1" -maxdepth 1 -type f -name "*$2" -exec stat -f "%m %N" {} +; exit 0'
+      const out = (await remoteOk(sh(script, dir, suffix))).toString('utf8')
+      for (const line of out.split('\n')) {
+        const m = /^(\d+) (.+)$/.exec(line)
+        if (m && m[2].endsWith(suffix) && P.dirname(m[2]) === dir.replace(/\/+$/, '') && +m[1] * 1000 < cutoff) old.push(m[2])
+      }
+    }
+    const removed = []
+    const failed = []
+    for (const f of old) {
+      if (f === keep) continue
+      try {
+        await remove(f)
+        removed.push(f)
+      } catch {
+        failed.push(f)
+      }
+    }
+    return { removed, failed }
+  },
   /** A new private folder in the temp folder. */
   async mkdtemp(prefix) {
     if (!currentHost()) return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -466,6 +564,33 @@ export const fsx = {
 }
 
 // ---------- finding repositories on a host ----------
+
+/** The checked-out branch of each repository folder on the current host, in one command ('' when none). */
+export async function branchesOf(dirs, budget = 10_000) {
+  const names = []
+  // 50 repositories a command. One budget covers the whole lookup: when it runs out, the local ssh running is
+  // stopped and any request still waiting for a connection or a session slot is dropped, so a slow or stalled
+  // server costs the list at most that and holds none of our session slots after (a git stuck on the server
+  // itself is not stopped there). The paths go on stdin, one a line, read by plain sh, so none makes the
+  // command line too long; a path with a line break in it gets no branch
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), budget)
+  try {
+    for (let i = 0; i < dirs.length && !stop.signal.aborted; i += 50) {
+      const part = dirs.slice(i, i + 50)
+      const asked = part.filter((d) => !d.includes('\n'))
+      const out = await remoteOk(sh('while IFS= read -r d; do printf "%s\\0" "$(git -C "$d" branch --show-current 2>/dev/null)"; done'), { input: asked.map((d) => d + '\n').join(''), timeout: budget, signal: stop.signal }).then((b) => b.toString('utf8').split('\0'), () => null)
+      // a server that fails a command (or runs out of time) is not asked again: the rest get no branch, and what a
+      // stopped command still printed is not taken
+      if (!out || stop.signal.aborted) break
+      const got = new Map(asked.map((d, k) => [d, out[k] || '']))
+      names.push(...part.map((d) => got.get(d) ?? ''))
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+  return dirs.map((_, k) => names[k] ?? '')
+}
 
 /** Folders skipped while looking for repositories: dependencies, caches and hidden folders. */
 const SKIP = ['node_modules', 'vendor', 'venv', '__pycache__', 'site-packages', 'Library', 'snap']
@@ -483,7 +608,7 @@ export async function findRepos(roots, depth = 4) {
     'for root in "$@"; do',
     '  case $root in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac',
     '  [ -d "$root" ] || continue',
-    '  find "$root" -maxdepth "$d" \\( ! -path "$root" \\( ' + prune + " -o \\( -name '.*' ! -name .git \\) \\) \\) -prune -o -name .git -print -prune 2>/dev/null",
+    '  find -H "$root" -maxdepth "$d" \\( ! -path "$root" \\( ' + prune + " -o \\( -name '.*' ! -name .git \\) \\) \\) -prune -o -name .git -print -prune 2>/dev/null",
     'done | head -n 2000',
     'exit 0'
   ].join('\n')

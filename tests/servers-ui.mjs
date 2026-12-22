@@ -74,7 +74,7 @@ try {
   process.env.GIT_CONTROL_SSH_CONFIG = sshConfig
   // Orca's SSH hosts: office-server and gpu-lab (build-box is added in the panel)
   process.env.FAKE_ORCA_HOSTS = JSON.stringify([{ kind: 'local', name: 'this machine', id: 'local' }, { kind: 'ssh', name: 'office-server', id: 'tgt-office' }, { kind: 'ssh', name: 'gpu-lab', id: 'tgt-gpu' }])
-  process.env.GIT_CONTROL_ORCA_BIN = path.join(HERE, 'fake-orca.mjs')
+  process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = path.join(HERE, 'fake-orca.mjs')
 
   // ---------- a local repository, open in Orca ----------
   const local = project(path.join(W, 'code'), 'acme-web', [
@@ -83,8 +83,9 @@ try {
   ])
 
   // ---------- worker + browser ----------
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
+  handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   const storage = new Map()
   activate({
     api: { major: 1, minor: 5 },
@@ -126,7 +127,7 @@ try {
           return r.out
         }
       },
-      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
       host: { has: () => false, call: async () => ({}) },
       on: () => ({ dispose() {} })
     })

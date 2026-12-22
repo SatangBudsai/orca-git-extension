@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import http from 'node:http'
 import puppeteer from 'puppeteer-core'
 
@@ -44,8 +44,11 @@ g('switch', '-q', 'main')
 const REPO = repo.replace(/\\/g, '/')
 
 // ---------- the worker, with a stand-in Orca host ----------
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 const settings = { aiAgent: 'claude', keepGraphOpen: false }
 activate({
   api: { major: 1, minor: 3 },
@@ -96,7 +99,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })
@@ -161,7 +164,10 @@ await page.screenshot({ path: path.join(SHOTS, 'zoom-150-menu.png') })
 await page.keyboard.press('Escape'); await sleep(200)
 // tooltip next to its button
 const btn = await page.evaluateHandle(() => [...document.querySelectorAll('button[title]')].find((b) => !b.textContent.trim() && b.getBoundingClientRect().width > 0)); const bb = await btn.boundingBox()
-await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await sleep(1200)
+for (let i = 0; i < 4 && !(await page.$('.tip.on')); i++) { // a redraw under a resting pointer takes the tooltip with it
+  await page.mouse.move(5, 500)
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await sleep(1200)
+}
 const tr = await page.$eval('.tip', (t) => { const r = t.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, on: t.classList.contains('on') } }).catch(() => null)
 check(tr && tr.on && Math.abs(tr.x + tr.w / 2 - (bb.x + bb.width / 2)) < 20 && Math.abs(tr.y - (bb.y + bb.height)) < 30, 'tooltip under its button', JSON.stringify({ bb, tr }))
 await page.screenshot({ path: path.join(SHOTS, 'zoom-150-tip.png') })

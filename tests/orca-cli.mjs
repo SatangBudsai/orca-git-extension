@@ -17,6 +17,8 @@ ok(run('linux', [bundled('orca')]) === bundled('orca'), 'linux: an older bundle 
 ok(run('linux', [bundled('orca'), bundled('orca-ide')]) === bundled('orca-ide'), 'linux: orca-ide wins over orca')
 // Linux with nothing bundled (system Electron): never the bare screen reader
 ok(run('linux', []) === 'orca-ide', 'linux: PATH fallback is orca-ide, not orca', run('linux', []))
+const beside = path.resolve('/usr/bin/orca')
+ok(orcaCli({ platform: 'linux', env: {}, dirs: [path.resolve('/usr/bin')], exists: has(beside) }) === 'orca-ide', 'linux: the screen reader beside a system Electron is not taken')
 const named = path.resolve('/home/u/.local/bin/orca-ide')
 ok(run('linux', [named], { ORCA_CLI_COMMAND: named }) === named, 'linux: ORCA_CLI_COMMAND is used')
 ok(run('linux', [], { ORCA_CLI_COMMAND: named }) === 'orca-ide', 'linux: an ORCA_CLI_COMMAND that is not there is skipped')

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
 const PLUGIN = process.argv[2]
@@ -41,8 +41,11 @@ g('switch', '-q', 'main')
 writeFileSync(path.join(repo, 'f1.txt'), 'changed\n')
 const REPO = repo.replace(/\\/g, '/')
 
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 activate({
   api: { major: 1, minor: 3 },
   log() {},
@@ -80,7 +83,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })
@@ -155,8 +158,10 @@ await step('stage and commit a change from the phone', async () => {
   await until(() => page.$('.commit-box textarea'), 'commit view')
   await until(() => page.evaluate(() => !!document.querySelector('.view [title="Stage"]')), 'stage button visible')
   await page.evaluate(() => document.querySelector('.view [title="Stage"]').click())
-  await until(() => page.evaluate(() => document.body.textContent.includes('Staged')), 'staged')
-  await page.$eval('.commit-box textarea', (t) => {
+  await until(() => page.$('#main [data-path="f1.txt"][data-staged="1"]'), 'staged')
+  // found and written in one go: staging redraws the view, and a box found a moment earlier may be gone
+  await page.evaluate(() => {
+    const t = document.querySelector('.commit-box textarea')
     t.value = 'Commit from phone'
     t.dispatchEvent(new Event('input', { bubbles: true }))
   })
@@ -166,7 +171,7 @@ await step('stage and commit a change from the phone', async () => {
     await page.$eval('.commit-box .split .btn:first-child', (b) => b.click()).catch(() => {})
     await until(() => g('log', '-1', '--format=%s') === 'Commit from phone', 'committed', 4000).catch(() => {})
   }
-  if (g('log', '-1', '--format=%s') !== 'Commit from phone') throw new Error('not committed')
+  if (g('log', '-1', '--format=%s') !== 'Commit from phone') throw new Error('not committed: ' + (await page.evaluate(() => JSON.stringify({ button: document.querySelector('.commit-box .split .btn')?.outerHTML.replace(/<svg.*?<\/svg>/g, ''), message: document.querySelector('.commit-box textarea')?.value, said: document.querySelector('#toasts')?.textContent, dialog: document.querySelector('.dialog')?.textContent }))))
 })
 
 await step('every tab fits the phone: no sideways scroll, nothing cut off', async () => {

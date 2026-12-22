@@ -32,6 +32,20 @@ if (`${a} ${b}` === 'worktree list') {
   process.stdout.write(JSON.stringify({ ok: true, result: { worktrees: JSON.parse(process.env.FAKE_ORCA_WORKTREES || '{}')[env] || [] } }) + '\n')
   process.exit(0)
 }
+// `file open <file> --worktree <w> [--focus] --json`: logged as `file open <file> <w>`; fails while the file
+// FAKE_ORCA_OPEN_FAIL exists, and waits the ms held in the file FAKE_ORCA_OPEN_DELAY first
+if (`${a} ${b}` === 'file open') {
+  const w = process.argv[process.argv.indexOf('--worktree') + 1]
+  const delay = process.env.FAKE_ORCA_OPEN_DELAY && fs.existsSync(process.env.FAKE_ORCA_OPEN_DELAY) ? +fs.readFileSync(process.env.FAKE_ORCA_OPEN_DELAY, 'utf8') : 0
+  if (delay) await new Promise((r) => setTimeout(r, delay))
+  if (process.env.FAKE_ORCA_OPEN_FAIL && fs.existsSync(process.env.FAKE_ORCA_OPEN_FAIL)) {
+    process.stdout.write(JSON.stringify({ ok: false, error: { message: 'no worktree' } }) + '\n')
+    process.exit(1)
+  }
+  if (process.env.FAKE_ORCA_LOG) fs.appendFileSync(process.env.FAKE_ORCA_LOG, `file open ${process.argv[4]} ${w}\n`)
+  process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }) + '\n')
+  process.exit(0)
+}
 if (`${a} ${b}` !== 'host list') process.exit(1)
 // FAKE_ORCA_HOSTS (a JSON list) replaces the default hosts
 if (process.env.FAKE_ORCA_HOSTS) {

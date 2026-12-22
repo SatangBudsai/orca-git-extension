@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 test('follow WSL workspaces only through explicitly mapped SSH servers', async (t) => {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const win = process.platform === 'win32'
-  const root = fs.mkdtempSync(path.join(win ? here : os.tmpdir(), '.tmp-remote-wsl-'))
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(win ? here : os.tmpdir(), '.tmp-remote-wsl-'))) // macOS: the temp folder is a link
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const posix = (p) => win ? '/' + p[0].toLowerCase() + p.slice(2).replace(/\\/g, '/') : p
   const folder = path.join(root, 'multiple projects')
@@ -34,11 +34,12 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   Object.assign(process.env, {
     GIT_CEILING_DIRECTORIES: root, // On Windows the fixture is inside the plugin checkout.
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'),
-    GIT_CONTROL_ORCA_BIN: path.join(here, 'fake-orca.mjs'),
+    GIT_CONTROL_ORCA_BIN: path.join(here, 'fake-orca.mjs'), GIT_CONTROL_GH_BIN: path.join(here, 'fake-orca.mjs'), GIT_CONTROL_GLAB_BIN: path.join(here, 'fake-orca.mjs'),
     GIT_CONTROL_SSH: path.join(here, 'fake-ssh.mjs'), GIT_CONTROL_SSH_NO_MUX: '1',
     GIT_CONTROL_SSH_CONFIG: path.join(root, 'fake-config'), FAKE_SSH_LOG: sshLog,
     FAKE_SSH_HOMES: JSON.stringify({ [dest]: root, 'beta-box': root }),
-    FAKE_ORCA_HOSTS: JSON.stringify([{ kind: 'ssh', name: 'beta-box', id: 'target-b' }]),
+    FAKE_SSH_G: JSON.stringify({ 'lab-alias': 'hostname 127.0.0.8\nport 22\nuser me\n', 'twin-alias': 'hostname 127.0.0.7\nport 22\nuser me\n' }),
+    FAKE_ORCA_HOSTS: JSON.stringify([{ kind: 'ssh', name: 'beta-box', id: 'target-b' }, { kind: 'ssh', name: '127.0.0.9', id: 'target-ip' }, { kind: 'ssh', name: 'twin-alias', id: 'target-twin' }]),
     FAKE_ORCA_ENVS: JSON.stringify(envs.map((id) => ({ id, endpoints: [{ endpoint: 'ws://127.0.0.1:1234/' }] }))),
     FAKE_ORCA_WORKTREES: JSON.stringify({
       'wsl:alpha': [
@@ -51,7 +52,9 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
       tunnel: [row('unrelated', one)]
     })
   })
+  fs.writeFileSync(process.env.GIT_CONTROL_SSH_CONFIG, 'Host office-alias\n  HostName 127.0.0.9\n  User frank\nHost lab-alias\n  HostName 127.0.0.8\nHost twin-alias\n  HostName 127.0.0.7\n')
   const handlers = {}
+  const opened = []
   const events = {}
   const settings = {}
   const desktop = [
@@ -76,10 +79,11 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
     panels: { handle: (n, fn) => { handlers[n] = fn }, post() {} },
     commands: { register() {} }, events: { on: (n, fn) => { events[n] = fn } }, log() {},
     host: {
-      has: (n) => ['workspace.list', 'workspace.readContext', 'settings.get', 'storage.get'].includes(n),
+      has: (n) => ['workspace.list', 'workspace.readContext', 'settings.get', 'storage.get', 'workspace.open', 'terminal.create'].includes(n),
       async call(n, args) {
         if (n === 'settings.get') return { settings }
         if (n === 'storage.get') return { value: args.key === 'servers.v1' ? servers : null }
+        if (n === 'workspace.open' || n === 'terminal.create') opened.push(args.workspaceId)
         if (n === 'workspace.list') return { workspaces: desktop }
         if (n === 'workspace.readContext') return { workspaceId, displayName: 'main', branch: 'main', terminals: [] }
         return {}
@@ -109,6 +113,8 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.equal(await switchTo('identity:key-a'), alpha(one))
   assert.equal(await switchTo('identity:key-b'), beta(one))
   assert.equal(await switchTo('linked'), alpha(two))
+  for (const p of [alpha(one), beta(one)]) await handlers['worktree.open']({ path: p, workspaceId: 'shared' })
+  assert.deepEqual(opened, ['identity:key-a', 'identity:key-b'], 'Orca is told which of the two hosts')
   const realNow = Date.now
   const frozen = realNow()
   Date.now = () => frozen // the workspace cache cannot expire before the removed-mapping check below
@@ -118,10 +124,21 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.equal((await inside(alpha(one))).toplevel, alpha(one))
   assert.equal((await inside(beta(one))).toplevel, beta(one))
   assert.deepEqual(new Set(fs.readFileSync(sshLog, 'utf8').trim().split('\n')), new Set([dest, 'beta-box']))
+  for (const p of [alpha(one), beta(one)]) await handlers['ai.resolve']({ repo: p })
+  assert.deepEqual(opened.slice(2), ['identity:key-a', 'identity:key-b'], 'and for a terminal too')
   settings.wslSshMappings = 'wsl:beta=beta-box'
   assert.equal(await switchTo('linked'), null, 'a removed mapping applies on the next switch, even within the cache window')
   Date.now = realNow
   assert.equal(await switchTo('identity:key-a'), null, 'never substitute a different host with the same name and branch')
+  settings.wslSshMappings = 'wsl:beta=office-alias' // as Servers… shows the host Orca names by its address
+  assert.equal(await switchTo('identity:key-b'), 'ssh://target-ip' + posix(one))
+  servers.manual.push('127.0.0.8') // one added by its address is shown by its alias too
+  settings.wslSshMappings = 'wsl:beta=lab-alias'
+  assert.equal(await switchTo('identity:key-b'), 'ssh://127.0.0.8' + posix(one))
+  servers.manual.push('127.0.0.7')
+  settings.wslSshMappings = 'wsl:beta=twin-alias' // one server's name in Orca, another one's shown name
+  assert.equal(await switchTo('identity:key-b'), null, 'a name two servers go by is not a choice')
+  servers.manual.pop()
   settings.wslSshMappings = 42
   assert.equal(await switchTo('identity:key-b'), null)
   desktop.push({ id: 'local', kind: 'folder', hostId: 'local', path: one })

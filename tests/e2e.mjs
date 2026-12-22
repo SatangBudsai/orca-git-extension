@@ -2,7 +2,7 @@
 // Chrome, wired to the real worker (worker/main.mjs) in this Node process. The test only clicks, types
 // and reads the page, then checks the repository from outside with plain git.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -22,7 +22,7 @@ const GLOBAL_CFG = path.join(root, 'global.gitconfig')
 writeFileSync(GLOBAL_CFG, '[user]\n\tname = Global Tester\n\temail = global@e2e.test\n')
 process.env.GIT_CONFIG_GLOBAL = GLOBAL_CFG
 process.env.GIT_CONFIG_NOSYSTEM = '1'
-process.env.GIT_CONTROL_ORCA_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
 // Hide gh/glab: the test must never reach the person's real GitHub/GitLab accounts.
 process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
 process.env.GITX_NO_BROWSER = '1' // the merge request step must not open a real browser
@@ -45,8 +45,9 @@ g('switch', '-q', 'main')
 const REPO = repo.replace(/\\/g, '/')
 
 // ---------- the worker, with a stand-in Orca host ----------
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 const settings = { aiAgent: 'claude', keepGraphOpen: false }
 activate({
   api: { major: 1, minor: 3 },
@@ -97,7 +98,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })
@@ -428,8 +429,13 @@ await step('reopening comes back to the same tab; Refresh shows it worked', asyn
 
 await step('tooltips come from our own component, not the browser', async () => {
   await new Promise((r) => setTimeout(r, 400)) // the toolbar redraws after the previous refresh
-  await page.hover('#toolbar [title="Fetch all (prune)"]')
-  await until(() => page.$eval('.tip.on', (t) => t.textContent.includes('Fetch all')).catch(() => false), 'our tooltip shows')
+  // a redraw under a resting pointer takes the tooltip with it: leave and come back then
+  await until(async () => {
+    await page.mouse.move(5, 400)
+    await page.hover('#toolbar [title="Fetch all (prune)"]').catch(() => {})
+    await new Promise((r) => setTimeout(r, 900))
+    return page.$eval('.tip.on', (t) => t.textContent.includes('Fetch all')).catch(() => false)
+  }, 'our tooltip shows')
   if (await page.$('#toolbar [title="Fetch all (prune)"]')) throw new Error('the browser tooltip (title) is still active while hovered')
   await shot('02e-tooltip')
   await page.mouse.move(5, 400)
@@ -1249,9 +1255,18 @@ await step('Review & MR list: approve leaves To review, multi-select merge, real
   // MR review (11) was approved on its page: it is no longer waiting for me
   await until(() => page.evaluate(() => [...document.querySelectorAll('.reviews .rv-list .review-row')].some((r) => r.textContent.includes('MR review') && r.textContent.includes('waiting merge')) && document.querySelector('.reviews .rv-list').textContent.includes('MR assigned')), 'approved MR stays in To review, marked waiting merge', 20000)
   api.calls = []
-  await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((r) => r.textContent.includes('MR assigned')).querySelector('.rv-approve').click())
+  await page.evaluate(() => {
+    // the mark lasts only until the list is read again: noted when it appears, not looked for later
+    const seen = new MutationObserver(() => {
+      if (!document.querySelector('.review-row.rv-done-approve')) return
+      window.sawApproved = true
+      seen.disconnect()
+    })
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true })
+    ;[...document.querySelectorAll('.review-row')].find((r) => r.textContent.includes('MR assigned')).querySelector('.rv-approve').click()
+  })
   await until(() => api.calls.some((c) => c.method === 'POST' && c.path.endsWith('/merge_requests/12/approve')), 'row approve sent', 20000)
-  await until(() => exists('.review-row.rv-done-approve'), 'row shows it was approved')
+  await until(() => page.evaluate(() => window.sawApproved), 'row shows it was approved')
   await until(() => page.evaluate(() => [...document.querySelectorAll('.reviews .rv-list .review-row')].some((r) => r.textContent.includes('MR assigned') && r.textContent.includes('waiting merge'))), 'row stays, marked waiting merge', 20000)
   // All has them too, marked waiting merge after a real refresh
   await page.evaluate(() => [...document.querySelectorAll('.reviews .rv-tabs button')].find((b) => b.textContent.startsWith('All')).click())
@@ -1472,6 +1487,16 @@ await step('conflicts page: one file incoming, one by AI, the rest "accept all c
   g('add', '.'); g('commit', '-qm', 'many B')
   try { g('merge', 'many-a') } catch {}
   await refresh()
+  // a redraw behind the resolver never opens it a second time, over what was already chosen
+  await tab('Commit')
+  await clickSel('#main .item[data-path="m1.txt"]')
+  await until(() => exists('.sheet'), 'resolver of m1')
+  await page.evaluate(() => (document.querySelector('.changes-split').dataset.old = '1'))
+  await refresh()
+  await until(() => exists('.changes-split:not([data-old])'), 'the list drawn again')
+  await new Promise((r) => setTimeout(r, 500))
+  if (await exists('.sheet .sheet-back')) throw new Error('the resolver opened again over itself')
+  await clickSel('.sheet .sheet-close')
   await until(() => page.$$eval('#banner .btn', (b) => b.some((x) => x.textContent.includes('Resolve conflicts'))), 'banner offers Resolve conflicts')
   await clickText('#banner .btn', 'Resolve conflicts')
   await until(() => exists('.cf-hub .cf-all'), 'conflicts page with all-files actions')
@@ -1727,14 +1752,27 @@ await step('one page per file: its history with the diff, and who wrote each lin
   await refresh()
   await tab('Commit')
   await clickInRow('.item', 'b.txt', 'More')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => [...document.querySelectorAll('.item')].find((r) => r.textContent.includes('b.txt')).click())
+  await until(() => exists('.diff-pane .dv'), 'the file selected')
+  await clickInRow('.item', 'b.txt', 'More')
   await clickText('.menu button', 'File history')
   await until(() => page.$$eval('.fx-row', (r) => r.length > 0), 'history rows')
+  // a redraw behind the history shows the selected file in its pane again, never over the history
+  await page.evaluate(() => (document.querySelector('.diff-pane').dataset.old = '1'))
+  await refresh()
+  await until(() => exists('.diff-pane:not([data-old]) .dv'), 'the pane drawn again')
+  if (!(await exists('.sheet .fx-row')) || (await exists('.sheet .sheet-back'))) throw new Error('the diff opened over the history')
   await until(() => exists('.fx-diff .dv, .fx-diff .dv-file, .fx-diff-head'), 'diff of the newest change')
   await shot('21-file-history')
   await clickText('.fx-tabs .mrd-tab', 'Who wrote each line')
   await until(() => page.$$eval('.fx-blame .bl', (r) => r.length > 0), 'blame lines')
   await shot('22-file-blame')
   await clickSel('.sheet .sheet-close').catch(() => page.keyboard.press('Escape'))
+  // leaving Commit before it is drawn: its selected file does not follow to the next tab
+  await page.evaluate(() => { for (const n of ['Commit', 'Graph']) [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.trim().startsWith(n)).click() })
+  await new Promise((r) => setTimeout(r, 500))
+  if (await exists('.sheet')) throw new Error('the diff of the Commit tab opened over the graph')
   g('checkout', '--', 'b.txt')
   await refresh()
 })
@@ -1934,9 +1972,28 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   await clickSel('#repoBtn')
   await page.evaluate(() => [...document.querySelectorAll('.menu .menu-item, .menu button, .menu [role=menuitem]')].find((x) => x.textContent.includes('Open path')).click())
   await until(() => exists('.overlay .dialog input[type=text]'), 'path dialog')
-  await page.$eval('.overlay .dialog input[type=text]', (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, REPO)
+  // spaces typed after the path: no folder has that name, so the path without them opens
+  await page.$eval('.overlay .dialog input[type=text]', (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, REPO + '  ')
   await page.evaluate(() => [...document.querySelectorAll('.overlay .dialog .btn')].find((b) => b.textContent.trim() === 'Open').click())
-  await until(() => page.$eval('#repoName', (n) => n.textContent === 'app').catch(() => false), 'back on app', 20000)
+  await until(() => page.$eval('#repoName', (n) => n.textContent === 'app').catch(() => false), 'back on app (path typed with trailing spaces)', 20000)
+})
+
+await step("a file row's Stage on a file that is a folder now is refused and stages nothing", async () => {
+  write('zswap.md', 'a\n')
+  g('add', 'zswap.md')
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Add zswap', '--', 'zswap.md')
+  rmSync(path.join(repo, 'zswap.md'))
+  mkdirSync(path.join(repo, 'zswap.md'))
+  write('zswap.md/inner.txt', 'x\n')
+  await refresh()
+  await tab('Commit')
+  await until(() => page.evaluate(() => { const r = [...document.querySelectorAll('.view .item')].find((x) => x.textContent.includes('zswap.md') && !x.textContent.includes('inner.txt')); const b = r?.querySelector('[title="Stage"]'); b?.click(); return !!b }), "the row's Stage for zswap.md")
+  await until(async () => (await toastText()).includes('zswap.md is a folder now; nothing was staged'), 'refusal shown')
+  const staged = g('diff', '--cached', '--name-only')
+  rmSync(path.join(repo, 'zswap.md'), { recursive: true })
+  g('rm', '-q', 'zswap.md')
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Drop zswap')
+  if (staged) throw new Error('staged: ' + staged)
 })
 
 await step('no stray "false", "null" or "[object" text anywhere', async () => {
@@ -1994,6 +2051,40 @@ await step('a folder of repositories (ABC with A, B, C): opens one, its repos as
   await until(() => page.$eval('#repoName', (n) => n.textContent === 'ABC › B'), 'ABC opens on B, used last', 20000)
   await shot('folder-of-repos')
   await phoneCheck('folder-of-repos')
+  // a folder whose name ends in a space, beside an empty one without it: the folder as typed opens (Windows has no such names)
+  if (process.platform !== 'win32') {
+  mkdirSync(path.join(root, 'WS'), { recursive: true })
+  const spr = path.join(root, 'WS ', 'R')
+  mkdirSync(spr, { recursive: true })
+  run(spr, 'init', '-q', '-b', 'main')
+  writeFileSync(path.join(spr, 'r.txt'), 'r\n')
+  run(spr, 'add', '.')
+  run(spr, 'commit', '-qm', 'Start R')
+  await openPath(path.join(root, 'WS '))
+  await until(() => page.$$eval('#folderBar .folder-tab:not(.more)', (t) => t.map((x) => x.querySelector('.folder-tab-name').textContent).join(',')).then((t) => t === 'R'), 'the folder ending in a space opens with R as its tab', 20000)
+  // git init on an empty folder whose name ends in a space (no folder without it): that folder is initialized
+  mkdirSync(path.join(root, 'EM '))
+  await openPath(path.join(root, 'EM '))
+  await until(() => page.evaluate(() => (document.querySelector('.overlay')?.textContent || '').includes('EM\u00a0"')), 'the question quotes a folder ending in a space and shows that space', 20000)
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'git init'); b?.click(); return !!b }), 'git init question', 20000)
+  await until(() => existsSync(path.join(root, 'EM ', '.git')), 'git init in the folder as typed', 20000)
+  // a file at the path as typed, beside a folder of the name without the space: the file was meant, so not a folder
+  mkdirSync(path.join(root, 'PF'))
+  writeFileSync(path.join(root, 'PF '), 'x\n')
+  await openPath(path.join(root, 'PF '))
+  await until(async () => (await toastText()).includes('PF  is not a folder'), 'a file at the exact path is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('a dialog is open for a file at the exact path')
+  // nothing at the path as typed, a file at it without the space: the file was meant, so not a folder (no git init offered)
+  writeFileSync(path.join(root, 'PG'), 'x\n')
+  await openPath(path.join(root, 'PG '))
+  await until(async () => (await toastText()).includes(`${path.join(root, 'PG')} is not a folder`), 'a file at the trimmed path is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('git init offered beside a file at the trimmed path')
+  }
+  // a regular file is no folder: said so, no git init offered
+  writeFileSync(path.join(root, 'plain.txt'), 'x\n')
+  await openPath(path.join(root, 'plain.txt'))
+  await until(async () => (await toastText()).includes('plain.txt is not a folder'), 'a file is not a folder', 20000)
+  if (await page.$('.overlay')) throw new Error('a dialog is open for a regular file')
   await openPath(REPO)
   await until(() => page.$eval('#repoName', (n) => n.textContent === 'app'), 'back on app', 20000)
 })
