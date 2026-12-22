@@ -54,6 +54,7 @@ try {
   // Hold Git or repository requests so the test can release the answers in a set order.
   const hold = {} // op → { repo, wait }
   const heldState = {} // op → 'asked' | 'answered'
+  const gateId = {} // op → the newest gate: a held answer from an older gate must not report into a newer one
   const gate = (op, forRepo, matches = () => true) => {
     let open
     const let_ = () => {
@@ -62,6 +63,7 @@ try {
     }
     hold[op] = { repo: forRepo, matches, wait: new Promise((r) => (open = r)), open: let_ }
     heldState[op] = null
+    gateId[op] = (gateId[op] || 0) + 1
     return let_
   }
   let slowReviews = 0
@@ -104,25 +106,32 @@ try {
     repoPath: null,
     repoHost: null
   }
+  // Git requests still on their way, and when one last started or ended (see quiet())
+  let gitInFlight = 0
+  let gitActivity = 0
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     // A request held under a test double must never reach the real worker during cleanup.
     const handler = handlers[name]
+    if (name === 'git') gitInFlight++, (gitActivity = Date.now())
     try {
       if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
       const key = name === 'git' ? input.op : name
       const target = name === 'git' ? input.repo ?? input.args?.path : name === 'repo.resolve' ? input.focusOnly : input?.path
       const held = hold[key] && hold[key].repo === target && hold[key].matches(input) ? key : null
+      const heldGate = held && gateId[held]
       if (held) {
         heldState[held] = 'asked'
         await hold[held].wait
       }
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       const out = await handler(input)
-      if (held) heldState[held] = 'answered'
+      if (held && gateId[held] === heldGate) heldState[held] = 'answered'
       return { out }
     } catch (e) {
       return { error: e.message }
+    } finally {
+      if (name === 'git') gitInFlight--, (gitActivity = Date.now())
     }
   })
   await page.evaluateOnNewDocument((repo) => {
@@ -174,6 +183,22 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
+  // No Git request on its way for a while: what the last step started (a pick's refresh) has finished
+  // The panel redraws the Changes view on its own polls: a handle found a moment earlier may be gone, and
+  // keys typed into it or a click at its place are lost. Act on the element that is on the page now.
+  const writeMessage = (text) => until(() => page.evaluate((text) => {
+    const ta = document.querySelector('.commit-box textarea')
+    if (!ta) return false
+    ta.focus()
+    ta.value = text
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }, text), 'commit message written')
+  const clickNow = (selector) => until(() => page.evaluate((s) => {
+    const b = document.querySelector(s)
+    return b && !b.disabled ? (b.click(), true) : false
+  }, selector), selector)
+  const quiet = (ms = 800) => until(() => !gitInFlight && Date.now() - gitActivity >= ms, 'the panel settles', 20000)
   const step = async (name, fn) => {
     try {
       await fn()
@@ -192,6 +217,25 @@ try {
   await step('follows the focused project and shows its changes', async () => {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
+  })
+  await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {
+    try {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.focus('.commit-box textarea')
+      await page.keyboard.type('abc')
+      const before = await page.$('.commit-box textarea')
+      // a redraw the person did not ask for (Refresh clicked without moving focus, as a poll would redraw)
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => before.evaluate((e) => !e.isConnected), 'the view redrawn')
+      await page.keyboard.type('def')
+      const [value, focused] = await page.$eval('.commit-box textarea', (e) => [e.value, document.activeElement === e])
+      if (value !== 'abcdef' || !focused) throw new Error(`message ${JSON.stringify(value)}, focused ${focused}`)
+    } finally {
+      await page.evaluate(() => {
+        const e = document.querySelector('.commit-box textarea')
+        if (e) (e.value = ''), e.dispatchEvent(new Event('input', { bubbles: true })), e.blur()
+      })
+    }
   })
   await step('push count on the Push button (green arrow), toolbar fits', async () => {
     await until(() => page.$eval('#toolbar [data-op="push"] .tb-count', (c) => c.textContent.includes('18')), 'push 18')
@@ -249,11 +293,11 @@ try {
       return git(input)
     }
     try {
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await switchFocus(repo2)
-      await page.click('.dialog button[type=submit]')
+      await clickNow('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
       await new Promise((r) => setTimeout(r, 250))
       release()
@@ -348,8 +392,8 @@ try {
       await pick('app')
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'pinned changes shown')
       await new Promise((r) => setTimeout(r, 300))
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -379,8 +423,8 @@ try {
     handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
     try {
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -404,6 +448,9 @@ try {
     }
   })
   await step('a status poll from before a refresh cannot overwrite the refreshed status', async () => {
+    // the held answer must be a background poll's, not one from a refresh the step before started:
+    // a Refresh rightly waits for an earlier refresh of the same repository to finish
+    await quiet()
     const git = handlers.git
     let polls = 0, letOld
     const old = new Promise((r) => (letOld = r))
@@ -477,8 +524,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -525,8 +572,8 @@ try {
     try {
       await page.evaluate(() => window.workspaceChanged())
       await until(() => page.$('.commit-box textarea'), 'the commit box')
-      await page.type('.commit-box textarea', 'Message for app')
-      await page.click('.commit-box .split .btn')
+      await writeMessage('Message for app')
+      await clickNow('.commit-box .split .btn')
       await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
       await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -592,7 +639,7 @@ try {
     }
     scene.startCommit = async () => {
       await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change before commit')
-      await page.type('.commit-box textarea', 'Message for app')
+      await writeMessage('Message for app')
       await clickCurrent('.commit-box .split .btn')
       await clickCurrent('.dialog button[type=submit]')
       await until(() => heldState.stageAll === 'asked', 'stage all held')
@@ -1224,9 +1271,9 @@ try {
         await switchFocus(repo)
         sc.release()
         await until(() => heldState.status === 'asked', 'other status held')
-        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied', 1000)
+        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read', 1500)
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read')
         await sc.finishCommit()
       } finally {
         focusedRepo = repo
@@ -2676,9 +2723,9 @@ try {
     }, 'Push tag')
     await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
     await until(() => page.$('.commit-box textarea'), 'the commit box')
-    await page.type('.commit-box textarea', 'Change f1')
+    await writeMessage('Change f1')
     await oneLookup(async () => {
-      await page.click('.commit-box [title="More commit options"]')
+      await clickNow('.commit-box [title="More commit options"]')
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Commit & push'); return b ? (b.click(), true) : false }), 'Commit & push in the menu')
       await confirmPress('Stage all & commit').catch(() => {})
     }, 'Commit & push')

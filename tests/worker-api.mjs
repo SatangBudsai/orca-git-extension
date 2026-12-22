@@ -7,6 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 const KIND = process.argv[2]
+let failComments = false // the comment reads of the detail page fail
+let glReviewers = null // when set, the fake GitLab MR keeps the reviewers its last PUT wrote
 const CLI = process.argv[3] === 'cli' // the child process that checks the lookup through gh or glab (see the end of the checks)
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-api-' + KIND + '-'))
@@ -27,12 +29,22 @@ const ok = (cond, name, extra = '') => {
 }
 
 // ---- fake server ----
+const HEAD_SHA = { github: 'abc1234567890', bitbucket: 'abc123456789', gitlab: '1234567890abcdef' }[KIND]
+const BASE_REPO = { github: 'o/r', bitbucket: 'ws/repo', gitlab: '42' }[KIND]
+const FORK_REPO = { github: 'forker/r', bitbucket: 'forkws/repo', gitlab: '99' }[KIND]
+const SPECIAL_PATH = 'src/a file#1 100%é.txt'
+const SPECIAL_ENC = KIND === 'gitlab' ? encodeURIComponent(SPECIAL_PATH) : SPECIAL_PATH.split('/').map(encodeURIComponent).join('/')
+const LATIN1_BYTES = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]) // "café\n" in ISO-8859-1 (invalid UTF-8)
+const hashObject = (buf) => execFileSync('git', ['hash-object', '--stdin'], { input: buf, encoding: 'utf8' }).trim()
+
 const log = []
 let deny = false
 let emailOnly = false // bitbucket: an Atlassian API token, taken only with the account's email
 let branchMrs = [] // what the list-by-source-branch query answers (the service's own objects, see mrRaw)
 let createExists = false // creating answers "already exists"
 let holdUser = false // the call that says who is signed in never answers
+let diffOverride = null // string (GitHub/Bitbucket diff text) or object (GitLab /changes response)
+let prHeadRepo = undefined // override head/source repo on PR/MR (null = deleted fork)
 // the source and target branch names inside one of the service's own merge request objects
 const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
 /** The branchMrs of one source branch (and target, when asked), as the service filters them. */
@@ -46,6 +58,61 @@ const server = http.createServer((rq, rs) => {
     const send = (code, obj, type = 'application/json') => {
       rs.writeHead(code, { 'Content-Type': type })
       rs.end(typeof obj === 'string' ? obj : JSON.stringify(obj))
+    }
+    const serveFile = (repoId, rawEncPath, ref) => {
+      if (ref !== HEAD_SHA) return send(404, { message: 'unknown ref ' + ref })
+      if (rawEncPath === SPECIAL_ENC && repoId === BASE_REPO) {
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(Buffer.from('line1\nline2\n'))
+      }
+      if (rawEncPath === 'latin1.txt' && repoId === BASE_REPO) {
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(LATIN1_BYTES)
+      }
+      if (rawEncPath === 'fork.txt') {
+        if (repoId === FORK_REPO) {
+          rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+          return rs.end(Buffer.from('from fork\n'))
+        }
+        return send(404, { message: 'Not Found' })
+      }
+      if (rawEncPath === 'missing.txt') return send(404, { message: 'Not Found' })
+      if (rawEncPath === 'err500.txt') {
+        if (repoId === BASE_REPO) return send(500, { message: 'Internal boom' })
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(Buffer.from('should not be asked\n'))
+      }
+      if (rawEncPath === '404.txt') {
+        if (repoId === BASE_REPO) return send(500, { message: 'failed reading 404.txt' })
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(Buffer.from('should not be asked\n'))
+      }
+      if (rawEncPath === 'bin.dat' && repoId === BASE_REPO) {
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(Buffer.from([0x41, 0x00, 0x42]))
+      }
+      if (rawEncPath === 'manylines.txt' && repoId === BASE_REPO) {
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        return rs.end(Buffer.from('a\n'.repeat(20_001)))
+      }
+      if (rawEncPath === 'huge.txt' && repoId === BASE_REPO) {
+        rs.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        const chunk = Buffer.alloc(64 * 1024, 0x61)
+        let sent = 0
+        let closed = false
+        rs.on('close', () => (closed = true))
+        rs.on('error', () => (closed = true))
+        const pump = () => {
+          if (closed || rs.destroyed || rs.writableEnded) return
+          if (sent >= 48) return rs.end()
+          sent++
+          if (rs.write(chunk)) setImmediate(pump)
+          else rs.once('drain', pump)
+        }
+        pump()
+        return
+      }
+      return send(404, { message: 'no file ' + rawEncPath })
     }
     // gitlab: only PRIVATE-TOKEN works (tests the fallback); bitbucket: only Basic user:token (an app password)
     const authed = KIND === 'github' ? e.auth === 'Bearer TESTTOKEN' : KIND === 'bitbucket' ? e.auth === 'Basic ' + Buffer.from((emailOnly ? 't@e' : 'u') + ':TESTTOKEN').toString('base64') : e.pt === 'TESTTOKEN'
@@ -65,11 +132,22 @@ const server = http.createServer((rq, rs) => {
         const q = decodeURIComponent(u.split('q=')[1])
         return send(200, { items: [{ html_url: `${B}/o/r/pull/7`, number: 7, title: 'PR ' + q, repository_url: `${B}/repos/o/r`, user: { login: 'me' }, updated_at: '2026-01-01T00:00:00Z', draft: false }] })
       }
-      if (u === '/repos/o/r/pulls/7') return e.accept === 'application/vnd.github.diff' ? send(200, 'diff --git a/x b/x\n', 'text/plain') : send(200, { title: 'T', body: 'B', state: 'open', mergeable: true, mergeable_state: 'clean', user: { login: 'dev' }, head: { ref: 'feature', sha: 'abc123', repo: { full_name: 'o/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+      if (u === '/repos/o/r/pulls/7') {
+        const headRepoObj = prHeadRepo === undefined ? { full_name: 'o/r' } : prHeadRepo ? { full_name: prHeadRepo } : null
+        return e.accept === 'application/vnd.github.diff'
+          ? send(200, typeof diffOverride === 'string' ? diffOverride : 'diff --git a/x b/x\n', 'text/plain')
+          : send(200, { title: 'T', body: 'B', state: 'open', mergeable: true, mergeable_state: 'clean', user: { login: 'dev' }, head: { ref: 'feature', sha: HEAD_SHA, repo: headRepoObj }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+      }
+      const cm = e.method === 'GET' && u.match(/^\/repos\/([^/]+\/[^/]+)\/contents\/([^?]+)\?ref=([^&]+)$/)
+      if (cm) {
+        if (e.accept !== 'application/vnd.github.raw+json') return send(406, { message: 'raw accept header required' })
+        return serveFile(cm[1], cm[2], cm[3])
+      }
       if (e.method === 'POST' && u === '/repos/o/r/pulls/7/reviews') return send(200, { id: 1 })
       if (e.method === 'PUT' && u === '/repos/o/r/pulls/7/merge') return send(200, { merged: true, sha: 'm1' })
       if (e.method === 'DELETE' && u === '/repos/o/r/git/refs/heads/feature') return send(204, '')
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/reviews')) return send(200, [{ user: { login: 'ann' }, state: 'CHANGES_REQUESTED', body: 'Fix x', submitted_at: '2026-01-01T00:00:00Z' }, { user: { login: 'ann' }, state: 'APPROVED', body: '', submitted_at: '2026-01-02T00:00:00Z' }, { user: { login: 'bob' }, state: 'COMMENTED', body: 'hm', submitted_at: '2026-01-02T00:00:00Z' }])
+      if (failComments && e.method === 'GET' && /^\/repos\/o\/r\/(issues|pulls)\/7\/comments/.test(u)) return send(500, { message: 'down' })
       if (e.method === 'GET' && u.startsWith('/repos/o/r/issues/7/comments')) return send(200, [{ user: { login: 'bob' }, body: 'Nice', created_at: '2026-01-01T01:00:00Z' }])
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/comments')) return send(200, [{ user: { login: 'bob' }, body: 'rename', path: 'x.js', line: 4, created_at: '2026-01-01T02:00:00Z' }])
       if (e.method === 'GET' && u.startsWith('/repos/o/r/pulls/7/commits')) return send(200, [{ sha: 'c0ffee1234', commit: { message: 'Do it\n\nbody', author: { name: 'Me', date: '2026-01-01T00:00:00Z' } } }])
@@ -81,7 +159,8 @@ const server = http.createServer((rq, rs) => {
       const R = `${P}/repositories/ws/repo`
       const meU = { uuid: '{me-1}', nickname: 'me', display_name: 'Me' }
       const html = `${B}/ws/repo/pull-requests/5`
-      const pr = { id: 5, title: 'PR', state: 'OPEN', description: 'D', author: meU, reviewers: [meU, { uuid: '{bob-1}', nickname: 'bob' }], participants: [{ user: { uuid: '{ann-1}', nickname: 'ann' }, role: 'PARTICIPANT', approved: true }, { user: { uuid: '{bob-1}', nickname: 'bob' }, role: 'REVIEWER', approved: false }], source: { branch: { name: 'feature' }, commit: { hash: 'abc123' } }, destination: { branch: { name: 'main' }, repository: { full_name: 'ws/repo' } }, links: { html: { href: html } }, updated_on: '2026-01-01T00:00:00Z', created_on: '2026-01-01T00:00:00Z', comment_count: 1, close_source_branch: false }
+      const srcRepoObj = prHeadRepo === undefined ? { full_name: 'ws/repo' } : prHeadRepo ? { full_name: prHeadRepo } : null
+      const pr = { id: 5, title: 'PR', state: 'OPEN', description: 'D', author: meU, reviewers: [meU, { uuid: '{bob-1}', nickname: 'bob' }], participants: [{ user: { uuid: '{ann-1}', nickname: 'ann' }, role: 'PARTICIPANT', approved: true }, { user: { uuid: '{bob-1}', nickname: 'bob' }, role: 'REVIEWER', approved: false }], source: { branch: { name: 'feature' }, commit: { hash: HEAD_SHA }, repository: srcRepoObj }, destination: { branch: { name: 'main' }, repository: { full_name: 'ws/repo' } }, links: { html: { href: html } }, updated_on: '2026-01-01T00:00:00Z', created_on: '2026-01-01T00:00:00Z', comment_count: 1, close_source_branch: false }
       const path0 = u.split('?')[0]
       if (e.method === 'POST' && u === `${R}/pullrequests`) return send(201, { id: 5, links: { html: { href: html } } })
       if (u === `${P}/user`) return send(200, meU)
@@ -100,10 +179,16 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'POST' && u === `${R}/pullrequests/5/request-changes`) return send(200, {})
       if (e.method === 'POST' && u === `${R}/pullrequests/5/comments`) return send(201, { id: 9 })
       if (e.method === 'POST' && u === `${R}/pullrequests/5/merge`) return send(200, { ...pr, state: 'MERGED' })
+      if (failComments && path0 === `${R}/pullrequests/5/comments`) return send(500, { error: { message: 'down' } })
       if (path0 === `${R}/pullrequests/5/comments`) return send(200, { values: [{ content: { raw: 'Nice' }, user: { nickname: 'bob' }, created_on: '2026-01-01T01:00:00Z', inline: { path: 'b.txt', to: 1 } }, { deleted: true, content: { raw: 'gone' }, user: { nickname: 'bob' } }] })
       if (path0 === `${R}/pullrequests/5/commits`) return send(200, { values: [{ hash: 'c0ffee1234', message: 'Do it\n\nbody', author: { raw: 'Me <m@e>' }, date: '2026-01-01T00:00:00Z' }] })
       if (path0 === `${R}/pullrequests/5/diffstat`) return send(200, { values: [{ lines_added: 1, lines_removed: 0 }] })
-      if (u === `${R}/pullrequests/5/diff`) return send(200, 'diff --git a/b.txt b/b.txt\n', 'text/plain')
+      if (u === `${R}/pullrequests/5/diff`) return send(200, typeof diffOverride === 'string' ? diffOverride : 'diff --git a/b.txt b/b.txt\n', 'text/plain')
+      const sm = e.method === 'GET' && u.match(/^\/2\.0\/repositories\/([^/]+\/[^/]+)\/src\/([^/]+)\/([^?]+)$/)
+      if (sm) {
+        if (e.accept !== '*/*') return send(406, { message: '*/* accept header required' })
+        return serveFile(sm[1], sm[3], sm[2])
+      }
       if (/\/commit\/\w+\/statuses/.test(path0)) return send(200, { values: [{ state: 'FAILED' }] })
     } else {
       const P = '/api/v4'
@@ -116,13 +201,27 @@ const server = http.createServer((rq, rs) => {
       }
       if (u === `${P}/user`) return send(200, { username: 'me' })
       if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, [mr])
-      if (u === `${P}/projects/42/merge_requests/3/changes`) return send(200, { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', changes: [{ old_path: 'a.txt', new_path: 'b.txt', diff: '@@ -1 +1 @@\n-a\n+b\n' }], diff_refs: { base_sha: 'b1', start_sha: 's1', head_sha: 'h1' } })
+      if (u === `${P}/projects/42/merge_requests/3/changes?access_raw_diffs=true`) return send(200, diffOverride)
+      if (u === `${P}/projects/42/merge_requests/3/changes`) {
+        if (diffOverride && typeof diffOverride === 'object') return send(200, diffOverride)
+        const srcProj = prHeadRepo === undefined ? 42 : prHeadRepo === null ? null : +prHeadRepo
+        return send(200, { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', source_project_id: srcProj, changes: [{ old_path: 'a.txt', new_path: 'b.txt', diff: '@@ -1 +1 @@\n-a\n+b\n' }], diff_refs: { base_sha: 'b1000000', start_sha: 'a1000000', head_sha: HEAD_SHA } })
+      }
+      const fm = e.method === 'GET' && u.match(/^\/api\/v4\/projects\/([^/]+)\/repository\/files\/([^/]+)\/raw\?ref=([^&]+)$/)
+      if (fm) return serveFile(fm[1], fm[2], fm[3])
       if (e.method === 'POST' && u === `${P}/projects/42/merge_requests/3/notes`) return send(201, { id: 1 })
       if (e.method === 'POST' && u === `${P}/projects/42/merge_requests/3/approve`) return send(201, {})
       if (e.method === 'PUT' && u === `${P}/projects/42/merge_requests/3/merge`) return send(200, { state: 'merged' })
       if (e.method === 'POST' && u === `${P}/projects/42/merge_requests/3/unapprove`) return send(404, { message: '404 Not Found' })
       if (e.method === 'POST' && u === `${P}/projects/42/merge_requests/3/discussions`) return send(201, { id: 'x' })
-      if (u === `${P}/projects/42/merge_requests/3`) return send(200, { head_pipeline: { status: 'success' }, title: 'MR', description: 'D', state: 'opened', author: { username: 'me' }, source_branch: 'feature', target_branch: 'main', sha: 'abc', reviewers: [{ username: 'ann' }, { username: 'bob' }], assignees: [], labels: ['x'], changes_count: '1' })
+      if (u === `${P}/metadata`) return send(200, { enterprise: !CLI })
+      if (u.startsWith(`${P}/projects/42/members/all?`)) return send(200, [{ id: 4, username: 'qa', name: 'Reviewer' }, { id: 5, username: 'blocked', state: 'blocked' }])
+      if (e.method === 'PUT' && u === `${P}/projects/42/merge_requests/3` && e.body?.reviewer_ids) {
+        const reviewers = e.body.reviewer_ids.slice(0, 1).map((id) => ({ id, username: 'qa' }))
+        if (glReviewers) glReviewers = reviewers
+        return send(200, { reviewers })
+      }
+      if (u === `${P}/projects/42/merge_requests/3`) return send(200, { head_pipeline: { status: 'success' }, title: 'MR', description: 'D', state: 'opened', author: { username: 'me' }, source_branch: 'feature', target_branch: 'main', sha: HEAD_SHA, reviewers: glReviewers || [{ id: 2, username: 'ann' }, { id: 3, username: 'bob' }], assignees: [], labels: ['x'], changes_count: '1' })
       if (u === `${P}/projects/42/merge_requests/3/approvals`) return send(200, { approvals_required: 1, approved_by: [{ user: { username: 'ann' } }] })
       if (u.startsWith(`${P}/projects/42/merge_requests/3/notes?`)) return send(200, [{ system: true, body: 'changed', author: { username: 'me' } }, { body: 'Nice', author: { username: 'bob' }, created_at: '2026-01-01T00:00:00Z', position: { new_path: 'b.txt', new_line: 1 } }])
       if (u.startsWith(`${P}/projects/42/merge_requests/3/commits`)) return send(200, [{ id: 'c0ffee1234', title: 'Do it', author_name: 'Me', created_at: '2026-01-01T00:00:00Z' }])
@@ -170,13 +269,62 @@ const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host:
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 const call = (n, a) => handlers[n](a)
+const callFull = async (n, a) => {
+  const out = await call(n, a)
+  if (!out || typeof out !== 'object' || !out.__parts) return out
+  let text = out.part
+  for (let index = 1; index < out.__parts.count; index++) text += (await call('answer.part', { id: out.__parts.id, index })).part
+  return JSON.parse(text)
+}
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
 
 if (CLI) {
   branchMrs = [mrRaw({ n: 11 })]
   const r = await call('mr.branch', { repo }).catch((e) => ({ items: [], failed: e.message }))
-  const asked = fs.existsSync(cliLog) ? fs.readFileSync(cliLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'api') : []
+  const asked = fs.existsSync(cliLog) ? fs.readFileSync(cliLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a[0] === 'api') : []
   ok(r.items.length === 1 && r.items[0].via === 'cli' && r.items[0].number === 11 && r.failed === false && asked.some((a) => a.at(-1).includes('feature') && /pulls|merge_requests/.test(a.at(-1))), 'mr.branch through the command-line tool', JSON.stringify([r, asked]))
+  // reviews.diff and reviews.fileText through gh / glab
+  const cliItem =
+    KIND === 'github'
+      ? { provider: 'github', host: `127.0.0.1:${port}`, protocol: 'http', url: `http://127.0.0.1:${port}/o/r/pull/7`, number: 7, repo: 'o/r', via: 'cli' }
+      : { provider: 'gitlab', host: `127.0.0.1:${port}`, protocol: 'http', url: `http://127.0.0.1:${port}/group/sub/proj/-/merge_requests/3`, number: 3, projectId: 42, repo: 'group/sub/proj', via: 'cli' }
+  if (KIND === 'gitlab') {
+    const { people: members, singleReviewer } = await call('reviews.members', cliItem)
+    ok(singleReviewer === true, 'GitLab Community Edition identifies the single reviewer limit')
+    log.length = 0
+    const refused = await call('reviews.setReviewers', { ...cliItem, previous: [2, 3], ids: [3, 4] }).then(() => false, () => true)
+    ok(refused && !log.some((e) => e.method === 'PUT'), 'a second reviewer is blocked before a Community Edition write')
+    await call('reviews.setReviewers', { ...cliItem, previous: [2, 3], ids: [4] })
+    ok(members[0]?.username === 'qa' && log.at(-1).method === 'PUT' && log.at(-1).body?.reviewer_ids?.[0] === 4, 'glab reads members and sends reviewer IDs as JSON')
+  }
+  prHeadRepo = FORK_REPO
+  const cdFork = await call('reviews.diff', cliItem)
+  ok(cdFork.cut === false && cdFork.head?.sha === HEAD_SHA && cdFork.head?.repo === FORK_REPO && cdFork.head?.pinned === (KIND === 'gitlab'), 'cli reviews.diff fork head', JSON.stringify(cdFork.head))
+  prHeadRepo = null
+  const cdGone = await call('reviews.diff', cliItem)
+  ok(cdGone.head?.sha === HEAD_SHA && cdGone.head?.repo === null, 'cli reviews.diff gone fork head.repo is null', JSON.stringify(cdGone.head))
+  prHeadRepo = undefined
+  fs.writeFileSync(cliLog, '')
+  log.length = 0
+  const cft = await call('reviews.fileText', { ...cliItem, path: SPECIAL_PATH, head: { sha: HEAD_SHA, repo: BASE_REPO } })
+  const cliCalls = fs.readFileSync(cliLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const rawHeaderOk = KIND !== 'github' || cliCalls.some((a) => a[0] === 'api' && a.includes('-H') && a.includes('Accept: application/vnd.github.raw+json'))
+  ok(cft.text === 'line1\nline2\n' && cft.bytes === 12 && cft.id === hashObject(Buffer.from('line1\nline2\n')) && rawHeaderOk && log.length === 1 && log[0].url.includes(SPECIAL_ENC) && log[0].url.includes(`ref=${HEAD_SHA}`), 'cli reviews.fileText content, raw header and encoding', JSON.stringify([cft, cliCalls, log.map((x) => x.url)]))
+  // 404 on base -> retry on fork
+  log.length = 0
+  const cfk = await call('reviews.fileText', { ...cliItem, path: 'fork.txt', head: { sha: HEAD_SHA, repo: FORK_REPO } })
+  ok(cfk.text === 'from fork\n' && log.length === 2 && log[0].url.includes(BASE_REPO) && log[1].url.includes(FORK_REPO), 'cli reviews.fileText 404 falls back to fork', JSON.stringify([cfk, log.map((x) => x.url)]))
+  // non-404 error must not retry on fork
+  log.length = 0
+  const ce5 = await call('reviews.fileText', { ...cliItem, path: 'err500.txt', head: { sha: HEAD_SHA, repo: FORK_REPO } }).then(() => null, (e) => e)
+  ok(ce5 && /500|Internal boom/.test(ce5.message) && log.length === 1, 'cli reviews.fileText non-404 is not retried on fork', JSON.stringify([ce5?.message, log.map((x) => x.url)]))
+  // HTTP 500 whose message mentions "404.txt" must not be mistaken for HTTP 404
+  log.length = 0
+  const ce5404 = await call('reviews.fileText', { ...cliItem, path: '404.txt', head: { sha: HEAD_SHA, repo: FORK_REPO } }).then(() => null, (e) => e)
+  ok(ce5404 && /500|404\.txt/.test(ce5404.message) && log.length === 1, 'cli reviews.fileText HTTP 500 mentioning 404.txt is not retried on fork', JSON.stringify([ce5404?.message, log.map((x) => x.url)]))
+  // 3 MB response stops past 2 MB
+  const cbig = await call('reviews.fileText', { ...cliItem, path: 'huge.txt', head: { sha: HEAD_SHA, repo: BASE_REPO } })
+  ok(cbig.tooLarge === true && !('text' in cbig), 'cli reviews.fileText 3 MB gives tooLarge', JSON.stringify(cbig))
   console.log(`${KIND}: ${fails ? fails + ' failed' : 'all passed'}`)
   process.exit(fails ? 1 : 0)
 }
@@ -244,7 +392,7 @@ try {
   ok(mg?.ok && mg.state === 'merged', 'merge', mg?.message)
   const put = log.find((x) => x.method === 'PUT')
   if (KIND === 'github') {
-    ok(put?.url === '/repos/o/r/pulls/7/merge' && put.body?.merge_method === 'squash' && put.body?.sha === 'abc123', 'github merge request', JSON.stringify(put))
+    ok(put?.url === '/repos/o/r/pulls/7/merge' && put.body?.merge_method === 'squash' && put.body?.sha === HEAD_SHA, 'github merge request', JSON.stringify(put))
     ok(log.some((x) => x.method === 'DELETE' && x.url === '/repos/o/r/git/refs/heads/feature'), 'github deletes the head branch')
     const un = await call('reviews.act', { ...it, action: 'unapprove' }).then(() => null, (e) => e)
     ok(un && /GitHub does not let you take back/.test(un.message), 'github revoke explains')
@@ -268,6 +416,11 @@ try {
   ok(noText && /comment first/.test(noText.message), 'changes requires text')
   // the detail page: description, reviewers with their state, approvals, comments, commits
   const det = await call('reviews.detail', it)
+  ok(!det.commentsUnavailable, 'comments read: not marked unavailable')
+  failComments = true
+  const detDown = await call('reviews.detail', it).catch((e) => e)
+  failComments = false
+  if (KIND !== 'gitlab') ok(detDown?.commentsUnavailable === true, 'a failed comment read is reported, so a refresh keeps the shown comments', JSON.stringify(detDown?.comments ?? detDown?.message))
   ok(det.title && det.source === 'feature' && det.target === 'main', 'detail basics', JSON.stringify([det.title, det.source, det.target]))
   ok(det.commits.length === 1 && det.commits[0].subject === 'Do it' && det.commits[0].sha === 'c0ffee1234', 'detail commits', JSON.stringify(det.commits))
   const ann = det.reviewers.find((x) => x.name === 'ann')
@@ -278,21 +431,157 @@ try {
     ok(!det.reviewers.some((x) => x.name === 'bob'), 'a comment-only review is not a reviewer state', JSON.stringify(det.reviewers))
     ok(det.comments.some((c) => c.file === 'x.js' && c.line === 4) && det.comments.some((c) => c.kind === 'changes'), 'github comments (line + review)', JSON.stringify(det.comments))
   } else if (KIND === 'bitbucket') {
-    ok(det.reviewers.find((x) => x.name === 'bob')?.state === 'pending' && det.body === 'D' && det.headSha === 'abc123' && det.stats.add === 1, 'bitbucket waiting reviewer, body, head, stats', JSON.stringify([det.reviewers, det.body, det.headSha, det.stats]))
+    ok(det.reviewers.find((x) => x.name === 'bob')?.state === 'pending' && det.body === 'D' && det.headSha === HEAD_SHA && det.stats.add === 1, 'bitbucket waiting reviewer, body, head, stats', JSON.stringify([det.reviewers, det.body, det.headSha, det.stats]))
     ok(det.comments.length === 1 && det.comments[0].file === 'b.txt' && det.comments[0].line === 1, 'bitbucket comments without deleted ones', JSON.stringify(det.comments))
     ok(det.commits[0].author === 'Me', 'bitbucket commit author from raw', JSON.stringify(det.commits))
   } else {
     ok(det.approvals.required === 1 && det.reviewers.find((x) => x.name === 'bob')?.state === 'pending', 'gitlab approvals and waiting reviewer', JSON.stringify([det.approvals, det.reviewers]))
+    ok(log.some((e) => e.url.includes('/notes?sort=desc&order_by=created_at')), 'GitLab includes the latest notes even with more than one page')
+    ok(det.reviewers[0].id === 2, 'assigned reviewers keep their GitLab IDs')
+    const { people, singleReviewer } = await call('reviews.members', { ...it, query: 'qa' })
+    ok(singleReviewer === false && people.length === 1 && people[0].id === 4 && log.some((e) => e.url.includes('query=qa')), 'allow multiple reviewers on other editions and omit blocked accounts')
+    log.length = 0
+    for (const ids of [[4], []]) {
+      await call('reviews.setReviewers', { ...it, previous: [2, 3], ids })
+      const write = log.at(-1)
+      ok(write.method === 'PUT' && write.url.endsWith('/projects/42/merge_requests/3') && JSON.stringify(write.body) === JSON.stringify({ reviewer_ids: ids }), 'set only the requested reviewers: ' + ids)
+    }
+    const partial = await call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [4, 3] }).catch((e) => e)
+    ok(partial.partial && partial.reviewers?.[0]?.id === 4 && partial.reviewers.length === 1, 'report the reviewer GitLab kept after partial acceptance')
+    // two saves at once from the same list: the second must see the first one's write and refuse
+    glReviewers = [{ id: 2, username: 'ann' }, { id: 3, username: 'bob' }]
+    const both = await Promise.allSettled([call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [4] }), call('reviews.setReviewers', { ...it, previous: [2, 3], ids: [5] })])
+    glReviewers = null
+    ok(both.filter((r) => r.status === 'fulfilled').length === 1, 'concurrent reviewer saves: one wins, the other is refused', JSON.stringify(both.map((r) => r.status)))
+    log.length = 0
+    for (const args of [{ ids: [0], previous: [2, 3] }, { previous: [2, 3] }, { ids: [], previous: [3] }]) {
+      const rejected = await call('reviews.setReviewers', { ...it, ...args }).then(() => false, () => true)
+      ok(rejected && !log.some((e) => e.method === 'PUT'), 'invalid or stale reviewer edit does not write', JSON.stringify(args))
+    }
     ok(det.comments.length === 1 && det.comments[0].file === 'b.txt', 'gitlab notes without system notes', JSON.stringify(det.comments))
   }
-  // diff + line comment
+  // diff + line comment + whole file content
   const d = await call('reviews.diff', it)
-  ok(d.diff.includes('diff --git'), 'reviews.diff', JSON.stringify(d))
+  ok(d.diff.includes('diff --git') && d.cut === false && Array.isArray(d.cutFiles) && d.cutFiles.length === 0 && d.head?.sha === HEAD_SHA && d.head?.repo === BASE_REPO && d.head?.pinned === (KIND === 'gitlab'), 'reviews.diff returns diff, cut, cutFiles and head', JSON.stringify(d))
+  // 1,500,001-char diff sets cut: true and survives answer.part chunking
+  diffOverride =
+    KIND === 'gitlab'
+      ? { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', source_project_id: 42, changes: [{ old_path: 'x.txt', new_path: 'x.txt', diff: '@@ -1 +1 @@\n+' + 'a'.repeat(1_500_001) }], diff_refs: { base_sha: 'b1000000', start_sha: 'a1000000', head_sha: HEAD_SHA } }
+      : 'diff --git a/x b/x\n' + 'a'.repeat(1_500_001)
+  const bigD = await callFull('reviews.diff', it)
+  diffOverride = null
+  ok(bigD.cut === true && bigD.diff.length === 1_500_000 && bigD.head?.sha === HEAD_SHA, 'reviews.diff over 1,500,000 chars sets cut: true (chunked)', JSON.stringify({ cut: bigD.cut, len: bigD.diff.length, head: bigD.head }))
+  if (KIND === 'gitlab') {
+    diffOverride = { title: 'MR', description: 'D', source_branch: 'feature', target_branch: 'main', source_project_id: 42, overflow: true, changes: [{ old_path: 'a.txt', new_path: 'a.txt', diff: '@@ -1 +1 @@\n-a\n+b\n' }], diff_refs: { base_sha: 'b1000000', start_sha: 'a1000000', head_sha: HEAD_SHA } }
+    const ov = await call('reviews.diff', it)
+    ok(ov.cut === true, 'gitlab overflow sets cut: true', JSON.stringify(ov))
+    diffOverride = {
+      title: 'MR',
+      description: 'D',
+      source_branch: 'feature',
+      target_branch: 'main',
+      source_project_id: 42,
+      overflow: false,
+      changes: [
+        { old_path: 'new.txt', new_path: 'new.txt', new_file: true, diff: '@@ -0,0 +1 @@\n+hi\n' },
+        { old_path: 'mid-big.txt', new_path: 'mid-big.txt', too_large: true, diff: '' },
+        { old_path: 'mid-col.txt', new_path: 'mid-col.txt', collapsed: true, diff: '' },
+        { old_path: 'del.txt', new_path: 'del.txt', deleted_file: true, diff: '@@ -1 +0,0 @@\n-bye\n' },
+        { old_path: 'old-only.txt', new_path: 'new-only.txt', renamed_file: true, diff: '' },
+        { old_path: 'dir/q"b\\c\té.txt', new_path: 'dir/q"b\\c\té.txt', diff: '@@ -1 +1 @@\n-1\n+2\n' }
+      ],
+      diff_refs: { base_sha: 'b1000000', start_sha: 'a1000000', head_sha: HEAD_SHA }
+    }
+    const gl = await call('reviews.diff', it)
+    const patchInput = { ...it, head: gl.head, diffRefs: gl.diffRefs, path: 'mid-col.txt' }
+    ok(JSON.stringify(gl.collapsedFiles) === '["mid-col.txt"]' && gl.diffRefs?.base_sha === 'b1000000', 'only recoverable GitLab files advertise a pinned patch')
+    const rawRefs = diffOverride.diff_refs
+    diffOverride = { diff_refs: { ...rawRefs, base_sha: 'cafebabe' }, changes: [] }
+    const pinned = { ...patchInput, diffRefs: { ...rawRefs, base_sha: 'deadbeef' } }
+    log.length = 0
+    const stale = await call('reviews.filePatch', pinned).catch((e) => e)
+    await call('reviews.filePatch', pinned).catch(() => {})
+    ok(stale.changed && log.length === 1, 'a changed merge base blocks recovery without repeated downloads')
+    diffOverride = { changes: [{ diff: 'x'.repeat(16 * 1024 * 1024) }] }
+    const oversized = { ...patchInput, diffRefs: { ...rawRefs, base_sha: 'deadcafe' } }
+    log.length = 0
+    const large = await call('reviews.filePatch', oversized).catch((e) => e)
+    await call('reviews.filePatch', oversized).catch(() => {})
+    ok(large.tooLarge && log.length === 1, 'an oversized raw response stays cut without repeated downloads')
+    diffOverride = { diff_refs: rawRefs, changes: [
+      { new_path: 'first.txt', new_file: true, diff: '@@ -0,0 +1 @@\n+' + 'x'.repeat(1_550_000) },
+      { new_path: 'mid-col.txt', new_file: true, diff: '@@ -0,0 +1 @@\n+restored' },
+      { new_path: 'last.txt', diff: '@@ -1 +1 @@\n-before\n+after' }
+    ] }
+    log.length = 0
+    const [restored, last] = await Promise.all([patchInput, { ...patchInput, path: 'last.txt' }].map((a) => call('reviews.filePatch', a)))
+    ok(restored.diff.endsWith('+restored') && restored.diff.length < 200 && last.diff.endsWith('+after') &&
+      log.filter((r) => r.url.endsWith('access_raw_diffs=true')).length === 1, 'concurrent selections share one raw diff and receive only their own patch beyond the panel cap')
+    diffOverride = null
+    ok(gl.cut === false && JSON.stringify(gl.cutFiles) === JSON.stringify(['mid-big.txt', 'mid-col.txt']), 'gitlab too_large and collapsed listed in cutFiles while cut stays false', JSON.stringify([gl.cut, gl.cutFiles]))
+    ok(
+      gl.diff.includes('new file mode 100644\n--- /dev/null\n+++ b/new.txt') &&
+        gl.diff.includes('deleted file mode 100644\n--- a/del.txt\n+++ /dev/null') &&
+        gl.diff.includes('diff --git a/old-only.txt b/new-only.txt\nrename from old-only.txt\nrename to new-only.txt') &&
+        gl.diff.includes('diff --git "a/dir/q\\"b\\\\c\\t\\303\\251.txt" "b/dir/q\\"b\\\\c\\t\\303\\251.txt"'),
+      'gitlab headers for new, deleted, renamed (empty diff) and git-quoted path',
+      gl.diff
+    )
+  }
+  // reviews.fileText: encoding, ref, git blob id (UTF-8 and Latin-1), fork fallback, gone fork, non-404, validation, 3 MB, binary, 20k lines
   log.length = 0
-  const lc = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit' }).catch((e) => e)
+  const ft = await call('reviews.fileText', { ...it, path: SPECIAL_PATH, head: d.head })
+  const wantUrl =
+    KIND === 'github'
+      ? `/repos/o/r/contents/${SPECIAL_ENC}?ref=${HEAD_SHA}`
+      : KIND === 'gitlab'
+        ? `/api/v4/projects/42/repository/files/${SPECIAL_ENC}/raw?ref=${HEAD_SHA}`
+        : `/2.0/repositories/ws/repo/src/${HEAD_SHA}/${SPECIAL_ENC}`
+  ok(
+    ft.text === 'line1\nline2\n' &&
+      ft.bytes === 12 &&
+      ft.id === hashObject(Buffer.from('line1\nline2\n')) &&
+      log.length === 1 &&
+      log[0].url === wantUrl &&
+      (KIND !== 'github' || log[0].accept === 'application/vnd.github.raw+json') &&
+      (KIND !== 'bitbucket' || log[0].accept === '*/*'),
+    'reviews.fileText content, exact path encoding, ref and blob id',
+    JSON.stringify([ft, log[0]?.url, wantUrl, log[0]?.accept])
+  )
+  const l1 = await call('reviews.fileText', { ...it, path: 'latin1.txt', head: d.head })
+  ok(l1.id === hashObject(LATIN1_BYTES) && l1.bytes === LATIN1_BYTES.length, 'reviews.fileText id matches git hash-object for Latin-1 non-UTF-8 bytes', JSON.stringify([l1.id, hashObject(LATIN1_BYTES), l1.bytes]))
+  log.length = 0
+  const fk = await call('reviews.fileText', { ...it, path: 'fork.txt', head: { sha: HEAD_SHA, repo: FORK_REPO, pinned: KIND === 'gitlab' } })
+  ok(fk.text === 'from fork\n' && log.length === 2 && log[0].url.includes(BASE_REPO) && log[1].url.includes(FORK_REPO), 'reviews.fileText asks base first then fork on 404', JSON.stringify([fk, log.map((x) => x.url)]))
+  log.length = 0
+  const gn = await call('reviews.fileText', { ...it, path: 'missing.txt', head: { sha: HEAD_SHA, repo: null } }).then(() => null, (e) => e)
+  ok(gn && /404|Not Found/.test(gn.message) && log.length === 1, 'reviews.fileText gone fork asks base only and rejects', JSON.stringify([gn?.message, log.map((x) => x.url)]))
+  log.length = 0
+  const e5 = await call('reviews.fileText', { ...it, path: 'err500.txt', head: { sha: HEAD_SHA, repo: FORK_REPO } }).then(() => null, (e) => e)
+  ok(e5 && /Internal boom/.test(e5.message) && log.length === 1, 'reviews.fileText non-404 error is not retried on fork', JSON.stringify([e5?.message, log.map((x) => x.url)]))
+  log.length = 0
+  const badPaths = ['', '/a', 'a//b', 'a/./b', 'a/../b', 'a/', 'a\0b', 'a\nb']
+  const badShas = ['', 'abc123', 'g'.repeat(10), '-abc1234', 'a'.repeat(65), null]
+  const badRepos = KIND === 'gitlab' ? ['0', '-1', 'abc', '42/foo', 0, ''] : ['onlyone', 'a/b/c', '../b', 'a/..', '-a/b', 'a/b?x=1', '']
+  let rejectedAll = true
+  for (const p of badPaths) if (await call('reviews.fileText', { ...it, path: p, head: d.head }).then(() => true, () => false)) rejectedAll = false
+  for (const s of badShas) if (await call('reviews.fileText', { ...it, path: 'a.txt', head: { sha: s, repo: BASE_REPO } }).then(() => true, () => false)) rejectedAll = false
+  for (const r of badRepos) if (await call('reviews.fileText', { ...it, path: 'a.txt', head: { sha: HEAD_SHA, repo: r } }).then(() => true, () => false)) rejectedAll = false
+  ok(rejectedAll && log.length === 0, 'reviews.fileText rejects invalid path, head.sha and head.repo before any request', JSON.stringify([rejectedAll, log.map((x) => x.url)]))
+  const big = await call('reviews.fileText', { ...it, path: 'huge.txt', head: d.head })
+  ok(big.tooLarge === true && !('text' in big), 'reviews.fileText 3 MB answer gives tooLarge', JSON.stringify(big))
+  const bin = await call('reviews.fileText', { ...it, path: 'bin.dat', head: d.head })
+  ok(bin.binary === true && !('text' in bin), 'reviews.fileText binary NUL gives binary', JSON.stringify(bin))
+  const ml = await call('reviews.fileText', { ...it, path: 'manylines.txt', head: d.head })
+  ok(ml.tooLarge === true && !('text' in ml), 'reviews.fileText over 20,000 lines gives tooLarge', JSON.stringify(ml))
+  log.length = 0
+  const stale = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit', headSha: 'f'.repeat(40) }).then(() => null, (e) => e)
+  ok(stale && !log.some((x) => x.method === 'POST'), 'a line comment on a revision that is no longer the head is refused', stale?.message || JSON.stringify(log.map((x) => x.method + ' ' + x.url)))
+  log.length = 0
+  const lc = await call('reviews.lineComment', { item: it, path: 'b.txt', line: 1, side: 'new', body: 'nit', headSha: d.head?.sha }).catch((e) => e)
   ok(lc?.ok, 'line comment', lc?.message)
   const lcPost = log.find((x) => x.method === 'POST')
-  if (KIND === 'github') ok(lcPost?.body?.commit_id === 'abc123' && lcPost.body.path === 'b.txt' && lcPost.body.side === 'RIGHT', 'github line comment body', JSON.stringify(lcPost))
+  if (KIND === 'github') ok(lcPost?.body?.commit_id === HEAD_SHA && lcPost.body.path === 'b.txt' && lcPost.body.side === 'RIGHT', 'github line comment body', JSON.stringify(lcPost))
   else if (KIND === 'bitbucket') ok(JSON.stringify(lcPost?.body) === JSON.stringify({ content: { raw: 'nit' }, inline: { path: 'b.txt', to: 1 } }), 'bitbucket line comment body', JSON.stringify(lcPost))
   else ok(lcPost?.body?.position?.old_path === 'a.txt' && lcPost.body.position.new_line === 1, 'gitlab renamed old_path', JSON.stringify(lcPost))
   if (KIND === 'bitbucket') {

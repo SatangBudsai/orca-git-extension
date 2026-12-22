@@ -375,7 +375,7 @@ function mountOverlay(overlay, dispose, stack = false) {
 }
 
 /** fields: [{ key, label, value, placeholder, type: 'text'|'textarea'|'select'|'check', options: [[value,label]], hint }] */
-function dialog({ title, message, fields = [], ok = t('OK'), danger = false, cancel = t('Cancel'), stack = false }) {
+function dialog({ title, message, content, fields = [], ok = t('OK'), danger = false, cancel = t('Cancel'), stack = false }) {
   if (stack) closeOverlays('.menu')
   else closeOverlays()
   return new Promise((resolve) => {
@@ -393,7 +393,7 @@ function dialog({ title, message, fields = [], ok = t('OK'), danger = false, can
       resolve(out)
     }
     const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && (e.preventDefault(), done(false))
-    append(form, [h('h3', null, title), message && h('p', null, message)])
+    append(form, [h('h3', null, title), message && h('p', null, message), content])
     for (const f of fields) {
       let el
       if (f.type === 'check') {
@@ -2617,10 +2617,18 @@ async function renderView({ force = false } = {}) {
   const caret = typing?.isConnected ? [typing.selectionStart, typing.selectionEnd] : null
   replaceView(main, el)
   el.querySelectorAll('.live-slot').forEach((s) => s.replaceWith(s._live))
-  if (typing && typing.isConnected && document.activeElement !== typing) {
-    typing.focus({ preventScroll: true })
+  // a field the new view built again (the commit message) takes over the focus and caret of the old one
+  const key = typing?.dataset.focusKey
+  const field = typing && !typing.isConnected && key ? el.querySelector(`[data-focus-key="${key}"]`) : typing
+  // with what was typed while the new view was being built
+  if (field && field !== typing && field.value !== typing.value) {
+    field.value = typing.value
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  if (field && field.isConnected && document.activeElement !== field) {
+    field.focus({ preventScroll: true })
     try {
-      if (caret) typing.setSelectionRange(caret[0], caret[1])
+      if (caret) field.setSelectionRange(caret[0], caret[1])
     } catch {}
   }
   if (state.sheets.length) placeSheet(state.sheets[state.sheets.length - 1].el)
@@ -2695,6 +2703,7 @@ function openSheet(title, body, actions = []) {
 }
 function closeSheet() {
   const gone = state.sheets.pop()
+  gone?.dispose?.()
   gone?.el.remove()
   if (gone?.dock) {
     state.history.open = null
@@ -2721,6 +2730,7 @@ document.addEventListener(
 )
 /** Drop every sheet (tab or repository switch). */
 function clearSheets() {
+  for (const sheet of state.sheets) sheet.dispose?.()
   state.sheets = []
   document.querySelectorAll('.sheet-host > .sheet').forEach((x) => x.remove())
   syncDock()
@@ -2821,53 +2831,163 @@ function splitHunks(text) {
   return hunks.map((x) => [...x.header, ...x.lines].join('\n') + '\n')
 }
 
+/*@compare-rows*/
+const UTF8_ENC = new TextEncoder()
+const UTF8_DEC = new TextDecoder()
+
+function unquoteGitPath(s) {
+  if (!(s.startsWith('"') && s.endsWith('"') && s.length >= 2)) return s
+  const bytes = []
+  const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+  for (let i = 1; i < s.length - 1; ) {
+    if (s[i] !== '\\') {
+      let j = i
+      while (j < s.length - 1 && s[j] !== '\\') j++
+      for (const b of UTF8_ENC.encode(s.slice(i, j))) bytes.push(b)
+      i = j
+      continue
+    }
+    const c = s[i + 1]
+    if (c >= '0' && c <= '7') {
+      const m = s.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)[0]
+      bytes.push(parseInt(m, 8))
+      i += 1 + m.length
+    } else if (c in esc) {
+      bytes.push(esc[c])
+      i += 2
+    } else {
+      for (const b of UTF8_ENC.encode(c)) bytes.push(b)
+      i += 2
+    }
+  }
+  return UTF8_DEC.decode(new Uint8Array(bytes))
+}
+
+function readGitToken(s, start) {
+  if (s[start] !== '"') return null
+  for (let i = start + 1; i < s.length; ) {
+    if (s[i] === '\\') i += 2
+    else if (s[i] === '"') return [unquoteGitPath(s.slice(start, i + 1)), i + 1]
+    else i++
+  }
+  return null
+}
+
+function parseDiffGitPaths(rest) {
+  if (rest.startsWith('"')) {
+    const t1 = readGitToken(rest, 0)
+    if (t1 && rest[t1[1]] === ' ') {
+      const second = rest.slice(t1[1] + 1)
+      const t2 = second.startsWith('"') ? readGitToken(second, 0)?.[0] : second
+      if (t2 != null) return [t1[0].replace(/^a\//, ''), t2.replace(/^b\//, '')]
+    }
+  } else if (rest.endsWith('"')) {
+    const idx = rest.indexOf(' "')
+    if (idx !== -1) {
+      const t2 = readGitToken(rest, idx + 1)?.[0]
+      if (t2 != null) return [rest.slice(0, idx).replace(/^a\//, ''), t2.replace(/^b\//, '')]
+    }
+  } else if (rest.startsWith('a/') && rest.length % 2 === 1) {
+    const mid = (rest.length - 1) >> 1
+    if (rest.startsWith(' b/', mid)) {
+      const p = rest.slice(2, mid)
+      if (p === rest.slice(mid + 3)) return [p, p]
+    }
+  }
+  const m = rest.match(/^a\/(.*) b\/(.*)$/)
+  return m ? [m[1], m[2]] : null
+}
+
 /** Parse a unified diff into files → hunks → lines. */
-function parseDiff(text) {
+function parseDiff(text, keepPaths = null) {
   const files = []
   let file = null
   let hunk = null
   let o = 0
   let n = 0
+  let oldSeen = 0
+  let newSeen = 0
   let patch = -1
   const newFile = () => {
-    file = { path: '', oldPath: '', badges: [], hunks: [], add: 0, del: 0, binary: false }
+    file = { path: '', oldPath: '', newId: undefined, badges: [], hunks: [], add: 0, del: 0, binary: false }
     files.push(file)
     hunk = null
+    oldSeen = 0
+    newSeen = 0
   }
-  for (const line of text.split('\n')) {
-    if (line.startsWith('diff --git')) {
+  for (const rawLine of text.split('\n')) {
+    const hline = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (hline.startsWith('diff --git')) {
       newFile()
-      const m = line.match(/^diff --git a\/(.*) b\/(.*)$/)
-      if (m) [file.oldPath, file.path] = [m[1], m[2]]
-    } else if (!file && (line.startsWith('--- ') || line.startsWith('@@'))) newFile()
+      const pair = parseDiffGitPaths(hline.slice(11))
+      if (pair) [file.oldPath, file.path] = pair
+      continue
+    }
+    const inHunk = hunk && (oldSeen < hunk.oldCount || newSeen < hunk.newCount)
+    if (!file && (hline.startsWith('--- ') || hline.startsWith('@@'))) newFile()
     if (!file) continue
-    if (line.startsWith('diff --git') || line.startsWith('index ')) continue
-    if (line.startsWith('--- ')) {
-      const p = line.slice(4).replace(/^a\//, '')
+    const pushHunkLine = () => {
+      if (rawLine.startsWith('+')) {
+        hunk.lines.push({ k: 'add', n: n++, t: rawLine.slice(1) })
+        file.add++
+        newSeen++
+      } else if (rawLine.startsWith('-')) {
+        hunk.lines.push({ k: 'del', o: o++, t: rawLine.slice(1) })
+        file.del++
+        oldSeen++
+      } else if (rawLine.startsWith(' ')) {
+        hunk.lines.push({ k: 'ctx', o: o++, n: n++, t: rawLine.slice(1) })
+        oldSeen++
+        newSeen++
+      } else if (rawLine.startsWith('\\')) {
+        hunk.lines.at(-1) && (hunk.lines.at(-1).noEol = true)
+      } else return false
+      return true
+    }
+    if (inHunk && pushHunkLine()) continue
+    if (hline.startsWith('index ')) {
+      const m = hline.match(/^index \S+\.\.([^\s]+)/)
+      if (m) file.newId = m[1]
+    } else if (hline.startsWith('--- ')) {
+      const p = unquoteGitPath(hline.slice(4).replace(/\t$/, '')).replace(/^a\//, '')
       if (p !== '/dev/null' && p !== 'NUL') file.oldPath = p
-    } else if (line.startsWith('+++ ')) {
-      const p = line.slice(4).replace(/^b\//, '')
+      else if (!file.badges.includes('new')) file.badges.push('new')
+    } else if (hline.startsWith('+++ ')) {
+      const p = unquoteGitPath(hline.slice(4).replace(/\t$/, '')).replace(/^b\//, '')
       if (p !== '/dev/null' && p !== 'NUL') file.path = p
-      else file.path = file.oldPath
-    } else if (line.startsWith('new file')) file.badges.push('new')
-    else if (line.startsWith('deleted file')) file.badges.push('deleted')
-    else if (line.startsWith('rename from') || line.startsWith('similarity')) !file.badges.includes('renamed') && file.badges.push('renamed')
-    else if (line.startsWith('Binary files')) file.binary = true
-    else if (line.startsWith('@@')) {
-      const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/)
+      else {
+        file.path = file.oldPath
+        if (file.oldPath && !file.badges.includes('deleted')) file.badges.push('deleted')
+      }
+    } else if (hline.startsWith('new file')) !file.badges.includes('new') && file.badges.push('new')
+    else if (hline.startsWith('deleted file')) !file.badges.includes('deleted') && file.badges.push('deleted')
+    else if (hline.startsWith('old mode ') || hline.startsWith('new mode ')) file.modeChanged = true
+    else if (hline.startsWith('rename from ')) {
+      !file.badges.includes('renamed') && file.badges.push('renamed')
+      file.oldPath = unquoteGitPath(hline.slice(12))
+    } else if (hline.startsWith('rename to ')) {
+      !file.badges.includes('renamed') && file.badges.push('renamed')
+      file.path = unquoteGitPath(hline.slice(10))
+    } else if (hline.startsWith('similarity')) !file.badges.includes('renamed') && file.badges.push('renamed')
+    else if (hline.startsWith('Binary files')) file.binary = true
+    else if (hline.startsWith('@@')) {
+      const m = hline.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/)
       if (m) [o, n] = [+m[1], +m[3]]
-      hunk = { oldStart: o, newStart: n, newCount: m ? +(m[4] ?? 1) : 0, oldCount: m ? +(m[2] ?? 1) : 0, context: m ? m[5] : line, lines: [], patch: ++patch }
+      hunk = { oldStart: o, newStart: n, newCount: m ? +(m[4] ?? 1) : 0, oldCount: m ? +(m[2] ?? 1) : 0, context: m ? m[5] : hline, lines: [], patch: ++patch }
+      oldSeen = 0
+      newSeen = 0
       file.hunks.push(hunk)
-    } else if (hunk && line.startsWith('+')) {
-      hunk.lines.push({ k: 'add', n: n++, t: line.slice(1) })
-      file.add++
-    } else if (hunk && line.startsWith('-')) {
-      hunk.lines.push({ k: 'del', o: o++, t: line.slice(1) })
-      file.del++
-    } else if (hunk && line.startsWith(' ')) hunk.lines.push({ k: 'ctx', o: o++, n: n++, t: line.slice(1) })
-    else if (hunk && line.startsWith('\\')) hunk.lines.at(-1) && (hunk.lines.at(-1).noEol = true)
+    } else if (hunk) pushHunkLine()
   }
-  return files.filter((f) => f.hunks.length || f.binary || f.badges.length)
+  return files.filter((f) => {
+    const standard = Boolean(f.hunks.length || f.binary || f.badges.length || f.modeChanged || (f.oldPath && f.path && f.oldPath !== f.path))
+    if (standard) return true
+    if (keepPaths && f.path && keepPaths.has(f.path)) {
+      f._cutStub = true
+      return true
+    }
+    return false
+  })
 }
 
 /** Text with the changed middle part marked, against its paired line (common prefix/suffix kept plain). */
@@ -2901,40 +3021,275 @@ function pairLines(lines) {
   return out
 }
 
+const stripCr = (s) => (s.endsWith('\r') ? s.slice(0, -1) : s)
+
+function splitLines(text) {
+  if (text === '') return []
+  const body = text.endsWith('\r\n') ? text.slice(0, -2) : text.endsWith('\n') ? text.slice(0, -1) : text
+  return body.split(/\r?\n/)
+}
+
+/** Classify a parsed diff file as added, deleted, renamed, or changed. */
+function fileKind(f) {
+  if (f.hunks.length === 1) {
+    const hk = f.hunks[0]
+    if (hk.oldStart === 0 && hk.oldCount === 0) return 'added'
+    if (hk.newStart === 0 && hk.newCount === 0) return 'deleted'
+  }
+  if (!f.hunks.length) {
+    if (f.badges.includes('new')) return 'added'
+    if (f.badges.includes('deleted')) return 'deleted'
+    if (f.oldPath !== f.path) return 'renamed'
+  }
+  return 'changed'
+}
+
+/** Build whole-file rows from a parsed diff file and its new-side text, verifying every hunk against the text. */
+function wholeRows(f, text, cut) {
+  if (cut) return { why: 'cut' }
+  if (!f || !f.hunks.length) return { why: 'mismatch' }
+  const textNoEol = text.length > 0 && !text.endsWith('\n')
+  const textLines = splitLines(text)
+  // only the headers prove a file new or deleted: a zero-context hunk at the top has the same shape (diff.context=0)
+  if (f.badges?.includes('deleted')) {
+    if (textLines.length !== 0) return { why: 'mismatch' }
+  }
+  if (f.badges?.includes('new')) {
+    const hk = f.hunks[0]
+    if (f.hunks.length !== 1 || hk.oldStart !== 0 || hk.oldCount !== 0 || hk.newStart !== 1 || hk.newCount !== textLines.length) {
+      return { why: 'mismatch' }
+    }
+  }
+  const out = []
+  let cursor = 1
+  let oldCursor = 1
+  let offset = 0
+  for (const hk of f.hunks) {
+    let oCnt = 0
+    let nCnt = 0
+    for (const ln of hk.lines) {
+      if (ln.k === 'del') oCnt++
+      else if (ln.k === 'add') nCnt++
+      else {
+        oCnt++
+        nCnt++
+      }
+    }
+    if (oCnt !== hk.oldCount || nCnt !== hk.newCount) return { why: 'mismatch' }
+    const minNew = hk.newCount === 0 ? cursor - 1 : cursor
+    const minOld = hk.oldCount === 0 ? oldCursor - 1 : oldCursor
+    if (hk.newStart < minNew || hk.oldStart < minOld) return { why: 'mismatch' }
+    if (hk.newCount === 0 ? hk.newStart > textLines.length : hk.newStart + hk.newCount - 1 > textLines.length) return { why: 'mismatch' }
+    const expectedOld = (hk.newCount === 0 ? hk.newStart + 1 : hk.newStart) - offset
+    if ((hk.oldCount === 0 ? hk.oldStart + 1 : hk.oldStart) !== expectedOld) return { why: 'mismatch' }
+
+    const fillEnd = hk.newCount === 0 ? hk.newStart : hk.newStart - 1
+    while (cursor <= fillEnd) {
+      out.push({ k: 'ctx', o: cursor - offset, n: cursor, t: textLines[cursor - 1] })
+      cursor++
+    }
+    for (const ln of hk.lines) {
+      if (ln.k !== 'del') {
+        if (ln.n < 1 || ln.n > textLines.length || stripCr(ln.t) !== textLines[ln.n - 1]) return { why: 'mismatch' }
+        if (ln.noEol && (ln.n !== textLines.length || !textNoEol)) return { why: 'mismatch' }
+        if (ln.n === textLines.length && textNoEol && !ln.noEol) return { why: 'mismatch' }
+      }
+      out.push(ln)
+    }
+    if (hk.newCount > 0) cursor = hk.newStart + hk.newCount
+    oldCursor = hk.oldStart + hk.oldCount
+    offset += hk.newCount - hk.oldCount
+  }
+  while (cursor <= textLines.length) {
+    out.push({ k: 'ctx', o: cursor - offset, n: cursor, t: textLines[cursor - 1] })
+    cursor++
+  }
+  return { lines: out }
+}
+
+/** Split whole-file rows into visible { lines } and folded { hidden } parts around changes. */
+function foldRows(lines, keep = 3, min = 8) {
+  const parts = []
+  let vis = []
+  const flush = () => {
+    if (vis.length) parts.push({ lines: vis }), (vis = [])
+  }
+  for (let i = 0; i < lines.length; ) {
+    if (lines[i].k !== 'ctx') {
+      vis.push(lines[i++])
+      continue
+    }
+    const start = i
+    while (i < lines.length && lines[i].k === 'ctx') i++
+    const left = start > 0 ? keep : 0
+    const right = i < lines.length ? keep : 0
+    const rest = i - start - left - right
+    if (rest > min) {
+      vis.push(...lines.slice(start, start + left))
+      flush()
+      parts.push({ hidden: lines.slice(start + left, i - right) })
+      vis.push(...lines.slice(i - right, i))
+    } else {
+      vis.push(...lines.slice(start, i))
+    }
+  }
+  flush()
+  return parts
+}
+
+/** Return line counts and UTF-8 byte sizes for old and new sides of a file. */
+function sideSize(f, text) {
+  const lines = splitLines(text)
+  const newLines = lines.length
+  const oldLines = Math.max(0, newLines - f.add + f.del)
+  let newBytes = newLines ? newLines - (text.endsWith('\n') ? 0 : 1) : 0
+  for (const line of lines) newBytes += UTF8_ENC.encode(line).length
+  let addBytes = 0
+  let delBytes = 0
+  for (const hk of f.hunks) {
+    for (const ln of hk.lines) {
+      if (ln.k === 'add') addBytes += UTF8_ENC.encode(stripCr(ln.t)).length + (ln.noEol ? 0 : 1)
+      else if (ln.k === 'del') delBytes += UTF8_ENC.encode(stripCr(ln.t)).length + (ln.noEol ? 0 : 1)
+    }
+  }
+  return { oldLines, newLines, oldBytes: Math.max(0, newBytes - addBytes + delBytes), newBytes }
+}
+/*@compare-rows-end*/
+
 /**
  * A readable diff: per file a header (+added −removed), hunks labelled by their lines, unified or
  * side by side (remembered), changed words marked, optional wrapping.
  * hunkActions: [{ label, icon, run(patch) }] on every hunk; onLine({ path, side, line, text }) makes lines clickable.
  */
-function renderDiff(text, hunkActions, { onLine, images } = {}) {
-  if (!text.trim()) return h('div', { class: 'empty' }, t('No changes to show (binary or identical file)'))
-  const files = parseDiff(text)
-  const patches = hunkActions?.length ? splitHunks(text) : []
+let cmpListSeq = 0
+
+function renderDiff(text, hunkActions, { onLine, images, keep, whole } = {}) {
+  if (!text.trim() && !whole?.cutFiles?.length) return h('div', { class: 'empty' }, t('No changes to show (binary or identical file)'))
+  const TRUNC_MARK = '\n… (truncated)'
+  const textCut = text.endsWith(TRUNC_MARK)
+  const cleanText = textCut ? text.slice(0, -TRUNC_MARK.length) : text
+  const cutPathSet = whole?.cutFiles?.length ? new Set(whole.cutFiles) : null
+  const files = parseDiff(cleanText, cutPathSet)
+  const cutFileSet = new Set()
+  if ((whole?.cut || textCut) && files.length) cutFileSet.add(files[files.length - 1])
+  if (whole?.cutFiles?.length) {
+    const byPath = new Map(files.map((f) => [f.path, f]))
+    for (const p of whole.cutFiles) {
+      const existing = byPath.get(p)
+      if (existing) {
+        cutFileSet.add(existing)
+      } else {
+        const stub = { path: p, oldPath: p, newId: undefined, badges: [], hunks: [], add: 0, del: 0, binary: false, _cutStub: true }
+        files.push(stub)
+        byPath.set(p, stub)
+        cutFileSet.add(stub)
+      }
+    }
+  }
+  const patches = hunkActions?.length ? splitHunks(cleanText) : []
+  if (textCut && patches.length) patches[patches.length - 1] = null
   const root = h('div', { class: 'dv' })
   const body = h('div')
+  const MIN_COMPARE = 720
+  const LIST_MIN = 160
+  const WHOLE_MAX_LINES = 20_000
+  const WHOLE_MAX_BYTES = 2 * 1024 * 1024
+  const wholeCache = new Map()
+  const wholeDone = new Map()
+  const patchCache = new Map()
+  let loadSeq = 0
   let mode = store.get('diffMode', 'unified')
   let wrapOn = store.get('diffWrap', false)
+  let wide = false
+  let measured = false
+  let ro = null
+  let hbarRo = null
+  let selIdx = -1
+  let listWidth = Number(store.get('compareListWidth', 260)) || 260
+  let syncListWidth = null
+  let cmpJump = null
+  const activeMode = () => (mode === 'compare' && !wide ? 'unified' : mode)
   const seg = h('div', { class: 'segmented' })
-  const wrapBtn = h('button', { class: 'btn sm dv-wrap', title: t('Wrap long lines') }, icon('layers', 12), t('Wrap'))
+  const wrapBtn = h('button', { type: 'button', class: 'btn sm dv-wrap', title: t('Wrap long lines') }, icon('layers', 12), t('Wrap'))
+  const prevChangeBtn = h('button', { type: 'button', class: 'btn sm cmp-nav-btn', title: t('Previous change'), 'aria-label': t('Previous change'), disabled: true, onClick: () => cmpJump?.(-1) }, icon('up', 13))
+  const nextChangeBtn = h('button', { type: 'button', class: 'btn sm cmp-nav-btn', title: t('Next change'), 'aria-label': t('Next change'), disabled: true, onClick: () => cmpJump?.(1) }, icon('down', 13))
+  const setNavEnabled = (on) => {
+    prevChangeBtn.disabled = !on
+    nextChangeBtn.disabled = !on
+  }
+  const cmpNavSlot = h('span', { class: 'cmp-nav', hidden: true })
+  const openSlot = h('span', { class: 'dv-open-slot' })
+  let openTargetPath = null
+  const openBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn sm',
+      onClick: () => openTargetPath && openRepoFile(openTargetPath)
+    },
+    icon('file', 12),
+    t('Open file')
+  )
+  const isDeletedFile = (f) => !f || f.badges.includes('deleted')
+  const updateOpenBtn = () => {
+    const cur = activeMode()
+    let target = null
+    if (cur === 'compare') {
+      const idx =
+        selIdx >= 0 && selIdx < files.length
+          ? selIdx
+          : files.length
+            ? Math.max(0, keep?.path ? files.findIndex((f) => f.path === keep.path) : 0)
+            : -1
+      const f = idx >= 0 ? files[idx] : null
+      if (f && !isDeletedFile(f)) target = f
+    } else if (files.length === 1 && !isDeletedFile(files[0])) {
+      target = files[0]
+    }
+    if (target) {
+      openTargetPath = target.path
+      openBtn.title = t('Open {file} in the editor', { file: target.path })
+      if (!openSlot.contains(openBtn)) openSlot.append(openBtn)
+    } else {
+      openTargetPath = null
+      clear(openSlot)
+    }
+  }
   const drawBar = () => {
-    clear(seg).append(
-      h('button', { class: mode === 'unified' ? 'on' : '', onClick: () => ((mode = 'unified'), store.set('diffMode', mode), draw()) }, t('Unified')),
-      h('button', { class: mode === 'split' ? 'on' : '', onClick: () => ((mode = 'split'), store.set('diffMode', mode), draw()) }, t('Split'))
-    )
+    const cur = activeMode()
+    const btns = [
+      h('button', { class: cur === 'unified' ? 'on' : '', onClick: () => ((mode = 'unified'), store.set('diffMode', mode), draw()) }, t('Unified')),
+      h('button', { class: cur === 'split' ? 'on' : '', onClick: () => ((mode = 'split'), store.set('diffMode', mode), draw()) }, t('Split'))
+    ]
+    if (wide) btns.push(h('button', { class: cur === 'compare' ? 'on' : '', onClick: () => ((mode = 'compare'), store.set('diffMode', mode), draw()) }, t('Compare')))
+    clear(seg).append(...btns)
     wrapBtn.classList.toggle('on', wrapOn)
+    if (cur === 'compare' && files.length > 0) {
+      if (!cmpNavSlot.contains(prevChangeBtn)) cmpNavSlot.append(prevChangeBtn, nextChangeBtn)
+      cmpNavSlot.hidden = false
+    } else {
+      clear(cmpNavSlot)
+      cmpNavSlot.hidden = true
+    }
+    updateOpenBtn()
   }
   wrapBtn.addEventListener('click', () => ((wrapOn = !wrapOn), store.set('diffWrap', wrapOn), draw()))
   const total = files.reduce((t, f) => [t[0] + f.add, t[1] + f.del], [0, 0])
+  const counts = (add, del) => [h('span', { class: 'a' }, `+${add}`), h('span', { class: 'd' }, `−${del}`)]
+  const totals = h('span', { class: 'dv-count' })
+  const updateTotals = () => clear(totals).append(...counts(...total), ...(cutFileSet.size ? ['…'] : []))
+  updateTotals()
   root.append(
     h(
       'div',
       { class: 'dv-bar' },
       seg,
       wrapBtn,
+      cmpNavSlot,
       h('span', { class: 'grow' }),
       files.length > 1 && h('span', { class: 'dim' }, t('{n} files', { n: files.length })),
-      files.length === 1 && !files[0].badges.includes('deleted') && h('button', { class: 'btn sm', title: t('Open {file} in the editor', { file: files[0].path }), onClick: () => openRepoFile(files[0].path) }, icon('file', 12), t('Open file')),
-      h('span', { class: 'dv-count' }, h('span', { class: 'a' }, `+${total[0]}`), h('span', { class: 'd' }, `−${total[1]}`))
+      openSlot,
+      totals
     ),
     body
   )
@@ -2952,12 +3307,861 @@ function renderDiff(text, hunkActions, { onLine, images } = {}) {
   // A huge file (a lockfile, generated code) shows its first lines; the rest on request.
   const MAX_LINES = 3000
   const expanded = new Set()
+  const fileBadgeKind = (f) => {
+    if (f.badges.includes('new')) return 'new'
+    if (f.badges.includes('deleted')) return 'deleted'
+    if (f.badges.includes('renamed') || (f.oldPath && f.oldPath !== f.path)) return 'renamed'
+    return ''
+  }
+  const updateFileMeta = (row, f) => {
+    if (!row) return
+    row.title = f.oldPath && f.oldPath !== f.path ? `${f.oldPath} → ${f.path}` : f.path
+    const bk = fileBadgeKind(f)
+    append(clear($('.cmp-file-meta', row)), [
+      bk && h('span', { class: `pill dv-${bk}` }, { new: t('new'), deleted: t('deleted'), renamed: t('renamed') }[bk]),
+      h('span', { class: 'dv-count' }, cutFileSet.has(f) && !f.hunks.length ? '…' : counts(f.add, f.del))
+    ])
+  }
+  const scrollToFirstChange = (panesEl, setTop) => {
+    const first = panesEl.querySelector('.cmp-line.add, .cmp-line.del, .ds-side.add, .ds-side.del')
+    if (!first) {
+      if (setTop) setTop(0)
+      else panesEl.scrollTop = 0
+      return
+    }
+    const pr = panesEl.getBoundingClientRect()
+    const fr = first.getBoundingClientRect()
+    const target = Math.max(0, panesEl.scrollTop + (fr.top - pr.top) / ZOOM - 40)
+    if (setTop) setTop(target)
+    else panesEl.scrollTop = target
+  }
+  const escHtml = (s) => (/[&<>]/.test(s) ? s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;')) : s)
+  const escAttr = (s) => escHtml(s).replace(/"/g, '&quot;')
+  const cmpRowCls = onLine ? ' commentable' : ''
+  const cmpRowAttrs = onLine ? ` role="button" tabindex="0" title="${escAttr(t('Click to comment on this line'))}"` : ''
+  const cmpOldLabel = onLine ? escAttr(t('Comment on old line {n}')) : ''
+  const cmpNewLabel = onLine ? escAttr(t('Comment on new line {n}')) : ''
+  const renderCmpLineHtml = (ln, side, extraCls = '') => {
+    if (!ln) return `<div class="cmp-line fill${extraCls}"><span class="n"></span><span class="c"></span></div>`
+    const num = side === 'old' ? ln.o : ln.n
+    const k = ln.k === 'add' || ln.k === 'del' ? ln.k : 'ctx'
+    const body = ln.mark
+      ? ln.mark.map((p) => (typeof p === 'string' ? escHtml(p) : `<mark>${escHtml(p.textContent)}</mark>`)).join('')
+      : escHtml(ln.t)
+    if (!onLine || !Number.isFinite(num)) return `<div class="cmp-line ${k}${extraCls}" data-n="${num}"><span class="n">${num}</span><span class="c">${body}</span></div>`
+    const snippet = ln.t ? `: ${escAttr(ln.t.slice(0, 120))}` : ''
+    const aria = (side === 'old' ? cmpOldLabel : cmpNewLabel).replace('{n}', String(num)) + snippet
+    return `<div class="cmp-line ${k}${extraCls}${cmpRowCls}" data-n="${num}"${cmpRowAttrs} aria-label="${aria}"><span class="n">${num}</span><span class="c">${body}</span></div>`
+  }
+  function drawCompare() {
+    if (!files.length) {
+      body.classList.remove('cmp-host')
+      syncListWidth = null
+      cmpJump = null
+      setNavEnabled(false)
+      clear(body)
+      return
+    }
+    if (selIdx < 0 || selIdx >= files.length) {
+      const idx = keep?.path ? files.findIndex((f) => f.path === keep.path) : -1
+      selIdx = idx >= 0 ? idx : 0
+    }
+    if (keep) keep.path = files[selIdx].path
+    updateOpenBtn()
+    body.classList.add('cmp-host')
+    const wrap = h('div', { class: 'cmp-body' })
+    const panesEl = h('div', { class: 'cmp-panes', role: 'region', tabindex: '0', 'aria-label': t('File diff') })
+    panesEl.addEventListener('keydown', (e) => {
+      if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) e.stopPropagation()
+    })
+    if (onLine) {
+      const openLine = (row) => {
+        if (!row || !panesEl.contains(row)) return
+        const sideEl = row.closest('.cmp-side')
+        const side = sideEl
+          ? (sideEl.classList.contains('old') ? 'old' : 'new')
+          : row.classList.contains('old')
+            ? 'old'
+            : row.classList.contains('new')
+              ? 'new'
+              : null
+        if (!side) return
+        const line = Number(row.dataset.n)
+        const text = row.querySelector('.c')?.textContent ?? ''
+        const f = files[selIdx]
+        if (!f || !Number.isFinite(line)) return
+        const prev = document.activeElement
+        Promise.resolve(onLine({ path: f.path, side, line, text })).finally(() => {
+          if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus({ preventScroll: true })
+        })
+      }
+      panesEl.addEventListener('click', (e) => {
+        const row = e.target.closest?.('.cmp-line.commentable')
+        if (!row) return
+        const sel = window.getSelection()
+        if (sel && !sel.isCollapsed && sel.containsNode(row, true)) return
+        openLine(row)
+      })
+      panesEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        const row = e.target.closest?.('.cmp-line.commentable')
+        if (!row || !panesEl.contains(row)) return
+        e.preventDefault()
+        e.stopPropagation()
+        openLine(row)
+      })
+    }
+
+    let panesRaf = 0
+    let onPaneScroll = null
+    let previewFile = null
+    panesEl.addEventListener('scroll', () => onPaneScroll?.(), { passive: true })
+    const drawPanes = (f, parts, note, moreEl) => {
+      if (panesRaf) {
+        cancelAnimationFrame(panesRaf)
+        panesRaf = 0
+      }
+      onPaneScroll = null
+      cmpJump = null
+      setNavEnabled(false)
+      hbarRo?.disconnect()
+      hbarRo = null
+      panesEl.style.removeProperty('--cmp-w-old')
+      panesEl.style.removeProperty('--cmp-w-new')
+      const frag = document.createDocumentFragment()
+      const kind = fileKind(f)
+      const isRenamed = kind === 'renamed' || f.badges.includes('renamed') || (f.oldPath && f.oldPath !== f.path)
+      if (isRenamed) {
+        frag.append(
+          h(
+            'div',
+            { class: 'cmp-paths' },
+            h('div', { class: 'cmp-path old mono', title: f.oldPath }, f.oldPath),
+            h('div', { class: 'cmp-path new mono', title: f.path }, f.path)
+          )
+        )
+      }
+      if (note) frag.append(note instanceof Node ? note : h('div', { class: 'dv-note cmp-note' }, note))
+      if (f.binary) {
+        frag.append((images && imagePreview(f, images)) || h('div', { class: 'dv-note' }, t('Binary file: no text to compare')))
+        clear(panesEl).append(frag)
+        panesEl.scrollTop = 0
+        return
+      }
+      if (!parts.length) {
+        if (!note) {
+          if (isRenamed) {
+            frag.append(h('div', { class: 'dv-note' }, t('File renamed with no content changes')))
+          } else if (kind === 'added' || kind === 'deleted') {
+            const msg = kind === 'added' ? t('Empty new file') : t('Empty deleted file')
+            frag.append(
+              h(
+                'div',
+                { class: 'cmp-block cmp-empty-block' },
+                h('div', { class: `cmp-side old${kind === 'added' ? ' empty-side' : ''}` }, kind === 'deleted' && h('div', { class: 'dv-note' }, msg)),
+                h('div', { class: `cmp-side new${kind === 'deleted' ? ' empty-side' : ''}` }, kind === 'added' && h('div', { class: 'dv-note' }, msg))
+              )
+            )
+          } else {
+            frag.append(h('div', { class: 'dv-note' }, t('No content changes')))
+          }
+        }
+        clear(panesEl).append(frag)
+        panesEl.scrollTop = 0
+        return
+      }
+      const CHUNK_SIZE = 400
+      const CHUNK_MIN = 500
+      const activeCols = []
+      const xPeers = []
+      const pendingX = new WeakMap()
+      const changes = []
+      let curChangeIdx = -1
+      let manualScroll = false
+      let autoScrollTarget = null
+      let autoScrollClearRaf = 0
+      const setPaneScrollTop = (y) => {
+        const max = Math.max(0, panesEl.scrollHeight - panesEl.clientHeight)
+        const clamped = Math.max(0, Math.min(y, max))
+        if (Math.abs(panesEl.scrollTop - clamped) <= 0.5) {
+          autoScrollTarget = null
+          return
+        }
+        autoScrollTarget = clamped
+        panesEl.scrollTop = clamped
+        autoScrollTarget = panesEl.scrollTop
+        if (autoScrollClearRaf) cancelAnimationFrame(autoScrollClearRaf)
+        autoScrollClearRaf = requestAnimationFrame(() => {
+          autoScrollClearRaf = requestAnimationFrame(() => {
+            autoScrollClearRaf = 0
+            autoScrollTarget = null
+          })
+        })
+      }
+      let hasChunks = false
+      let curScrollX = 0
+      const isColVisible = (c, pr) => {
+        const blk = c.parentElement
+        if (!blk?.classList.contains('cmp-chunk')) return true
+        const r = blk.getBoundingClientRect()
+        return r.bottom >= pr.top - 400 && r.top <= pr.bottom + 400
+      }
+      const setX = (el, x) => {
+        const prev = el.scrollLeft
+        if (Math.abs(prev - x) <= 0.5) return
+        el.scrollLeft = x
+        if (el.scrollLeft !== prev) pendingX.set(el, el.scrollLeft)
+      }
+      let syncingX = false
+      const syncX = (src) => {
+        if (syncingX) return
+        const x = src.scrollLeft
+        if (pendingX.has(src)) {
+          const exp = pendingX.get(src)
+          pendingX.delete(src)
+          if (Math.abs(x - exp) <= 1) return
+        }
+        syncingX = true
+        curScrollX = x
+        const pr = hasChunks ? panesEl.getBoundingClientRect() : null
+        for (const el of xPeers) {
+          if (el !== src && (!hasChunks || !el.parentElement?.classList.contains('cmp-chunk') || isColVisible(el, pr))) setX(el, x)
+        }
+        syncingX = false
+      }
+      const addPeer = (el) => {
+        xPeers.push(el)
+        el.addEventListener('scroll', () => syncX(el), { passive: true })
+      }
+      const registerCols = (oldCol, newCol) => {
+        if (!oldCol || !newCol) return
+        for (const c of [oldCol, newCol]) {
+          if (!c.classList.contains('empty-side')) {
+            activeCols.push(c)
+            addPeer(c)
+          }
+        }
+      }
+      const buildOneBlock = (pairs, start, end, chunked) => {
+        if (wrapOn) {
+          const block = document.createElement('div')
+          block.className = chunked ? 'cmp-block cmp-grid cmp-wchunk' : 'cmp-block cmp-grid'
+          if (chunked) block.style.setProperty('--cmp-h', `${(end - start) * 20}px`)
+          const partsHtml = new Array((end - start) * 2)
+          const oldExtra = kind === 'added' ? ' old empty-side' : ' old'
+          const newExtra = kind === 'deleted' ? ' new empty-side' : ' new'
+          for (let i = start; i < end; i++) {
+            const idx = (i - start) * 2
+            partsHtml[idx] = renderCmpLineHtml(kind === 'added' ? null : pairs[i].left, 'old', oldExtra)
+            partsHtml[idx + 1] = renderCmpLineHtml(kind === 'deleted' ? null : pairs[i].right, 'new', newExtra)
+          }
+          block.innerHTML = partsHtml.join('')
+          return { block, oldCol: null, newCol: null }
+        }
+        const oldCol = document.createElement('div')
+        oldCol.className = `cmp-side old${kind === 'added' ? ' empty-side' : ''}`
+        const newCol = document.createElement('div')
+        newCol.className = `cmp-side new${kind === 'deleted' ? ' empty-side' : ''}`
+        if (kind !== 'added') {
+          const oldLines = document.createElement('div')
+          oldLines.className = 'cmp-lines'
+          const partsHtml = new Array(end - start)
+          for (let i = start; i < end; i++) partsHtml[i - start] = renderCmpLineHtml(pairs[i].left, 'old')
+          oldLines.innerHTML = partsHtml.join('')
+          oldCol.append(oldLines)
+        }
+        if (kind !== 'deleted') {
+          const newLines = document.createElement('div')
+          newLines.className = 'cmp-lines'
+          const partsHtml = new Array(end - start)
+          for (let i = start; i < end; i++) partsHtml[i - start] = renderCmpLineHtml(pairs[i].right, 'new')
+          newLines.innerHTML = partsHtml.join('')
+          newCol.append(newLines)
+        }
+        const block = document.createElement('div')
+        block.className = chunked ? 'cmp-block cmp-chunk' : 'cmp-block'
+        if (chunked) block.style.setProperty('--cmp-h', `${(end - start) * 20}px`)
+        block.append(oldCol, newCol)
+        return { block, oldCol, newCol }
+      }
+      let hbarRaf = 0
+      const scheduleHbar = () => {
+        if (wrapOn || hbarRaf) return
+        hbarRaf = requestAnimationFrame(() => {
+          hbarRaf = 0
+          if (panesEl.isConnected) syncHbar?.()
+        })
+      }
+      const buildBlocks = (lines, collectChanges = false) => {
+        const pairs = pairLines(lines)
+        for (const pr of pairs) {
+          if (pr.changed && pr.left && pr.right) {
+            pr.left.mark = markChange(pr.left.t, pr.right.t)
+            pr.right.mark = markChange(pr.right.t, pr.left.t)
+          }
+        }
+        const outFrag = document.createDocumentFragment()
+        const cols = []
+        const chunked = pairs.length > CHUNK_MIN
+        if (chunked && !wrapOn) hasChunks = true
+        const step = chunked ? CHUNK_SIZE : pairs.length || 1
+        let activeRun = null
+        for (let i = 0; i < pairs.length; i += step) {
+          const end = Math.min(i + step, pairs.length)
+          const { block, oldCol, newCol } = buildOneBlock(pairs, i, end, chunked)
+          outFrag.append(block)
+          if (oldCol && newCol) cols.push([oldCol, newCol])
+          if (collectChanges) {
+            const oldKids = wrapOn ? null : oldCol?.firstElementChild?.children
+            const newKids = wrapOn ? null : newCol?.firstElementChild?.children
+            const gridKids = wrapOn ? block.children : null
+            for (let p = i; p < end; p++) {
+              const pr = pairs[p]
+              const isChg = pr.left?.k === 'del' || pr.right?.k === 'add'
+              if (!isChg) {
+                activeRun = null
+                continue
+              }
+              const local = p - i
+              const oldEl = wrapOn ? gridKids[local * 2] : oldKids?.[local] || null
+              const newEl = wrapOn ? gridKids[local * 2 + 1] : newKids?.[local] || null
+              if (!activeRun) {
+                const anchor =
+                  (pr.left?.k === 'del' && oldEl) ||
+                  (pr.right?.k === 'add' && newEl) ||
+                  oldEl ||
+                  newEl
+                activeRun = { anchor, els: [] }
+                changes.push(activeRun)
+              }
+              if (oldEl) activeRun.els.push(oldEl)
+              if (newEl) activeRun.els.push(newEl)
+            }
+          }
+        }
+        return { frag: outFrag, cols, chunked }
+      }
+      let syncHbar = null
+      let tailEl = null
+      let tailH = 0
+      let hasBlocksOrFolds = false
+      for (const part of parts) {
+        if (part.head != null) {
+          frag.append(
+            h(
+              'div',
+              { class: 'dv-hunk cmp-head' },
+              h('span', { class: 'dv-range' }, part.head),
+              part.context && h('span', { class: 'dv-ctx mono' }, part.context)
+            )
+          )
+        } else if (part.hidden) {
+          hasBlocksOrFolds = true
+          const hiddenLines = part.hidden
+          const btn = h('button', { type: 'button', class: 'cmp-fold' }, t('{n} hidden lines', { n: hiddenLines.length }))
+          btn.addEventListener('click', () => {
+            if (panesRaf) {
+              cancelAnimationFrame(panesRaf)
+              panesRaf = 0
+            }
+            const wasFocused = document.activeElement === btn
+            let anchor = btn.nextElementSibling
+            while (anchor && (anchor.classList.contains('cmp-hbar') || anchor.classList.contains('cmp-tail') || anchor.classList.contains('dv-more'))) {
+              anchor = anchor.nextElementSibling
+            }
+            const beforeTop = anchor ? anchor.getBoundingClientRect().top : null
+            const prevScroll = panesEl.scrollTop
+            const { frag: blockFrag, cols, chunked } = buildBlocks(hiddenLines, false)
+            btn.replaceWith(blockFrag)
+            for (const [oldCol, newCol] of cols) registerCols(oldCol, newCol)
+            if (!chunked) syncHbar?.()
+            if (anchor) {
+              const afterTop = anchor.getBoundingClientRect().top
+              const target = Math.max(0, panesEl.scrollTop + (afterTop - beforeTop) / ZOOM)
+              const maxScroll = Math.max(0, panesEl.scrollHeight - panesEl.clientHeight)
+              if (tailEl) {
+                if (target > maxScroll) {
+                  tailH += Math.ceil(target - maxScroll)
+                  tailEl.style.height = `${tailH}px`
+                } else if (tailH > 0) {
+                  tailH = Math.max(0, tailH - Math.floor(maxScroll - target))
+                  tailEl.style.height = tailH ? `${tailH}px` : ''
+                }
+              }
+              setPaneScrollTop(target)
+            } else if (tailEl && tailH > 0) {
+              const maxScroll = Math.max(0, panesEl.scrollHeight - panesEl.clientHeight)
+              if (maxScroll > prevScroll) {
+                tailH = Math.max(0, tailH - Math.floor(maxScroll - prevScroll))
+                tailEl.style.height = tailH ? `${tailH}px` : ''
+              }
+              setPaneScrollTop(prevScroll)
+            }
+            if (chunked) scheduleHbar()
+            if (wasFocused) panesEl.focus({ preventScroll: true })
+          })
+          frag.append(btn)
+        } else if (part.lines) {
+          hasBlocksOrFolds = true
+          const { frag: blockFrag, cols } = buildBlocks(part.lines, true)
+          for (const [oldCol, newCol] of cols) registerCols(oldCol, newCol)
+          frag.append(blockFrag)
+        }
+      }
+      if (moreEl) frag.append(moreEl)
+      if (hasBlocksOrFolds) {
+        tailEl = h('div', { class: 'cmp-tail', 'aria-hidden': 'true' })
+        frag.append(tailEl)
+        if (!wrapOn) {
+          const oldSpacer = h('div', { class: 'cmp-hspacer' })
+          const newSpacer = h('div', { class: 'cmp-hspacer' })
+          const hOld = h('div', { class: 'cmp-hscroll old' }, oldSpacer)
+          const hNew = h('div', { class: 'cmp-hscroll new' }, newSpacer)
+          const hbar = h('div', { class: 'cmp-hbar' }, hOld, hNew)
+          frag.append(hbar)
+          addPeer(hOld)
+          addPeer(hNew)
+          let maxChunkScroll = 0
+          let lastPaneW = 0
+          syncHbar = () => {
+            if (!hbar.isConnected) {
+              hbarRo?.disconnect()
+              hbarRo = null
+              return
+            }
+            const paneW = panesEl.clientWidth
+            if (paneW !== lastPaneW) {
+              maxChunkScroll = 0
+              lastPaneW = paneW
+            }
+            const pr = hasChunks ? panesEl.getBoundingClientRect() : null
+            const visCols = hasChunks ? activeCols.filter((c) => isColVisible(c, pr)) : activeCols
+            const curX = curScrollX || xPeers.reduce((m, el) => (el.parentElement?.classList.contains('cmp-chunk') ? m : Math.max(m, el.scrollLeft)), 0)
+            panesEl.style.removeProperty('--cmp-w-old')
+            panesEl.style.removeProperty('--cmp-w-new')
+            let maxScroll = 0
+            let oldW = 0
+            let newW = 0
+            for (const c of visCols) {
+              const cw = c.clientWidth
+              if (!oldW && c.classList.contains('old')) oldW = cw
+              if (!newW && c.classList.contains('new')) newW = cw
+              const sc = c.scrollWidth - cw
+              if (sc > maxScroll) maxScroll = sc
+            }
+            if (hasChunks) {
+              if (maxScroll > maxChunkScroll) maxChunkScroll = maxScroll
+              else maxScroll = maxChunkScroll
+            }
+            const hOldW = hOld.clientWidth
+            const hNewW = hNew.clientWidth
+            if (maxScroll > 0) {
+              panesEl.style.setProperty('--cmp-w-old', `${(oldW || hOldW) + maxScroll}px`)
+              panesEl.style.setProperty('--cmp-w-new', `${(newW || hNewW) + maxScroll}px`)
+            }
+            oldSpacer.style.width = maxScroll > 0 ? `${hOldW + maxScroll}px` : '0px'
+            newSpacer.style.width = maxScroll > 0 ? `${hNewW + maxScroll}px` : '0px'
+            if (curX > 0) {
+              const target = Math.min(curX, maxScroll)
+              curScrollX = target
+              for (const el of xPeers) {
+                if (!hasChunks || !el.parentElement?.classList.contains('cmp-chunk') || isColVisible(el, pr)) setX(el, target)
+              }
+            }
+          }
+          if (typeof ResizeObserver === 'function') {
+            hbarRo = new ResizeObserver(syncHbar)
+            hbarRo.observe(panesEl)
+          }
+        }
+        onPaneScroll = () => {
+          if (autoScrollTarget !== null && Math.abs(panesEl.scrollTop - autoScrollTarget) <= 1.5) {
+            autoScrollTarget = null
+          } else {
+            autoScrollTarget = null
+            manualScroll = true
+          }
+          if (!hasChunks) return
+          const pr = panesEl.getBoundingClientRect()
+          syncingX = true
+          for (const c of activeCols) {
+            if (c.parentElement?.classList.contains('cmp-chunk') && isColVisible(c, pr)) setX(c, curScrollX)
+          }
+          syncingX = false
+          scheduleHbar()
+        }
+      }
+      const JUMP_PAD = 40
+      setNavEnabled(changes.length > 0)
+      cmpJump = (dir) => {
+        if (!changes.length || !panesEl.isConnected) return
+        const pr = panesEl.getBoundingClientRect()
+        const pathsEl = panesEl.querySelector('.cmp-paths')
+        const topEdge = pr.top + (pathsEl ? pathsEl.getBoundingClientRect().height : 0)
+        const topOf = (i) => changes[i].anchor.getBoundingClientRect().top
+        const lastAbove = () => {
+          let lo = 0
+          let hi = changes.length
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1
+            if (topOf(mid) < topEdge - 1) lo = mid + 1
+            else hi = mid
+          }
+          return lo - 1
+        }
+        let nextIdx = -1
+        if (manualScroll) {
+          if (dir > 0) {
+            let lo = 0
+            let hi = changes.length
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1
+              if (topOf(mid) > topEdge + 1) hi = mid
+              else lo = mid + 1
+            }
+            if (lo < changes.length && lo === curChangeIdx && (topOf(lo) - topEdge) / ZOOM <= JUMP_PAD + 2) lo++
+            nextIdx = lo < changes.length ? lo : -1
+          } else {
+            nextIdx = lastAbove()
+          }
+        } else if (dir > 0) {
+          if (curChangeIdx < 0) nextIdx = 0
+          else if (curChangeIdx + 1 < changes.length) nextIdx = curChangeIdx + 1
+        } else {
+          if (curChangeIdx > 0) nextIdx = curChangeIdx - 1
+          else if (curChangeIdx < 0) nextIdx = lastAbove()
+        }
+        if (nextIdx < 0 || nextIdx >= changes.length) return
+        if (curChangeIdx >= 0 && changes[curChangeIdx]) {
+          for (const el of changes[curChangeIdx].els) el.classList.remove('cmp-cur')
+        }
+        curChangeIdx = nextIdx
+        const ch = changes[curChangeIdx]
+        for (const el of ch.els) el.classList.add('cmp-cur')
+        if (ch.anchor) {
+          const ar = ch.anchor.getBoundingClientRect()
+          const target = Math.max(0, panesEl.scrollTop + (ar.top - topEdge) / ZOOM - JUMP_PAD)
+          setPaneScrollTop(target)
+        }
+        manualScroll = false
+      }
+      // Keep the reader's line in place when the whole file replaces the patch preview.
+      const wasScrolled = panesEl.scrollTop > 0
+      let anchor = null
+      if (previewFile === f) {
+        anchor = $('.cmp-line:focus', panesEl)
+        if (!anchor && wasScrolled) {
+          const top = panesEl.getBoundingClientRect().top
+          anchor = [...panesEl.querySelectorAll('.cmp-line[data-n]')].find((el) => el.getBoundingClientRect().bottom > top)
+        }
+      }
+      const anchorTop = anchor?.getBoundingClientRect().top
+      const focused = anchor === document.activeElement
+      const side = anchor?.closest('.old') ? 'old' : 'new'
+      clear(panesEl).append(frag)
+      const line = anchor && $(`.${side}${wrapOn ? '' : ' '}.cmp-line[data-n="${anchor.dataset.n}"]`, panesEl)
+      if (line) {
+        if (focused) line.focus({ preventScroll: true })
+        setPaneScrollTop(panesEl.scrollTop + (line.getBoundingClientRect().top - anchorTop) / ZOOM)
+        manualScroll = true
+      } else if (wasScrolled) {
+        autoScrollTarget = 0
+        panesEl.scrollTop = 0
+        autoScrollClearRaf = requestAnimationFrame(() => {
+          autoScrollClearRaf = requestAnimationFrame(() => {
+            autoScrollClearRaf = 0
+            autoScrollTarget = null
+          })
+        })
+      } else {
+        panesEl.scrollTop = 0
+      }
+      panesRaf = requestAnimationFrame(() => {
+        panesRaf = 0
+        if (!panesEl.isConnected) return
+        if (!manualScroll) scrollToFirstChange(panesEl, setPaneScrollTop)
+        syncHbar?.()
+      })
+    }
+
+    const drawHunks = (f, note = null) => {
+      if (f.binary) return drawPanes(f, [], note)
+      const lineCount = f.hunks.reduce((acc, hk) => acc + hk.lines.length, 0)
+      let budget = expanded.has(f) ? Infinity : MAX_LINES
+      const parts = []
+      for (const hk of f.hunks) {
+        if (budget <= 0) break
+        const last = hk.newStart + Math.max(0, hk.newCount - 1)
+        const head = hk.newCount
+          ? last > hk.newStart
+            ? t('Lines {from}–{to}', { from: hk.newStart, to: last })
+            : t('Line {n}', { n: hk.newStart })
+          : t('Removed at line {n}', { n: hk.oldStart })
+        parts.push({ head, context: hk.context })
+        const lines = hk.lines.length > budget ? hk.lines.slice(0, budget) : hk.lines
+        budget -= lines.length
+        parts.push({ lines })
+      }
+      const moreEl =
+        !expanded.has(f) && lineCount > MAX_LINES
+          ? h(
+              'div',
+              { class: 'dv-note dv-more' },
+              t('Showing the first {shown} of {total} lines.', { shown: MAX_LINES, total: lineCount }) + ' ',
+              h('button', { class: 'btn sm', onClick: () => (expanded.add(f), drawHunks(f, note)) }, t('Show all {n} lines', { n: lineCount }))
+            )
+          : null
+      drawPanes(f, parts, note, moreEl)
+    }
+
+    const drawFileContent = (f) => {
+      const mySeq = ++loadSeq
+      previewFile = null
+      if (!whole) return drawHunks(f)
+      const current = () => mySeq === loadSeq && files[selIdx] === f && root.contains(panesEl) && activeMode() === 'compare'
+      const loading = () => h('div', { class: 'dv-note cmp-progress', role: 'status' }, t('Loading file…'))
+      const retry = (message) => drawHunks(f, [message, ' ', h('button', {
+        class: 'btn sm', type: 'button', onClick: () => {
+          panesEl.focus({ preventScroll: true })
+          wholeCache.delete(f)
+          wholeDone.delete(f)
+          drawFileContent(f)
+        }
+      }, t('Try again'))])
+      const noteLarge = () => t('This file is too large to show whole. Showing its changed parts.')
+      const noteChanged = () => t('This file changed after the diff was made. Refresh to see it whole.')
+      const noteCut = () => t('This diff was cut because it is very large. Showing the parts that arrived.')
+      const noteErr = (reason) => t('The whole file could not be loaded ({reason}). Showing its changed parts.', { reason })
+      if (f.binary) return drawPanes(f, [])
+      if (cutFileSet.has(f) && whole.collapsed?.has(f.path)) {
+        drawHunks(f, loading())
+        if (!patchCache.has(f)) patchCache.set(f, whole.patch(f))
+        patchCache.get(f).then(({ diff, changed, tooLarge, unavailable }) => {
+          if (!current()) return
+          if (changed) return drawHunks(f, t('The merge request changed. Reopen the diff to refresh it.'))
+          if (tooLarge || unavailable) return drawHunks(f, noteCut())
+          const [patch] = parseDiff(diff || '')
+          if (patch?.path !== f.path || (!patch.hunks.length && !patch.binary)) return drawHunks(f, noteCut())
+          total[0] += patch.add - f.add
+          total[1] += patch.del - f.del
+          Object.assign(f, patch, { _cutStub: false })
+          cutFileSet.delete(f)
+          patchCache.delete(f)
+          updateTotals()
+          updateFileMeta($('.cmp-file.sel', wrap), f)
+          updateOpenBtn()
+          drawFileContent(f)
+        }).catch((err) => {
+          patchCache.delete(f)
+          if (current()) retry(t('Could not load changes: {error}', { error: err.message }))
+        })
+        return
+      }
+      if (cutFileSet.has(f)) return drawHunks(f, noteCut())
+      const kind = fileKind(f)
+      if (!f.hunks.length) return drawPanes(f, [])
+      // the hunks are the whole file only when the headers say new or deleted, not from the hunk shape alone
+      if ((kind === 'added' && f.badges.includes('new')) || (kind === 'deleted' && f.badges.includes('deleted'))) {
+        let lines = 0
+        let bytes = 0
+        for (const hk of f.hunks) {
+          for (const ln of hk.lines) {
+            lines++
+            bytes += UTF8_ENC.encode(stripCr(ln.t)).length + (ln.noEol ? 0 : 1)
+            if (lines > WHOLE_MAX_LINES || bytes > WHOLE_MAX_BYTES) break
+          }
+          if (lines > WHOLE_MAX_LINES || bytes > WHOLE_MAX_BYTES) break
+        }
+        if (lines > WHOLE_MAX_LINES || bytes > WHOLE_MAX_BYTES) return drawHunks(f, noteLarge())
+        return drawPanes(f, f.hunks.map((hk) => ({ lines: hk.lines })))
+      }
+      const applyWholeResult = (settled) => {
+        if (!settled.ok) {
+          const reason = settled.val?.message || String(settled.val)
+          const transient = settled.val?.code === 'timeout' || /timed? ?out|network|could not be reached|temporar|ECONNRESET|HTTP (?:429|5\d\d)\b/i.test(reason)
+          return whole.preview && transient ? retry(noteErr(reason)) : drawHunks(f, noteErr(reason))
+        }
+        const ans = settled.val
+        if (!ans) return drawHunks(f, noteErr(t('empty response')))
+        if (ans.tooLarge) return drawHunks(f, noteLarge())
+        if (ans.binary) return drawHunks(f, noteErr(t('binary file')))
+        if (ans.bytes > WHOLE_MAX_BYTES) return drawHunks(f, noteLarge())
+        if (typeof ans.text !== 'string') return drawHunks(f, noteErr(t('invalid content')))
+        const sz = sideSize(f, ans.text)
+        if (Math.max(sz.oldLines, sz.newLines) > WHOLE_MAX_LINES || Math.max(sz.oldBytes, sz.newBytes) > WHOLE_MAX_BYTES) {
+          return drawHunks(f, noteLarge())
+        }
+        if (f.newId ? !(ans.id && ans.id.startsWith(f.newId)) : !whole.pinned) {
+          return drawHunks(f, noteChanged())
+        }
+        const res = wholeRows(f, ans.text, false)
+        if (res.why === 'cut') return drawHunks(f, noteCut())
+        if (res.why) return drawHunks(f, noteChanged())
+        drawPanes(f, foldRows(res.lines))
+      }
+      if (wholeDone.has(f)) return applyWholeResult(wholeDone.get(f))
+      if (whole.preview) {
+        drawHunks(f, loading())
+        previewFile = f
+      } else drawPanes(f, [],
+        h(
+          'div',
+          { class: 'cmp-loading', role: 'status', 'aria-live': 'polite' },
+          h('div', { class: 'inline-skeleton', 'aria-hidden': 'true' }, h('span'), h('span'), h('span')),
+          h('span', { class: 'cmp-loading-text' }, t('Loading file…'))
+        )
+      )
+      let p = wholeCache.get(f)
+      if (!p) {
+        try {
+          p = Promise.resolve(whole.get(f))
+        } catch (err) {
+          p = Promise.reject(err)
+        }
+        wholeCache.set(f, p)
+        p.then(
+          (val) => wholeDone.set(f, { ok: true, val }),
+          (err) => wholeDone.set(f, { ok: false, val: err })
+        )
+      }
+      p.then(
+        (val) => {
+          if (!current()) return
+          applyWholeResult({ ok: true, val })
+        },
+        (err) => {
+          if (!current()) return
+          applyWholeResult({ ok: false, val: err })
+        }
+      )
+    }
+
+    if (files.length > 1) {
+      const listId = ++cmpListSeq
+      const listEl = h('div', { class: 'cmp-list', role: 'listbox', tabindex: '0', 'aria-label': t('Changed files') })
+      const rows = []
+      const selectFile = (idx) => {
+        if (idx < 0 || idx >= files.length) return
+        selIdx = idx
+        if (keep) keep.path = files[selIdx].path
+        updateOpenBtn()
+        rows.forEach((r, i) => {
+          const on = i === selIdx
+          r.classList.toggle('sel', on)
+          r.setAttribute('aria-selected', on ? 'true' : 'false')
+        })
+        listEl.setAttribute('aria-activedescendant', rows[selIdx].id)
+        rows[selIdx].scrollIntoView({ block: 'nearest' })
+        drawFileContent(files[selIdx])
+      }
+      files.forEach((f, i) => {
+        const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : ''
+        const name = f.path.slice(dir.length)
+        const row = h(
+          'div',
+          {
+            id: `cmp-opt-${listId}-${i}`,
+            class: `cmp-file${i === selIdx ? ' sel' : ''}`,
+            role: 'option',
+            'aria-selected': i === selIdx ? 'true' : 'false',
+            'data-path': f.path,
+            onClick: () => {
+              selectFile(i)
+              listEl.focus({ preventScroll: true })
+            }
+          },
+          h('div', { class: 'cmp-file-main' }, h('span', { class: 'cmp-name' }, name), dir && h('span', { class: 'cmp-dir dim' }, dir)),
+          h('div', { class: 'cmp-file-meta' })
+        )
+        updateFileMeta(row, f)
+        rows.push(row)
+        listEl.append(row)
+      })
+      listEl.setAttribute('aria-activedescendant', rows[selIdx].id)
+      listEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+        e.preventDefault()
+        e.stopPropagation()
+        const next =
+          e.key === 'ArrowDown' ? Math.min(files.length - 1, selIdx + 1)
+          : e.key === 'ArrowUp' ? Math.max(0, selIdx - 1)
+          : e.key === 'Home' ? 0
+          : files.length - 1
+        if (next === selIdx) return
+        selectFile(next)
+      })
+
+      const grip = h('div', {
+        class: 'cmp-grip',
+        role: 'separator',
+        'aria-orientation': 'vertical',
+        tabindex: '0',
+        'aria-label': t('Resize file list'),
+        'aria-valuemin': String(LIST_MIN),
+        title: t('Drag to resize')
+      })
+      const maxListW = () => Math.max(LIST_MIN, Math.floor((root.parentElement?.clientWidth || root.clientWidth || 1000) / 2))
+      const applyW = (w) => {
+        const max = maxListW()
+        const cw = Math.round(Math.max(LIST_MIN, Math.min(w, max)))
+        listEl.style.width = `${cw}px`
+        grip.setAttribute('aria-valuemax', String(max))
+        grip.setAttribute('aria-valuenow', String(cw))
+        return cw
+      }
+      applyW(listWidth)
+      syncListWidth = () => applyW(listWidth)
+      grip.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        const start = listEl.offsetWidth
+        let last = start
+        dragEdge(e, grip, {
+          start,
+          size: (w) => {
+            last = applyW(w)
+            listWidth = last
+          },
+          done: () => store.set('compareListWidth', last)
+        })
+      })
+      grip.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+        e.preventDefault()
+        e.stopPropagation()
+        const step = e.shiftKey ? 40 : 16
+        const target =
+          e.key === 'ArrowLeft' ? listEl.offsetWidth - step
+          : e.key === 'ArrowRight' ? listEl.offsetWidth + step
+          : e.key === 'Home' ? LIST_MIN
+          : maxListW()
+        listWidth = applyW(target)
+        store.set('compareListWidth', listWidth)
+      })
+      wrap.append(listEl, grip, panesEl)
+    } else {
+      syncListWidth = null
+      wrap.append(panesEl)
+    }
+    clear(body).append(wrap)
+    drawFileContent(files[selIdx])
+  }
   function draw() {
+    const cur = activeMode()
     drawBar()
     root.classList.toggle('dv-wrapped', wrapOn)
-    root.classList.toggle('dv-split', mode === 'split')
+    root.classList.toggle('dv-split', cur === 'split')
+    root.classList.toggle('cmp', cur === 'compare')
+    if (cur === 'compare') return drawCompare()
+    loadSeq++
+    cmpJump = null
+    setNavEnabled(false)
+    hbarRo?.disconnect()
+    hbarRo = null
+    body.classList.remove('cmp-host')
+    syncListWidth = null
     const frag = document.createDocumentFragment()
     for (const f of files) {
+      if (f._cutStub) continue
       const showHead = files.length > 1 || !!onLine || f.badges.length > 0 // one plain file: the panel title names it
       const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : ''
       if (showHead) frag.append(
@@ -2998,7 +4202,7 @@ function renderDiff(text, hunkActions, { onLine, images } = {}) {
             pr.right.mark = markChange(pr.right.t, pr.left.t)
           }
         }
-        if (mode === 'split') {
+        if (cur === 'split') {
           for (const pr of pairs) {
             const lk = pr.left ? pr.left.k : 'none'
             const rk = pr.right ? (pr.right.k === 'ctx' && pr.left ? 'ctx' : pr.right.k) : 'none'
@@ -3037,7 +4241,35 @@ function renderDiff(text, hunkActions, { onLine, images } = {}) {
     }
     clear(body).append(frag)
   }
-  draw()
+  const attachHost = () => {
+    const host = root.parentElement
+    if (!host || !root.isConnected) {
+      if (!ro) requestAnimationFrame(() => root.isConnected && attachHost())
+      return
+    }
+    const syncWidth = () => {
+      // a sheet covered by another one is detached and comes back on Back: keep observing
+      if (!root.isConnected) return
+      const next = host.clientWidth >= MIN_COMPARE
+      const first = !measured
+      measured = true
+      if (!first && next === wide) {
+        if (wide && mode === 'compare') syncListWidth?.()
+        return
+      }
+      wide = next
+      if (mode === 'compare') draw()
+      else if (!first || wide) drawBar()
+    }
+    syncWidth()
+    if (typeof ResizeObserver === 'function' && !ro) {
+      ro = new ResizeObserver(syncWidth)
+      ro.observe(host)
+    }
+  }
+  if (mode === 'compare') drawBar()
+  else draw()
+  queueMicrotask(attachHost)
   return root
 }
 
@@ -3092,9 +4324,9 @@ function imagePreview(f, images) {
   return h('div', { class: 'img-preview' + (sides.length > 1 ? ' two' : '') }, ...sides)
 }
 
-async function showDiff(title, loader, actions = [], hunkActions, images) {
-  // In the Commit and Stash tabs the diff opens beside the list, not over it.
-  const pane = IN_TAB && (state.tab === 'changes' || state.tab === 'stash') ? document.querySelector('#main .diff-pane') : null
+async function showDiff(title, loader, actions = [], hunkActions, images, whole) {
+  // In the Commit and Stash tabs the diff opens beside the list, not over it (unless opened from inside an active sheet).
+  const pane = IN_TAB && !state.sheets.length && (state.tab === 'changes' || state.tab === 'stash') ? document.querySelector('#main .diff-pane') : null
   let sheet
   if (pane) {
     clear(pane).append(
@@ -3106,6 +4338,17 @@ async function showDiff(title, loader, actions = [], hunkActions, images) {
     openSheet(title, h('div', { class: 'empty' }, t('Loading…')), actions)
     sheet = state.sheets[state.sheets.length - 1]
   }
+  const keep = {}
+  const wholeOpt = whole
+    ? typeof whole.get === 'function'
+      ? whole
+      : {
+          get: (f) => {
+            const w = typeof whole === 'function' ? whole(f) : whole
+            return call('fileText', { ref: w.ref, file: f.path })
+          }
+        }
+    : undefined
   const load = async () => {
     try {
       const text = await loader()
@@ -3132,7 +4375,7 @@ async function showDiff(title, loader, actions = [], hunkActions, images) {
               return load()
             })
           })),
-          { images }
+          { images, keep, whole: wholeOpt }
         )
       )
     } catch (e) {
@@ -3245,6 +4488,7 @@ async function viewChanges() {
 
   // commit box
   const ta = h('textarea', {
+    'data-focus-key': 'commit-message',
     placeholder: st.branch ? t('Message for {branch} · Ctrl+Enter', { branch: st.branch }) : t('Commit message'),
     value: state.commitDraft,
     onInput: (e) => {
@@ -3429,7 +4673,7 @@ async function viewChanges() {
         fileRow(f, {
           staged: true,
           depth,
-          onClick: () => showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path] })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }),
+          onClick: () => showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path] })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }, { ref: ':' }),
           actions: [iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)), iconBtn('minus', t('Unstage'), () => run('unstage', { files: [f.path] }))]
         }),
       (inside) => [iconBtn('minus', t('Unstage'), () => run('unstage', { files: paths(inside) }))]
@@ -3452,7 +4696,8 @@ async function viewChanges() {
               () => call('diff', { file: f.path, untracked: f.untracked }),
               [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path] })))],
               f.untracked ? undefined : HUNK_STAGE,
-              { old: f.untracked ? null : ':', new: '' }
+              { old: f.untracked ? null : ':', new: '' },
+              { ref: '' }
             ),
           actions: [
             iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)),
@@ -4263,7 +5508,7 @@ function commitBody(c, { inline = false } = {}) {
     filesBox.append(
       h(
         'div',
-        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => call('commitFileDiff', { hash: c.hash, file: f.path }), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }) },
+        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => call('commitFileDiff', { hash: c.hash, file: f.path }), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash }) },
         h('span', { class: `status-letter s-${f.status}` }, f.status),
         h('span', { class: 'file-name' }, basename(f.path)),
         h('span', { class: 'file-dir grow' }, dirname(f.path)),
@@ -5129,7 +6374,7 @@ async function viewStash() {
     root.append(
       h(
         'div',
-        { class: 'item', title: s.subject, onClick: (e) => (root.querySelectorAll('.item.sel').forEach((x) => x.classList.remove('sel')), e.currentTarget.classList.add('sel'), showDiff(s.subject, () => call('stashShow', { ref: s.ref }), [iconBtn('check', t('Apply'), () => (closeSheet(), run('stashApply', { ref: s.ref }, { success: t('Applied') })))], undefined, { old: s.ref + '^1', new: s.ref })) },
+        { class: 'item', title: s.subject, onClick: (e) => (root.querySelectorAll('.item.sel').forEach((x) => x.classList.remove('sel')), e.currentTarget.classList.add('sel'), showDiff(s.subject, () => call('stashShow', { ref: s.ref }), [iconBtn('check', t('Apply'), () => (closeSheet(), run('stashApply', { ref: s.ref }, { success: t('Applied') })))], undefined, { old: s.ref + '^1', new: s.ref }, { ref: s.hash })) },
         icon('stash', 13),
         h(
           'div',
@@ -5761,7 +7006,7 @@ async function fileExplorer(file, tab = 'history', rev) {
         const text = await call('commitFileDiff', { hash: c.hash, file })
         clear(diff).append(
           h('div', { class: 'fx-diff-head' }, h('b', null, c.subject), h('span', { class: 'dim' }, ` · ${c.author} · ${ago(c.time)}`), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openCommit(c.hash) }, icon('commit', 12), t('Open commit')), h('button', { class: 'btn sm', onClick: () => go('blame', c.hash) }, icon('user', 12), t('Lines at this point'))),
-          renderDiff(text, null, { images: { old: c.parents?.[0] || null, new: c.hash } })
+          renderDiff(text, null, { images: { old: c.parents?.[0] || null, new: c.hash }, whole: { get: (f) => call('fileText', { ref: c.hash, file: f.path }) } })
         )
       } catch (e) {
         clear(diff).append(h('div', { class: 'empty' }, e.message))
@@ -5833,7 +7078,7 @@ function compareSheet(a, b) {
       wrap.append(
         h(
           'div',
-          { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(basename(f.path), () => call('compareFileDiff', { a, b, file: f.path }), [], undefined, { old: a, new: b }) },
+          { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(basename(f.path), () => call('compareFileDiff', { a, b, file: f.path }), [], undefined, { old: a, new: b }, { ref: b }) },
           h('span', { class: `status-letter s-${f.status}` }, f.status),
           h('span', { class: 'file-name' }, basename(f.path)),
           h('span', { class: 'file-dir grow' }, dirname(f.path))
@@ -6559,9 +7804,10 @@ function mrItem(local, remote, cur) {
  * Pick people (assignees, reviewers): chips plus a search box with a list of the project's members.
  * `value()` gives [{ id, username }].
  */
-function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
+function peoplePicker(placeholder, { me, meLabel = t('Assign to me'), inline = false } = {}) {
   let people = []
   let chosen = []
+  let single = false
   let open = false
   let active = 0
   const chips = h('div', { class: 'pp-chips' })
@@ -6594,10 +7840,14 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
     list.classList.toggle('hidden', !open)
   }
   function add(p) {
-    if (!chosen.some((c) => c.id === p.id)) chosen.push(p)
+    if (single) chosen = [p]
+    else if (!chosen.some((c) => c.id === p.id)) chosen.push(p)
+    const searched = input.value !== ''
     input.value = ''
     drawChips()
     drawList()
+    // a caller that searches on the server reloads the whole list for the now empty box
+    if (searched) input.dispatchEvent(new Event('input'))
   }
   function remove(p) {
     chosen = chosen.filter((c) => c.id !== p.id)
@@ -6605,7 +7855,7 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
     drawList()
   }
   input.addEventListener('focus', () => ((open = true), drawList()))
-  input.addEventListener('blur', () => ((open = false), drawList()))
+  if (!inline) input.addEventListener('blur', () => ((open = false), drawList()))
   input.addEventListener('input', () => ((active = 0), (open = true), drawList()))
   input.addEventListener('keydown', (e) => {
     const m = matches()
@@ -6613,13 +7863,14 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me') } = {}) {
     else if (e.key === 'ArrowUp') (e.preventDefault(), (active = Math.max(active - 1, 0)), drawList())
     else if (e.key === 'Enter' && open && m[active]) (e.preventDefault(), add(m[active]))
     else if (e.key === 'Backspace' && !input.value && chosen.length) remove(chosen[chosen.length - 1])
-    else if (e.key === 'Escape' && open) (e.stopPropagation(), (open = false), drawList())
+    else if (e.key === 'Escape' && open && !inline) (e.stopPropagation(), (open = false), drawList())
   })
   drawChips()
   return {
     el,
     meBtn,
-    setPeople(list2, me2) {
+    setPeople(list2, me2, onlyOne = false) {
+      single = onlyOne
       people = list2 || []
       me = me2 || me
       chosen = chosen.map((c) => people.find((p) => p.id === c.id) || c)
@@ -7681,7 +8932,8 @@ async function actOnReview(it, action, body, btn) {
     clear(btn).append(h('span', { class: 'spinner' }), t('Sending…'))
   }
   try {
-    await request('reviews.act', { ...it, ci: undefined, action, body }, 90000)
+    const result = await request('reviews.act', { ...it, ci: undefined, action, body }, 90000)
+    state.sheets.find((s) => s.reviewItem === it)?.posted(result?.comment)
     toast({ approve: t('Approved: {title}', { title: it.title }), changes: t('Changes requested: {title}', { title: it.title }), comment: t('Comment posted: {title}', { title: it.title }) }[action])
     if (action === 'approve' || action === 'changes') {
       const its = state.reviews?.items
@@ -7913,46 +9165,48 @@ const initials = (n) => (String(n || '?').replace(/[^A-Za-z0-9]/g, '')[0] || '?'
 async function reviewDetailSheet(it, tab = 'overview') {
   rvMarkSeen(it)
   const body = h('div', { class: 'mrd' }, h('div', { class: 'inline-skeleton', style: { margin: '16px' } }, h('span'), h('span'), h('span')))
-  openSheet(`${mrRef(it)} · ${it.title}`, body, [h('button', { class: 'btn sm', title: t('Open the {noun} in the browser', { noun: mrNoun(it) }), onClick: () => openLink(it.url) }, icon('open', 12), t('Open'))])
+  const refresh = h('button', { class: 'btn sm mrd-refresh', title: t('Refresh'), onClick: () => reread('manual') }, icon('refresh', 12), t('Refresh'))
+  openSheet(`${mrRef(it)} · ${it.title}`, body, [refresh, h('button', { class: 'btn sm', title: t('Open the {noun} in the browser', { noun: mrNoun(it) }), onClick: () => openLink(it.url) }, icon('open', 12), t('Open'))])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet', 'mr-detail')
   placeSheet(sheet.el)
   let d
-  try {
-    d = await request('reviews.detail', { ...it, ci: undefined }, 90000)
-  } catch (e) {
-    if (!sheet.el.isConnected) return
-    return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message), h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', onClick: () => openLink(it.url) }, icon('open', 12), t('Open in the browser'))))])
-  }
-  if (!sheet.el.isConnected) return
+  let newest = true
+  let reading = false
+  let mergeBusy = false
+  let lastRead = 0
+  let revision = 0
+  const posted = new Map()
+  const choices = {}
   const own = isOwnMr(it)
   const localRepo = !!(state.status && (it.inOpenRepo || (state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))))
-  const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open')
-
-  const head = h(
-    'div',
-    { class: 'mrd-head' },
-    h('h2', { class: 'mrd-title' }, d.title, h('span', { class: 'mrd-ref mono' }, ` ${mrRef(it)}`)),
-    h(
+  function heading() {
+    const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open')
+    const ci = d.merge?.ci || it.ci
+    return h(
       'div',
-      { class: 'mrd-meta' },
-      h('span', { class: `mrd-state s-${d.draft && d.state === 'open' ? 'draft' : d.state}` }, stateLabel),
-      d.source && h('span', { class: 'mrd-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.source)), icon('right', 12), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.target))),
-      h('span', { class: 'dim' }, t('{author} · opened {ago} · {repo}', { author: d.author, ago: ago(d.created), repo: it.repo })),
-      it.ci && h('button', { class: `ci ci-${it.ci}`, title: t('See the pipeline'), onClick: () => go('pipeline') }, ciBusy(it) ? h('span', { class: 'spinner sm' }) : ciIcon(it.ci), `CI ${it.ci}`),
-      d.state === 'open' && d.myApproved && h('span', { class: 'pill rv-waiting' }, icon('check', 10), t('Approved · waiting merge'))
+      { class: 'mrd-head' },
+      h('h2', { class: 'mrd-title' }, d.title, h('span', { class: 'mrd-ref mono' }, ` ${mrRef(it)}`)),
+      h(
+        'div',
+        { class: 'mrd-meta' },
+        h('span', { class: `mrd-state s-${d.draft && d.state === 'open' ? 'draft' : d.state}` }, stateLabel),
+        d.source && h('span', { class: 'mrd-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.source)), icon('right', 12), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.target))),
+        h('span', { class: 'dim' }, t('{author} · opened {ago} · {repo}', { author: d.author, ago: ago(d.created), repo: it.repo })),
+        ci && h('button', { class: `ci ci-${ci}`, title: t('See the pipeline'), onClick: () => go('pipeline') }, ciBusy({ ci }) ? h('span', { class: 'spinner sm' }) : ciIcon(ci), `CI ${ci}`),
+        d.state === 'open' && d.myApproved && h('span', { class: 'pill rv-waiting' }, icon('check', 10), t('Approved · waiting merge'))
+      )
     )
-  )
-  const counts = { commits: d.commits.length, changes: d.stats.files }
+  }
   const tabs = h('div', { class: 'mrd-tabs', role: 'tablist' })
   const pane = h('div', { class: 'mrd-pane' })
-  const TABS_MR = [
-    ['overview', t('Overview')],
-    ['commits', t('Commits'), counts.commits],
-    ['changes', t('Changes'), counts.changes],
-    ['pipeline', t('Pipeline')]
-  ]
   function drawTabs(cur) {
+    const TABS_MR = [
+      ['overview', t('Overview')],
+      ['commits', t('Commits'), d.commits.length],
+      ['changes', t('Changes'), d.stats.files],
+      ['pipeline', t('Pipeline')]
+    ]
     clear(tabs)
     for (const [id, label, n] of TABS_MR) tabs.append(h('button', { class: `mrd-tab ${cur === id ? 'on' : ''}`, role: 'tab', 'aria-selected': cur === id, onClick: () => go(id) }, label, n != null && h('span', { class: 'mrd-count mono' }, String(n))))
   }
@@ -7963,55 +9217,153 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (localRepo && d.headSha) return openPipelines({ sha: d.headSha, branch: d.source })
       return openLink(it.provider === 'github' ? `${d.url}/checks` : it.provider === 'bitbucket' ? `${d.url.replace(/\/pull-requests\/\d+\/?$/, '')}/pipelines` : `${d.url}/pipelines`)
     }
+    tab = id
     drawTabs(id)
     clear(pane).append(id === 'commits' ? commitsPane() : overviewPane())
   }
 
-  // Comments that land while the detail is open show by themselves: it is read again every minute while the
-  // panel is in view, and when the panel comes back into view (a hidden Orca tab may only shrink to nothing,
-  // so a resize counts). Only the Activity block is redrawn, so the tab, the scroll and the ticked merge options stay.
-  let rereading = false
-  let rereadAt = Date.now()
-  const rereadStop = () => (clearInterval(rereadTimer), document.removeEventListener('visibilitychange', reread), window.removeEventListener('resize', reread))
-  async function reread(ev) {
-    if (!state.sheets.includes(sheet)) return rereadStop()
-    // a resize comes in bursts while a pane is dragged: one read per 10 s from those
-    if (rereading || !isShown() || (ev?.type === 'resize' && Date.now() - rereadAt < 10000)) return
-    rereading = true
-    rereadAt = Date.now()
+  const visible = () => sheet.el.isConnected && isShown()
+  const poll = (e) => {
+    if (!visible() || reading || mergeBusy || (e?.type === 'resize' && Date.now() - lastRead < 10000)) return
+    reread('poll')
+  }
+  const timer = setInterval(poll, 15000)
+  document.addEventListener('visibilitychange', poll)
+  window.addEventListener('resize', poll)
+  sheet.dispose = () => {
+    revision++
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', poll)
+    window.removeEventListener('resize', poll)
+  }
+  sheet.reviewItem = it
+  sheet.posted = (comment) => {
+    if (comment?.id != null && d && !d.comments.some((c) => c.id === comment.id)) {
+      posted.set(comment.id, comment)
+      d.comments.unshift(comment)
+      pane.querySelector('.mrd-activity')?.replaceWith(activityBlock())
+      if (visible()) {
+        const row = pane.querySelector(`.mrd-comment[data-note-id="${CSS.escape(String(comment.id))}"]`)
+        row?.scrollIntoView({ block: 'center' })
+      }
+    }
+    reread('posted')
+  }
+  async function reread(reason) {
+    const seq = ++revision
+    reading = true
+    lastRead = Date.now()
+    if (reason === 'manual' || !d) {
+      refresh.disabled = true
+      clear(refresh).append(h('span', { class: 'spinner sm' }), t('Refresh'))
+    }
     try {
       const now = await request('reviews.detail', { ...it, ci: undefined }, 90000)
-      // shortcut: fewer comments than shown is taken as a comments request that failed (the worker answers with what it
-      // got), so a deleted comment stays until the detail is reopened; have the worker say whether it read them all if that matters
-      if (now.comments.length < d.comments.length || JSON.stringify(now.comments) === JSON.stringify(d.comments)) return
-      d.comments = now.comments
-      pane.querySelector('.mrd-activity')?.replaceWith(activityBlock())
-    } catch {
-      // not answered this time: the comments shown stay, the next minute asks again
+      if (seq !== revision || mergeBusy) return
+      if (d && now.commentsUnavailable) {
+        now.comments = d.comments
+      } else {
+        // GitLab's notes list can lag behind a successful POST.
+        for (const c of now.comments) posted.delete(c.id)
+        now.comments.unshift(...posted.values())
+      }
+      const { comments, ...meta } = now
+      const { comments: oldComments, ...oldMeta } = d || {}
+      d = now
+      if (reason === 'action' || JSON.stringify(meta) !== JSON.stringify(oldMeta)) drawDetail()
+      else if (JSON.stringify(comments) !== JSON.stringify(oldComments)) pane.querySelector('.mrd-activity')?.replaceWith(activityBlock())
+    } catch (e) {
+      if (seq !== revision) return
+      if (!d) append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message), h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', onClick: () => openLink(it.url) }, icon('open', 12), t('Open in the browser'))))])
+      else if (reason !== 'poll') toast(e.message, 'error')
     } finally {
-      rereading = false
+      if (seq === revision) {
+        reading = false
+        refresh.disabled = mergeBusy
+        clear(refresh).append(icon('refresh', 12), t('Refresh'))
+      }
     }
   }
-  const rereadTimer = setInterval(reread, 60000)
-  document.addEventListener('visibilitychange', reread)
-  window.addEventListener('resize', reread)
+
+  async function editReviewers() {
+    const original = d.reviewers.map((r) => ({ id: r.id, username: r.name, name: r.name }))
+    const picker = peoplePicker(t('Search…'), { inline: true })
+    picker.set(original)
+    const search = $('.pp-input', picker.el)
+    search.setAttribute('aria-label', t('Reviewers'))
+    const status = h('div', { class: 'hint', role: 'status' })
+    const content = h('div', { class: 'field mrd-picker' }, picker.el, status)
+    let timer, seq = 0
+    async function load(query) {
+      const id = ++seq
+      status.textContent = t('Loading members…')
+      try {
+        const { people, singleReviewer } = await request('reviews.members', { ...it, ci: undefined, query })
+        if (id !== seq) return
+        picker.setPeople(people.filter((p) => p.username !== d.author), null, singleReviewer)
+        status.textContent = singleReviewer ? t('This GitLab server allows one reviewer. Choosing another replaces the current reviewer.') : ''
+      } catch (e) {
+        if (id === seq) status.textContent = t('Could not load members: {error}', { error: e.message })
+      }
+    }
+    search.addEventListener('input', () => {
+      clearTimeout(timer)
+      seq++
+      timer = setTimeout(() => load(search.value.trim()), 300)
+    })
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') e.preventDefault()
+    })
+    load('')
+    const saved = await dialog({ title: t('Edit reviewers'), content, ok: t('Save') })
+    clearTimeout(timer)
+    seq++
+    if (!saved || !state.sheets.includes(sheet)) return
+    const previous = original.map((r) => r.id)
+    const ids = picker.value().map((r) => r.id)
+    if (previous.length === ids.length && previous.every((id) => ids.includes(id))) return
+    try {
+      setBusy(1)
+      const result = await request('reviews.setReviewers', { ...it, ci: undefined, previous, ids }, 90000)
+      if (result.partial) toast(t('GitLab skipped some reviewers. Check the saved list.'), 'error')
+      if (state.sheets.includes(sheet)) {
+        d.reviewers = result.reviewers.map((r) => ({ ...r, state: d.approvals.names?.includes(r.name) ? 'approved' : 'pending' }))
+        drawDetail()
+      }
+      refreshReviewsAfterAction()
+    } catch (e) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(-1)
+      if (state.sheets.includes(sheet)) await reread('saved')
+    }
+  }
 
   function person(name, extra) {
     return h('div', { class: 'mrd-person' }, h('span', { class: 'mrd-avatar' }, initials(name)), h('span', { class: 'grow ellipsis' }, name), extra)
   }
   function activityBlock() {
+    const sorted = [...d.comments].sort((a, b) => (newest ? -1 : 1) * (a.at - b.at || (a.id || 0) - (b.id || 0)))
+    const order = h('button', {
+      type: 'button', class: 'btn sm mrd-sort', title: newest ? t('Oldest first') : t('Newest first'),
+      onClick: () => {
+        newest = !newest
+        order.closest('.mrd-activity').replaceWith(activityBlock())
+        $('.mrd-sort', pane).focus({ preventScroll: true })
+      }
+    }, icon(newest ? 'down' : 'up', 12), newest ? t('Newest first') : t('Oldest first'))
     return h(
       'div',
       { class: 'mrd-activity' },
-      h('div', { class: 'section-head mrd-sec' }, t('Activity'), h('span', { class: 'count' }, d.comments.length)),
+      h('div', { class: 'section-head mrd-sec' }, t('Activity'), h('span', { class: 'count' }, d.comments.length), h('span', { class: 'grow' }), order),
       d.comments.length
         ? h(
             'div',
             { class: 'mrd-thread' },
-            d.comments.map((c) =>
+            sorted.map((c) =>
               h(
                 'div',
-                { class: `mrd-comment ${c.kind ? 'k-' + c.kind : ''}` },
+                { class: `mrd-comment ${c.kind ? 'k-' + c.kind : ''}`, 'data-note-id': c.id },
                 h('span', { class: 'mrd-avatar' }, initials(c.author)),
                 h(
                   'div',
@@ -8047,7 +9399,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       { class: 'mrd-side' },
       h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Opened by')), person(d.author || it.author || '?', h('span', { class: 'dim mrd-when-small' }, ago(d.created)))),
       h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Approvals')), h('div', { class: 'mrd-big' }, d.approvals.required ? t('{given} of {required}', { given: d.approvals.given, required: d.approvals.required }) : String(d.approvals.given), h('span', { class: 'dim' }, d.approvals.required ? ' ' + t('approved') : d.approvals.given === 1 ? ' ' + t('approval') : ' ' + t('approvals')))),
-      h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Reviewers')), d.reviewers.length ? d.reviewers.map((r) => person(r.name, stateIcon(r.state))) : h('div', { class: 'dim' }, t('None'))),
+      h('div', { class: 'mrd-box mrd-reviewers' },
+        h('div', { class: 'mrd-label' }, t('Reviewers'),
+          it.provider === 'gitlab' && d.state === 'open' && h('button', { type: 'button', class: 'link-btn mrd-edit-reviewers', 'aria-label': t('Edit reviewers'), onClick: editReviewers }, t('Edit'))),
+        d.reviewers.length ? d.reviewers.map((r) => person(r.name, stateIcon(r.state))) : h('div', { class: 'dim' }, t('None'))),
       // Bitbucket has no assignees
       it.provider !== 'bitbucket' && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Assignees')), d.assignees.length ? d.assignees.map((a) => person(a)) : h('div', { class: 'dim' }, t('None'))),
       d.labels.length > 0 && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Labels')), h('div', { class: 'mrd-labels' }, d.labels.map((l) => h('span', { class: 'pill role' }, l)))),
@@ -8060,25 +9415,39 @@ async function reviewDetailSheet(it, tab = 'overview') {
   function mergeWidget() {
     const m = d.merge || {}
     const ci = m.ci || it.ci
+    const target = d.target ? ' ' + t('into {branch}', { branch: d.target }) : ''
     const open = d.state === 'open'
     const rowEl = (cls, ic, ...kids) => h('div', { class: `mrw-row ${cls}` }, h('span', { class: 'mrw-ic' }, ic), ...kids)
     const busy = (b, text) => ((b.disabled = true), clear(b).append(h('span', { class: 'spinner' }), text))
     async function act(b, action, options, text) {
       const keep = [...b.childNodes]
-      busy(b, text)
+      if (mergeBusy) return
+      mergeBusy = true
+      refresh.disabled = true
       try {
+        if (action === 'merge' && !options.auto) {
+          const message = d.title + (options.squash ? '\n' + t('Commits are squashed into one.') : '') + (options.removeSource ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : '')
+          if (!(await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), message, t('Merge'))) || !b.isConnected) return
+        }
+        busy(b, text)
         const r = await doReviewAction(it, action, options)
         widget.classList.add(`mrw-done-${action}`)
         toast({ approve: t('Approved: {title}', { title: it.title }), unapprove: t('Approval revoked: {title}', { title: it.title }), merge: r?.state === 'auto' ? t('Set to merge when the pipeline passes: {title}', { title: it.title }) : t('Merged: {title}', { title: it.title }) }[action])
         await new Promise((res) => setTimeout(res, 600))
         refreshReviewsAfterAction()
-        if (state.sheets.includes(sheet)) (closeSheet(), reviewDetailSheet(it))
+        if (state.sheets.includes(sheet)) {
+          mergeBusy = false
+          await reread('action')
+        }
       } catch (e) {
         toast(e.message, 'error')
         b.disabled = false
         clear(b).append(...keep)
         widget.classList.add('rv-shake')
         setTimeout(() => widget.classList.remove('rv-shake'), 600)
+      } finally {
+        mergeBusy = false
+        refresh.disabled = false
       }
     }
     const rows = []
@@ -8086,7 +9455,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       rows.push(
         rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', null, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn sm', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
       )
-    const approvedBy = d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
+    const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
     const apText = approvedBy.length
       ? [h('b', null, t('Approved by {names}', { names: approvedBy.join(', ') })), need ? h('span', { class: 'dim' }, ' · ' + t('{given} of {need} required', { given: d.approvals.given, need })) : null]
@@ -8108,11 +9477,12 @@ async function reviewDetailSheet(it, tab = 'overview') {
     if (!open) rows.push(rowEl(d.state === 'merged' ? 'merged' : '', icon(d.state === 'merged' ? 'merge' : 'x', 13), h('span', { class: 'grow' }, h('b', null, d.state === 'merged' ? t('Merged') : t('Closed')))))
     else {
       const squash = h('input', { type: 'checkbox' })
-      squash.checked = !!m.squash
+      squash.checked = choices.squash ?? !!m.squash
+      squash.onchange = () => { choices.squash = squash.checked }
       const remove = h('input', { type: 'checkbox' })
-      remove.checked = !!m.removeSource
+      remove.checked = choices.remove ?? !!m.removeSource
+      remove.onchange = () => { choices.remove = remove.checked }
       const opts = () => ({ squash: squash.checked, removeSource: remove.checked })
-      const target = d.target ? ' ' + t('into {branch}', { branch: d.target }) : ''
       const can = m.ready || m.canAuto
       rows.push(
         rowEl(
@@ -8125,7 +9495,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
             (can || ci === 'running' || ci === 'pending') && h('div', { class: 'mrw-opts' }, h('label', { class: 'check' }, remove, t('Delete source branch')), h('label', { class: 'check' }, squash, t('Squash commits')))
           ),
           m.ready
-            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: async (e, btn = e.currentTarget) => (await confirmBox(t('Merge {ref}{target} now?', { ref: mrRef(it), target }), `${it.title}${squash.checked ? '\n' + t('Commits are squashed into one.') : ''}${remove.checked ? '\n' + t('The branch {branch} is deleted afterwards.', { branch: d.source }) : ''}`, t('Merge'))) && act(btn, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
+            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: (e) => act(e.currentTarget, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
             : m.canAuto && !m.autoSet
               ? h('button', { class: 'btn primary mrw-merge-btn', title: t('GitLab merges it as soon as the pipeline passes'), onClick: (e) => act(e.currentTarget, 'merge', { ...opts(), auto: true }, t('Setting…')) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
               : !m.autoSet && (ci === 'running' || ci === 'pending')
@@ -8163,18 +9533,25 @@ async function reviewDetailSheet(it, tab = 'overview') {
     )
   }
 
-  // the decision bar: one primary action (Approve), the rest secondary
-  const bar = h(
-    'div',
-    { class: 'mrd-bar' },
-    h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : t('Approve and merge are in the box under the description')),
-    h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
-    h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
-    d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
-    d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
-  )
-  append(clear(body), [head, tabs, pane, bar])
-  go(tab === 'commits' ? 'commits' : 'overview')
+  function drawDetail() {
+    const title = $('.sheet-title', sheet.el)
+    title.textContent = title.title = `${mrRef(it)} · ${d.title}`
+    const scroller = $('.sheet-body', sheet.el)
+    const scroll = scroller.scrollTop
+    const bar = h(
+      'div',
+      { class: 'mrd-bar' },
+      h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : t('Approve and merge are in the box under the description')),
+      h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
+      h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
+      d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
+      d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
+    )
+    append(clear(body), [heading(), tabs, pane, bar])
+    go(tab === 'commits' ? 'commits' : 'overview')
+    scroller.scrollTop = scroll
+  }
+  await reread('initial')
 }
 
 /* =========================================================================
@@ -9133,7 +10510,7 @@ function openConflicts() {
           icon('check', 13),
           h('span', { class: 'grow ellipsis mono cf-name' }, p),
           h('span', { class: 'cf-state' }, how[kind] || t('Resolved')),
-          h('button', { class: 'btn sm', title: t('See the result against your branch'), onClick: () => showDiff(t('{file} · result', { file: basename(p) }), () => call('diff', { file: p, staged: true })) }, t('Review'))
+          h('button', { class: 'btn sm', title: t('See the result against your branch'), onClick: () => showDiff(t('{file} · result', { file: basename(p) }), () => call('diff', { file: p, staged: true }), [], undefined, undefined, { ref: ':' }) }, t('Review'))
         )
       )
     body.append(list)
@@ -9321,26 +10698,53 @@ function nextConflict(done) {
 
 /** A pull/merge request's diff; click a line to comment on it. */
 async function reviewDiffSheet(it) {
-  openSheet(`${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number} · ${it.title}`, h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), [
+  const ref = `${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number}`
+  openSheet(it.title ? `${ref} · ${it.title}` : ref, h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), [
     h('button', { class: 'btn sm', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
     h('button', { class: 'btn sm primary', onClick: () => reviewDialog(it) }, icon('edit', 12), t('Review'))
   ])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet')
   placeSheet(sheet.el)
-  let diff
+  let res
   try {
-    diff = (await request('reviews.diff', { ...it, ci: undefined }, 90000)).diff
+    res = await request('reviews.diff', { ...it, ci: undefined }, 90000)
   } catch (e) {
-    closeSheet()
-    return toast(e.message, 'error')
+    const active = sheet.el.isConnected || state.sheets.includes(sheet)
+    if (state.sheets[state.sheets.length - 1] === sheet) closeSheet()
+    if (active) toast(e.message, 'error')
+    return
   }
-  const wrap = renderDiff(diff, null, {
+  if (!sheet.el.isConnected) return
+  const { diff, title, cut, cutFiles, head } = res
+  if (title && !it.title) {
+    const fullTitle = `${ref} · ${title}`
+    const titleEl = sheet.el.querySelector('.sheet-title')
+    if (titleEl) {
+      titleEl.textContent = fullTitle
+      titleEl.title = fullTitle
+    }
+  }
+  const whole = {
+    preview: !!head,
+    collapsed: new Set(res.collapsedFiles || []),
+    patch: (f) => request('reviews.filePatch', { ...it, ci: undefined, path: f.path, head, diffRefs: res.diffRefs }, 90000),
+    get: (f) =>
+      head
+        ? request('reviews.fileText', { ...it, ci: undefined, path: f.path, head }, 90000)
+        : Promise.reject(new Error(t('the service did not say which commit this diff ends at'))),
+    cut: !!cut,
+    cutFiles: Array.isArray(cutFiles) ? cutFiles : [],
+    pinned: !!head?.pinned
+  }
+  const wrap = renderDiff(diff || '', null, {
+    whole,
     onLine: async ({ path: file, side, line, text }) => {
       const r = await dialog({ title: t('Comment on {file}:{line}', { file: basename(file), line }), message: text.slice(0, 200), fields: [{ key: 'body', label: t('Comment'), type: 'textarea' }], ok: t('Comment') })
       if (!r?.body.trim()) return
       try {
-        await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body }, 90000)
+        const result = await request('reviews.lineComment', { item: it, locator: it.locator, path: file, line, side, body: r.body, headSha: head?.sha }, 90000)
+        state.sheets.find((s) => s.reviewItem === it)?.posted(result?.comment)
         toast(t('Comment posted'))
       } catch (e) {
         toast(e.message, 'error')
@@ -9744,7 +11148,7 @@ document.addEventListener('keydown', (e) => {
     return commandPalette()
   }
   if (!IN_TAB || state.tab !== 'history' || e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu') || document.querySelector('.overlay, .menu')) return
+  if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu, .sheet:not(.dock), .dv') || document.querySelector('.overlay, .menu')) return
   const H = state.history
   if (e.key === '/') {
     e.preventDefault()
@@ -9771,6 +11175,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.key === 'Enter') {
+    if (e.target.closest?.('button, a, [role="button"]')) return
     const row = document.querySelector('#main .commit-row.kbd') || document.querySelector('#main .commit-row.selected')
     if (!row) return
     e.preventDefault()
