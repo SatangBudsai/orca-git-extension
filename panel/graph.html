@@ -3562,7 +3562,7 @@ repoMenu.draw = (anchor, rows) => {
     ...repoGroups(ws).flatMap(([repoName, list]) => [
       { header: repoName },
       ...list.map((w) => ({
-        id: w.path,
+        id: `${w.path}\n${w.id || ''}`, // two workspaces can share a folder
         label: w.branch || w.name,
         hint: list.length > 1 && w.main ? t('main folder') : '',
         icon: state.repo && sameRepoPath(state.repo, w.path) ? 'check' : w.host ? 'server' : w.kind === 'worktree' ? 'branch' : 'folder',

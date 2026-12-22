@@ -877,6 +877,7 @@ try {
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #1')
+    await until(() => page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path).then((x) => x === 'keep2.txt'), 'keep2.txt selected').catch(() => {})
     const keptSel = await page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path)
     check(keptSel === 'keep2.txt', '2.2: keep retains selected second file across showDiff reload when still present', keptSel)
 
@@ -888,6 +889,7 @@ try {
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #2')
+    await until(() => page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path).then((x) => x === 'keep1.txt'), 'keep1.txt selected').catch(() => {}) // the reload may still be on its way
     const fallbackSel = await page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path)
     delete overrides.git
     check(fallbackSel === 'keep1.txt', '2.2: keep selects first file when previously selected file is absent after reload', fallbackSel)
@@ -1354,15 +1356,16 @@ try {
 
     // Read-only check: focus pane, type a letter, nothing changes
     const beforeTypeText = await page.$eval('.cmp-panes', (el) => el.textContent)
-    const reqsBeforeType = requests.length
+    const asked = () => requests.filter((r) => r.input?.op !== 'status') // the panel asks for the status by itself every 4 s
+    const reqsBeforeType = asked().length
     await page.$eval('.cmp-panes', (el) => el.focus())
     await page.keyboard.type('hello')
     await sleep(50)
     const afterTypeText = await page.$eval('.cmp-panes', (el) => el.textContent)
     check(
-      rwCheck.editableCount === 0 && beforeTypeText === afterTypeText && requests.length === reqsBeforeType,
+      rwCheck.editableCount === 0 && beforeTypeText === afterTypeText && asked().length === reqsBeforeType,
       '2.3: panes are read-only with no editable controls and typing changes nothing',
-      JSON.stringify({ editableCount: rwCheck.editableCount, textSame: beforeTypeText === afterTypeText, reqDelta: requests.length - reqsBeforeType })
+      JSON.stringify({ editableCount: rwCheck.editableCount, textSame: beforeTypeText === afterTypeText, asked: asked().slice(reqsBeforeType) })
     )
 
     // Visual & WCAG AA contrast check in both dark and light themes

@@ -2227,6 +2227,20 @@ async function publishedAt(repo, branch) {
   return { remote, name, tracking: there ? ref.slice(13) : '', setUpstream: !up || !agreed, defaultBranch }
 }
 
+/** A target as the remote names it: as written when that is a branch there (one really named origin/release), else without the remote's name in front. */
+async function targetOn(repo, target, remote) {
+  if (!remote || (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${target}`], { okCodes: [0, 1] })).trim()) return target
+  return target.startsWith(remote + '/') ? target.slice(remote.length + 1) : target
+}
+/** What a merge request of this branch holds: the local branch, or the published one when that has all of it and more (nothing is pushed then). */
+async function sourceOn(repo, branch, { remote, tracking }) {
+  const local = `refs/heads/${branch}`
+  if (!(await git(repo, ['rev-parse', '--verify', '-q', local], { okCodes: [0, 1] })).trim()) return `refs/remotes/${remote}/${branch}`
+  const there = `refs/remotes/${tracking}`
+  const apart = tracking ? await git(repo, ['rev-list', '--left-right', '--count', `${local}...${there}`]) : ''
+  return /^0\s+[1-9]/.test(apart) ? there : local
+}
+
 async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const head = await headInfo(repo)
   // the branch to merge: the given one, else the checked-out one
@@ -2239,7 +2253,6 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   if (!remote) throw new GitError('This repository has no remote to open a merge request on')
   const where = await remoteWhere(repo, remote)
   if (!where) throw new GitError('Could not tell where the remote is hosted')
-  const isRemoteBranch = async (n) => !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${n}`], { okCodes: [0, 1] })).trim()
   const upstream = dest.tracking
   const remoteSource = dest.name
   const prefix = `refs/remotes/${remote}/`
@@ -2249,13 +2262,12 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     .filter((n) => n && n !== 'HEAD' && n !== remoteSource)
     .sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a < b ? -1 : a > b ? 1 : 0))
   if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
-  // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
-  const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
+  const targetName = target === null ? null : await targetOn(repo, String(target), remote)
   if (targetName?.startsWith('-')) throw new GitError('bad branch name')
   const targetRef = targetName === null ? null : (await branchRef(repo, targetName, remote)) || targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
-  const sourceRef = hasLocal ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`
+  const sourceRef = await sourceOn(repo, branch, dest)
   const cli = cliFor(where.kind)
   const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall()])
   const full = (targetRef === null ? '' : await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
@@ -5021,15 +5033,16 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
   } else {
     // plain git, no GitHub/GitLab needed: works in any repository, with or without a remote
     const tgt = req(req(target, 'target branch').replace(/^refs\/heads\//, ''), 'target branch')
-    const src = source ? req(source, 'branch') : (await headInfo(repo)).branch
+    const src = source ? await plainName(repo, req(source, 'branch')) : (await headInfo(repo)).branch
     if (!src) throw new GitError('HEAD is detached; pick the branch to review')
     const exists = async (ref) => !!(await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
-    // the remote the merge request goes to, and the target as that remote has it when there is one
-    const { remote } = await publishedAt(repo, src).catch(() => ({}))
+    // where the merge request goes, and both branches as it will take them
+    const dest = await publishedAt(repo, src)
     // always in full, never a tag of the same name; origin/x is taken as written too
     const listed = async (n) => ((await exists(`refs/remotes/${n}`)) ? `refs/remotes/${n}` : null)
-    const base = (await branchRef(repo, tgt, remote)) || (await listed(tgt))
-    const head = (await exists(`refs/heads/${src}`)) ? `refs/heads/${src}` : (await branchRef(repo, src, remote)) || (await listed(src))
+    const base = (await branchRef(repo, await targetOn(repo, await plainName(repo, tgt), dest.remote), dest.remote)) || (await listed(tgt))
+    const from = await sourceOn(repo, src, dest)
+    const head = (await exists(from)) ? from : await listed(src)
     if (!base) throw new GitError(`There is no branch ${tgt}`)
     if (!head) throw new GitError(`There is no branch ${src}`)
     // from where the branch split off: exactly what the merge request will show

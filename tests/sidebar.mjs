@@ -1317,11 +1317,17 @@ try {
       const release = gate('status', repo2)
       try {
         await sc.startCommit()
-        await page.evaluate(() => [...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click())
+        await page.evaluate(() => {
+          // every title it had: the panel's own check of the focus (every 5 s) may move on before a slow machine looks
+          const el = document.querySelector('#repoName')
+          window.titles = []
+          new MutationObserver(() => window.titles.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true })
+          ;[...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click()
+        })
         await switchFocus(repo)
         sc.release()
         await until(() => heldState.status === 'asked', 'other status held')
-        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
+        await until(() => page.evaluate(() => window.titles.some((x) => x.endsWith('› other'))), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read')
         await sc.finishCommit()
@@ -1558,7 +1564,7 @@ try {
       handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : counted(input))
       await visitTab('History')
       await until(() => page.$('#main .commit-row [data-ref="heads/side"]'), 'label of the other branch')
-      await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' })
+      await until(async () => (await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // again when the rows were drawn anew under it
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /side.*→ main/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
       await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
       await until(() => merges.length, 'merge asked for')
@@ -1583,7 +1589,7 @@ try {
       for (const [ref, kind, at] of [['remotes/origin/twin', 'remote', 'HEAD~2'], ['heads/origin/twin', 'branch', 'HEAD~1']]) {
         const label = `#main .commit-row [data-ref="${ref}"][data-kind="${kind}"][data-drop-ref="${ref}"]`
         await until(() => page.$(label), 'label ' + ref)
-        await page.click(label, { button: 'right' })
+        await until(async () => (await page.click(label, { button: 'right' }), page.$('.menu button')), 'menu of the label')
         await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /twin.*→/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
         await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
         await until(() => merges.length, 'merge asked for')
