@@ -2871,6 +2871,7 @@ function menu(anchor, items, parent = null) {
         {
           class: [it.danger ? 'danger' : '', it.items ? 'has-sub' : '', it.cls || ''].join(' ').trim(),
           disabled: it.disabled || empty,
+          'data-id': it.id || null,
           'aria-haspopup': it.items ? 'menu' : null,
           onMouseenter: () => {
             clearTimeout(hoverTimer)
@@ -3511,8 +3512,9 @@ async function repoMenu(anchor) {
     if (found() !== shown && !open.child) { // never under an open sub-menu
       shown = found()
       const top = open.scrollTop
-      // an item is known by its group and its name: the hint beside it can change, and names repeat between groups
+      // a repository is known by its path, another item by its group and its name: the hint beside it can change
       const key = (b) => {
+        if (b.dataset.id) return b.dataset.id
         let head = b
         while (head && !head.matches('.label, hr')) head = head.previousElementSibling
         return head?.textContent + '\n' + b.querySelector('.grow')?.textContent
@@ -3553,6 +3555,7 @@ repoMenu.draw = (anchor, rows) => {
     ...repoGroups(ws).flatMap(([repoName, list]) => [
       { header: repoName },
       ...list.map((w) => ({
+        id: w.path,
         label: w.branch || w.name,
         hint: list.length > 1 && w.main ? t('main folder') : '',
         icon: state.repo && sameRepoPath(state.repo, w.path) ? 'check' : w.host ? 'server' : w.kind === 'worktree' ? 'branch' : 'folder',

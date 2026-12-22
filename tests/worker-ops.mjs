@@ -123,6 +123,46 @@ try {
     const listed = seen.remote.find((b) => b.branch === 'origin/twin')?.name
     const took = await run('checkout', { ref: listed, track: true })
     ok(listed === 'remotes/origin/twin' && git('symbolic-ref', 'HEAD') === 'refs/heads/twin' && git('rev-parse', 'HEAD') === git('rev-parse', 'refs/remotes/origin/twin'), 'the remote one is checked out by the name Git lists it by', took.message)
+    // a name that is an option once heads/ or tags/ is taken off never reaches git
+    for (const [op, args] of [['checkout', { ref: 'heads/--detach' }], ['checkout', { ref: 'heads/ --detach' }], ['checkout', { ref: ' --detach' }], ['branchDelete', { name: 'heads/--list' }], ['branchRename', { from: 'heads/-f', to: 'twin2' }], ['tagDelete', { name: 'tags/--list' }]]) {
+      const said = await run(op, args).then((r) => (r instanceof Error ? r.message : 'ran'), (e) => e.message)
+      ok(/may not start with/.test(said) && git('symbolic-ref', 'HEAD') === 'refs/heads/twin', `${op}: an option behind a prefix is refused`, said)
+    }
+    {
+      // names a server or a hand-written config can hold: listed by Git, and an option where Git takes a bare name
+      const odd = path.join(W, 'odd')
+      g(W, 'init', odd)
+      const o = (...a) => g(odd, ...a)
+      o('commit', '--allow-empty', '-m', 'one')
+      const one = o('rev-parse', 'HEAD')
+      o('commit', '--allow-empty', '-m', 'two')
+      const ask = (op, args = {}) => handlers.git({ repo: odd, op, args }).then((x) => x ?? '', (e) => e)
+      o('config', 'remote.--dry-run.url', 'https://example.invalid/acme/odd.git')
+      const pushed = await ask('push', { branch: 'main' })
+      ok(/has no remote/.test(pushed.message), 'a remote named like an option is not pushed to', String(pushed.message || pushed))
+      o('remote', 'add', 'origin', 'https://github.com/acme/odd.git')
+      const out = path.join(W, 'written-by-log')
+      for (const target of ['origin/--output=' + out, '--output=' + out]) {
+        const info = await handlers['mr.info']({ repo: odd, target }).catch((e) => e)
+        ok(/bad branch name/.test(info.message) && !fs.readdirSync(W).some((f) => f.startsWith('written-by-log')), 'a merge request target that is an option is refused', String(info.message))
+      }
+      o('update-ref', 'refs/tags/--all1', one)
+      const { rows: [row] } = await handlers['repos.tagPlan']({ repos: [odd], pattern: '*' })
+      ok(row.latest === '--all1' && row.latestHash === one, 'a tag named like an option is read as the tag', JSON.stringify(row))
+      const plan = await handlers['repos.tagPlan']({ repos: [odd], pattern: '--merged' }).catch((e) => e)
+      ok(/Pick a tag pattern/.test(plan.message), 'a tag pattern that is an option is refused', String(plan.message))
+      o('update-ref', 'refs/heads/--detach', one)
+      o('symbolic-ref', 'HEAD', 'refs/heads/--detach')
+      o('switch', 'main')
+      const undo = await ask('undoInfo')
+      ok(undo.mode === 'switch' && undo.detach && undo.switchTo === one, 'undo goes back to the commit of a branch named like an option', JSON.stringify(undo))
+      const tree = path.join(W, 'odd-tree')
+      o('worktree', 'add', '--detach', tree)
+      o('update-ref', 'refs/heads/--list', one)
+      g(tree, 'symbolic-ref', 'HEAD', 'refs/heads/--list')
+      const gone = await ask('worktreeRemove', { path: tree, force: true, deleteBranch: true })
+      ok(gone.removed && /may not start with/.test(gone.branchKept) && o('rev-parse', 'refs/heads/--list') === one, 'a worktree is removed and its branch named like an option is kept', JSON.stringify(gone.message || gone))
+    }
     const born = path.join(W, 'unborn')
     g(W, 'init', born)
     const first = await handlers.git({ repo: born, op: 'branchCreate', args: { name: 'topic', checkout: true } }).catch((e) => e)

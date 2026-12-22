@@ -105,13 +105,15 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
 
 const net = { timeout: NET_TIMEOUT }
 const req = (v, name) => {
-  if (typeof v !== 'string' || !v.trim()) throw new GitError(`${name} is required`)
-  if (v.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
-  return v.trim()
+  const s = typeof v === 'string' ? v.trim() : ''
+  if (!s) throw new GitError(`${name} is required`)
+  if (s.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
+  return s
 }
 /** A repository or folder path, checked like req but kept exactly: a folder name may end in a space. */
 const reqPath = (v, name) => {
-  req(v, name)
+  if (typeof v !== 'string' || !v.trim()) throw new GitError(`${name} is required`)
+  if (v.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
   return v
 }
 const files = (list) => {
@@ -1238,7 +1240,7 @@ async function refsUncached(repo) {
  */
 async function plainName(repo, name, kind = 'heads') {
   if (!name.startsWith(kind + '/')) return name
-  return (await git(repo, ['rev-parse', '--verify', '-q', `refs/${kind}/${name}`], { okCodes: [0, 1] })).trim() ? name : name.slice(kind.length + 1)
+  return (await git(repo, ['rev-parse', '--verify', '-q', `refs/${kind}/${name}`], { okCodes: [0, 1] })).trim() ? name : req(name.slice(kind.length + 1), 'name') // checked again: heads/-x is no name either
 }
 
 /** A branch by its full ref, so a tag of the same name is never read instead: the remote's copy, else the local one (or null). */
@@ -1882,6 +1884,8 @@ function configStamp(repo) {
  * the person's own are unchanged. On a server, where a change cannot be seen without a trip, for 300 ms only: one
  * request to a forge asks for them twice in a row.
  */
+/** The names `git remote` lists; one that Git would read as an option is left out. */
+const remoteNames = (out) => out.split(/\s+/).filter((n) => n && !n.startsWith('-'))
 function remoteFacts(repo) {
   const stamp = configStamp(repo)
   return memo(`rf|${repo}|${stamp}`, stamp ? 30_000 : 300, async () => {
@@ -1890,7 +1894,7 @@ function remoteFacts(repo) {
       git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => ''), // 2: no remote of that name
       git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')
     ])
-    return { remotes: names.split(/\s+/).filter(Boolean), origin: origin.trim(), provider: provider.trim().toLowerCase() }
+    return { remotes: remoteNames(names), origin: origin.trim(), provider: provider.trim().toLowerCase() }
   })
 }
 async function defaultRemote(repo, preferred) {
@@ -2202,7 +2206,7 @@ async function publishedAt(repo, branch) {
   const rows = (await git(repo, ['for-each-ref', `--format=${format}`, `refs/heads/${branch}`])).split('\n')
   const [, up = '', upRemote = '', upRef = '', push = '', pushRemote = '', pushRef = ''] = rows.map((r) => r.split('\t')).find((r) => r[0] === `refs/heads/${branch}`) || []
   // a remote Git names may not exist here (remote.pushDefault from the person's own settings)
-  const remotes = (await git(repo, ['remote'])).split(/\s+/).filter(Boolean)
+  const remotes = remoteNames(await git(repo, ['remote']))
   const onRemote = remotes.includes(upRemote) && upRef.startsWith('refs/heads/')
   const pushTo = remotes.includes(pushRemote) ? pushRemote : ''
   const remote = pushTo || (onRemote ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] || null)
@@ -2247,6 +2251,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
   // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
   const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
+  if (targetName?.startsWith('-')) throw new GitError('bad branch name')
   const targetRef = targetName === null ? null : (await branchRef(repo, targetName, remote)) || targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
@@ -3784,7 +3789,7 @@ async function orcaGroups() {
 }
 
 // ---------- tags on several repositories at once (Repo Overview) ----------
-const TAG_PATTERN = /^[\w.*/-]{1,80}$/
+const TAG_PATTERN = /^(?!-)[\w.*/-]{1,80}$/
 /** The tag naming patterns these repositories use (v*, dev_v*, uat_v*…), most used first. */
 async function tagPatterns(repos) {
   const count = new Map()
@@ -3843,7 +3848,7 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
     try {
       const tags = (await g(['tag', '--list', pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)
       row.latest = tags[0] || null
-      row.latestHash = row.latest ? (await g(['rev-list', '-n1', row.latest])).slice(0, 40) : null
+      row.latestHash = row.latest ? (await g(['rev-list', '-n1', `refs/tags/${row.latest}`])).slice(0, 40) : null
       // where the new tag goes
       if (base_.kind === 'branch' && fetch) {
         const err = await fetchBranch(repo, base_.name)
@@ -3851,7 +3856,7 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
         // origin's tags came with that fetch: the newest one again
         const tags2 = (await g(['tag', '--list', pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)
         row.latest = tags2[0] || null
-        row.latestHash = row.latest ? (await g(['rev-list', '-n1', row.latest])).slice(0, 40) : null
+        row.latestHash = row.latest ? (await g(['rev-list', '-n1', `refs/tags/${row.latest}`])).slice(0, 40) : null
       }
       let ref = null // what row.at stands for, in full
       if (base_.kind === 'branch') {
@@ -5015,16 +5020,18 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
     if (!diff.trim()) throw new GitError('There are no changes to review')
   } else {
     // plain git, no GitHub/GitLab needed: works in any repository, with or without a remote
-    const tgt = req(target, 'target branch').replace(/^refs\/heads\//, '')
+    const tgt = req(req(target, 'target branch').replace(/^refs\/heads\//, ''), 'target branch')
     const src = source ? req(source, 'branch') : (await headInfo(repo)).branch
     if (!src) throw new GitError('HEAD is detached; pick the branch to review')
     const exists = async (ref) => !!(await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
-    // the target as the remote has it when there is one (what the merge request compares with)
-    const remote = await defaultRemote(repo).catch(() => null)
-    const base = remote && (await exists(`refs/remotes/${remote}/${tgt}`)) ? `${remote}/${tgt}` : (await exists(`refs/heads/${tgt}`)) ? `refs/heads/${tgt}` : tgt
-    const head = (await exists(`refs/heads/${src}`)) ? `refs/heads/${src}` : remote && (await exists(`refs/remotes/${remote}/${src}`)) ? `${remote}/${src}` : src
-    if (!(await exists(base))) throw new GitError(`There is no branch ${tgt}`)
-    if (!(await exists(head))) throw new GitError(`There is no branch ${src}`)
+    // the remote the merge request goes to, and the target as that remote has it when there is one
+    const { remote } = await publishedAt(repo, src).catch(() => ({}))
+    // always in full, never a tag of the same name; origin/x is taken as written too
+    const listed = async (n) => ((await exists(`refs/remotes/${n}`)) ? `refs/remotes/${n}` : null)
+    const base = (await branchRef(repo, tgt, remote)) || (await listed(tgt))
+    const head = (await exists(`refs/heads/${src}`)) ? `refs/heads/${src}` : (await branchRef(repo, src, remote)) || (await listed(src))
+    if (!base) throw new GitError(`There is no branch ${tgt}`)
+    if (!head) throw new GitError(`There is no branch ${src}`)
     // from where the branch split off: exactly what the merge request will show
     diff = await git(repo, ['diff', '--no-color', '-U3', `${base}...${head}`]).catch(() => '')
     if (!diff.trim()) throw new GitError(`${src} has no changes compared with ${tgt}`)
@@ -5314,7 +5321,7 @@ const ops = {
       if (exists) {
         const [behind, ahead] = (await git(r, ['rev-list', '--left-right', '--count', `${ref}...refs/heads/${name}`])).trim().split(/\s+/).map(Number)
         local = { name, remote: ref, ahead, behind }
-        ref = name
+        ref = req(name, 'ref')
         a = { ...a, track: false }
       }
     }
@@ -5485,7 +5492,7 @@ const ops = {
       // force removes a dirty worktree; only forceBranch deletes an unmerged branch (-D)
       if (a.deleteBranch && w.branch) {
         try {
-          await git(r, ['branch', a.forceBranch ? '-D' : '-d', w.branch])
+          await git(r, ['branch', a.forceBranch ? '-D' : '-d', req(w.branch, 'branch')])
           extra.branchDeleted = w.branch
         } catch (e) {
           extra.branchKept = e.message.split('\n')[0]
@@ -5610,7 +5617,7 @@ const ops = {
     const co = s.match(/^checkout: moving from (\S+) to (\S+)$/)
     if (co) {
       const from = co[1]
-      const isBranch = !!(await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${from}`], { okCodes: [0, 1] })).trim()
+      const isBranch = !from.startsWith('-') && !!(await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${from}`], { okCodes: [0, 1] })).trim()
       const switchTo = isBranch ? from : prev.hash
       return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? `Switches back to ${from}. No branch moves; uncommitted changes go along.` : `Checks out ${short(prev.hash)} again (detached). No branch moves.` }
     }

@@ -187,6 +187,19 @@ try {
   const serversItem = await texts('.menu button')
   ok(serversItem.some((t) => /^Servers/.test(t) && /1 unreachable/.test(t)), 'menu: Servers… says one cannot be reached', serversItem.join(' | '))
   await shot('ssh-repo-menu', { x: 0, y: 0, width: 720, height: 560 })
+  // another project of the same name takes the place of the one in focus: Enter must not open that one
+  handlers['servers.repos'] = async (input) => {
+    handlers['servers.repos'] = answer
+    const r = await answer(input)
+    return { servers: r.servers.map((x) => ({ ...x, scanning: true })), repos: r.repos.map((x) => ({ ...x, path: x.path.replace(/acme-api$/, 'before/acme-api') })) }
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await until(() => page.$('#repoBtn:enabled'), 'panel ready again')
+  await page.click('#repoBtn')
+  await until(() => page.evaluate(() => { const b = document.querySelector('.menu button[data-id$="before/acme-api"]') || [...document.querySelectorAll('.menu .label')].find((l) => l.textContent.includes('acme-api · office-server'))?.nextElementSibling; b?.focus(); return !!b }), 'the project as it was')
+  const was = await page.evaluateHandle(() => document.activeElement)
+  await until(() => was.evaluate((b) => !b.isConnected), 'the menu drawn again')
+  ok(await page.evaluate(() => !document.activeElement.matches('.menu button')), 'menu: focus never moves to another project of the same name')
 
   // 2. the Servers page: name and status per row, the steps to fix only on the unreachable one
   await clickText('.menu button', 'Servers')

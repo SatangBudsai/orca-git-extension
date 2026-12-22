@@ -69,6 +69,27 @@ try {
   fs.writeFileSync(path.join(repo, 'NEW.txt'), 'brand new file\n')
   await handlers['ai.reviewLocal']({ repo, staged: true, agent: 'claude' })
   ok(/a = 2/.test(prompt()) && /brand new file/.test(prompt()) && /staged = true/.test(prompt()), 'nothing staged: every change, new files included', prompt().slice(-600))
+  // tags named like the remote's branches: the branches are compared, not the tags
+  g('update-ref', 'refs/remotes/origin/main', 'refs/heads/main')
+  g('update-ref', 'refs/remotes/origin/far', 'refs/heads/feature')
+  g('tag', 'origin/main', 'refs/heads/feature')
+  g('tag', 'origin/far', 'refs/heads/main')
+  for (const source of ['feature', 'far']) {
+    const said = await handlers['ai.reviewLocal']({ repo, source, target: 'main', agent: 'claude' }).then(() => 'reviewed', (e) => e.message)
+    ok(said === 'reviewed' && /x \/ 0/.test(prompt()) && prompt().includes(`branch ${source} before`), `${source}: a tag named like a remote branch is not compared in its place`, said)
+  }
+  // a branch that goes to another remote is compared with that remote's target
+  g('remote', 'add', 'upstream', bare)
+  g('update-ref', 'refs/remotes/upstream/main', 'refs/heads/feature~1')
+  g('update-ref', 'refs/remotes/upstream/feature', 'refs/heads/feature')
+  g('update-ref', 'refs/remotes/origin/main', 'refs/heads/feature')
+  g('branch', '-q', '--set-upstream-to=upstream/feature', 'feature')
+  const up = await handlers['ai.reviewLocal']({ repo, source: 'feature', target: 'main', agent: 'claude' }).then(() => 'reviewed', (e) => e.message)
+  ok(up === 'reviewed', 'compared with the remote the merge request goes to', up)
+  g('tag', 'only-a-tag', 'refs/heads/main')
+  const noBranch = await handlers['ai.reviewLocal']({ repo, source: 'feature', target: 'only-a-tag', agent: 'claude' }).then(() => 'reviewed', (e) => e.message)
+  ok(/There is no branch only-a-tag/.test(noBranch), 'a tag is no branch to compare with', noBranch)
+  g('update-ref', 'refs/remotes/origin/main', 'refs/heads/main')
   // a branch with nothing new
   let err = ''
   await handlers['ai.reviewLocal']({ repo, source: 'main', target: 'main', agent: 'claude' }).catch((e) => (err = e.message))
