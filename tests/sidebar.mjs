@@ -654,6 +654,7 @@ try {
       const items = [...document.querySelectorAll('.menu > *')]
       const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
       const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      if (!b && !document.querySelector('.menu')) document.querySelector('#repoBtn')?.click() // closed by a refresh that drew the header again
       return b ? (b.click(), true) : false
     }, label), label + ' in the picker')
   }
