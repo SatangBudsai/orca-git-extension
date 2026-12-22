@@ -372,6 +372,29 @@ try {
     const headItems = await flaky.page.evaluate(() => [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim()))
     ok(headItems.some((x) => x.startsWith('Reword message')) && !headItems.some((x) => x.startsWith('Reset ')), 'after a failed read the checked-out commit keeps its HEAD actions (Reword, no Reset)', headItems.join(' | ').slice(0, 240))
     await flaky.page.keyboard.press('Escape')
+    // nor when the lists of branches cannot be read: which names are local is unknown then
+    const unread = await openPage({ doc: tabDoc({ kind: 'commit', hash: HEAD }) })
+    await until(() => text(unread.page).then((t) => t.includes('Change a and add b')), 'commit without the lists')
+    g('update-ref', 'refs/remotes/origin/far', HEAD)
+    const more = async (what) => {
+      await unread.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
+      await until(() => unread.page.$('.menu button'), 'menu ' + what, 4000).catch(() => {})
+      const items = await unread.page.evaluate(() => [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim()))
+      await unread.page.keyboard.press('Escape')
+      return items
+    }
+    const cut = () => { throw new Error('read failed') }
+    for (const what of ['at first', 'after a menu that had them']) {
+      unread.stub.set('git:refs', cut)
+      unread.stub.set('git:status', async (input) => ({ ...(await handlers.git(input)), ahead: 1 }))
+      const items = await more(what)
+      ok(items.length && !items.some((x) => /^Push main|origin\/far|^Merge request/.test(x)), `without the lists of branches the menu offers none, ${what}`, items.join(' | ').slice(0, 240))
+      unread.stub.delete('git:refs')
+      unread.stub.delete('git:status')
+      await more('with the lists')
+    }
+    g('update-ref', '-d', 'refs/remotes/origin/far')
+    await unread.page.close()
     // without a fresh status the branch checked out now is unknown: no menu, a message instead (even with the commit read)
     flaky.stub.delete('git:commitShow')
     flaky.stub.set('git:status', () => { throw new Error('status failed') })
@@ -799,7 +822,7 @@ try {
     await pickRow(full.page, 'a.txt', '0')
     await until(() => full.page.$('.diff-pane .detach-btn'), 'Detach in the diff pane').then(() => ok(true, 'the Commit tab diff pane shows Detach (R1-S4)'), () => ok(false, 'the Commit tab diff pane shows Detach (R1-S4)'))
     const nw = opens().length
-    await full.page.click('.diff-pane .detach-btn').catch(() => {})
+    await full.page.evaluate(() => document.querySelector('.diff-pane .detach-btn')?.click()) // the button on the page now: a redraw may move it from under the pointer
     await until(() => opens().length === nw + 1, 'pane detach').catch(() => {})
     const wt = lastTab()
     ok(wt?.sheet?.kind === 'worktree' && wt.sheet.file === 'a.txt' && wt.name.startsWith('a.txt working '), 'Detach in the pane sends the working-tree diff of a.txt', JSON.stringify(wt?.sheet) + ' ' + wt?.name)

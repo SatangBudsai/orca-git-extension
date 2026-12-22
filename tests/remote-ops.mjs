@@ -145,7 +145,8 @@ const orca = {
   events: { on: (name, fn) => (events[name] = fn) },
   log() {}
 }
-;(await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)).default(orca)
+const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
+worker.default(orca)
 const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
@@ -661,6 +662,41 @@ try {
   await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
   const later = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
   ok(plain.children.length === 1 && later instanceof Error, 'an answer from before the damage is not used again', JSON.stringify([plain.children.length, later.message || later]))
+  // a look begun before the damage that ends after it is not kept either
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  let between, goOn
+  const reached = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const older = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await reached
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
+  goOn()
+  await older
+  const last = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(last instanceof Error, 'nor one that was still being looked for', JSON.stringify(last.message || last))
+  // a folder with a repository inside that becomes one itself while it is looked at
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  const seen = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const looking = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await seen
+  g(refused, 'init')
+  const now = await handlers['repo.check']({ path: loc(refused) })
+  goOn()
+  const was = await looking
+  const is = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(now.ok && was.children.length === 1 && is.isRepo === true, 'a folder made a repository is one at once', JSON.stringify([now, is.message || is]))
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-new'))
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
   const e3 = await handlers['repo.inside']({ path: `ssh://down-host/nowhere`, fresh: true }).then(() => null, (e) => e)
   ok(e3 && /Could not reach down-host/.test(e3.message), 'repo.inside on an unreachable host says so (never "not a folder")', e3?.message)
 

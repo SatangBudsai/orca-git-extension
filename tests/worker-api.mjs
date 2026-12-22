@@ -838,13 +838,20 @@ try {
     const web = `http://127.0.0.1:${port}/${remotePath}`
     const oid = g(repo, 'rev-parse', 'HEAD')
     // what mr.info answered before the dialog could start on the default branch (the tools differ per machine)
-    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
+    const before = (target, commits, defaults) => ({ source: 'feature', sourceRef: 'refs/heads/feature', oid, target, remote: 'origin', upstream: 'origin/feature', needsPush: false, reverse: 0, host: `127.0.0.1:${port}`, hostname: '127.0.0.1', path: remotePath, kind: KIND, protocol: 'http', web, commits, defaults })
     const old = async (a, ...want) => {
       const { defaultBranch, remoteSource, setUpstream, targets, tools, ...rest } = await call('mr.info', a)
       return same(rest, before(...want)) && tools
     }
     ok(await old({ repo }, 'HEAD', [], { title: 'Feature', body: '', draft: false }), 'mr.info without the flag is unchanged', 'no target')
     ok(await old({ repo, target: 'main' }, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info with a target is unchanged')
+    // a tag of the branch's name, on another commit: the branch is what is merged
+    g(repo, 'tag', 'feature', 'main')
+    for (const a of [{ repo, target: 'main' }, { repo, target: 'main', source: 'feature' }])
+      ok(await old(a, 'main', ['Add b'], { title: 'Add b', body: '- Add b', draft: false }), 'mr.info beside a tag of that name' + (a.source ? ', source given' : ''))
+    const beside = await call('mr.branch', { repo })
+    ok(beside.branch === 'feature' && beside.eligible === true, 'mr.branch beside a tag of that name', JSON.stringify(beside))
+    g(repo, 'tag', '-d', 'feature')
     // the default branch is the target to start on
     g(repo, 'update-ref', 'refs/remotes/origin/develop', 'HEAD')
     g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')

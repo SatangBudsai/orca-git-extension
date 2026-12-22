@@ -56,6 +56,9 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   const handlers = {}
   const opened = []
   const events = {}
+  const commands = {}
+  const orcaLog = path.join(root, 'orca.log')
+  process.env.FAKE_ORCA_LOG = orcaLog
   const settings = {}
   const desktop = [
     { id: 'folder', kind: 'folder', hostId: 'runtime:wsl%3Aalpha', path: posix(folder) },
@@ -63,6 +66,8 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   ]
   const servers = { manual: [dest, 'hidden'], prefs: { hidden: { hidden: true } } }
   let workspaceId = 'shared'
+  const posted = []
+  let listFails = false
   const { default: activate } = await import('../worker/main.mjs')
   // The desktop polls until shutdown. Release its timers at the end of this test.
   for (const key of ['setTimeout', 'setInterval']) {
@@ -76,15 +81,18 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
     t.after(() => timers.forEach(clearTimeout))
   }
   activate({
-    panels: { handle: (n, fn) => { handlers[n] = fn }, post() {} },
-    commands: { register() {} }, events: { on: (n, fn) => { events[n] = fn } }, log() {},
+    panels: { handle: (n, fn) => { handlers[n] = fn }, post: (n) => posted.push(n) },
+    commands: { register: (n, fn) => { commands[n] = fn } }, events: { on: (n, fn) => { events[n] = fn } }, log() {},
     host: {
       has: (n) => ['workspace.list', 'workspace.readContext', 'settings.get', 'storage.get', 'workspace.open', 'terminal.create'].includes(n),
       async call(n, args) {
         if (n === 'settings.get') return { settings }
         if (n === 'storage.get') return { value: args.key === 'servers.v1' ? servers : null }
         if (n === 'workspace.open' || n === 'terminal.create') opened.push(args.workspaceId)
-        if (n === 'workspace.list') return { workspaces: desktop }
+        if (n === 'workspace.list') {
+          if (listFails) throw new Error('Orca is busy')
+          return { workspaces: desktop }
+        }
         if (n === 'workspace.readContext') return { workspaceId, displayName: 'main', branch: 'main', terminals: [] }
         return {}
       }
@@ -143,6 +151,36 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   assert.equal(await switchTo('identity:key-b'), null)
   desktop.push({ id: 'local', kind: 'folder', hostId: 'local', path: one })
   assert.equal(await switchTo('local'), one, 'a malformed setting must not hide local workspaces')
+  desktop.push({ id: 'local', kind: 'worktree', hostId: 'runtime:wsl%3Aalpha', path: one })
+  assert.equal(await switchTo('local'), null, 'the same id on a host out of reach: which one is focused is not known')
+  desktop.pop()
+  assert.equal(await switchTo('local'), one)
+  settings.wslSshMappings = 'wsl:alpha = dev@localhost:2222'
+  desktop.push({ id: 'local', kind: 'worktree', hostId: 'runtime:wsl%3Aalpha', path: posix(two) })
+  assert.equal(await switchTo('local'), null, 'the same id here and on a followed host')
+  listFails = true
+  assert.equal(await switchTo('local'), null, 'also from the last list, while Orca cannot give one')
+  listFails = false
+  desktop.pop()
+  settings.wslSshMappings = 42
+  assert.equal(await switchTo('local'), one)
+  const tabs = () => (fs.existsSync(orcaLog) ? fs.readFileSync(orcaLog, 'utf8') : '').split('\n').filter((l) => l.startsWith('file open')).length
+  const before = tabs()
+  workspaceId = 'not-listed'
+  assert.match(await commands.openGraph(), /No Git repository/)
+  posted.length = 0
+  assert.match(await commands.openReviews(), /No Git repository/)
+  assert.ok(!posted.includes('ui.show') && (await handlers['ui.pending']())?.tab !== 'reviews', 'a refused command changes no panel')
+  listFails = true
+  await events['workspace.changed']({ context: { workspaceId } })
+  assert.match(await commands.openGraph(), /No Git repository/, 'also while Orca cannot list its workspaces')
+  listFails = false
+  await events['workspace.changed']({ context: { workspaceId } })
+  assert.equal(tabs(), before, 'a workspace that is not listed never opens the repository shown before it')
+  workspaceId = undefined // Orca cannot say which one: the last one shown
+  desktop.at(-1).name = 'other'
+  assert.equal(await commands.openGraph(), 'Opened Git Control')
+  assert.equal(tabs(), before + 1)
   await assert.rejects(inside('ssh://down-host' + posix(folder)), /connection refused/i)
   assert.equal(fs.readFileSync(sshLog, 'utf8').split('\n').filter((s) => s === 'down-host').length, 1, 'no scan on transport failure')
 })

@@ -229,9 +229,13 @@ async function listWorkspacesUncached(orca) {
     const runtimes = await runtimeHosts()
     const rows = new Map()
     const labels = new Map()
+    const elsewhere = new Set()
     for (const w of [...workspaces, ...(await runtimeWorkspaces(runtimes))]) {
       const host = sshTargetOf(w.hostId, runtimes)
-      if (host === undefined) continue
+      if (host === undefined) {
+        if (w.id) elsewhere.add(w.id)
+        continue
+      }
       if (host && !labels.has(host)) labels.set(host, (await serverName(host)).name)
       const p = host ? locator(host, w.path) : w.path
       // The desktop and CLI may report the same row. Keep the desktop fields and the
@@ -240,6 +244,7 @@ async function listWorkspacesUncached(orca) {
       rows.set(key, { ...w, ...rows.get(key), path: p, host: host || undefined, hostLabel: labels.get(host) })
     }
     const list = [...rows.values()] // repository names are read by namedWorkspaces, for the picker only
+    list.elsewhere = elsewhere // ids of workspaces on hosts Git Control cannot reach: one of those here too is no proof
     return list
   } catch {
     return null
@@ -863,9 +868,9 @@ function refsFingerprint(repo) {
 /** HEAD's commit and branch (null when detached or before the first commit), in one git call. */
 function headInfo(repo) {
   return memo('head|' + repo, 300, async () => {
-    const out = await git(repo, ['rev-parse', 'HEAD', '--abbrev-ref', 'HEAD', '--'], { okCodes: [0] }).catch(() => '') // no commits yet: nothing
-    const [oid, name] = out.trim().split(/\s+/)
-    return { oid: /^[0-9a-f]{40}$/.test(oid || '') ? oid : null, branch: name && name !== 'HEAD' ? name : null }
+    const out = await git(repo, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD', '--'], { okCodes: [0] }).catch(() => '') // no commits yet: nothing
+    const [oid, ref] = out.trim().split(/\s+/)
+    return { oid: /^[0-9a-f]{40}$/.test(oid || '') ? oid : null, branch: ref?.startsWith('refs/heads/') ? ref.slice(11) : null }
   })
 }
 const logCache = new Map() // key -> { sig, commits }
@@ -906,9 +911,17 @@ async function log(repo, opts = {}) {
   return applyHead(repo, commits)
 }
 
+/** A commit's labels from a full %D, short as the panel shows them; `remotes` says which are remote branches (a local one can have the same name). */
+function labelsOf(raw) {
+  const full = raw ? raw.split(', ') : []
+  const remotes = full.filter((r) => r.startsWith('refs/remotes/')).map((r) => r.slice(13))
+  return { refs: full.map((r) => r.replace(/^(HEAD -> |tag: )?refs\/(?:heads|tags|remotes)\//, '$1')), remotes: remotes.length ? remotes : undefined }
+}
+
 async function logUncached(repo, { all = false, limit = 200, skip = 0, search = '', mode = 'all', ref, file } = {}) {
   const args = [
     'log',
+    '--decorate=full', // for labelsOf, whatever log.decorate says
     '--date-order', // newest first across branches: a compact graph, as Git Extensions shows
     `--max-count=${Math.min(+limit || 200, 1000)}`,
     `--skip=${+skip || 0}`,
@@ -946,7 +959,7 @@ async function logUncached(repo, { all = false, limit = 200, skip = 0, search = 
         author,
         email,
         time: +time,
-        refs: refs ? refs.split(', ') : [],
+        ...labelsOf(refs),
         subject
       }
     })
@@ -1033,7 +1046,7 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
   }
   const ordered = [...hits.entries()].sort((a, b) => b[1].at - a[1].at).slice(+skip || 0, want)
   if (!ordered.length) return []
-  const raw = await git(repo, ['log', '--no-walk=unsorted', '--stdin', `--format=%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%D${SEP}%s${REC}`], { input: ordered.map(([h]) => h).join('\n') + '\n' })
+  const raw = await git(repo, ['log', '--decorate=full', '--no-walk=unsorted', '--stdin', `--format=%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%D${SEP}%s${REC}`], { input: ordered.map(([h]) => h).join('\n') + '\n' })
   return raw
     .split(REC)
     .map((r) => r.replace(/^\n/, ''))
@@ -1041,7 +1054,7 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
     .map((r) => {
       const [hash2, parents, author, email, time, refs2, subject] = r.split(SEP)
       const e = hits.get(hash2) || { match: new Set() }
-      return { hash: hash2, parents: parents ? parents.split(' ') : [], author, email, time: +time, refs: refs2 ? refs2.split(', ') : [], subject, match: [...e.match], matchFile: e.file, matchRef: e.ref }
+      return { hash: hash2, parents: parents ? parents.split(' ') : [], author, email, time: +time, ...labelsOf(refs2), subject, match: [...e.match], matchFile: e.file, matchRef: e.ref }
     })
 }
 
@@ -1052,8 +1065,8 @@ async function commitShow(repo, args) {
   const hit = showCache.get(key)
   if (hit && /^[0-9a-f]{40}$/.test(args.hash)) {
     // refs move; read the current ones (cheap) instead of trusting the cache
-    const refs = (await git(repo, ['log', '-1', '--format=%D', hit.hash])).trim()
-    return { ...hit, refs: refs ? refs.split(', ') : [] }
+    const refs = (await git(repo, ['log', '-1', '--decorate=full', '--format=%D', hit.hash])).trim()
+    return { ...hit, ...labelsOf(refs) }
   }
   const out = await commitShowUncached(repo, args)
   if (!/^[0-9a-f]{40}$/.test(args.hash)) return out
@@ -1079,6 +1092,7 @@ async function commitShowUncached(repo, { hash }) {
   const raw = await git(repo, [
     'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
     '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
   ])
@@ -1109,7 +1123,7 @@ async function commitShowUncached(repo, { hash }) {
     time: +atime,
     committer,
     ctime: +ctime,
-    refs: refs ? refs.split(', ') : [],
+    ...labelsOf(refs),
     message: body.trim(),
     files: filesOut
   }
@@ -1209,18 +1223,34 @@ async function refsUncached(repo) {
     if (full.startsWith('refs/heads/')) {
       const ahead = +(track.match(/ahead (\d+)/)?.[1] || 0)
       const behind = +(track.match(/behind (\d+)/)?.[1] || 0)
-      local.push({ ...item, upstream, ahead, behind, gone: track === 'gone', current: head === '*' })
+      local.push({ ...item, branch: full.slice(11), upstream, ahead, behind, gone: track === 'gone', current: head === '*' })
     } else if (full.startsWith('refs/remotes/')) {
       if (full.endsWith('/HEAD')) continue
-      remote.push(item)
+      remote.push({ ...item, branch: full.slice(13) })
     } else tags.push(item)
   }
   return { local, remote, tags }
 }
 
+/**
+ * The branch (or tag) a listed name stands for. Git lists branch x as heads/x (tag x as tags/x) when both exist:
+ * that name reads the right commit, but where Git wants a branch or a tag it takes x only.
+ */
+async function plainName(repo, name, kind = 'heads') {
+  if (!name.startsWith(kind + '/')) return name
+  return (await git(repo, ['rev-parse', '--verify', '-q', `refs/${kind}/${name}`], { okCodes: [0, 1] })).trim() ? name : name.slice(kind.length + 1)
+}
+
+/** A branch by its full ref, so a tag of the same name is never read instead: the remote's copy, else the local one (or null). */
+async function branchRef(repo, name, remote) {
+  for (const ref of [remote && `refs/remotes/${remote}/${name}`, `refs/heads/${name}`])
+    if (ref && (await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()) return ref
+  return null
+}
+
 async function push(repo, { force = false, tags = false, remote, branch, hash } = {}) {
   const st = parseStatus(await git(repo, ['status', '--porcelain=v2', '--branch', '-z']))
-  const b = branch ? req(branch, 'branch') : st.branch
+  const b = branch ? await plainName(repo, req(branch, 'branch')) : st.branch
   if (!b) throw new GitError('HEAD is detached; check out a branch to push')
   if (remote) req(remote, 'remote')
   const args = ['push']
@@ -1238,8 +1268,8 @@ async function push(repo, { force = false, tags = false, remote, branch, hash } 
   if (!st.upstream || branch) {
     const r = await defaultRemote(repo, remote)
     if (!r) throw new GitError('this repository has no remote; add one in Settings → Remotes')
-    args.push('-u', r, b)
-  }
+    args.push('-u', r, `refs/heads/${b}`) // in full: a tag may have the same name
+  } else if (remote) args.push(remote, `refs/heads/${b}`) // the remote asked for, not where a plain push would go; tracking stays
   return git(repo, args, net)
 }
 
@@ -1283,7 +1313,7 @@ async function worktreeAdd(repo, { path: p, branch, newBranch, base, detach }) {
   if (newBranch) args.push('-b', req(newBranch, 'branch name'))
   args.push(hpath().resolve(repo, target))
   if (newBranch && base) args.push(req(base, 'base'))
-  else if (branch) args.push(req(branch, 'branch'))
+  else if (branch) args.push(detach ? req(branch, 'branch') : await plainName(repo, req(branch, 'branch')))
   return git(repo, args, net)
 }
 
@@ -2217,10 +2247,10 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
   // as written when that is a branch of the remote (one really named origin/release), else without the remote's name in front
   const targetName = target === null ? null : (await isRemoteBranch(String(target))) ? String(target) : String(target).replace(new RegExp(`^${escRe(remote)}/`), '')
-  const targetRef = targetName === null ? null : (await isRemoteBranch(targetName)) ? `${remote}/${targetName}` : targetName
+  const targetRef = targetName === null ? null : (await branchRef(repo, targetName, remote)) || targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
-  const sourceRef = hasLocal ? branch : `${remote}/${branch}`
+  const sourceRef = hasLocal ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`
   const cli = cliFor(where.kind)
   const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall()])
   const full = (targetRef === null ? '' : await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
@@ -2233,7 +2263,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     })
   const commits = full.map((c) => c.subject)
   const defaults = await mrDefaults(repo, branch, full, where.kind, { targetRef, where })
-  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
+  const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `refs/remotes/${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
   // commits the other way round (target has, source lacks): the person likely meant the reverse
   const reverse = targetRef === null ? 0 : +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
   const [inst, signedIn, gitLogin, install] = await toolsP
@@ -2798,7 +2828,7 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
   if (!web && !title) throw new GitError('A title is required')
   // -u where a plain `git push` would not reach this branch afterwards (see publishedAt)
-  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `${info.source}:${info.remoteSource}`], net)
+  if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `refs/heads/${info.source}:refs/heads/${info.remoteSource}`], net)
   if (web) {
     const url = mrWebUrl(info, { title, body, ...extra })
     return { url, opened: await openInBrowser(url), pushed: info.needsPush }
@@ -3642,6 +3672,7 @@ function scanForRepos(roots) {
  * deep). Asked whenever the focus moves, so the answer is kept for a minute.
  */
 const insideCache = new Map()
+const insideTurn = new Map() // folder → its newest look: an older one that ends later is not kept
 /** 'dir' (a folder, or a link to one), 'other' (a file, a link to one or a broken link) or null (nothing there). */
 async function pathKind(p) {
   const kind = await fsx.kind(p) // a server that cannot be reached is an error, not "nothing there"
@@ -3653,13 +3684,15 @@ async function reposInside(dir, { fresh = false } = {}) {
   const p = hpath().resolve(String(dir || '')) // a server's path by that server's rules
   const hit = !fresh && insideCache.get(hostKey(p))
   if (hit && Date.now() - hit.at < 60_000) return hit.value
+  const turn = {}
+  remember(insideTurn, hostKey(p), turn, 50)
   let value
   try {
     const { toplevel: top } = await paths(p, { scan: true, fresh })
     const at = currentHost() ? toLocator : (x) => x // on a server, answered by locator (the host is part of a folder's identity)
     value = { path: at(p), isDir: true, isRepo: !!top, toplevel: top ? at(top) : null, children: [] }
   } catch (error) {
-    insideCache.delete(hostKey(p)) // what was found before may no longer hold
+    if (insideTurn.get(hostKey(p)) === turn) insideCache.delete(hostKey(p)) // what was found before may no longer hold
     // the server did not answer: an error, never a second connection to look for repositories
     if (currentHost() && (error instanceof HostError || /timed out/.test(error.message))) throw error
     // nor does Git refusing a folder there (its owner, a broken config or worktree link) make it a plain one: a repository inside would be taken for it
@@ -3673,6 +3706,7 @@ async function reposInside(dir, { fresh = false } = {}) {
     if (there.includes(p)) throw error // it has a .git of its own that Git cannot use: a damaged repository
     const found = host ? outer(there).slice(0, 200) : existsSync(p) ? scanForRepos([p]).filter((c) => path.resolve(c) !== p) : []
     const kind = await pathKind(p) // before the branches: a server lost during them still gives the list
+    await testHooks.insideBetween?.()
     // a server answers the branches in one command; here each repository is asked. No branch is no reason to fail
     const branches = host ? await branchesOf(found) : await pool(found, 4, (c) => gitOnce(c, ['branch', '--show-current'], { timeout: 8000 }).then((o) => o.trim(), () => ''))
     const children = found.map((c, i) => ({ path: host ? toLocator(c) : c, name: P.relative(p, c).replace(/\\/g, '/'), branch: branches[i] }))
@@ -3680,7 +3714,7 @@ async function reposInside(dir, { fresh = false } = {}) {
     // by locator on a server, like its repositories: the folder's remembered choice is per host
     value = { path: host ? toLocator(p) : p, isDir: kind === 'dir', taken: kind === 'other', isRepo: false, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
   }
-  remember(insideCache, hostKey(p), { at: Date.now(), value }, 50)
+  if (insideTurn.get(hostKey(p)) === turn) remember(insideCache, hostKey(p), { at: Date.now(), value }, 50)
   return value
 }
 
@@ -3819,16 +3853,17 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
         row.latest = tags2[0] || null
         row.latestHash = row.latest ? (await g(['rev-list', '-n1', row.latest])).slice(0, 40) : null
       }
+      let ref = null // what row.at stands for, in full
       if (base_.kind === 'branch') {
-        const remote = await defaultRemote(repo).catch(() => null)
-        const remoteRef = remote ? `refs/remotes/${remote}/${base_.name}` : null
-        row.at = remoteRef && (await g(['rev-parse', '--verify', '-q', remoteRef])) ? `${remote}/${base_.name}` : (await g(['rev-parse', '--verify', '-q', `refs/heads/${base_.name}`])) ? base_.name : null
-        if (!row.at) throw new GitError(`no branch ${base_.name}`)
+        ref = await branchRef(repo, base_.name, await defaultRemote(repo).catch(() => null))
+        if (!ref) throw new GitError(`no branch ${base_.name}`)
+        row.at = ref.replace(/^refs\/(heads|remotes)\//, '')
       } else if (base_.kind === 'tag') {
         row.at = (await g(['tag', '--list', base_.pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)[0] || null
         if (!row.at) throw new GitError(`no tag like ${base_.pattern}`)
-      } else row.at = (await g(['branch', '--show-current'])) || 'HEAD' // the checked-out branch, by name
-      row.hash = await g(['rev-list', '-n1', row.at])
+        ref = `refs/tags/${row.at}`
+      } else (row.at = (await g(['branch', '--show-current'])) || 'HEAD'), (ref = 'HEAD') // the checked-out branch, by name
+      row.hash = await g(['rev-list', '-n1', ref])
       if (!row.hash) throw new GitError(`cannot read ${row.at}`)
       row.subject = await g(['log', '-1', '--format=%s', row.hash])
       // already done: that commit carries a tag of this pattern
@@ -4986,8 +5021,8 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
     const exists = async (ref) => !!(await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
     // the target as the remote has it when there is one (what the merge request compares with)
     const remote = await defaultRemote(repo).catch(() => null)
-    const base = remote && (await exists(`refs/remotes/${remote}/${tgt}`)) ? `${remote}/${tgt}` : tgt
-    const head = (await exists(`refs/heads/${src}`)) ? src : remote && (await exists(`refs/remotes/${remote}/${src}`)) ? `${remote}/${src}` : src
+    const base = remote && (await exists(`refs/remotes/${remote}/${tgt}`)) ? `${remote}/${tgt}` : (await exists(`refs/heads/${tgt}`)) ? `refs/heads/${tgt}` : tgt
+    const head = (await exists(`refs/heads/${src}`)) ? `refs/heads/${src}` : remote && (await exists(`refs/remotes/${remote}/${src}`)) ? `${remote}/${src}` : src
     if (!(await exists(base))) throw new GitError(`There is no branch ${tgt}`)
     if (!(await exists(head))) throw new GitError(`There is no branch ${src}`)
     // from where the branch split off: exactly what the merge request will show
@@ -5036,8 +5071,7 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
 async function aiMrDescription(repo, { target, source, instructions }, agent) {
   const a = AI[agent] || AI.claude
   const info = await mrInfo(repo, req(target, 'target branch'), source)
-  const remoteTarget = `${info.remote}/${info.target}`
-  const base = (await git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${remoteTarget}`], { okCodes: [0, 1] })).trim() ? remoteTarget : info.target
+  const base = (await branchRef(repo, info.target, info.remote)) || info.target
   let diff = await git(repo, ['diff', '--no-color', '-U2', `${base}...${info.sourceRef}`]).catch(() => '')
   if (!diff.trim() && !info.commits.length) throw new GitError(`${info.source} has no changes compared with ${info.target}`)
   if (diff.length > 80_000) diff = diff.slice(0, 80_000) + '\n… (diff truncated)'
@@ -5275,15 +5309,16 @@ const ops = {
     if (a.track) {
       // origin/x when a local x already exists: switch to the local branch (as Git Extensions does)
       // and report how the two compare, so the panel can offer a fast-forward.
-      const name = ref.replace(/^[^/]+\//, '')
+      const name = (await plainName(r, ref, 'remotes')).replace(/^[^/]+\//, '')
       const exists = (await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${name}`], { okCodes: [0, 1] })).trim()
       if (exists) {
-        const [behind, ahead] = (await git(r, ['rev-list', '--left-right', '--count', `${ref}...${name}`])).trim().split(/\s+/).map(Number)
+        const [behind, ahead] = (await git(r, ['rev-list', '--left-right', '--count', `${ref}...refs/heads/${name}`])).trim().split(/\s+/).map(Number)
         local = { name, remote: ref, ahead, behind }
         ref = name
         a = { ...a, track: false }
       }
     }
+    if (!a.track && !a.detach) ref = await plainName(r, ref)
     const args = ['switch']
     if (a.discard) args.push('--discard-changes')
     else if (a.merge) args.push('--merge')
@@ -5339,14 +5374,15 @@ const ops = {
     const name = req(a.name, 'branch name')
     const args = a.checkout ? ['switch', '-c', name] : ['branch', name]
     if (a.start) args.push(req(a.start, 'start point'))
+    else if (!a.checkout) args.push('HEAD') // said: Git refuses to start from a branch that shares its name with a tag
     return git(r, args)
   },
-  branchRename: (r, a) => git(r, ['branch', '-m', req(a.from, 'branch'), req(a.to, 'new name')]),
-  branchDelete: (r, a) => git(r, ['branch', a.force ? '-D' : '-d', req(a.name, 'branch')]),
+  branchRename: async (r, a) => git(r, ['branch', '-m', await plainName(r, req(a.from, 'branch')), req(a.to, 'new name')]),
+  branchDelete: async (r, a) => git(r, ['branch', a.force ? '-D' : '-d', await plainName(r, req(a.name, 'branch'))]),
   remoteBranchDelete: (r, a) =>
-    git(r, ['push', req(a.remote, 'remote'), '--delete', req(a.name, 'branch')], net),
-  setUpstream: (r, a) =>
-    git(r, ['branch', `--set-upstream-to=${req(a.upstream, 'upstream')}`, req(a.branch, 'branch')]),
+    git(r, ['push', req(a.remote, 'remote'), '--delete', `refs/heads/${req(a.name, 'branch')}`], net), // in full: never a tag of that name
+  setUpstream: async (r, a) =>
+    git(r, ['branch', `--set-upstream-to=${req(a.upstream, 'upstream')}`, await plainName(r, req(a.branch, 'branch'))]),
   merge: (r, a) => {
     const args = ['merge']
     if (a.squash) args.push('--squash')
@@ -5397,8 +5433,8 @@ const ops = {
     if (a.hash) args.push(req(a.hash, 'commit'))
     return git(r, args)
   },
-  tagDelete: (r, a) => git(r, ['tag', '-d', req(a.name, 'tag')]),
-  tagPush: (r, a) => git(r, ['push', req(a.remote || 'origin', 'remote'), `refs/tags/${req(a.name, 'tag')}`], net),
+  tagDelete: async (r, a) => git(r, ['tag', '-d', await plainName(r, req(a.name, 'tag'), 'tags')]),
+  tagPush: async (r, a) => git(r, ['push', req(a.remote || 'origin', 'remote'), `refs/tags/${await plainName(r, req(a.name, 'tag'), 'tags')}`], net),
 
   // a.timeout (s): Repo Overview fetches many at once and gives up on a slow remote sooner
   fetch: (r, a = {}) => git(r, ['fetch', '--all', ...(a.prune === false ? [] : ['--prune'])], a.timeout ? { timeout: Math.min(110, Math.max(10, +a.timeout || 45)) * 1000 } : net),
@@ -5538,11 +5574,11 @@ const ops = {
   branchCleanup: async (r) => {
     const head = await headInfo(r)
     let base = (await git(r, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { okCodes: [0, 1] })).trim().replace(/^origin\//, '')
-    const locals = (await git(r, ['for-each-ref', '--format=%(refname:short)%09%(upstream:track)', 'refs/heads'])).split('\n').filter(Boolean).map((l) => l.split('\t'))
+    const locals = (await git(r, ['for-each-ref', '--format=%(refname:strip=2)%09%(upstream:track)', 'refs/heads'])).split('\n').filter(Boolean).map((l) => l.split('\t'))
     const names = locals.map(([n]) => n)
     if (!base || !names.includes(base)) base = ['main', 'master', 'develop', 'dev'].find((b) => names.includes(b)) || head.branch
     const keep = new Set([head.branch, base].filter(Boolean))
-    const merged = base ? (await git(r, ['branch', '--merged', base, '--format=%(refname:short)'])).split('\n').filter((b) => b && !keep.has(b)) : []
+    const merged = base ? (await git(r, ['branch', '--merged', `refs/heads/${base}`, '--format=%(refname:strip=2)'])).split('\n').filter((b) => b && !keep.has(b)) : []
     const gone = locals.filter(([n, t]) => t === '[gone]' && !keep.has(n)).map(([n]) => n)
     return { base, current: head.branch, merged, gone }
   },
@@ -5947,6 +5983,7 @@ export default function activate(orca) {
     const { rows, scanFailed } = await listWorkspaces(orca)
     const workspaces = withNames ? await namedWorkspaces(orca, rows) : rows
     let focused = null
+    let unknown = false // Orca names a workspace, and it is none of these
     let ctx = null
     try {
       ctx = await orca.host.call('workspace.readContext', {})
@@ -5955,10 +5992,11 @@ export default function activate(orca) {
       // A paired workspace can have no desktop terminal. Prefer a unique id and
       // avoid another CLI call when the workspace list already gives the path.
       // After a failed scan the old list cannot tell whether a paired or WSL row is still reachable.
-      const known = scanFailed ? workspaces.filter((w) => !w.hostId?.startsWith('runtime:')) : workspaces
-      const hits = ctx.workspaceId ? known.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
-      if (hits.length === 1) focused = hits[0].path
-      if (!focused && ctx.terminals?.length) {
+      const named = ctx.workspaceId ? workspaces.filter((w) => w.id === ctx.workspaceId || w.identityId === ctx.workspaceId) : []
+      const hits = scanFailed ? named.filter((w) => !w.hostId?.startsWith('runtime:')) : named
+      const unclear = rows.elsewhere?.has(ctx.workspaceId) || (hits.length > 0 && hits.length < named.length)
+      if (hits.length === 1 && !unclear) focused = hits[0].path
+      if (!focused && !unclear && ctx.terminals?.length) {
         const map = await terminalWorktrees()
         focused = ctx.terminals.map((t) => map[t.id]).find((p) => p && (!hits.length || hits.some((w) => w.path === p))) || null
       }
@@ -5968,10 +6006,16 @@ export default function activate(orca) {
         const hits = workspaces.filter((w) => w.name === ctx.displayName && w.branch === ctx.branch)
         if (hits.length === 1) focused = hits[0].path
       }
+      unknown = !focused && !!ctx.workspaceId
     }
     if (focused) lastRepo = focused
-    else if (scanFailed) return { focused, workspaces, unresolved: true, error: WORKSPACES_UNAVAILABLE }
-    return { focused, workspaces }
+    else if (scanFailed) return { focused, workspaces, unknown, unresolved: true, error: WORKSPACES_UNAVAILABLE }
+    return { focused, workspaces, unknown }
+  }
+  /** The repository a status bar item opens: the focused one, else the last one shown, unless Orca names another workspace. */
+  async function barRepo() {
+    const { focused, unknown } = await resolveFocused().catch(() => ({}))
+    return focused || (unknown ? null : lastRepo)
   }
   orca.panels.handle('repo.resolve', (input) => resolveFocused(!input?.focusOnly))
 
@@ -5992,7 +6036,7 @@ export default function activate(orca) {
 
   // Status bar: "⎇ branch ↑1 ↓2 • 3" for the focused worktree; pressing it opens Git Control in a tab.
   orca.commands.register('openGraph', async () => {
-    const repo = (await resolveFocused().catch(() => ({}))).focused || lastRepo
+    const repo = await barRepo()
     if (!repo) return 'No Git repository for the focused workspace'
     await openTabRetry(repo)
     return 'Opened Git Control'
@@ -6319,10 +6363,11 @@ Click to open Git Control`
     return 'Checked merge and pull requests'
   })
   orca.commands.register('openReviews', async () => {
+    const repo = await barRepo()
+    if (!repo) return 'No Git repository for the focused workspace'
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
-    const { focused } = await resolveFocused()
-    if (focused || lastRepo) await openTabRetry(focused || lastRepo)
+    await openTabRetry(repo)
     return 'Opened Reviews'
   })
   // Several repositories open (or scanned): "⎇ 3 of 5 repos" in the status bar while some have
@@ -6403,6 +6448,8 @@ Click to open Git Control`
   orca.panels.handle('repo.check', async ({ path: p } = {}) => {
     try {
       const top = gitLines(await git(reqPath(p, 'path'), ['rev-parse', '--show-toplevel']))[0]
+      // It may have become a repository since these were filled, and a folder has several spellings: asked again, all of them.
+      for (const known of [insideCache, insideTurn, repoPaths, commonDirs]) known.clear()
       return { ok: true, toplevel: toLocator(top) }
     } catch (e) {
       return { ok: false, error: e.message }

@@ -1177,6 +1177,7 @@ function setRepo(p, followPreview = false) {
   const preview = !!p && (!!state.repo || !!snap.load(p)?.status)
   if (p !== state.repo) {
     repoGeneration++
+    state.amend = false // it was about the last commit of the project left
     reviewsLoading = null
     state.rvPartial = null
     mergedLoading = null // let the new repository load immediately and ignore the old page
@@ -1315,14 +1316,35 @@ async function repoMenu(anchor) {
       })
     }).catch(() => {}).finally(() => { repoMenu.naming = null })
   }
-  // projects found on servers: the menu opens at once; the first time they are asked for, it is drawn
-  // again (still open, same place) when they arrive. Later they are refreshed behind it.
-  const open = repoMenu.draw(anchor, rows)
-  if (!state.serversAt) {
+  // projects found on servers: the menu opens at once; it is drawn again (still open, same place) when they
+  // arrive, a slow server's with a later answer.
+  const scanning = () => state.servers.some((x) => x.scanning && !x.hidden)
+  const found = () => [...state.serverRepos.map((r) => r.path), scanning(), serversHint()].join('|')
+  let shown = found()
+  let open = repoMenu.draw(anchor, rows)
+  if (Date.now() - state.serversAt > 60_000) {
     repoMenu.loading ||= loadServerRepos().finally(() => { repoMenu.loading = null })
     await repoMenu.loading
-    if (open.isConnected && state.serverRepos.length) repoMenu.draw(anchor, rows)
-  } else if (Date.now() - state.serversAt > 60_000) loadServerRepos()
+  }
+  while (open.isConnected) {
+    if (found() !== shown && !open.child) { // never under an open sub-menu
+      shown = found()
+      const top = open.scrollTop
+      // an item is known by its group and its name: the hint beside it can change, and names repeat between groups
+      const key = (b) => {
+        let head = b
+        while (head && !head.matches('.label, hr')) head = head.previousElementSibling
+        return head?.textContent + '\n' + b.querySelector('.grow')?.textContent
+      }
+      const at = open.contains(document.activeElement) && key(document.activeElement)
+      open = repoMenu.draw(anchor, rows)
+      open.scrollTop = top
+      const same = [...open.querySelectorAll('button')].filter((b) => key(b) === at)
+      if (same.length === 1) same[0].focus() // scrolls only when it is out of sight
+    }
+    if (!scanning() && found() === shown) return
+    await new Promise((r) => setTimeout(r, 250)) // loadServerRepos asks again by itself while a server is searched
+  }
 }
 repoMenu.draw = (anchor, rows) => {
   const open = rows.filter((w) => w.kind === 'worktree' || w.kind === 'folder')
@@ -1378,7 +1400,7 @@ repoMenu.draw = (anchor, rows) => {
           for (const p of path === exact ? [exact] : [exact, path]) {
             const chk = await request('repo.check', { path: p })
             if (seq !== pickSeq) return
-            if (chk.ok) return { path: chk.toplevel }
+            if (chk.ok) return folderCache.clear(), { path: chk.toplevel } // a folder kept as plain may be this repository
             // typed now: the folder as it is now, not a minute-old answer
             const inside = await request('repo.inside', { path: p, fresh: true }).catch((e) => ({ error: e.message }))
             if (seq !== pickSeq) return
@@ -1501,10 +1523,11 @@ async function tagManyModal(repos, onDone) {
     Promise.all(
       paths.map(async (p) => {
         const refs = await request('git', { op: 'refs', repo: p, args: {} }).catch(() => null)
-        const set = new Set((refs?.local || []).map((b) => b.name))
-        const cur = (refs?.local || []).find((b) => b.current)?.name
+        const set = new Set((refs?.local || []).map((b) => b.branch || b.name))
+        const now = (refs?.local || []).find((b) => b.current)
+        const cur = now?.branch || now?.name
         if (cur) checkedOut.set(p, cur) // what is checked out now (the overview's copy may be older)
-        for (const b of refs?.remote || []) if (/^[^/]+\//.test(b.name)) set.add(b.name.replace(/^[^/]+\//, ''))
+        for (const b of refs?.remote || []) if (b.name.includes('/')) set.add((b.branch || b.name).replace(/^[^/]+\//, ''))
         set.delete('HEAD')
         branchesOf.set(p, set)
       })
@@ -1973,12 +1996,12 @@ async function viewRepos() {
       { label: t('Copy path'), icon: 'copy', onClick: () => navigator.clipboard?.writeText(r.path).then(() => toast(t('Path copied')), () => toast(r.path)) }
     ].filter(Boolean))
   }
-  // the branches of every repo: name → { local: [repo…], remote: [repo…] }
+  // the branches of every repo: name → { local, remote }, each repo → the name Git lists it by
   async function branchMap(rs) {
     const map = new Map()
-    const add = (name, kind, r) => {
-      if (!map.has(name)) map.set(name, { local: new Set(), remote: new Set() })
-      map.get(name)[kind].add(r.path)
+    const add = (name, kind, r, listed) => {
+      if (!map.has(name)) map.set(name, { local: new Map(), remote: new Map() })
+      map.get(name)[kind].set(r.path, listed)
     }
     let i = 0
     await Promise.all(
@@ -1986,8 +2009,8 @@ async function viewRepos() {
         while (i < rs.length) {
           const r = rs[i++]
           const refs = await request('git', { op: 'refs', repo: r.path, args: {} }).catch(() => null)
-          for (const b of refs?.local || []) add(b.name, 'local', r)
-          for (const b of refs?.remote || []) if (/^origin\//.test(b.name)) add(b.name.replace(/^origin\//, ''), 'remote', r)
+          for (const b of refs?.local || []) add(b.branch || b.name, 'local', r, b.name)
+          for (const b of refs?.remote || []) if (/^origin\//.test(b.branch || b.name)) add((b.branch || b.name).slice(7), 'remote', r, b.name)
         }
       })
     )
@@ -1999,7 +2022,7 @@ async function viewRepos() {
     const map = await branchMap(rs)
     // branches found in two repos or more first: those are the ones worth switching together
     const names = [...map.entries()]
-      .map(([n, v]) => [n, new Set([...v.local, ...v.remote]).size])
+      .map(([n, v]) => [n, new Set([...v.local.keys(), ...v.remote.keys()]).size])
       .filter(([, c]) => c > 0)
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     if (!names.length) return toast(t('No branches found'))
@@ -2023,7 +2046,7 @@ async function viewRepos() {
       none.length ? `\n${t('No such branch, left as they are: {repos}', { repos: none.map((r) => r.name).join(', ') })}` : ''
     ].join('\n')
     if (!(await confirmBox(t('Switch {repos} to {branch}?', { repos: plural(go.length), branch: name }), msg, t('Switch')))) return
-    const errs = await runEach(go, (r) => act(r, 'checkout', v.local.has(r.path) ? { ref: name } : { ref: `origin/${name}`, track: true }, true))
+    const errs = await runEach(go, (r) => act(r, 'checkout', v.local.has(r.path) ? { ref: name } : { ref: v.remote.get(r.path), track: true }, true))
     errs.length ? toast(`${t('Switched {n} of {total}', { n: go.length - errs.length, total: go.length })}\n${errs.join('\n')}`, 'error') : toast(t('{repos} now on {branch}', { repos: plural(go.length), branch: name }))
   }
   async function newBranchMany() {
@@ -2579,15 +2602,37 @@ function enableRefActions(ready) {
 function setRefs(refs) {
   pendingRefs = null
   state.refs = refs
-  state.localNames = refs ? new Set(refs.local.map((b) => b.name)) : null
+  state.localNames = refs ? new Set(refs.local.map((b) => b.branch || b.name)) : null // as the graph's labels name them
   enableRefActions(!!refs)
 }
 // Git may qualify a short ref as heads/name when a tag shares the branch name. Status never adds it.
-const matchesBranch = (name, branch) => name === branch || name === 'heads/' + branch
+const matchesBranch = (name, branch) => {
+  const listed = state.refs?.local.find((b) => b.name === name)?.branch
+  return listed ? listed === branch : name === branch || name === 'heads/' + branch
+}
+/** The branch a listed name stands for: what a server, a dialog or a new name takes. */
+const plainName = (name) => (state.refs?.local.find((b) => b.name === name) || state.refs?.remote?.find((b) => b.name === name))?.branch || name
+/** A remote branch without its remote: what a local copy or a merge request calls it. */
+const remoteBranch = (name) => plainName(name).replace(/^[^/]+\//, '')
+/** A commit's labels. A remote branch that shares its name with a local one goes by remotes/name, as Git lists it. */
+const labelsOf = (c) => {
+  const refs = [...(c.refs || [])]
+  for (const r of c.remotes || []) {
+    if (!state.localNames?.has(r)) continue
+    const i = refs.lastIndexOf(r)
+    refs.splice(i < 0 ? refs.length : i, 1, 'remotes/' + r)
+  }
+  return refs
+}
+/** A label of the graph (always short) as the lists name it: that name reads the branch or the tag, never the other one. */
+const listedName = (name, kind) =>
+  (kind === 'tag' ? state.refs?.tags?.find((x) => x.name === 'tags/' + name) : (kind === 'remote' ? state.refs?.remote : kind === 'branch' && state.refs?.local)?.find?.((b) => b.branch === name))?.name || name
+/** The checked-out branch by the name that reads its commit, also when a tag shares it. */
+const currentRef = () => state.refs?.local.find((b) => matchesBranch(b.name, state.status?.branch))?.name || state.status?.branch || 'HEAD'
 function refsMatch(refs, { branch, oid }) {
   const current = refs?.local.find((b) => b.current)
   // An unborn branch, like a detached HEAD, has no current local ref.
-  return refs && (branch && oid ? matchesBranch(current?.name, branch) && current.hash && oid.startsWith(current.hash) : !current)
+  return refs && (branch && oid ? (current?.branch || current?.name) === branch && current.hash && oid.startsWith(current.hash) : !current)
 }
 // Changes needs only status. The branch picker, sidebar and graph must wait for this refresh's refs.
 function installRefs(read = call('refs').catch(() => null)) {
@@ -2824,8 +2869,8 @@ async function renderView({ force = false } = {}) {
   const snapshots = SNAP_TABS.has(state.tab)
   const switching = lastTabRendered !== state.tab
   let placeholder = null
-  if (switching && snapshots) {
-    const snap = tabSnaps.get(snapKey)
+  if (switching) {
+    const snap = snapshots && tabSnaps.get(snapKey)
     if (snap) {
       snap.classList.remove('view-enter')
       snap.inert = true
@@ -2835,7 +2880,7 @@ async function renderView({ force = false } = {}) {
       staleTimer = setTimeout(() => main.classList.remove('stale'), 3000) // never stuck
       replaceView(main, snap)
       lastTabRendered = state.tab
-    } else
+    } else if (!main.querySelector('.skeleton-list')) // rows of this project already loading stay
       placeholder = setTimeout(() => {
         if (seq !== renderSeq || state.tab !== snapKey.split('|').pop()) return
         replaceView(main, h('div', { class: 'view skeleton-list' }, Array.from({ length: 10 }, (_, i) => h('div', { class: 'skeleton-row', style: { animationDelay: `${i * 40}ms` } }, h('span', { class: 'dot' }), h('span', { class: 'bar', style: { width: `${35 + ((i * 37) % 45)}%` } })))))
@@ -4883,6 +4928,17 @@ function fileTree(files, { key, row, dirActions }) {
   return draw(top, '', 0)
 }
 
+/**
+ * Amend: the last commit's message goes in the box, unless something was typed, Amend was taken off or the
+ * project changed while it was read (then the answer is false).
+ */
+async function lastMessageToDraft() {
+  const generation = repoGeneration
+  const last = await call('lastMessage').catch(() => '')
+  if (generation !== repoGeneration) return false
+  if (state.amend && !state.commitDraft.trim()) state.commitDraft = (last || '').trim()
+  return true
+}
 async function viewChanges() {
   const st = state.status
   const conflicts = st.files.filter((f) => f.conflict)
@@ -4913,9 +4969,9 @@ async function viewChanges() {
     onChange: async (e) => {
       state.amend = e.target.checked
       if (state.amend && !state.commitDraft.trim()) {
-        const last = await call('lastMessage').catch(() => '')
-        state.commitDraft = (last || '').trim()
+        const here = await lastMessageToDraft()
         ta.value = state.commitDraft
+        if (here && !ta.isConnected && state.tab === 'changes') renderView({ force: true }) // drawn again meanwhile: the new box shows it
       }
       updateCommitBtn()
     }
@@ -4946,6 +5002,7 @@ async function viewChanges() {
   const doCommit = repoAction(async (extra) => {
     if (!state.commitDraft.trim()) return
     const args = { message: state.commitDraft, amend: state.amend, ...extra }
+    const generation = repoGeneration
     if (!staged.length && !state.amend && !extra.allowEmpty) {
       if (!unstaged.length) return
       // Nothing staged: stage everything first, the usual "commit all".
@@ -4959,7 +5016,11 @@ async function viewChanges() {
     if (!state.amend && !(await preCommitCheck())) return
     const out = await run('commit', args, { success: extra.push || !state.amend ? undefined : t('Amended'), quiet: true })
     // forgot a file or a typo? one click puts the last commit back in the box to amend
-    if (out !== undefined && !extra.push && !state.amend) toast(t('Committed'), 'ok', 8000, { label: t('Amend'), run: () => ((state.amend = true), call('lastMessage').then((m) => ((state.commitDraft = m || ''), setTab('changes'), renderView({ force: true })), () => setTab('changes'))) })
+    if (out !== undefined && !extra.push && !state.amend) toast(t('Committed'), 'ok', 8000, { label: t('Amend'), run: async () => {
+      if (generation !== repoGeneration) return // another project by now: nothing of it is amended
+      state.amend = true
+      if (await lastMessageToDraft()) (setTab('changes'), renderView({ force: true }))
+    } })
     if (extra.push && out !== undefined) out?.pushError ? toast(t('Committed, but the push failed: {error}', { error: out.pushError }), 'error') : toast(t('Committed and pushed'))
     if (out !== undefined) {
       if (state.commitDraft === args.message) state.commitDraft = '' // the next message may be on its way already
@@ -5436,11 +5497,12 @@ function refPills(refs, lane) {
   const pill = (cls, iconName, text, title) => {
     const kind = cls.includes('tag') ? 'tag' : cls.includes('remote') ? 'remote' : 'branch'
     const ok = iconName !== 'stash'
-    return lanePill(h('span', { class: `ref ${cls}`, title, 'data-ref': ok ? text : null, 'data-kind': kind, draggable: ok ? 'true' : null, 'data-drag-ref': ok ? text : null, 'data-drag-kind': ok ? kind : null, 'data-drop-ref': ok && kind !== 'tag' ? text : null, 'data-drop-kind': ok ? kind : null }, icon(iconName, 10), h('span', { class: 'ref-t' }, text)))
+    const ref = ok ? listedName(text, kind) : null
+    return lanePill(h('span', { class: `ref ${cls}`, title, 'data-ref': ref, 'data-kind': kind, draggable: ok ? 'true' : null, 'data-drag-ref': ref, 'data-drag-kind': ok ? kind : null, 'data-drop-ref': kind !== 'tag' ? ref : null, 'data-drop-kind': ok ? kind : null }, icon(iconName, 10), h('span', { class: 'ref-t' }, text)))
   }
   const isRemote = (r) => r.includes('/') && !r.startsWith('tag: ') && !state.localNames?.has(r)
-  const remoteName = (r) => r.slice(0, r.indexOf('/'))
-  const branchOf = (r) => r.slice(r.indexOf('/') + 1)
+  const remoteName = (r) => plainName(r).split('/')[0]
+  const branchOf = remoteBranch
 
   // What is checked out at this commit: a branch ("HEAD -> x") or the commit itself (detached "HEAD").
   const headBranch = refs.find((r) => r.startsWith('HEAD -> '))?.slice(8) || null
@@ -5582,7 +5644,7 @@ function readHistoryAhead() {
 const rowCache = new Map()
 // The "3m ago" text and the set of local branch names (which pills show as local) are part of the look.
 const rowSignature = (c, row, width, open, names) =>
-  [c.refs.join(','), open ? 1 : 0, width, names, ago(c.time), row ? row.color + ':' + row.col + ':' + JSON.stringify(row.edges) : '-'].join('|')
+  [labelsOf(c).join(','), open ? 1 : 0, width, names, ago(c.time), row ? row.color + ':' + row.col + ':' + JSON.stringify(row.edges) : '-'].join('|')
 
 // Status and the graph can straddle a checkout. Keep the rows visible while checking both again.
 function historyHeadChanged(commits, limit) {
@@ -5617,7 +5679,7 @@ async function reloadHistoryQuietly(fresh = false) {
       if (!fresh) reloadAgain = true
       pollStatus()
     }
-    const sig = (list) => list.map((c) => c.hash + c.refs.join()).join()
+    const sig = (list) => list.map((c) => c.hash + c.refs.join() + '|' + (c.remotes || '')).join()
     if (sig(commits) !== sig(H.commits.slice(0, commits.length)) || commits.length !== Math.min(H.commits.length, limit)) {
       H.commits = commits
       H.done = commits.length < limit
@@ -5781,7 +5843,7 @@ async function viewHistory() {
   const list = h('div')
   if (head && root.contains(head)) colEdgesInRows(list, head)
   const frag = document.createDocumentFragment()
-  const names = state.localNames ? [...state.localNames].sort().join(' ') : '' // branch names cannot hold spaces
+  const names = state.refs ? [...state.refs.local, ...state.refs.tags.filter((x) => x.name.startsWith('tags/'))].map((b) => b.name).sort().join(' ') : '' // branch names cannot hold spaces
   H.commits.forEach((c, i) => {
     // Rows are rebuilt only when what they show changed (lines, labels, selection): switching tabs,
     // refreshing or loading more reuses the rest instead of rebuilding hundreds of SVG rows.
@@ -5822,7 +5884,7 @@ async function viewHistory() {
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
-              h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(c.refs, rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
+              h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
               h('div', { class: 'col-author ellipsis', title: c.email }, marked(c.author, H.search)),
               h('div', { class: 'col-date', title: fullDate(c.time) }, new Date(c.time * 1000).toLocaleString(LANG, { dateStyle: 'medium', timeStyle: 'short' })),
               h('div', { class: 'col-hash mono' }, H.search && c.hash.toLowerCase().startsWith(H.search.toLowerCase()) ? marked(c.hash.slice(0, Math.max(7, H.search.length)), H.search) : c.hash.slice(0, 7)),
@@ -5831,7 +5893,7 @@ async function viewHistory() {
           : h(
               'div',
               { class: 'commit-text' },
-              h('div', { class: 'commit-subject' }, refPills(c.refs, rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c)),
+              h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c)),
               h('div', { class: 'commit-meta', title: fullDate(c.time) }, marked(c.author, H.search), ` · ${ago(c.time)} · `, h('span', { class: 'mono' }, c.hash.slice(0, 7)))
             )
       )
@@ -5925,7 +5987,7 @@ function commitBody(c, { inline = false } = {}) {
       { class: 'detail commit-detail', inert: !DETACHED && !refsReady },
       !inline && h('div', { style: { fontWeight: 600 } }, subject),
       rest.join('\n').trim() && h('div', { class: 'msg dim' }, rest.join('\n').trim()),
-      c.refs.length ? h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, refPills(c.refs, laneOfCommit.get(c.hash))) : null,
+      c.refs.length ? h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, refPills(labelsOf(c), laneOfCommit.get(c.hash))) : null,
       h(
         'dl',
         { class: 'kv' },
@@ -5947,20 +6009,20 @@ function commitBody(c, { inline = false } = {}) {
         // a branch of this commit that is not the one you are on: merge it in one click
         (() => {
           const cur = state.status?.branch
-          const other = (c.refs || []).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && r !== cur)
-          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn sm', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(other) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
+          const other = labelsOf(c).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && !matchesBranch(r, cur))
+          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn sm', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
         })(),
         h('button', { class: 'btn sm', onClick: async (e) => {
               const at = e.currentTarget
               let now = c
               if (DETACHED) {
                 // the menu's branches: which are local, and which are at this commit now (the tab may be old)
-                const [st, refs, fresh] = await Promise.all([call('status').catch(() => null), call('refs').catch(() => state.refs), call('commitShow', { hash: c.hash }).catch(() => null)])
+                const [st, refs, fresh] = await Promise.all([call('status').catch(() => null), call('refs').catch(() => null), call('commitShow', { hash: c.hash }).catch(() => null)])
                 // the menu acts on the branch checked out now: an old status could name the wrong one
                 if (!st) return toast(t('The repository could not be read just now, so its actions are not offered. Try again.'), 'error')
                 state.status = st
                 setRefs(refs)
-                now = { ...c, refs: fresh ? fresh.refs || [] : undefined } // unread now: no branches, and HEAD from the status
+                now = { ...c, refs: fresh && refs ? fresh.refs || [] : undefined, remotes: fresh?.remotes } // unread now: no branches, and HEAD from the status
               }
               commitMenu(at, now)
             } }, icon('more', 12), t('More'))
@@ -6015,9 +6077,9 @@ const commitContextMenu = repoAction(async (e, c) => {
   e.preventDefault()
   const point = { x: e.clientX, y: e.clientY }
   const lab = e.target.closest?.('.ref[data-ref]')
-  const clicked = lab ? { name: lab.dataset.ref, kind: lab.dataset.kind } : null
+  const clicked = lab ? { name: listedName(lab.dataset.ref, lab.dataset.kind), kind: lab.dataset.kind } : null
   let full = c
-  if (c.message == null) full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, parents: c.parents }
+  if (c.message == null) full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, remotes: c.remotes, parents: c.parents }
   commitMenu(point, full, clicked)
 })
 
@@ -6033,11 +6095,12 @@ function commitMenu(anchor, c, clicked) {
   const isHead = c.refs ? c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')) : c.hash === state.status?.oid
   const isMerge = (c.parents?.length ?? 0) > 1
   const bis = state.status?.bisect
-  const refs = (c.refs || []).filter((r) => r !== 'HEAD')
+  const refs = labelsOf(c).filter((r) => r !== 'HEAD')
   const branches = refs.map((r) => r.replace(/^HEAD -> /, '')).filter((r) => !r.startsWith('tag: '))
-  const local = branches.filter((b) => state.localNames?.has(b))
-  const remote = branches.filter((b) => !state.localNames?.has(b) && b.includes('/'))
-  const tags = refs.filter((r) => r.startsWith('tag: ')).map((r) => r.slice(5))
+  const local = branches.filter((b) => state.localNames?.has(b)).map((b) => listedName(b, 'branch'))
+  const isCur = (b) => matchesBranch(b, cur)
+  const remote = branches.filter((b) => !state.localNames?.has(b) && b.includes('/')).map((b) => listedName(b, 'remote'))
+  const tags = refs.filter((r) => r.startsWith('tag: ')).map((r) => listedName(r.slice(5), 'tag'))
   const staged = state.status?.files?.some((f) => f.staged)
   const date = c.time ? new Date(c.time * 1000).toISOString() : ''
   // Everyday actions on top; everything else in one "More" submenu, so the menu reads at a glance.
@@ -6046,13 +6109,13 @@ function commitMenu(anchor, c, clicked) {
       label: t('Branch {branch}', { branch: b }),
       icon: 'branch',
       items: [
-        b !== cur && { label: t('Checkout'), icon: 'right', onClick: () => checkout(b) },
-        { label: t('Push'), icon: 'push', onClick: () => run('push', b === cur ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) },
+        !isCur(b) && { label: t('Checkout'), icon: 'right', onClick: () => checkout(b) },
+        { label: t('Push'), icon: 'push', onClick: () => run('push', isCur(b) ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) },
         { label: t('Rename…'), icon: 'edit', onClick: () => renameBranch(b) },
         { label: t('Show only this branch'), icon: 'history', onClick: () => showBranchLog(b) },
-        b !== cur && cur && { label: mergeLabel(b, cur), full: t('Merge {branch} → {current}', { branch: b, current: cur }), icon: 'merge', onClick: () => mergeRef(b) },
-        ...(b !== cur ? withAiReview(mrBoth(b, cur)) : []),
-        b !== cur && { label: t('Delete…'), icon: 'trash', danger: true, onClick: () => deleteBranch(b) }
+        !isCur(b) && cur && { label: mergeLabel(b, cur), full: t('Merge {branch} → {current}', { branch: b, current: cur }), icon: 'merge', onClick: () => mergeRef(b) },
+        ...(!isCur(b) ? withAiReview(mrBoth(b, cur)) : []),
+        !isCur(b) && { label: t('Delete…'), icon: 'trash', danger: true, onClick: () => deleteBranch(b) }
       ]
     })),
     ...tags.map((tg) => ({
@@ -6066,8 +6129,8 @@ function commitMenu(anchor, c, clicked) {
     }))
   ]
   // What can be merged from here: the label right-clicked, else every branch and tag at this commit.
-  const pickRef = clicked?.name && clicked.name !== cur ? clicked.name : null
-  const mergeables = [...local.filter((b) => b !== cur), ...remote.filter((r) => !r.endsWith('/HEAD')), ...tags]
+  const pickRef = clicked?.name && !(isCur(clicked.name) && clicked.kind !== 'tag') ? clicked.name : null
+  const mergeables = [...local.filter((b) => !isCur(b)), ...remote.filter((r) => !r.endsWith('/HEAD')), ...tags]
   const mergeOne = (ref) => ({ label: mergeLabel(ref, cur), full: t('Merge {branch} → {current}', { branch: ref, current: cur }), icon: 'merge', onClick: () => mergeRef(ref) })
   const mergeItem =
     mergeables.length > 1
@@ -6081,13 +6144,13 @@ function commitMenu(anchor, c, clicked) {
       label: t('Checkout'),
       icon: 'right',
       items: [
-        ...local.filter((b) => b !== cur).map((b) => ({ label: t('Branch {branch}', { branch: b }), icon: 'branch', onClick: () => checkout(b) })),
-        ...remote.map((b) => ({ label: state.localNames?.has(b.replace(/^[^/]+\//, '')) ? t('Remote {branch}…', { branch: b }) : t('Remote {branch}', { branch: b }), icon: 'globe', onClick: () => checkout(b, { track: true }) })),
+        ...local.filter((b) => !isCur(b)).map((b) => ({ label: t('Branch {branch}', { branch: b }), icon: 'branch', onClick: () => checkout(b) })),
+        ...remote.map((b) => ({ label: state.localNames?.has(remoteBranch(b)) ? t('Remote {branch}…', { branch: b }) : t('Remote {branch}', { branch: b }), icon: 'globe', onClick: () => checkout(b, { track: true }) })),
         { label: t('This commit (detached HEAD)'), icon: 'commit', onClick: () => checkoutCommit(c.hash) }
       ]
     },
-    ...local.map((b) => ({ label: b === cur && state.status?.ahead ? t('Push {branch} ({n})', { branch: b, n: state.status.ahead }) : t('Push {branch}', { branch: b }), icon: 'push', onClick: () => run('push', b === cur ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) })),
-    !local.length && cur && cur !== 'HEAD' && state.status?.ahead > 0 && { label: t('Push {branch} up to here', { branch: cur }), icon: 'push', hint: short, onClick: () => run('push', { branch: cur, hash: c.hash }, { success: t('Pushed {branch} up to {hash}', { branch: cur, hash: short }) }) },
+    ...local.map((b) => ({ label: isCur(b) && state.status?.ahead ? t('Push {branch} ({n})', { branch: b, n: state.status.ahead }) : t('Push {branch}', { branch: b }), icon: 'push', onClick: () => run('push', isCur(b) ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) })),
+    c.refs && !local.length && cur && cur !== 'HEAD' && state.status?.ahead > 0 && { label: t('Push {branch} up to here', { branch: cur }), icon: 'push', hint: short, onClick: () => run('push', { branch: cur, hash: c.hash }, { success: t('Pushed {branch} up to {hash}', { branch: cur, hash: short }) }) },
     { label: t('Create branch here…'), icon: 'plus', onClick: () => newBranch(c.hash) },
     { label: t('Create tag here…'), icon: 'tag', onClick: () => newTag(c.hash) },
     { label: t('New worktree here…'), icon: 'worktree', onClick: () => addWorktree({ base: c.hash }) },
@@ -6114,8 +6177,8 @@ function commitMenu(anchor, c, clicked) {
         { label: t('Subject'), icon: 'copy', onClick: () => copy((c.subject || c.message || '').split('\n')[0]) },
         c.author && { label: t('Author'), icon: 'copy', onClick: () => copy(c.email ? `${c.author} <${c.email}>` : c.author) },
         date && { label: t('Date'), icon: 'copy', onClick: () => copy(date) },
-        ...branches.map((b) => ({ label: t('Branch name {branch}', { branch: b }), icon: 'copy', onClick: () => copy(b) })),
-        ...tags.map((tg) => ({ label: t('Tag name {tag}', { tag: tg }), icon: 'copy', onClick: () => copy(tg) }))
+        ...branches.map((b) => ({ label: t('Branch name {branch}', { branch: b }), icon: 'copy', onClick: () => copy(plainName(b)) })),
+        ...refs.filter((r) => r.startsWith('tag: ')).map((r) => r.slice(5)).map((tg) => ({ label: t('Tag name {tag}', { tag: tg }), icon: 'copy', onClick: () => copy(tg) }))
       ]
     },
     {
@@ -6174,10 +6237,11 @@ async function checkoutRemoteOverLocal(remote, local) {
   const afterSwitch = async (fn) => {
     const ok = await checkout(local, { resolved: true, quietJump: true })
     if (ok !== true) return // the switch failed or was cancelled: change nothing else
-    if (fn) await fn()
+    const done = !fn || (await fn()) !== undefined
     invalidateHistory()
     await refreshAll()
     showCheckout()
+    return done
   }
   if (!ab.behind) return afterSwitch() // local already has everything the remote has
   if (!ab.ahead) return afterSwitch(() => run('merge', { ref: remote, ffOnly: true }, { success: t('{local} is now at {remote}', { local, remote }), refresh: false }))
@@ -6296,11 +6360,12 @@ const checkout = repoAction(async (name, opts = {}) => {
   closeOverlays()
   // origin/x while a local x exists at another commit: ask what to do, as Git Extensions does.
   if (opts.track && !opts.resolved) {
-    const local = name.replace(/^[^/]+\//, '')
+    const local = remoteBranch(name)
     const refs = refsReady ? state.refs : await call('refs').catch(() => null)
-    if (refs?.local.some((b) => b.name === local)) return checkoutRemoteOverLocal(name, local)
+    const mine = refs?.local.find((b) => (b.branch || b.name) === local)
+    if (mine) return checkoutRemoteOverLocal(name, mine.name)
   }
-  const label = opts.track ? name.replace(/^[^/]+\//, '') : name
+  const label = opts.track ? remoteBranch(name) : name
   // Uncommitted changes: ask first what to do with them, as Git Extensions does.
   if (DETACHED) await refreshAll() // a detached tab keeps no status of its own: read it now
   const dirty = state.status?.files?.length || 0
@@ -6505,7 +6570,7 @@ function localBranchRow(b) {
   // Built when it opens: the checked-out branch may have changed since this row was drawn.
   function branchMenu(anchor) {
     const cur = state.status?.branch
-    const b = { ...b0, current: b0.name === cur }
+    const b = { ...b0, current: matchesBranch(b0.name, cur) }
     return menu(anchor, [
           !b.current && { label: t('Checkout'), icon: 'right', onClick: () => checkout(b.name) },
           !b.current && cur && { label: mergeLabel(b.name, cur), full: t('Merge {name} → {branch}', { name: b.name, branch: cur }), icon: 'merge', onClick: () => mergeRef(b.name) },
@@ -6514,22 +6579,22 @@ function localBranchRow(b) {
           { label: t('New branch from here…'), icon: 'plus', onClick: () => newBranch(b.name) },
           { label: t('New worktree…'), icon: 'worktree', onClick: () => addWorktree({ branch: b.name }) },
           { label: t('Show history'), icon: 'history', onClick: () => showBranchLog(b.name) },
-          !b.current && { label: t('Compare with {ref}', { ref: cur || 'HEAD' }), icon: 'compare', onClick: () => compareSheet(cur || 'HEAD', b.name) },
+          !b.current && { label: t('Compare with {ref}', { ref: cur || 'HEAD' }), icon: 'compare', onClick: () => compareSheet(currentRef(), b.name) },
           '-',
           b.current && { label: t('Push'), icon: 'push', onClick: () => run('push', {}, { success: t('Pushed') }) },
           !b.current && { label: t('Push'), icon: 'push', onClick: () => run('push', { branch: b.name }, { success: t('Pushed {name}', { name: b.name }) }) },
           { label: t('Set upstream…'), icon: 'globe', onClick: () => setUpstream(b) },
           { label: t('Rename…'), icon: 'edit', onClick: () => renameBranch(b.name) },
-          { label: t('Copy name'), icon: 'copy', onClick: () => copy(b.name) },
+          { label: t('Copy name'), icon: 'copy', onClick: () => copy(b.branch || b.name) },
           !b.current && '-',
           !b.current && { label: t('Delete…'), icon: 'trash', danger: true, onClick: () => deleteBranch(b.name) }
         ])
   }
 }
 function remoteBranchRow(b, local) {
-  const short = b.name.replace(/^[^/]+\//, '')
-  const remote = b.name.split('/')[0]
-  const hasLocal = local.some((l) => l.name === short)
+  const short = remoteBranch(b.name)
+  const remote = plainName(b.name).split('/')[0]
+  const hasLocal = local.some((l) => (l.branch || l.name) === short)
   const curNow = () => state.status?.branch // read when the menu opens, not when the row was drawn
   return h(
     'div',
@@ -6546,12 +6611,12 @@ function remoteBranchRow(b, local) {
           // Always go through the remote: when a local branch exists, checkout() asks how to bring it up to date.
           { label: hasLocal ? t('Checkout {name}…', { name: b.name }) : t('Checkout as {name}', { name: short }), icon: 'right', onClick: () => checkout(b.name, { track: true }) },
           cur && { label: mergeLabel(b.name, cur), full: t('Merge {name} → {branch}', { name: b.name, branch: cur }), icon: 'merge', onClick: () => mergeRef(b.name) },
-          ...withAiReview(mrBoth(b.name.replace(/^[^/]+\//, ''), cur)),
+          ...withAiReview(mrBoth(short, cur)),
           cur && { label: t('Rebase {branch} onto this', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(b.name) },
           { label: t('New branch from here…'), icon: 'plus', onClick: () => newBranch(b.name) },
           { label: t('New worktree…'), icon: 'worktree', onClick: () => addWorktree({ newBranch: short, base: b.name }) },
           { label: t('Show history'), icon: 'history', onClick: () => showBranchLog(b.name) },
-          { label: t('Compare with {ref}', { ref: cur || 'HEAD' }), icon: 'compare', onClick: () => compareSheet(cur || 'HEAD', b.name) },
+          { label: t('Compare with {ref}', { ref: cur || 'HEAD' }), icon: 'compare', onClick: () => compareSheet(currentRef(), b.name) },
           '-',
           {
             label: t('Delete from {remote}…', { remote }),
@@ -6610,7 +6675,7 @@ async function showBranchLog(ref) {
         h(
           'div',
           { class: 'commit-text' },
-          h('div', { class: 'commit-subject' }, refPills(c.refs, rows && rows[i] ? rows[i].color : null), h('span', { class: 's' }, c.subject)),
+          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's' }, c.subject)),
           h('div', { class: 'commit-meta' }, `${c.author} · ${ago(c.time)} · ${c.hash.slice(0, 7)}`)
         )
       )
@@ -6618,7 +6683,8 @@ async function showBranchLog(ref) {
   )
   clear(state.sheets[state.sheets.length - 1].el.querySelector('.sheet-body')).append(list)
 }
-async function renameBranch(from) {
+async function renameBranch(name) {
+  const from = plainName(name)
   const r = await dialog({ title: t('Rename branch'), fields: [{ key: 'to', label: t('New name'), value: from }], ok: t('Rename') })
   if (!r?.to.trim() || r.to.trim() === from) return
   run('branchRename', { from, to: r.to.trim() }, { success: t('Renamed') })
@@ -6631,10 +6697,10 @@ async function deleteBranch(name) {
     danger: true
   })
   if (!r) return
-  run('branchDelete', { name, force: r.force }, { success: t('Deleted {name}', { name }) })
+  run('branchDelete', { name: plainName(name), force: r.force }, { success: t('Deleted {name}', { name }) })
 }
 async function setUpstream(b) {
-  const r = await dialog({ title: t('Upstream for {branch}', { branch: b.name }), fields: [{ key: 'up', label: t('Remote branch'), value: b.upstream || `origin/${b.name}` }], ok: t('Set') })
+  const r = await dialog({ title: t('Upstream for {branch}', { branch: b.name }), fields: [{ key: 'up', label: t('Remote branch'), value: b.upstream || `origin/${b.branch || b.name}` }], ok: t('Set') })
   if (!r?.up.trim()) return
   run('setUpstream', { branch: b.name, upstream: r.up.trim() }, { success: t('Upstream set') })
 }
@@ -6970,8 +7036,8 @@ const COMMON = [
  * it the global one, instead of typing them again. Kept in the plugin's own storage.
  */
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-async function identityProfiles() {
-  const [g, l] = await Promise.all([call('configList', { scope: 'global' }).catch(() => []), state.repo ? call('configList', { scope: 'local' }).catch(() => []) : []])
+async function identityProfiles(globalP, localP) {
+  const [g, l] = await Promise.all([globalP, localP].map((p) => p.catch(() => [])))
   const get = (list, k) => list.find((e) => e.key.toLowerCase() === k)?.value || ''
   const cur = {
     global: { name: get(g, 'user.name'), email: get(g, 'user.email') },
@@ -7073,12 +7139,14 @@ async function identityProfiles() {
 async function viewSettings() {
   const scope = state.configScope
   // everything the page needs, asked at the same time (one after another was 4 round trips)
-  const profilesP = identityProfiles()
+  const globalP = call('configList', { scope: 'global' })
+  const localP = call('configList', { scope: 'local' })
+  const profilesP = identityProfiles(globalP, localP)
   const remotesP = scope === 'global' ? null : call('remotes').catch(() => [])
   const maintenanceP = scope === 'local' ? maintenanceSection() : null
   const [entries, globals] = await Promise.all([
-    call('configList', { scope }),
-    scope === 'local' ? call('configList', { scope: 'global' }).catch(() => []) : Promise.resolve([])
+    scope === 'global' ? globalP : localP,
+    scope === 'local' ? globalP.catch(() => []) : []
   ])
   const map = {}
   for (const e of entries) map[e.key.toLowerCase()] = e.value
@@ -7314,7 +7382,7 @@ function commitList(commits, { graph = true } = {}) {
         h(
           'div',
           { class: 'commit-text' },
-          h('div', { class: 'commit-subject' }, refPills(c.refs, rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, c.subject)),
+          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, c.subject)),
           h('div', { class: 'commit-meta' }, `${c.author} · ${ago(c.time)} · `, h('span', { class: 'mono' }, c.hash.slice(0, 7)))
         )
       )
@@ -7407,7 +7475,7 @@ let dragRef = null
 document.addEventListener('dragstart', (e) => {
   const el = e.target.closest?.('[data-drag-ref]')
   if (!el) return
-  dragRef = { name: el.dataset.dragRef, kind: el.dataset.dragKind }
+  dragRef = { name: listedName(el.dataset.dragRef, el.dataset.dragKind), kind: el.dataset.dragKind }
   e.dataTransfer.effectAllowed = 'move'
   e.dataTransfer.setData('text/plain', dragRef.name)
   document.body.classList.add('dragging-ref')
@@ -7417,9 +7485,10 @@ document.addEventListener('dragend', () => {
   document.body.classList.remove('dragging-ref')
   document.querySelectorAll('.drop-on').forEach((x) => x.classList.remove('drop-on'))
 })
+const dropName = (el) => listedName(el.dataset.dropRef, el.dataset.dropKind)
 const dropTarget = (e) => {
   const el = e.target.closest?.('[data-drop-ref]')
-  return el && dragRef && el.dataset.dropRef !== dragRef.name ? el : null
+  return el && dragRef && dropName(el) !== dragRef.name ? el : null
 }
 document.addEventListener('dragover', (e) => {
   const el = dropTarget(e)
@@ -7434,18 +7503,18 @@ document.addEventListener('drop', (e) => {
   e.preventDefault()
   el.classList.remove('drop-on')
   const src = dragRef
-  const dst = { name: el.dataset.dropRef, kind: el.dataset.dropKind }
+  const dst = { name: dropName(el), kind: el.dataset.dropKind }
   const cur = state.status?.branch
   const items = []
   if (dst.kind === 'remote-group') {
-    if (src.kind === 'branch') items.push({ label: t('Push {branch} to {remote}', { branch: nm(src.name), remote: dst.name }), icon: 'push', onClick: () => run('push', src.name === cur ? { remote: dst.name } : { branch: src.name, remote: dst.name }, { success: t('Pushed {branch} to {remote}', { branch: src.name, remote: dst.name }) }) })
-  } else if (dst.name === cur) {
+    if (src.kind === 'branch') items.push({ label: t('Push {branch} to {remote}', { branch: nm(src.name), remote: dst.name }), icon: 'push', onClick: () => run('push', matchesBranch(src.name, cur) ? { remote: dst.name } : { branch: src.name, remote: dst.name }, { success: t('Pushed {branch} to {remote}', { branch: src.name, remote: dst.name }) }) })
+  } else if (dst.kind !== 'tag' && matchesBranch(dst.name, cur)) {
     items.push({ label: mergeLabel(src.name, cur), full: t('Merge {src} → {dst}', { src: src.name, dst: cur }), icon: 'merge', onClick: () => mergeRef(src.name) })
-  } else if (src.name === cur) {
+  } else if (src.kind !== 'tag' && matchesBranch(src.name, cur)) {
     items.push({ label: t('Rebase {branch} onto {onto}…', { branch: nm(cur), onto: nm(dst.name) }), icon: 'merge', onClick: () => rebaseOnto(dst.name) })
-    if (dst.kind !== 'tag') items.push(...withAiReview(mrBoth(dst.name.replace(/^[^/]+\//, ''), cur)))
+    if (dst.kind !== 'tag') items.push(...withAiReview(mrBoth(dst.kind === 'remote' ? remoteBranch(dst.name) : dst.name, cur)))
   } else {
-    items.push({ label: t('Switch to {dst}, then merge {src} in', { dst: nm(dst.name), src: nm(src.name) }), icon: 'merge', onClick: async () => (await checkout(dst.name), state.status?.branch === dst.name && mergeRef(src.name)) })
+    items.push({ label: t('Switch to {dst}, then merge {src} in', { dst: nm(dst.name), src: nm(src.name) }), icon: 'merge', onClick: async () => (await checkout(dst.name, dst.kind === 'remote' ? { track: true } : {})) === true && matchesBranch(dst.kind === 'remote' ? remoteBranch(dst.name) : dst.name, state.status?.branch) && mergeRef(src.name) })
   }
   if (!items.filter(Boolean).length) return toast(t('Nothing to do with {src} on {dst}', { src: src.name, dst: dst.name }))
   menuPoint = { x: e.clientX, y: e.clientY }
@@ -7971,7 +8040,7 @@ function renderSide() {
   ])
   section('remote', t('Remotes'), refs.remote.length, () => h('div', null, refs.remote.map((b) => remoteBranchRow(b, refs.local))))
   // one remote: drop a branch on its heading to push it there
-  const remoteNames = [...new Set(refs.remote.map((b) => b.name.split('/')[0]))]
+  const remoteNames = [...new Set(refs.remote.map((b) => plainName(b.name).split('/')[0]))]
   const rh = [...side.querySelectorAll('.side-head')].find((x) => x.textContent.startsWith(t('Remotes')))
   if (rh && remoteNames.length === 1) Object.assign(rh.dataset, { dropRef: remoteNames[0], dropKind: 'remote-group' }), (rh.title = t('Drop a branch here to push it to {remote}', { remote: remoteNames[0] }))
   section('tags', t('Tags'), refs.tags.length, () => h('div', null, refs.tags.map((t) => tagRow(t))))
@@ -8260,7 +8329,8 @@ const nm = (b, max = 30) => (b.length > max ? b.slice(0, Math.ceil(max / 2) - 1)
 /** Merge in menus, always written source → target, the way git and GitLab say it. */
 const mergeLabel = (src, dst) => t('Merge {source} → {target}', { source: nm(src), target: nm(dst) })
 /** Merge request with another branch, in either direction, each written source → target. */
-function mrBoth(other, cur) {
+function mrBoth(ref, cur) {
+  const other = ref && plainName(ref)
   if (!cur || !other || other === cur) return null
   return {
     label: t('Merge request'),
@@ -8275,7 +8345,7 @@ function mrBoth(other, cur) {
 /** Top-level "Merge request" for a commit: between the current branch and the branches at it. */
 function mrItem(local, remote, cur) {
   if (!cur) return null
-  const targets = [...new Set([...local, ...remote.filter((r) => !r.endsWith('/HEAD')).map((r) => r.replace(/^[^/]+\//, ''))])].filter((b) => b !== cur)
+  const targets = [...new Set([...local.map(plainName), ...remote.filter((r) => !r.endsWith('/HEAD')).map(remoteBranch)])].filter((b) => b !== cur)
   if (!targets.length) return null
   if (targets.length === 1) return mrBoth(targets[0], cur)
   return { label: t('Merge request'), icon: 'pr', cls: 'mr-item', items: targets.flatMap((b) => [{ label: `${nm(cur)} → ${nm(b)}…`, full: t('Merge request: {source} → {target}', { source: cur, target: b }), icon: 'pr', cls: 'mr-item', dir: [cur, b], onClick: () => mergeRequestDialog(b) }, { label: `${nm(b)} → ${nm(cur)}…`, full: t('Merge request: {source} → {target}', { source: b, target: cur }), icon: 'pr', cls: 'mr-item', dir: [b, cur], onClick: () => mergeRequestDialog(cur, b) }]) }
@@ -12295,7 +12365,7 @@ function rowActions(c) {
     act('copy', t('Copy hash'), () => copy(c.hash)),
     act('more', t('More…'), async (e) => {
       const anchor = e.currentTarget
-      const full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, parents: c.parents }
+      const full = { ...c, ...(await call('commitShow', { hash: c.hash }).catch(() => ({ message: c.subject || '' }))), refs: c.refs, remotes: c.remotes, parents: c.parents }
       if (anchor.isConnected) commitMenu(anchor, full)
     })
   )

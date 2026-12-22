@@ -170,8 +170,17 @@ try {
   ok(await page.$eval('#repoHost', (e) => e.hidden), 'a local repository has no server badge')
 
   // 1. the repository menu lists the servers' projects, marked with the server
+  // (a slow server: the first answer comes before its projects are known, and the open menu gets them later)
+  const answer = handlers['servers.repos']
+  handlers['servers.repos'] = async (input) => {
+    handlers['servers.repos'] = answer
+    const r = await answer(input)
+    return { servers: r.servers.map((x) => ({ ...x, scanning: true })), repos: [] }
+  }
   await page.click('#repoBtn')
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((b) => b.textContent.startsWith('Servers')); b?.focus(); return !!b }), 'the menu')
   await until(async () => (await texts('.menu .label')).some((t) => t.includes('acme-api · office-server')), 'server projects in the menu')
+  ok(await page.evaluate(() => document.activeElement.matches('.menu button') && document.activeElement.textContent.startsWith('Servers')), 'menu: the item in focus keeps it when the projects and its own hint arrive')
   const heads = await texts('.menu .label')
   ok(heads.some((t) => t === 'infra · office-server') && !heads.some((t) => /left-pad/.test(t)), 'menu: projects found on the server, dependency folders skipped', heads.join(' | '))
   ok(!heads.some((t) => /gpu-lab/.test(t)), 'menu: nothing from the server that cannot be reached')
@@ -274,7 +283,7 @@ try {
   console.log('FAIL', e.stack)
 } finally {
   await browser?.close()
-  rmSync(W, { recursive: true, force: true })
+  rmSync(W, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) // on Windows a Git process on its way out still holds the folder
 }
 const failed = results.filter(([p]) => !p).length
 console.log(failed ? `${failed} failed` : `all ${results.length} passed`)
