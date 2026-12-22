@@ -263,7 +263,7 @@ const mrRaw = ({ n, source = 'feature', target = 'main', author = 'dev', draft =
 // ---- worker with a fake Orca ----
 // the command-line tools are a stand-in that asks the fake service; the Git config above has no saved login
 const cliLog = path.join(W, 'cli.log')
-if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog })
+if (CLI) Object.assign(process.env, { GIT_CONTROL_GH_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), GIT_CONTROL_GLAB_BIN: path.join(ROOT, 'fake-forge-cli.mjs'), FAKE_FORGE_KIND: KIND, FAKE_FORGE_URL: `http://127.0.0.1:${port}`, FAKE_FORGE_CLI_LOG: cliLog, FAKE_FORGE_CLI_HOST_LOG: path.join(W, 'cli-host.log') })
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
@@ -296,6 +296,20 @@ if (CLI) {
     ok(refused && !log.some((e) => e.method === 'PUT'), 'a second reviewer is blocked before a Community Edition write')
     await call('reviews.setReviewers', { ...cliItem, previous: [2, 3], ids: [4] })
     ok(members[0]?.username === 'qa' && log.at(-1).method === 'PUT' && log.at(-1).body?.reviewer_ids?.[0] === 4, 'glab reads members and sends reviewer IDs as JSON')
+  }
+  if (KIND === 'gitlab') {
+    // issue #22: glab api takes a host with a port from GITLAB_HOST (its --hostname refuses one);
+    // a host without a port is still passed with --hostname
+    const hostLog = path.join(W, 'cli-host.log')
+    const apiCalls = () => fs.readFileSync(hostLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.args[0] === 'api')
+    fs.writeFileSync(hostLog, '')
+    const withPort = await call('reviews.members', cliItem).catch((e) => ({ failed: e.message }))
+    const portCalls = apiCalls()
+    ok(withPort.people?.length > 0 && portCalls.length > 0 && portCalls.every((c) => !c.args.includes('--hostname') && c.GITLAB_HOST === `127.0.0.1:${port}`), 'glab api gets a host with a port through GITLAB_HOST', JSON.stringify([withPort, portCalls]))
+    fs.writeFileSync(hostLog, '')
+    await call('reviews.members', { ...cliItem, host: 'gitlab.example.com', protocol: 'https', url: 'https://gitlab.example.com/group/sub/proj/-/merge_requests/3' }).catch(() => null)
+    const plainCalls = apiCalls()
+    ok(plainCalls.length > 0 && plainCalls.every((c) => c.args[c.args.indexOf('--hostname') + 1] === 'gitlab.example.com' && c.args.includes('--hostname') && c.GITLAB_HOST === null), 'glab api keeps --hostname for a host without a port', JSON.stringify(plainCalls))
   }
   prHeadRepo = FORK_REPO
   const cdFork = await call('reviews.diff', cliItem)

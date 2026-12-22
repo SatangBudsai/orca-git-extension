@@ -174,7 +174,7 @@ await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollT
 await until(() => page.$$eval('.commit-row', (r) => r.length).then((n) => n > n0), 'more rows', 20000)
 console.log('scroll: load 300 more         ', Date.now() - t, 'ms', '(rows', n0, '→', await page.$$eval('.commit-row', (r) => r.length) + ')')
 await page.evaluate(() => (document.querySelector('#main').scrollTop = 0))
-t = Date.now(); await page.evaluate(() => document.querySelectorAll('.commit-row')[3].click()); await until(() => page.$('.commit-inline .inline-files'), 'inline'); console.log('open commit details           ', Date.now() - t, 'ms')
+t = Date.now(); await page.evaluate(() => document.querySelectorAll('.commit-row')[3].click()); await until(() => page.$('.commit-inline .inline-files, .sheet.dock .item'), 'details'); console.log('open commit details           ', Date.now() - t, 'ms')
 const long1 = await page.evaluate(() => window.__long.splice(0))
 console.log('  long tasks (ms) after open  ', JSON.stringify(long1))
 const m = await page.metrics(); console.log('DOM nodes', m.Nodes, '| JS heap MB', (m.JSHeapUsedSize / 1e6).toFixed(1))
