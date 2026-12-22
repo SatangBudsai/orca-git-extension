@@ -54,6 +54,7 @@ try {
   // Hold Git or repository requests so the test can release the answers in a set order.
   const hold = {} // op → { repo, wait }
   const heldState = {} // op → 'asked' | 'answered'
+  const gateId = {} // op → the newest gate: a held answer from an older gate must not report into a newer one
   const gate = (op, forRepo, matches = () => true) => {
     let open
     const let_ = () => {
@@ -62,6 +63,7 @@ try {
     }
     hold[op] = { repo: forRepo, matches, wait: new Promise((r) => (open = r)), open: let_ }
     heldState[op] = null
+    gateId[op] = (gateId[op] || 0) + 1
     return let_
   }
   let slowReviews = 0
@@ -117,13 +119,14 @@ try {
       const key = name === 'git' ? input.op : name
       const target = name === 'git' ? input.repo ?? input.args?.path : name === 'repo.resolve' ? input.focusOnly : input?.path
       const held = hold[key] && hold[key].repo === target && hold[key].matches(input) ? key : null
+      const heldGate = held && gateId[held]
       if (held) {
         heldState[held] = 'asked'
         await hold[held].wait
       }
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       const out = await handler(input)
-      if (held) heldState[held] = 'answered'
+      if (held && gateId[held] === heldGate) heldState[held] = 'answered'
       return { out }
     } catch (e) {
       return { error: e.message }
