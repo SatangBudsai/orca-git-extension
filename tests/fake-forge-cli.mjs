@@ -3,12 +3,20 @@
 // `api ...` (with or without `-X`, forwarding every `-H`), and `gh pr view` / `gh pr diff`, by asking
 // the stand-in service at FAKE_FORGE_URL with the test token. FAKE_FORGE_KIND (github or gitlab) picks
 // the token header and the path prefix; FAKE_FORGE_CLI_LOG names a file that gets each call's arguments
-// as one JSON line.
+// as one JSON line, and FAKE_FORGE_CLI_HOST_LOG each call's arguments with its GITLAB_HOST. As glab does,
+// `api --hostname` with a port fails for gitlab.
 import fs from 'node:fs'
 
 const args = process.argv.slice(2)
 if (process.env.FAKE_FORGE_CLI_LOG) fs.appendFileSync(process.env.FAKE_FORGE_CLI_LOG, JSON.stringify(args) + '\n')
+if (process.env.FAKE_FORGE_CLI_HOST_LOG) fs.appendFileSync(process.env.FAKE_FORGE_CLI_HOST_LOG, JSON.stringify({ args, GITLAB_HOST: process.env.GITLAB_HOST || null }) + '\n')
 if (args[0] === '--version' || args[0] === 'auth') process.exit(0)
+// like glab 1.139 and 1.140: `glab api --hostname` refuses a host with a port (GITLAB_HOST takes it)
+const hostFlag = args.indexOf('--hostname')
+if (process.env.FAKE_FORGE_KIND === 'gitlab' && args[0] === 'api' && hostFlag > 0 && String(args[hostFlag + 1]).includes(':')) {
+  process.stderr.write('error parsing --hostname: invalid hostname.\n')
+  process.exit(1)
+}
 
 process.stdout.on('error', () => process.exit(0))
 

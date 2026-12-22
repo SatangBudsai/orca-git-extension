@@ -1272,8 +1272,19 @@ const stashRef = (r) => {
 /** Run any program; resolves { code, stdout, stderr }. `shell` is needed for .cmd shims on Windows. */
 // Tests start a stand-in for gh and glab instead (the name shown to people stays gh or glab)
 const TOOL_BINS = { gh: process.env.GIT_CONTROL_GH_BIN || 'gh', glab: process.env.GIT_CONTROL_GLAB_BIN || 'glab' }
+/**
+ * `glab api --hostname` refuses a host with a port (gitlab.example.com:8081: "invalid hostname"), while
+ * glab takes the same host from GITLAB_HOST. So a host with a port goes to `glab api` that way instead.
+ */
+function glabHostArgs(name, args, env) {
+  if (name !== 'glab' || args[0] !== 'api') return { args, env }
+  const i = args.indexOf('--hostname')
+  if (i < 0 || !String(args[i + 1] || '').includes(':')) return { args, env }
+  return { args: [...args.slice(0, i), ...args.slice(i + 2)], env: { ...env, GITLAB_HOST: args[i + 1] } }
+}
 function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env, raw = false, maxBytes = 0 } = {}) {
   const bin = TOOL_BINS[name] || name
+  ;({ args, env } = glabHostArgs(name, args, env))
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
   if (cwd && currentHost()) cwd = os.tmpdir()
