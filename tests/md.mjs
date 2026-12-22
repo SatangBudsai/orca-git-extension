@@ -265,21 +265,25 @@ const bot = [
 // Review round 7.
 {
   const B = '`'
-  const t0 = performance.now()
-  mdHtml('x ' + B.repeat(50000))
-  mdHtml(B.repeat(20000) + 'a'.repeat(20000))
-  mdHtml(Array.from({ length: 300 }, (_, k) => B.repeat(k + 1) + 'a').join(''))
-  mdHtml('<details>' + '<!--x-->'.repeat(40000) + '<summary>Build</summary>')
-  mdHtml('a<!---->'.repeat(15000))
-  mdHtml('a<!--`-->'.repeat(15000))
-  mdHtml('# ' + '<!--'.repeat(50000) + '\n-->')
-  mdHtml('<details>' + '<!--'.repeat(50000) + '\n-->')
-  mdHtml('a <!--\n' + '--> <!--\n'.repeat(100000))
-  mdHtml('x <!--\n'.repeat(20000) + '> -->')
-  mdHtml('x <!--\n-->\n'.repeat(20000))
-  mdHtml('https://x.dev/a_ '.repeat(20000))
-  mdHtml('_' + 'a'.repeat(100000) + ' https://x.dev/' + '_'.repeat(100000))
-  ok(performance.now() - t0 < 800, 'speed: backtick runs and many comments render fast', `${Math.round(performance.now() - t0)} ms`)
+  // About half a second of linear work in all (some 4 µs a line, as for plain text), so a busy machine (another
+  // suite, a virus scan) went over the limit now and then: each input counts at the best of three runs.
+  const best = (text) => Math.min(...[0, 1, 2].map(() => ((t) => (mdHtml(text), performance.now() - t))(performance.now())))
+  const ms = [
+    'x ' + B.repeat(50000),
+    B.repeat(20000) + 'a'.repeat(20000),
+    Array.from({ length: 300 }, (_, k) => B.repeat(k + 1) + 'a').join(''),
+    '<details>' + '<!--x-->'.repeat(40000) + '<summary>Build</summary>',
+    'a<!---->'.repeat(15000),
+    'a<!--`-->'.repeat(15000),
+    '# ' + '<!--'.repeat(50000) + '\n-->',
+    '<details>' + '<!--'.repeat(50000) + '\n-->',
+    'a <!--\n' + '--> <!--\n'.repeat(100000),
+    'x <!--\n'.repeat(20000) + '> -->',
+    'x <!--\n-->\n'.repeat(20000),
+    'https://x.dev/a_ '.repeat(20000),
+    '_' + 'a'.repeat(100000) + ' https://x.dev/' + '_'.repeat(100000)
+  ].reduce((sum, text) => sum + best(text), 0)
+  ok(ms < 800, 'speed: backtick runs and many comments render fast', `${Math.round(ms)} ms`)
   const r1 = mdHtml('Use <!-- to open a comment\n---\nClose it with --> later.')
   ok(r1.includes('to open a comment') && r1.includes('Close it with'), 'comment: an inline <!-- stops at a rule or underline', r1)
   has(mdHtml('a <!-- x\n***\nb --> c'), 'b --&gt; c', 'comment: an inline <!-- stops at ***')
