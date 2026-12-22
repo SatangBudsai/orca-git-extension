@@ -45,6 +45,7 @@ let createExists = false // creating answers "already exists"
 let holdUser = false // the call that says who is signed in never answers
 let diffOverride = null // string (GitHub/Bitbucket diff text) or object (GitLab /changes response)
 let prHeadRepo = undefined // override head/source repo on PR/MR (null = deleted fork)
+let oldGitLab = null // GitLab before 12.x (issue #21): the lists answer these, with no references.full
 // the source and target branch names inside one of the service's own merge request objects
 const BRANCHES = { github: (m) => [m.head.ref, m.base.ref], bitbucket: (m) => [m.source.branch.name, m.destination.branch.name], gitlab: (m) => [m.source_branch, m.target_branch] }
 /** The branchMrs of one source branch (and target, when asked), as the service filters them. */
@@ -200,7 +201,7 @@ const server = http.createServer((rq, rs) => {
         return send(200, branchList(sp.get('source_branch'), sp.get('target_branch')))
       }
       if (u === `${P}/user`) return send(200, { username: 'me' })
-      if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, [mr])
+      if (u.startsWith(`${P}/merge_requests?`) || u.startsWith(`${P}/projects/group%2Fsub%2Fproj/merge_requests?`)) return send(200, oldGitLab || [mr])
       if (u === `${P}/projects/42/merge_requests/3/changes?access_raw_diffs=true`) return send(200, diffOverride)
       if (u === `${P}/projects/42/merge_requests/3/changes`) {
         if (diffOverride && typeof diffOverride === 'object') return send(200, diffOverride)
@@ -388,6 +389,31 @@ try {
   }
   ok(it?.ci === 'passed', 'inbox item CI', it?.ci)
   ok(it?.me === 'me' && typeof it.approvedCount === 'number', 'inbox item knows me and approvals', JSON.stringify([it?.me, it?.approvedCount, it?.myApproved]))
+  if (KIND === 'gitlab') {
+    // issue #21: GitLab 10.x answers without references.full; the project comes from web_url, in the
+    // older form (no /-/) too; a missing or foreign link gives no project rather than a wrong one
+    const B = `http://127.0.0.1:${port}`
+    const old = (iid, web_url) => ({ ...mr0, iid, web_url, references: null })
+    const mr0 = { iid: 3, project_id: 42, title: 'MR', state: 'opened', author: { username: 'me' }, updated_at: '2026-01-01T00:00:00Z', source_branch: 'feature', target_branch: 'main' }
+    oldGitLab = [
+      old(3, `${B}/group/sub/proj/merge_requests/3`),
+      { ...old(4, `${B}/a.b/c-d/e_f/-/merge_requests/4/`), project_id: 43 },
+      { ...old(5, `${B}/team/%E5%B0%8F-app/merge_requests/5`), project_id: 44 },
+      { ...old(6, 'not a link'), project_id: 45 },
+      { ...old(7, undefined), project_id: 46 },
+      { ...old(8, `${B}/solo/merge_requests/8`), project_id: 47 },
+      { ...old(9, `${B}/team/app/-/issues/9`), project_id: 48 },
+      { ...old(10, `${B}/team/%2Fetc/merge_requests/10`), project_id: 49 }
+    ]
+    const ol = await call('reviews.list', { repo, fresh: true })
+    oldGitLab = null
+    const byN = new Map(ol.items.filter((x) => x.host === `127.0.0.1:${port}`).map((x) => [x.number, x]))
+    const repoOf = (n) => byN.get(n)?.repo
+    ok(repoOf(3) === 'group/sub/proj' && byN.get(3).roles.includes('repo'), 'old GitLab: the project from a link without /-/', JSON.stringify(byN.get(3)))
+    ok(repoOf(4) === 'a.b/c-d/e_f', 'old GitLab: nested groups from a link with /-/', repoOf(4))
+    ok(repoOf(5) === 'team/小-app', 'old GitLab: encoded characters are decoded', repoOf(5))
+    ok([6, 7, 8, 9, 10].every((n) => byN.has(n) && repoOf(n) === ''), 'old GitLab: a missing or odd link gives no project', JSON.stringify([6, 7, 8, 9, 10].map((n) => [n, repoOf(n)])))
+  }
   // review actions
   for (const action of ['approve', 'changes', 'comment']) {
     log.length = 0

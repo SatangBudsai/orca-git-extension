@@ -2678,6 +2678,31 @@ function gitlabGet(h, via, apiPath) {
   return forgeApi(h, 'GET', '/' + apiPath)
 }
 
+/**
+ * A merge request's project path (group/sub/project) from its web_url, for GitLab before 12.x, whose
+ * answers have no references.full. Both forms: .../group/project/-/merge_requests/7 and the older
+ * .../group/project/merge_requests/7. '' when the link is missing or not one. A GitLab served under a
+ * path (relative URL root, https://example.com/gitlab/...) is not told apart: this plugin always reaches
+ * the API at the host's root, so that prefix would be read as a group.
+ */
+function gitlabRepoFromUrl(u) {
+  let p
+  try {
+    p = new URL(String(u || '')).pathname
+  } catch {
+    return ''
+  }
+  const m = p.match(/^\/(.+?)\/(?:-\/)?merge_requests\/\d+\/?$/)
+  if (!m) return ''
+  let parts
+  try {
+    parts = m[1].split('/').map((x) => decodeURIComponent(x))
+  } catch {
+    return ''
+  }
+  return parts.length >= 2 && parts.every((x) => x && x !== '.' && x !== '..' && x !== '-' && !/[\/\\\s]/.test(x)) ? parts.join('/') : ''
+}
+
 /** The item the merge request tab shows for one GitLab merge request. */
 const gitlabItem = (h, via, me) => (m) => ({
   state: m.state === 'merged' ? 'merged' : m.state === 'closed' ? 'closed' : 'open',
@@ -2691,7 +2716,7 @@ const gitlabItem = (h, via, me) => (m) => ({
   number: m.iid,
   projectId: m.project_id,
   title: m.title,
-  repo: m.references?.full?.replace(/!\d+$/, '') || '',
+  repo: m.references?.full?.replace(/!\d+$/, '') || gitlabRepoFromUrl(m.web_url),
   author: m.author?.username || '',
   source: m.source_branch,
   target: m.target_branch,
