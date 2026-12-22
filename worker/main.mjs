@@ -5040,7 +5040,8 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
     const dest = await publishedAt(repo, src)
     // always in full, never a tag of the same name; origin/x is taken as written too
     const listed = async (n) => ((await exists(`refs/remotes/${n}`)) ? `refs/remotes/${n}` : null)
-    const base = (await branchRef(repo, await targetOn(repo, await plainName(repo, tgt), dest.remote), dest.remote)) || (await listed(tgt))
+    const named = async (n) => branchRef(repo, await targetOn(repo, n, dest.remote), dest.remote)
+    const base = (await named(tgt)) || (await named(await plainName(repo, tgt))) || (await listed(tgt)) // as written first: a branch can really be named heads/x
     const from = await sourceOn(repo, src, dest)
     const head = (await exists(from)) ? from : await listed(src)
     if (!base) throw new GitError(`There is no branch ${tgt}`)

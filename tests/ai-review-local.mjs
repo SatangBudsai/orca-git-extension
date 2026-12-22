@@ -99,6 +99,11 @@ try {
   g('branch', 'upstream/main', 'refs/heads/feature')
   await handlers['ai.reviewLocal']({ repo, source: 'feature', target: 'upstream/main', agent: 'claude' })
   ok(/x \/ 0/.test(prompt()), 'a local branch named like the target on the remote is not compared in its place')
+  // a branch there really named heads/release beside release: as written, like the merge request
+  g('update-ref', 'refs/remotes/upstream/heads/release', 'refs/heads/feature~1')
+  g('update-ref', 'refs/remotes/upstream/release', 'refs/heads/feature')
+  await handlers['ai.reviewLocal']({ repo, source: 'feature', target: 'heads/release', agent: 'claude' })
+  ok(/x \/ 0/.test(prompt()), 'a target really named heads/x is compared as written')
   g('update-ref', 'refs/remotes/upstream/feature', 'refs/heads/feature')
   g('tag', 'only-a-tag', 'refs/heads/main')
   const noBranch = await handlers['ai.reviewLocal']({ repo, source: 'feature', target: 'only-a-tag', agent: 'claude' }).then(() => 'reviewed', (e) => e.message)
