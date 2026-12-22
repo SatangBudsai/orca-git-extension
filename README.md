@@ -196,6 +196,10 @@ Workspaces on a paired Orca server (a remote server Orca runs on another machine
 the server over, or the address it is paired at. Git hooks on a server run with your login shell's `PATH`,
 so what they call from a version manager (`pnpm`, `node`) is found.
 
+When you switch workspaces, Git Control checks the selected repository first. While Git responds,
+the sidebar can show a read-only preview of recent file names or commit subjects. Repository actions
+become available when the live status arrives.
+
 **WSL on Windows.** If Orca reaches WSL through a loopback relay, Git Control needs to know which SSH
 server leads to that distribution. In **Servers…**, check that an existing server connects to the same
 distribution and Linux account, or add one. Use `orca environment list --json` on the desktop to find

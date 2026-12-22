@@ -49,14 +49,18 @@ try {
   execFileSync('git', ['add', '.'], { cwd: repo2 })
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
   let focusedRepo = repo
+  let openWorkspace = null
   let slowStatus = 0
-  // a git answer held back until the test lets it go, to put two answers in a set order
+  // Hold Git or repository requests so the test can release the answers in a set order.
   const hold = {} // op → { repo, wait }
   const heldState = {} // op → 'asked' | 'answered'
-  const gate = (op, forRepo) => {
+  const gate = (op, forRepo, matches = () => true) => {
     let open
-    const let_ = () => ((hold[op] = null), open())
-    hold[op] = { repo: forRepo, wait: new Promise((r) => (open = r)), open: let_ }
+    const let_ = () => {
+      if (hold[op]?.open === let_) hold[op] = null
+      open()
+    }
+    hold[op] = { repo: forRepo, matches, wait: new Promise((r) => (open = r)), open: let_ }
     heldState[op] = null
     return let_
   }
@@ -73,9 +77,10 @@ try {
     commands: { register: () => ({}) },
     events: { on: () => ({}) },
     host: {
-      has: (m) => ['settings.get', 'workspace.list', 'workspace.readContext'].includes(m),
-      call: async (m) => {
-        if (m === 'workspace.list') return { workspaces: [{ name: 'main', branch: 'main', path: repo }, { name: 'other', branch: 'main', path: repo2 }] }
+      has: (m) => ['settings.get', 'workspace.list', 'workspace.readContext'].includes(m) || (m === 'workspace.open' && !!openWorkspace),
+      call: async (m, input) => {
+        if (m === 'workspace.open') return openWorkspace(input.workspaceId)
+        if (m === 'workspace.list') return { workspaces: [{ id: 'a', name: 'main', branch: 'main', path: repo }, { id: 'b', name: 'other', branch: 'main', path: repo2 }] }
         if (m === 'workspace.readContext') return { displayName: focusedRepo === repo ? 'main' : 'other', branch: 'main', terminals: [] }
         return { settings: {} }
       }
@@ -100,41 +105,63 @@ try {
     repoHost: null
   }
   await page.exposeFunction('__orcaRequest', async (name, input) => {
+    // A request held under a test double must never reach the real worker during cleanup.
+    const handler = handlers[name]
     try {
       if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
-      const held = name === 'git' && hold[input?.op]?.repo === input.repo ? input.op : null
+      const key = name === 'git' ? input.op : name
+      const target = name === 'git' ? input.repo ?? input.args?.path : name === 'repo.resolve' ? input.focusOnly : input?.path
+      const held = hold[key] && hold[key].repo === target && hold[key].matches(input) ? key : null
       if (held) {
         heldState[held] = 'asked'
         await hold[held].wait
       }
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
-      const out = await handlers[name](input)
+      const out = await handler(input)
       if (held) heldState[held] = 'answered'
       return { out }
     } catch (e) {
       return { error: e.message }
     }
   })
-  await page.evaluateOnNewDocument(() => {
+  await page.evaluateOnNewDocument((repo) => {
     document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('dark'))
+    // A remembered Reviews tab would mask a dropped ui.pending request on the next startup.
+    if (location.pathname === '/graph.html') localStorage.clear()
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: 'en',
+      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : { repo }) } }) } : undefined,
       plugin: {
+        on: (name, fn) => {
+          if (name === 'reviews.changed') window.reviewsChanged = fn
+        },
         request: async (name, input) => {
-          const r = await window.__orcaRequest(name, input ?? null)
+          if (name === 'reviews.list') (window.reviewReads ||= []).push(input.repo)
+          if (name === 'git' && input.op === 'status') (window.statusReads ||= []).push(input.repo)
+          const reply = window.__orcaRequest(name, input ?? null)
+          if (name === 'git') window.scopeReads?.push(reply)
+          const r = await reply
           if (r.error) throw new Error(r.error)
           return r.out
         }
       },
       host: { has: () => false, call: async () => ({}) },
-      on: () => ({ dispose() {} })
+      on: (name, fn) => {
+        if (name === 'workspace.changed') window.workspaceChanged = fn
+        return { dispose() {} }
+      }
     })
-  })
+  }, repo)
   const html = readFileSync(path.join(PLUGIN, 'panel/sidebar.html'), 'utf8')
+  const graph = readFileSync(path.join(PLUGIN, 'panel/graph.html'), 'utf8')
   await page.setRequestInterception(true)
-  page.on('request', (req) => (new URL(req.url()).hostname === 'gitx.test' ? req.respond({ status: 200, contentType: 'text/html', body: html }) : req.respond({ status: 404, body: '' })))
+  page.on('request', (req) => {
+    const { hostname, pathname } = new URL(req.url())
+    if (hostname === 'tab.gitx.test' && pathname === '/graph.html') return req.respond({ status: 200, contentType: 'text/html', body: graph })
+    return hostname === 'gitx.test' ? req.respond({ status: 200, contentType: 'text/html', body: html }) : req.respond({ status: 404, body: '' })
+  })
   await page.goto('http://gitx.test/sidebar.html', { waitUntil: 'domcontentloaded' })
 
   const until = async (fn, label, ms = 10000) => {
@@ -206,6 +233,1733 @@ try {
     await page.screenshot({ path: path.join(SHOTS, 'side-wide.png') })
     await page.setViewport({ width: 340, height: 820 })
   })
+  const switchFocus = async (to) => {
+    focusedRepo = to
+    await page.evaluate(() => { window.workspaceChanged() })
+  }
+  await step('Commit all keeps staging, validation and commit in the confirmed workspace', async () => {
+    const git = handlers.git
+    const calls = []
+    const release = gate('stageAll', repo)
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) {
+        calls.push([input.op, input.repo])
+        return input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      }
+      return git(input)
+    }
+    try {
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await switchFocus(repo2)
+      await page.click('.dialog button[type=submit]')
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await new Promise((r) => setTimeout(r, 250))
+      release()
+      await until(() => calls.some(([op]) => op === 'commit'), 'commit submitted')
+      if (calls.map(([op]) => op).join() !== 'stageAll,commitCheck,commit' || calls.some(([, p]) => p !== repo)) {
+        throw new Error(calls.map(([op, p]) => op + ':' + path.basename(p)).join(', '))
+      }
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'follow focus after commit', 2000)
+    } finally {
+      release()
+      handlers.git = git
+      await switchFocus(repo)
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('Merge with AI conflict help stays in the workspace it started in', async () => {
+    execFileSync('git', ['branch', '-f', 'merge-me'], { cwd: repo })
+    const git = handlers.git
+    const resolveAi = handlers['ai.resolve']
+    const aiRepos = []
+    let conflicted = false
+    const letMerge = gate('merge', repo)
+    let letStatus = () => {}
+    handlers.git = async (input) => {
+      if (input.op === 'merge') throw new Error('CONFLICT (content): Merge conflict in f1.txt')
+      const out = await git(input)
+      if (input.op === 'status' && conflicted && input.repo === repo) return { ...out, files: [...(out.files || []), { path: 'clash.txt', conflict: true, staged: false, unstaged: true, x: 'U', y: 'U' }] }
+      return out
+    }
+    handlers['ai.resolve'] = async (input) => (aiRepos.push(input.repo + ' shown:' + (await page.$eval('#repoName', (el) => el.textContent))), { agent: 'Agent' })
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Branches')).click())
+      await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('merge-me'))), 'merge-me listed')
+      await page.evaluate(() => [...document.querySelectorAll('#main .item')].find((r) => r.textContent.includes('merge-me')).querySelector('[title="More"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => /^Merge/.test(e.textContent.trim())); return b ? (b.click(), true) : false }), 'Merge in the menu')
+      await until(() => page.$('.dialog input[type=checkbox]'), 'merge dialog')
+      await page.evaluate(() => {
+        document.querySelector('.dialog input[type=checkbox]').checked = true
+        document.querySelector('.dialog button[type=submit]').click()
+      })
+      await until(() => heldState.merge === 'asked', 'merge held')
+      conflicted = true
+      letStatus = gate('status', repo)
+      await switchFocus(repo2)
+      letMerge()
+      await new Promise((r) => setTimeout(r, 400))
+      letStatus()
+      await until(() => aiRepos.length > 0, 'AI asked to resolve', 3000)
+      if (aiRepos.some((p) => p !== repo + ' shown:app')) throw new Error('AI started as ' + aiRepos.map((p) => path.basename(p)).join(', '))
+    } finally {
+      letMerge()
+      letStatus()
+      conflicted = false
+      handlers.git = git
+      handlers['ai.resolve'] = resolveAi
+      await switchFocus(repo)
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app')
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  const setShown = (v) => page.evaluate((v) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, v)
+  await step('a repository picked during an action opens when a hidden panel is shown again', async () => {
+    const git = handlers.git
+    const release = gate('stageAll', repo)
+    const pick = async (label) => {
+      await page.click('#repoBtn')
+      // a repository's rows follow its group label; other entries are found by their text
+      await until(() => page.evaluate((l) => {
+        const items = [...document.querySelectorAll('.menu > *')]
+        const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+        const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+        return b ? (b.click(), true) : false
+      }, label), label + ' in the picker')
+    }
+    const resolve = handlers['repo.resolve']
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    let committed = false
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commit' && (committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await new Promise((r) => setTimeout(r, 200))
+      await pick('app')
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'pinned changes shown')
+      await new Promise((r) => setTimeout(r, 300))
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await pick('other')
+      await setShown(false)
+      release()
+      // the commit and its refresh end while hidden; only showing the panel may open the pick
+      await until(() => committed, 'commit sent while hidden')
+      await new Promise((r) => setTimeout(r, 1000))
+      if (await page.$eval('#repoName', (el) => el.textContent === 'other')) throw new Error('switched while hidden')
+      await setShown(true)
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'picked repository opens on show', 2000)
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await setShown(true)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await pick('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent !== 'other'), 'back to the focused workspace').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  await step('a folder opened by path during an action opens once the action ends', async () => {
+    const git = handlers.git
+    const release = gate('stageAll', repo)
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await page.click('#repoBtn')
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('Open path')); return b ? (b.click(), true) : false }), 'Open path in the picker')
+      await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+      await page.evaluate((p) => {
+        document.querySelector('.dialog input[type=text]').value = p
+        document.querySelector('.dialog button[type=submit]').click()
+      }, root)
+      await new Promise((r) => setTimeout(r, 400))
+      release()
+      await until(() => page.$('#folderBar'), 'the chosen folder opens after the action', 3000)
+    } finally {
+      release()
+      handlers.git = git
+      await page.keyboard.press('Escape')
+      await page.click('#repoBtn').catch(() => {})
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Follow focused workspace'); return b ? (b.click(), true) : false }), 'Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.evaluate(() => !document.getElementById('folderBar')), 'folder closed').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  await step('a status poll from before a refresh cannot overwrite the refreshed status', async () => {
+    const git = handlers.git
+    let polls = 0, letOld
+    const old = new Promise((r) => (letOld = r))
+    handlers.git = async (input) => {
+      const out = await git(input)
+      if (input.op !== 'status' || input.repo !== repo) return out
+      if (++polls === 1) return old.then(() => out)
+      return { ...out, files: [...(out.files || []), { path: 'late.txt', staged: false, unstaged: true, x: ' ', y: 'M' }] }
+    }
+    try {
+      await until(() => polls === 1, 'a background poll asks', 8000)
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('late.txt'))), 'refreshed status shown')
+      letOld()
+      await new Promise((r) => setTimeout(r, 600))
+      if (!(await page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('late.txt'))))) throw new Error('older poll overwrote the refresh')
+    } finally {
+      letOld()
+      handlers.git = git
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$$eval('#main .item', (r) => !r.some((x) => x.textContent.includes('late.txt'))), 'fixture back')
+    }
+  })
+  await step('a full refresh while the interactive rebase window is open waits until it closes', async () => {
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('History')).click())
+      await until(() => page.$$eval('.commit-row', (r) => r.length > 1), 'commits listed')
+      await page.evaluate(() => {
+        const row = document.querySelectorAll('.commit-row')[1]
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }))
+      })
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().replace('›', '') === 'More'); if (b) { b.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); b.click() } return !!b }), 'More in the menu')
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('Interactive rebase')); return b ? (b.click(), true) : false }), 'Interactive rebase in the menu')
+      await until(() => page.$('.rb-dialog'), 'rebase window')
+      focusedRepo = repo2
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('switched under the open rebase window')
+      await page.evaluate(() => [...document.querySelectorAll('.rb-dialog button')].find((b) => b.textContent.trim() === 'Cancel').click())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'the refresh applies after the window closes', 3000)
+    } finally {
+      await page.evaluate(() => document.querySelector('.rb-dialog') && [...document.querySelectorAll('.rb-dialog button')].find((b) => b.textContent.trim() === 'Cancel').click())
+      focusedRepo = repo
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app')
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Changes')).click())
+      await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('following the focused workspace during an action replaces an earlier pick', async () => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const release = gate('stageAll', repo)
+    const pick = async (label) => {
+      await page.click('#repoBtn')
+      await until(() => page.evaluate((l) => {
+        const items = [...document.querySelectorAll('.menu > *')]
+        const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+        const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+        return b ? (b.click(), true) : false
+      }, label), label + ' in the picker')
+    }
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    handlers.git = async (input) => (['stageAll', 'commitCheck', 'commit'].includes(input.op) ? (input.op === 'commitCheck' ? { warnings: [] } : 'ok') : git(input))
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await pick('other')
+      await pick('Follow focused workspace')
+      release()
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('the earlier pick won: ' + (await page.$eval('#repoName', (el) => el.textContent)))
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await pick('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  await step('a pick made after the action ends replaces a pick queued during it', async () => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const release = gate('stageAll', repo)
+    const openPicker = () => page.click('#repoBtn')
+    const choose = (label) => until(() => page.evaluate((l) => {
+      const items = [...document.querySelectorAll('.menu > *')]
+      const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+      const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      return b ? (b.click(), true) : false
+    }, label), label + ' in the picker')
+    handlers['repo.resolve'] = async () => ({
+      focused: focusedRepo,
+      workspaces: [
+        { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+        { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+      ]
+    })
+    let committed = false, refreshed = false
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) return input.op === 'commit' && (committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      const out = await git(input)
+      if (committed && input.op === 'status') refreshed = true
+      return out
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-box textarea'), 'the commit box')
+      await page.type('.commit-box textarea', 'Message for app')
+      await page.click('.commit-box .split .btn')
+      await until(() => page.$('.dialog button[type=submit]'), 'commit confirmation')
+      await page.evaluate(() => document.querySelector('.dialog button[type=submit]').click())
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+      await openPicker()
+      await choose('other')
+      await openPicker()
+      release()
+      // the action ends only after its own refresh has answered
+      await until(() => refreshed, 'post-commit refresh answered')
+      await new Promise((r) => setTimeout(r, 800))
+      await choose('app')
+      await new Promise((r) => setTimeout(r, 800))
+      if (await page.$eval('#repoName', (el) => el.textContent !== 'app')) throw new Error('the queued pick won: ' + (await page.$eval('#repoName', (el) => el.textContent)))
+    } finally {
+      release()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await openPicker().catch(() => {})
+      await choose('Follow focused workspace').catch((e) => console.log('cleanup:', e.message))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'back to app').catch((e) => console.log('cleanup:', e.message))
+    }
+  })
+  const clickCurrent = (selector) => until(() => page.evaluate((s) => {
+    const button = document.querySelector(s)
+    return button && !button.disabled ? (button.click(), true) : false
+  }, selector), selector)
+  const picker = {
+    openPicker: () => clickCurrent('#repoBtn'),
+    choose: (label) => until(() => page.evaluate((l) => {
+      const items = [...document.querySelectorAll('.menu > *')]
+      const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
+      const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      return b ? (b.click(), true) : false
+    }, label), label + ' in the picker')
+  }
+  // A held commit in app, with the picker listing app and other as named worktrees.
+  const pickScene = async (body) => {
+    const git = handlers.git
+    const resolve = handlers['repo.resolve']
+    const memoryKey = 'gitx.folderRepo:' + root.replace(/\\/g, '/').toLowerCase()
+    const previousChild = await page.evaluate((key) => localStorage.getItem(key), memoryKey)
+    const release = gate('stageAll', repo)
+    const scene = { ...picker, committed: false, refreshed: false, delayNext: 0, release }
+    handlers['repo.resolve'] = async () => {
+      const wait = scene.delayNext
+      scene.delayNext = 0
+      if (wait) await new Promise((r) => setTimeout(r, wait))
+      return {
+        focused: focusedRepo,
+        workspaces: [
+          { id: 'a', kind: 'worktree', path: repo, branch: 'main', repoName: 'app' },
+          { id: 'b', kind: 'worktree', path: repo2, branch: 'main', repoName: 'other' }
+        ]
+      }
+    }
+    handlers.git = async (input) => {
+      if (['stageAll', 'commitCheck', 'commit'].includes(input.op)) return input.op === 'commit' && (scene.committed = true), input.op === 'commitCheck' ? { warnings: [] } : 'ok'
+      const out = await git(input)
+      if (scene.committed && input.op === 'status') scene.refreshed = true
+      return out
+    }
+    scene.startCommit = async () => {
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change before commit')
+      await page.type('.commit-box textarea', 'Message for app')
+      await clickCurrent('.commit-box .split .btn')
+      await clickCurrent('.dialog button[type=submit]')
+      await until(() => heldState.stageAll === 'asked', 'stage all held')
+    }
+    scene.finishCommit = async () => {
+      release()
+      await until(() => scene.refreshed, 'post-commit refresh answered')
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'unstaged change in app')
+      await body(scene)
+      await scene.openPicker()
+      await scene.choose('Follow focused workspace')
+      await until(() => page.evaluate(() => !document.querySelector('#folderBar') && document.querySelector('#repoName').textContent === 'app' && !JSON.parse(localStorage.getItem('gitx.pinnedRepo'))), 'back to following app')
+    } catch (e) {
+      // Discard the failed scene (including any dialog continuations) while the
+      // fake commit handlers are still installed. Never stage the real fixture.
+      focusedRepo = repo
+      await page.evaluate(() => localStorage.removeItem('gitx.pinnedRepo'))
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      throw e
+    } finally {
+      for (const held of Object.values(hold)) held?.open()
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+      await page.evaluate((key, child) => {
+        if (child === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, child)
+        document.querySelectorAll('#toasts .toast').forEach((t) => t.click())
+      }, memoryKey, previousChild)
+    }
+  }
+  // At sidebar width the dialog buttons and the previous commit's toast both
+  // sit at the bottom. Submit the intended form without a coordinate click.
+  const submitDialog = (label) => until(() => page.evaluate((label) => {
+    const button = document.querySelector('.dialog button[type=submit]')
+    if (button?.textContent.trim() !== label) return false
+    button.click()
+    return true
+  }, label), label + ' confirmation')
+  const openPath = async (sc, p) => {
+    await sc.openPicker()
+    await sc.choose('Open path')
+    await until(() => page.evaluate((p) => {
+      const input = document.querySelector('.dialog input[type=text]')
+      const button = document.querySelector('.dialog button[type=submit]')
+      if (!input || button?.textContent.trim() !== 'Open') return false
+      input.value = p
+      button.click()
+      return true
+    }, p), 'path dialog')
+  }
+  await step('a folder chosen by path during an action and then cancelled is never pinned', async () => {
+    // a second folder of repositories, beside the first
+    const more = root + '-more'
+    mkdirSync(path.join(more, 'third'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: path.join(more, 'third') })
+    try {
+      await pickScene(async (sc) => {
+        await openPath(sc, root)
+        await until(() => page.$('#folderBar'), 'first folder open')
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('#folderBar button')].find((e) => e.textContent.includes('app')); return b ? (b.click(), true) : false }), 'app tab')
+        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('app')).catch(() => false), 'app shown in the folder')
+        await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')).catch(() => false), 'changes shown')
+        await new Promise((r) => setTimeout(r, 300))
+        await sc.startCommit()
+        await openPath(sc, more)
+        await new Promise((r) => setTimeout(r, 400))
+        // choosing the tab already shown cancels the queued folder
+        await page.evaluate(() => [...document.querySelectorAll('#folderBar button')].find((b) => b.textContent.includes('app')).click())
+        await sc.finishCommit()
+        await new Promise((r) => setTimeout(r, 500))
+        const pinned = await page.evaluate(() => JSON.parse(localStorage.getItem('gitx.pinnedRepo')))
+        if (pinned !== root) throw new Error('saved pin: ' + pinned)
+        if (await page.$eval('#repoName', (el) => !el.textContent.endsWith('› app'))) throw new Error('switched to ' + (await page.$eval('#repoName', (el) => el.textContent)))
+      })
+    } finally {
+      rmSync(more, { recursive: true, force: true })
+    }
+  })
+  await step('a pick queued before Open path never runs while the chosen path is checked', async () => {
+    const check = handlers['repo.check']
+    handlers['repo.check'] = async (i) => (await new Promise((r) => setTimeout(r, 500)), check(i))
+    try {
+      await pickScene(async (sc) => {
+        await sc.startCommit()
+        await sc.openPicker()
+        await sc.choose('other')
+        await sc.openPicker()
+        await sc.choose('Open path')
+        await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+        await sc.finishCommit()
+        await page.evaluate((p) => {
+          document.querySelector('.dialog input[type=text]').value = p
+          document.querySelector('.dialog button[type=submit]').click()
+        }, root)
+        let sawOther = false
+        const end = Date.now() + 1500
+        while (Date.now() < end) {
+          if (await page.$eval('#repoName', (el) => el.textContent === 'other')) sawOther = true
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        if (sawOther) throw new Error('the older pick ran')
+        await until(() => page.$('#folderBar'), 'the chosen folder opens')
+      })
+    } finally {
+      handlers['repo.check'] = check
+    }
+  })
+  await step('a lookup that started before a queued pick cannot override it', async () => {
+    await pickScene(async (sc) => {
+      sc.delayNext = 3000
+      await sc.openPicker()
+      await sc.choose('Follow focused workspace')
+      await sc.startCommit()
+      await sc.openPicker()
+      await sc.choose('other')
+      await sc.openPicker()
+      await sc.finishCommit()
+      await new Promise((r) => setTimeout(r, 3000))
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.querySelectorAll('.menu').forEach((m) => m.remove()))
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'the newer pick opens', 3000)
+    })
+  })
+  const savedPin = () => page.evaluate(() => JSON.parse(localStorage.getItem('gitx.pinnedRepo')))
+  const refresh = () => page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+  const refreshDone = () => page.evaluate(() => !!document.querySelector('#toolbar [data-op="refresh"].done') && document.querySelector('#toasts').textContent.includes('Refreshed'))
+  await step('a focus lookup during Refresh does not suppress its confirmation', async () => {
+    await pickScene(async () => {
+      const release = gate('status', repo, (input) => input.args?.fresh)
+      try {
+        await refresh()
+        await until(() => heldState.status === 'asked', 'Refresh held')
+        await page.evaluate(() => window.workspaceChanged())
+        release()
+        await until(refreshDone, 'Refresh tick and toast')
+      } finally {
+        release()
+      }
+    })
+  })
+  await step('a window focus during the Refresh lookup is checked again when it applies', async () => {
+    await pickScene(async () => {
+      const resolve = handlers['repo.resolve']
+      let release, asked = false
+      const held = new Promise((res) => { release = res })
+      handlers['repo.resolve'] = async (input) => {
+        const answer = await resolve(input)
+        if (input.focusOnly && !asked) {
+          asked = true
+          await held
+        }
+        return answer
+      }
+      try {
+        await refresh()
+        await until(() => asked, 'old focused repository held')
+        focusedRepo = repo2
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        release()
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'focus rechecked before the next poll', 1500)
+      } finally {
+        release()
+        focusedRepo = repo
+        handlers['repo.resolve'] = resolve
+      }
+    })
+  })
+  await step('Refresh after an intervening path wins and owns the spinner', async () => {
+    await pickScene(async (sc) => {
+      await sc.openPicker()
+      await sc.choose('app')
+      await until(async () => (await savedPin()) === repo && !!await page.$('.commit-box textarea'), 'app pinned')
+      const first = gate('repo.resolve', true)
+      const check = gate('repo.check', repo2)
+      let second
+      try {
+        await refresh()
+        await until(() => heldState['repo.resolve'] === 'asked', 'first Refresh held')
+        await openPath(sc, repo2)
+        await until(() => heldState['repo.check'] === 'asked', 'path held')
+        second = gate('status', repo, (input) => input.args?.fresh)
+        await refresh()
+        first()
+        await until(() => heldState.status === 'asked' && heldState['repo.resolve'] === 'answered', 'second Refresh reads status')
+        check()
+        await until(() => heldState['repo.check'] === 'answered', 'path answered')
+        if (!await page.$('#toolbar [data-op="refresh"].working')) throw new Error('older Refresh cleared the spinner')
+        second()
+        await until(refreshDone, 'latest Refresh confirmed')
+        if ((await savedPin()) !== repo) throw new Error('intervening path won')
+      } finally {
+        first()
+        check()
+        second?.()
+      }
+    })
+  })
+  await step('a full refresh waiting behind the commit refresh cannot become a newer pick', async () => {
+    await pickScene(async (sc) => {
+      await sc.startCommit()
+      const release = gate('status', repo)
+      try {
+        sc.release()
+        await until(() => sc.committed && heldState.status === 'asked', 'commit refresh held')
+        await page.click('#toolbar [data-op="refresh"]')
+        await sc.openPicker()
+        await sc.choose('other')
+        release()
+        await sc.finishCommit()
+        await until(async () => (await savedPin()) === repo2, 'pick after Refresh wins', 2000)
+      } finally {
+        release()
+      }
+    })
+  })
+  await step('F5 queued during a commit can refresh the current repository under a dialog', async () => {
+    await pickScene(async (sc) => {
+      await sc.startCommit()
+      await sc.openPicker()
+      await sc.choose('Open path')
+      await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+      try {
+        await page.keyboard.press('F5')
+        await until(() => page.$('#toolbar [data-op="refresh"].working'), 'Refresh queued')
+        await sc.finishCommit()
+        await until(refreshDone, 'Refresh finished behind the dialog', 2500)
+        if (!await page.$('.dialog input[type=text]')) throw new Error('Refresh closed the dialog')
+      } finally {
+        sc.release()
+        await page.keyboard.press('Escape')
+      }
+    })
+  })
+  await step('a pin waits for Fetch to finish reading the status it reports', async () => {
+    await pickScene(async (sc) => {
+      const release = gate('status', repo)
+      try {
+        await until(() => page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="fetch"]'); return b ? (b.click(), true) : false }), 'fetch button')
+        await until(() => heldState.status === 'asked', 'fetch refresh held')
+        await sc.openPicker()
+        await sc.choose('other')
+        if ((await savedPin()) === repo2) throw new Error('pin applied during the fetch refresh')
+        release()
+        await until(async () => (await savedPin()) === repo2, 'pin applied after Fetch', 2000)
+      } finally {
+        release()
+      }
+    })
+  })
+  await step('a late Open path check cannot replace a newer pick during a commit', async () => {
+    await pickScene(async (sc) => {
+      await sc.startCommit()
+      const release = gate('repo.check', repo)
+      try {
+        await openPath(sc, repo)
+        await until(() => heldState['repo.check'] === 'asked', 'path check held')
+        await sc.openPicker()
+        await sc.choose('other')
+        release()
+        await until(() => heldState['repo.check'] === 'answered', 'old check answered')
+        await sc.finishCommit()
+        await until(async () => (await savedPin()) === repo2, 'newer pin saved', 2000)
+        if (await page.$eval('#repoName', (el) => el.textContent !== 'other')) throw new Error('old path opened')
+      } finally {
+        release()
+      }
+    })
+  })
+  const startCreation = async (sc, op, target) => {
+    if (op === 'init') {
+      await openPath(sc, target)
+      await submitDialog('git init')
+    } else {
+      await sc.openPicker()
+      await sc.choose('Clone repository')
+      await until(() => page.evaluate((dir, name) => {
+        const [url, base] = document.querySelectorAll('.dialog input[type=text]')
+        const button = document.querySelector('.dialog button[type=submit]')
+        if (!base || button?.textContent.trim() !== 'Clone') return false
+        url.value = name
+        base.value = dir
+        button.click()
+        return true
+      }, path.dirname(target), path.basename(target)), 'clone dialog')
+    }
+  }
+  await step('F5 during the init prompt and again during git init preserves the confirmed open', async () => {
+    await pickScene(async (sc) => {
+      const target = path.join(root, 'init-on-refresh')
+      mkdirSync(target)
+      const release = gate('init', target)
+      try {
+        await openPath(sc, target)
+        await until(() => page.$eval('.dialog button[type=submit]', (b) => b.textContent === 'git init'), 'init prompt')
+        await page.keyboard.press('F5')
+        await until(refreshDone, 'refreshed with prompt still open')
+        await submitDialog('git init')
+        await until(() => heldState.init === 'asked', 'confirmed init held')
+        await page.keyboard.press('F5')
+        await until(refreshDone, 'refreshed during init')
+        release()
+        await until(async () => (await savedPin()) === target, 'initialized repository pinned')
+      } finally {
+        release()
+      }
+    })
+  })
+  for (const action of ['Refresh', 'workspace focus']) {
+    await step(`clone allows ${action} and opens when ready`, async () => {
+      await pickScene(async (sc) => {
+        const git = handlers.git
+        handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+        const release = gate('clone', repo2)
+        try {
+          await startCreation(sc, 'clone', repo2)
+          await until(() => heldState.clone === 'asked', 'clone held')
+          if (action === 'Refresh') {
+            await refresh()
+            await until(refreshDone, 'refreshed during clone')
+          } else {
+            await switchFocus(repo2)
+            await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'followed focus during clone')
+            if (await savedPin()) throw new Error('pinned before clone finished')
+          }
+          release()
+          await until(async () => (await savedPin()) === repo2, 'clone pinned after ' + action)
+        } finally {
+          focusedRepo = repo
+          release()
+        }
+      })
+    })
+  }
+  for (const submit of [false, true]) {
+    await step(`F5 with a completed clone behind Open path: ${submit ? 'a newer path wins' : 'cancelling opens the clone'}`, async () => {
+      await pickScene(async (sc) => {
+        const git = handlers.git
+        handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+        const release = gate('clone', repo2)
+        try {
+          await startCreation(sc, 'clone', repo2)
+          await until(() => heldState.clone === 'asked', 'clone held')
+          await sc.openPicker()
+          await sc.choose('Open path')
+          await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+          release()
+          await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('Cloned into ' + p)
+            && !document.querySelector('#main .loading'), repo2), 'clone finished and progress cleared')
+          await page.keyboard.press('F5')
+          await until(refreshDone, 'refreshed behind Open path')
+          if (await savedPin() || !await page.$('.dialog input[type=text]')) throw new Error('switched before the dialog closed')
+          if (submit) await submitDialog('Open') // the field still names app
+          else await page.keyboard.press('Escape')
+          const expected = submit ? g('rev-parse', '--show-toplevel') : repo2
+          await until(async () => (await savedPin()) === expected, 'expected repository pinned')
+        } finally {
+          release()
+          handlers.git = git
+        }
+      })
+    })
+  }
+  await step('cancelling Open path sends F5 to the completed clone before the old lookup returns', async () => {
+    await pickScene(async (sc) => {
+      const git = handlers.git
+      handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+      const finish = gate('clone', repo2)
+      const status = gate('status', repo2, (input) => input.args?.fresh)
+      let lookup
+      try {
+        await startCreation(sc, 'clone', repo2)
+        await until(() => heldState.clone === 'asked', 'clone held')
+        await sc.openPicker()
+        await sc.choose('Open path')
+        await until(() => page.$('.dialog input[type=text]'), 'path dialog')
+        lookup = gate('repo.resolve', true)
+        await page.keyboard.press('F5')
+        await until(() => heldState['repo.resolve'] === 'asked', 'Refresh lookup held')
+        finish()
+        await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('Cloned into ' + p)
+          && !document.querySelector('#main .loading'), repo2), 'clone ready behind dialog')
+        if (await savedPin()) throw new Error('switched before cancellation')
+        await page.keyboard.press('Escape')
+        await until(() => heldState.status === 'asked', 'fresh status for the clone before releasing the lookup', 2500)
+        status()
+        await until(refreshDone, 'Refresh confirmed for the clone')
+        lookup()
+        await until(() => heldState['repo.resolve'] === 'answered', 'old lookup returned')
+        if ((await savedPin()) !== repo2) throw new Error('lost the clone')
+      } finally {
+        finish()
+        status()
+        lookup?.()
+        handlers.git = git
+      }
+    })
+  })
+  await step('F5 queued behind a commit refreshes the completed git init destination', async () => {
+    await pickScene(async (sc) => {
+      const target = path.join(root, 'init-during-commit')
+      mkdirSync(target)
+      const status = gate('status', target, (input) => input.args?.fresh)
+      try {
+        await sc.startCommit()
+        await startCreation(sc, 'init', target)
+        await until(() => page.evaluate((p) => document.querySelector('#toasts').textContent.includes('git init · ' + p), target), 'init completed')
+        await page.keyboard.press('F5')
+        await until(() => page.$('#toolbar [data-op="refresh"].working'), 'Refresh queued')
+        if (await savedPin()) throw new Error('switched during commit')
+        await sc.finishCommit()
+        await until(() => heldState.status === 'asked', 'fresh status for the new repository')
+        status()
+        await until(refreshDone, 'Refresh finished')
+        if ((await savedPin()) !== target) throw new Error('initialized repository lost')
+      } finally {
+        status()
+        sc.release()
+      }
+    })
+  })
+  const confirmWorktree = async (sc, target) => {
+    const git = handlers.git
+    handlers.git = async (input) => {
+      if (input.op === 'checkout') throw new Error('checked out in another worktree: ' + target)
+      return git(input)
+    }
+    // the header redraws while a refresh lands, so click whatever node is there at that moment
+    await until(() => page.evaluate(() => { const b = document.querySelector('#branchLine .branch-chip'); return b ? (b.click(), true) : false }), 'branch chip')
+    await sc.choose('merge-me')
+    await submitDialog('Checkout merge-me')
+    await submitDialog('Open that worktree')
+  }
+  await step('a newer pick cancels Orca navigation while the worktree lookup is pending', async () => {
+    await pickScene(async (sc) => {
+      const opened = []
+      openWorkspace = (id) => opened.push(id)
+      const release = gate('worktree.resolve', repo2)
+      try {
+        await confirmWorktree(sc, repo2)
+        await until(() => heldState['worktree.resolve'] === 'asked', 'workspace lookup held')
+        await sc.openPicker()
+        await sc.choose('app')
+        await until(async () => (await savedPin()) === repo, 'newer pin applied')
+        release()
+        await until(async () => heldState['worktree.resolve'] === 'answered' && !(await page.$('#main .loading')), 'lookup settled')
+        if (opened.length) throw new Error('the stale worktree opened in Orca')
+        await until(() => page.$('#main [data-path="f1.txt"]'), 'app ready')
+        await confirmWorktree(sc, repo2)
+        await until(async () => opened.length > 0 && !(await page.$('#main .loading')), 'fresh choice reached Orca')
+        if (opened.join() !== 'b' || (await savedPin()) !== repo) throw new Error('expected one host switch and no fallback pin')
+      } finally {
+        release()
+        openWorkspace = null
+      }
+    })
+  })
+  await step('F5 during worktree.open preserves the fallback pin', async () => {
+    await pickScene(async (sc) => {
+      const release = gate('worktree.open', repo2)
+      try {
+        await confirmWorktree(sc, repo2)
+        await until(() => heldState['worktree.open'] === 'asked', 'worktree open held')
+        await page.keyboard.press('F5')
+        await until(refreshDone, 'refreshed during worktree open')
+        release()
+        await until(async () => (await savedPin()) === repo2, 'fallback opened')
+      } finally {
+        release()
+      }
+    })
+  })
+  for (const op of ['repo.inside', 'init', 'clone', 'worktree.open']) {
+    await step(`a late ${op} answer cannot prompt or pin over a newer choice`, async () => {
+      await pickScene(async (sc) => {
+        await sc.startCommit()
+        const target = op === 'worktree.open' ? repo : path.join(root, 'new-' + op)
+        const git = handlers.git
+        // Only the panel's handling of the answer matters. No real init, clone or checkout.
+        handlers.git = async (input) => {
+          if (['init', 'clone'].includes(input.op)) return target
+          return git(input)
+        }
+        const release = gate(op, target)
+        try {
+          if (op === 'worktree.open') await confirmWorktree(sc, target)
+          else if (op === 'repo.inside') await openPath(sc, target)
+          else await startCreation(sc, op, target)
+          await until(() => heldState[op] === 'asked', op + ' held')
+          await sc.openPicker()
+          await sc.choose('other')
+          release()
+          await until(() => heldState[op] === 'answered', op + ' answered')
+          if (op === 'init' || op === 'clone') {
+            await until(() => page.$$eval('#toasts .toast.ok', (toasts, path) => toasts.some((t) => t.textContent.includes(path)), target), op + ' success reported')
+          }
+          await sc.finishCommit()
+          if (await page.$('.dialog')) throw new Error('stale initialization prompt')
+          await until(async () => (await savedPin()) === repo2, 'newer pin wins', 2000)
+        } finally {
+          release()
+        }
+      })
+    })
+  }
+  for (const op of ['clone', 'init']) {
+    await step(`a pending ${op} allows a new pin and reports a late failure`, async () => {
+      await pickScene(async (sc) => {
+        const target = path.join(root, 'failed-' + op)
+        const git = handlers.git
+        handlers.git = async (input) => {
+          if (input.op === op) throw new Error(op + ' refused')
+          return git(input)
+        }
+        const release = gate(op, target)
+        try {
+          await startCreation(sc, op, target)
+          await until(() => heldState[op] === 'asked', op + ' held')
+          await sc.openPicker()
+          await sc.choose('other')
+          await until(async () => (await savedPin()) === repo2, 'pin applies before ' + op + ' answers', 2000)
+          await until(() => page.$('#branchLine .branch-chip'), 'other loaded')
+          if (!await page.$('#main .loading')) throw new Error('lost ' + op + ' progress on switch')
+          release()
+          await until(() => page.$$eval('#toasts .toast.error', (toasts, op) => toasts.some((t) => t.textContent.includes(op + ' refused')), op), op + ' error reported')
+          await until(async () => !(await page.$('#main .loading')), op + ' progress cleared')
+          if ((await savedPin()) !== repo2) throw new Error('failure changed the pin')
+        } finally {
+          release()
+        }
+      })
+    })
+  }
+  await step('Follow keeps the current pin until its lookup applies, even when another action starts', async () => {
+    await pickScene(async (sc) => {
+      await sc.openPicker()
+      await sc.choose('app')
+      await until(() => page.$('.commit-box textarea'), 'pinned app ready')
+      const release = gate('repo.resolve', true)
+      try {
+        await sc.openPicker()
+        await sc.choose('Follow focused workspace')
+        await until(() => heldState['repo.resolve'] === 'asked', 'Follow lookup held')
+        if ((await savedPin()) !== repo) throw new Error('Follow cleared the pin before resolving')
+        await sc.startCommit()
+        await sc.openPicker()
+        await sc.choose('other')
+        release()
+        await until(() => heldState['repo.resolve'] === 'answered', 'old lookup answered')
+        if ((await savedPin()) !== repo) throw new Error('pin changed during commit')
+        await sc.finishCommit()
+        await until(async () => (await savedPin()) === repo2, 'newer pin survives the old lookup', 2000)
+      } finally {
+        release()
+      }
+    })
+  })
+  await step('a folder still resolving cannot save its pin or beat a newer path still being checked', async () => {
+    await pickScene(async (sc) => {
+      await sc.openPicker()
+      await sc.choose('app') // background focus checks cannot take the lookup gate
+      const resolve = gate('repo.resolve', true)
+      const check = gate('repo.check', repo2)
+      try {
+        await openPath(sc, root)
+        await until(() => heldState['repo.resolve'] === 'asked', 'folder lookup held')
+        if ((await savedPin()) === root) throw new Error('folder pinned before it opened')
+        await openPath(sc, repo2)
+        await until(() => heldState['repo.check'] === 'asked', 'newer path check held')
+        resolve()
+        await until(() => heldState['repo.resolve'] === 'answered', 'folder lookup answered')
+        if (await page.$('#folderBar') || (await savedPin()) === root) throw new Error('older folder applied')
+        check()
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'checked path opens', 2000)
+      } finally {
+        resolve()
+        check()
+      }
+    })
+  })
+  await step('selecting the current folder tab invalidates an older focus lookup without switching', async () => {
+    await pickScene(async () => {
+      const follow = () => page.evaluate(() => window.workspaceChanged())
+      focusedRepo = root
+      await follow()
+      await until(() => page.$('#folderBar .folder-tab.on'), 'following the folder')
+      const release = gate('repo.resolve', true)
+      try {
+        focusedRepo = repo2
+        const lookup = follow()
+        await until(() => heldState['repo.resolve'] === 'asked', 'old focus held')
+        await page.click('#folderBar .folder-tab.on')
+        release()
+        await lookup
+        if (!await page.$('#folderBar .folder-tab.on')) throw new Error('stale focus left the folder')
+      } finally {
+        release()
+        focusedRepo = repo
+      }
+    })
+  })
+  await step('following a folder and its current child keeps the header in sync', async () => {
+    await pickScene(async () => {
+      try {
+        focusedRepo = root
+        await page.evaluate(() => window.workspaceChanged())
+        const child = await page.$eval('#folderBar .folder-tab.on .folder-tab-name', (el) => el.textContent)
+        const name = () => page.$eval('#repoName', (el) => el.textContent)
+        if ((await name()) !== path.basename(root) + ' › ' + child) throw new Error('missing folder in header')
+        focusedRepo = path.join(root, child)
+        await page.evaluate(() => window.workspaceChanged())
+        if (await page.$('#folderBar') || (await name()) !== child) throw new Error('stale folder in header')
+      } finally {
+        focusedRepo = repo
+      }
+    })
+  })
+  await step('a folder tab beats deferred focus but a fresh focus can switch during its status read', async () => {
+    await pickScene(async (sc) => {
+      focusedRepo = root
+      await page.evaluate(() => window.workspaceChanged())
+      const release = gate('status', repo2)
+      try {
+        await sc.startCommit()
+        await page.evaluate(() => [...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click())
+        await switchFocus(repo)
+        sc.release()
+        await until(() => heldState.status === 'asked', 'other status held')
+        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied', 1000)
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read', 1500)
+        await sc.finishCommit()
+      } finally {
+        focusedRepo = repo
+        release()
+      }
+    })
+  })
+  await step('only the folder tab that applies is remembered', async () => {
+    await pickScene(async (sc) => {
+      const select = (name) => until(() => page.evaluate((name) => {
+        const tab = [...document.querySelectorAll('#folderBar .folder-tab-name')].find((e) => e.textContent === name)
+        return tab ? (tab.click(), true) : false
+      }, name), 'folder tab ' + name)
+      const remembered = () => page.evaluate((dir) => localStorage.getItem('gitx.folderRepo:' + dir), root.replace(/\\/g, '/').toLowerCase())
+      await sc.openPicker()
+      await sc.choose('other') // wait for a fresh commit box when returning to app
+      await openPath(sc, root)
+      await select('app')
+      await until(() => page.$('.commit-box textarea'), 'app ready in the folder')
+      const before = await remembered()
+      await sc.startCommit()
+      await select('other')
+      if ((await remembered()) !== before) throw new Error('remembered a pending tab')
+      await select('app')
+      await sc.finishCommit()
+      if ((await remembered()) !== before) throw new Error('remembered a superseded tab')
+      await select('other')
+      await until(async () => JSON.parse(await remembered()) === repo2, 'applied tab remembered')
+    })
+  })
+  await step('an unnamed folder cannot block the picker or force repeated name requests', async () => {
+    const resolve = handlers['repo.resolve']
+    let release, lookups = 0
+    const held = new Promise((r) => { release = r })
+    const workspaces = [
+      { id: 'local', kind: 'worktree', path: repo, branch: 'local-choice' },
+      { id: 'slow', kind: 'folder', path: root, name: 'parent-folder' }
+    ]
+    handlers['repo.resolve'] = async ({ focusOnly }) => {
+      if (!focusOnly) {
+        lookups++
+        await held
+      }
+      return { focused: repo, workspaces: focusOnly ? workspaces : [{ ...workspaces[0], repoName: 'local-name' }, workspaces[1]] }
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('local-choice')), 'local choice usable before remote lookup', 1000)
+      release()
+      await new Promise((r) => setTimeout(r, 100))
+      if (await page.$eval('.menu', (el) => el.textContent.includes('local-name'))) throw new Error('picker moved while open')
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => window.workspaceChanged())
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('local-name')), 'names shown on next open', 1000)
+      if (lookups !== 1) throw new Error('name requests: ' + lookups)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+    }
+  })
+  await step('the picker keeps worktree groups across a focus check', async () => {
+    const resolve = handlers['repo.resolve']
+    let quick = false, named = false, release
+    const held = new Promise((r) => { release = r })
+    handlers['repo.resolve'] = async ({ focusOnly }) => {
+      if (focusOnly) quick = true
+      else if (named) await held
+      else named = true
+      return { focused: repo, workspaces: [repo, repo2].map((p, i) => ({
+        kind: 'worktree', path: p, branch: i ? 'topic' : 'main', ...(focusOnly ? {} : { repoName: 'grouped-repo', main: !i })
+      })) }
+    }
+    try {
+      await page.evaluate(() => window.workspaceChanged())
+      await page.click('#repoBtn')
+      await until(() => named, 'first named list')
+      await page.keyboard.press('Escape')
+      quick = false
+      await switchFocus(repo)
+      await until(() => quick, 'focus check')
+      await page.click('#repoBtn')
+      await until(() => page.$eval('.menu', (el) => el.textContent.includes('main folder')), 'stable group on reopen', 1200)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await page.keyboard.press('Escape')
+    }
+  })
+  await step('staging a hunk supersedes an older background status read', async () => {
+    const git = handlers.git
+    let release, waiting = false
+    const held = new Promise((r) => { release = r })
+    const staged = '#main [data-path="f1.txt"][data-staged="1"]'
+    try {
+      await page.click('#main [data-path="f1.txt"]')
+      await until(() => page.$('.sheet .hunk-btn'), 'hunk actions')
+      handlers.git = async (input) => {
+        const answer = await git(input)
+        if (input.op === 'status' && !waiting) {
+          waiting = true
+          await held
+        }
+        return answer
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => waiting, 'old status held')
+      // A hovered button temporarily moves its title to data-tip.
+      await page.$$eval('.sheet .hunk-btn', (buttons) => buttons.find((b) => b.textContent.trim() === 'Stage').click())
+      await until(() => page.$(staged), 'staged file drawn before old status returns', 2000)
+      release()
+      await new Promise((r) => setTimeout(r, 150))
+      if (!await page.$(staged)) throw new Error('old status reverted the staged file')
+    } finally {
+      release()
+      handlers.git = git
+      await page.keyboard.press('Escape')
+      g('restore', '--staged', '--', 'f1.txt')
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
+    }
+  })
+  const withPreview = async (body, { pinned = true } = {}) => {
+    const saved = await page.evaluate((p, pinned, other) => {
+      const view = (path) => 'gitx.view.' + path.replace(/\\/g, '/').toLowerCase()
+      const keys = ['gitx.pinnedRepo', 'gitx.snap.' + p, 'gitx.lastRepo', 'gitx.snap.' + other,
+        'gitx.tab', view(p), view(other), 'gitx.identityProfiles', 'gitx.reviewsCache', 'gitx.configScope']
+      const saved = keys.map((key) => [key, localStorage.getItem(key)])
+      localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
+      localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
+      localStorage.setItem(keys[2], JSON.stringify(p))
+      return saved
+    }, repo, pinned, repo2)
+    try {
+      await body()
+    } finally {
+      await page.evaluate((saved) => {
+        for (const [key, value] of saved) {
+          if (value === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+        }
+      }, saved)
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'back to following app')
+    }
+  }
+  await step('a late server list redraws the reopened picker with its own rows', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const servers = handlers['servers.repos']
+    const release = gate('servers.repos', undefined)
+    const first = { id: 'a', kind: 'worktree', path: repo, branch: 'first-row' }
+    let workspaces = [first]
+    handlers['repo.resolve'] = async () => ({ focused: repo, workspaces })
+    handlers['servers.repos'] = async () => ({ repos: [{ path: 'ssh://test/project', name: 'server-row' }] })
+    const menuHas = (row) => page.evaluate((s) => document.querySelector('.menu')?.textContent.includes(s), row)
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'app ready')
+      await picker.openPicker()
+      await until(() => heldState['servers.repos'] === 'asked' && menuHas('first-row'), 'server lookup held')
+      await page.keyboard.press('Escape')
+      workspaces = [{ id: 'b', kind: 'worktree', path: repo2, branch: 'second-row', repoName: 'new-group' }]
+      await page.evaluate(() => window.workspaceChanged())
+      await picker.openPicker()
+      await until(() => menuHas('new-group'), 'new group on reopen')
+      release()
+      await until(() => menuHas('server-row'), 'server row added')
+      if (!await menuHas('new-group') || !await menuHas('second-row') || await menuHas('first-row')) throw new Error('old picker rows restored')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      handlers['servers.repos'] = servers
+      await page.keyboard.press('Escape')
+    }
+  }, { pinned: false }))
+  await step('a partial inbox backs off across 15-second polls, then retries', () => withPreview(async () => {
+    const script = await page.evaluateOnNewDocument(() => {
+      const interval = window.setInterval
+      const timers = []
+      window.setInterval = (fn, ms, ...args) => ms === 15000 ? timers.push(fn) : interval(fn, ms, ...args)
+      const timeout = window.setTimeout
+      window.setTimeout = (fn, ms, ...args) => {
+        if (ms === 4000 && fn.name === 'pollReviews') return void (window.firstPoll = fn)
+        return timeout(fn, ms, ...args)
+      }
+      const now = Date.now
+      let elapsed = 0
+      Date.now = () => now() + elapsed
+      window.tickPoll = () => {
+        elapsed += 15000
+        for (const fn of timers) fn()
+        return window.reviewReads.length
+      }
+    })
+    try {
+      fakeReviews.scanFailed = true
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'app ready')
+      await page.evaluate(() => window.firstPoll())
+      await until(() => page.$('#tabs .tb-reviews'), 'partial list rendered')
+      const counts = await page.evaluate(() => Array.from({ length: 4 }, () => window.tickPoll()))
+      if (counts.join() !== '1,1,1,2') throw new Error('inbox reads by poll: ' + counts)
+    } finally {
+      delete fakeReviews.scanFailed
+      await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+    }
+  }))
+  const interruptStartup = async () => {
+    const check = handlers['repo.check']
+    const inside = gate('repo.inside', repo)
+    const fail = gate('repo.check', repo2)
+    handlers['repo.check'] = async () => { throw new Error('path refused while hidden') }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState['repo.inside'] === 'asked' && page.$('body.is-loading-repo .repo-loading'), 'startup preview')
+      await openPath(picker, repo2)
+      await until(() => heldState['repo.check'] === 'asked', 'path check held')
+      await setShown(false)
+      fail()
+      await until(() => page.$eval('#toasts', (e) => e.textContent.includes('path refused while hidden')), 'path failed')
+      inside()
+      await until(() => heldState['repo.inside'] === 'answered', 'superseded lookup returned')
+      if (!await page.$('.repo-loading')) throw new Error('preview replaced while hidden')
+    } finally {
+      fail()
+      inside()
+      handlers['repo.check'] = check
+    }
+  }
+  await step('showing the sidebar resumes a pinned preview after Open path failed while hidden', () => withPreview(async () => {
+    await interruptStartup()
+    await setShown(true)
+    await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after showing the sidebar')
+    if ((await savedPin()) !== repo) throw new Error('lost the pin')
+  }))
+  const showStartupOnce = async ({ focus = false, tab = false } = {}) => {
+    const resolve = handlers['repo.resolve']
+    const release = gate('repo.resolve', true)
+    let reads = 0
+    handlers['repo.resolve'] = async (input) => input.focusOnly && ++reads === 1 ? null : resolve(input)
+    try {
+      await setShown(true)
+      await until(() => heldState['repo.resolve'] === 'asked', 'startup lookup held')
+      if (focus) await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      release()
+      if (focus) {
+        await until(() => page.$('#main textarea'), 'later focus supersedes failed lookup', 2000)
+        // The deliberately refused path from interruptStartup may still have its own toast.
+        if (await page.$eval('#toasts', (el) => el.textContent.includes('Could not read this repository'))) throw new Error('superseded failure shown')
+      } else await until(() => tab ? page.$('#toasts .toast.error') :
+        page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'resumed startup error')
+      // Let any focus lookup queued by the same visibility event run.
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 0)))
+      if (reads !== (focus ? 2 : 1)) throw new Error('focus lookups on show: ' + reads)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  }
+  await step('showing a sidebar resumes startup once and a later focus rechecks once', () => withPreview(async () => {
+    await interruptStartup()
+    await showStartupOnce({ focus: true })
+  }, { pinned: false }))
+  await step('window focus during startup rechecks before reading the first live status', () => withPreview(async () => {
+    const previous = focusedRepo
+    const release = gate('repo.inside', repo)
+    try {
+      focusedRepo = repo
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState['repo.inside'] === 'asked', 'startup resolved app')
+      focusedRepo = repo2
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      release()
+      await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
+        'live status before the focus poll', 2500)
+      if (!await page.evaluate((p) => window.statusReads?.[0] === p && document.querySelector('#repoName').textContent === 'other', repo2))
+        throw new Error('wrong startup repository')
+    } finally {
+      release()
+      focusedRepo = previous
+    }
+  }, { pinned: false }))
+  await step('showing a sidebar hidden at boot wakes the parked startup lookup just once', () => withPreview(async () => {
+    const script = await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    })
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.repo-loading'), 'startup parked while hidden')
+      await showStartupOnce()
+    } finally {
+      await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+    }
+  }, { pinned: false }))
+  await step('a startup exception is reported once without an immediate retry', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    let reads = 0
+    // A rejected request is handled inside resolveRepo. A malformed answer throws past it.
+    handlers['repo.resolve'] = async () => { reads++; return null }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#toasts .toast.error'), 'startup error')
+      if (!await page.evaluate(() => {
+        const refresh = document.querySelector('#toolbar [data-op="refresh"]')
+        return !document.querySelector('body.is-loading-repo, .repo-loading, .skeleton-chip') &&
+          document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+          refresh && !refresh.disabled && getComputedStyle(refresh).pointerEvents !== 'none'
+      })) throw new Error('startup did not replace the preview with a read error and Refresh')
+      if (reads !== 1) throw new Error('startup lookups: ' + reads)
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+    await clickCurrent('#toolbar [data-op="refresh"]')
+    await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'live changes after retry')
+  }))
+  for (const failure of ['malformed', 'rejected', 'unresolved']) {
+    await step('Follow keeps a preview read-only after a ' + failure + ' startup answer', () => withPreview(async () => {
+      const resolve = handlers['repo.resolve']
+      const previous = focusedRepo
+      // Run the status and review timers before the independent five-second focus check.
+      const script = await page.evaluateOnNewDocument(() => {
+        const interval = window.setInterval
+        window.setInterval = (fn, ms, ...args) => {
+          if (ms === 4000) window.pollNow = fn
+          return interval(fn, ms, ...args)
+        }
+        const timeout = window.setTimeout
+        window.setTimeout = (fn, ms, ...args) => {
+          if (ms === 4000 && fn.name === 'pollReviews') window.pollReviewsNow = fn
+          return timeout(fn, ms, ...args)
+        }
+      })
+      try {
+        focusedRepo = repo2
+        handlers['repo.resolve'] = async () => {
+          if (failure === 'rejected') throw new Error('focus unavailable')
+          if (failure === 'unresolved') return { focused: null, workspaces: [], unresolved: true, error: 'Workspace list is unavailable' }
+          return null
+        }
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('#toasts .toast.error'), 'startup error')
+        await page.evaluate(async () => {
+          await window.pollNow()
+          window.pollReviewsNow()
+          window.reviewsChanged()
+          await new Promise((done) => setTimeout(done, 0))
+          if (window.reviewReads?.length) throw new Error('unconfirmed review requests: ' + window.reviewReads.join())
+        })
+        if (!await page.evaluate(() =>
+          !window.statusReads?.length &&
+          document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+          document.querySelector('#toolbar [data-op="push"]')?.disabled &&
+          document.querySelector('#toolbar [data-op="refresh"]')?.disabled === false
+        )) throw new Error('unconfirmed preview became live')
+        handlers['repo.resolve'] = resolve
+        // A real workspace event can also confirm the very path shown in the preview.
+        if (failure !== 'rejected') await refresh()
+        else await switchFocus(repo)
+        await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
+          'confirmed workspace is live', 3000)
+        const statuses = await page.evaluate(() => window.statusReads)
+        if (statuses?.[0] !== focusedRepo) throw new Error('wrong first status: ' + statuses)
+      } finally {
+        handlers['repo.resolve'] = resolve
+        focusedRepo = previous
+        await page.removeScriptToEvaluateOnNewDocument(script.identifier)
+      }
+    }, { pinned: false }))
+  }
+  const unavailable = { focused: null, workspaces: [], unresolved: true, error: 'Workspace list is unavailable' }
+  const rejectFocus = async () => { throw new Error('focus unavailable') }
+  const readOnly = () => page.evaluate(() => {
+    const refresh = document.querySelector('#toolbar [data-op="refresh"]')
+    return document.querySelector('#main .empty')?.textContent.includes('Could not read this repository') &&
+      document.querySelector('#toolbar [data-op="push"]')?.disabled && refresh && !refresh.disabled &&
+      getComputedStyle(refresh).pointerEvents !== 'none'
+  })
+  await step('reselecting the active folder tab restores live status while focus is unavailable', async () => {
+    await pickScene(async () => {
+      const resolve = handlers['repo.resolve']
+      try {
+        focusedRepo = root
+        await page.evaluate(() => window.workspaceChanged())
+        const tab = '#folderBar .folder-tab.on'
+        const child = await page.$eval(tab + ' .folder-tab-name', (el) => el.textContent)
+        handlers['repo.resolve'] = async () => unavailable
+        await page.evaluate(() => window.workspaceChanged())
+        await until(readOnly, 'folder child lost focus confirmation')
+        const before = await page.evaluate(() => window.statusReads.length)
+        await page.click(tab)
+        await until(() => page.$('#main textarea'), 'live status after reselecting the active child', 2000)
+        const reads = await page.evaluate((n) => window.statusReads.slice(n), before)
+        if (!reads.includes(path.join(root, child))) throw new Error('no fresh status for the selected child')
+        await page.evaluate(() => window.workspaceChanged())
+        await until(readOnly, 'the folder still follows later workspace changes')
+      } finally {
+        handlers['repo.resolve'] = resolve
+        focusedRepo = repo
+      }
+    })
+  })
+  await step('Follow loses confirmation during a status read and recovers on Refresh', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const release = gate('status', repo)
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState.status === 'asked', 'first status pending')
+      handlers['repo.resolve'] = async () => unavailable
+      await page.evaluate(() => window.workspaceChanged())
+      await until(readOnly, 'read-only after focus changed', 1500)
+      release()
+      await until(() => heldState.status === 'answered', 'old status returned')
+      handlers['repo.resolve'] = rejectFocus
+      await refresh()
+      await until(() => page.$('#toasts .toast.error'), 'failed retry')
+      if (!await readOnly() || await page.evaluate(() => window.statusReads.length !== 1)) throw new Error('stale status became live')
+      handlers['repo.resolve'] = resolve
+      await refresh()
+      await until(() => page.$('#main textarea'), 'live after reconfirming app')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      if (!await readOnly()) throw new Error('live repository still writable')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  const openSettingsDraft = async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('#main textarea'), 'live app')
+    await clickCurrent('#toolbar [aria-label^="Git settings"]')
+    await until(() => page.$('#main .cfg-save'), 'Settings loaded')
+    await page.evaluate(() => {
+      const field = document.querySelector('#main .form .field input')
+      field.value = 'unfinished name'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await step('a failed background focus check keeps the Settings draft and open sheet read-only until recovery', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await openSettingsDraft()
+      await page.evaluate(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true }))
+        ;[...document.querySelectorAll('.pal-item')].find((b) => b.textContent.includes('Show git commands')).click()
+      })
+      await until(() => page.$('.sheet .cmd-log'), 'commands sheet')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      const kept = (locked) => page.evaluate((locked) =>
+        document.querySelector('#main .view[data-editing] .field input')?.value === 'unfinished name' &&
+        !!document.querySelector('.sheet .cmd-log') &&
+        document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
+        !!document.querySelector('#main .cfg-save').closest('[inert]') === locked &&
+        !!document.querySelector('.sheet .sheet-close').closest('[inert]') === locked &&
+        !!document.querySelector('.sheet .cmd-log').closest('[inert]') === locked, locked)
+      if (!await kept(true)) throw new Error('draft or sheet lost, or actions still enabled')
+      // Only a real pointer press exercises hit testing through inert elements.
+      const [x, y] = await page.evaluate(() => {
+        const r = document.querySelector('.sheet').getBoundingClientRect()
+        return [r.left + r.width / 2, r.top + r.height / 2]
+      })
+      await page.mouse.click(x, y)
+      if (!await kept(true)) throw new Error('press inside the locked sheet lost the sheet or draft')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => kept(false), 'draft and sheet usable again')
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a late Settings scope switch cannot replace a locked draft after Follow loses focus', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    await openSettingsDraft()
+    const release = gate('configList', repo)
+    try {
+      const original = await page.evaluate(() => {
+        const scope = document.querySelector('#main .segmented button.on').textContent
+        window.scopeReads = []
+        document.querySelector('#main .segmented button:not(.on)').click()
+        window.scopeReady = Promise.all(window.scopeReads)
+        delete window.scopeReads
+        return scope
+      })
+      await until(() => heldState.configList === 'asked', 'scope change pending')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      const kept = (locked) => page.evaluate((locked, scope) => {
+        const draft = document.querySelector('#main .view[data-editing]')
+        return draft?.querySelector('.field input')?.value === 'unfinished name' &&
+          draft.inert === locked && document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
+          (locked || (!draft.classList.contains('pending') && draft.querySelector('.segmented button.on').textContent === scope))
+      }, locked, original)
+      await until(() => kept(true), 'Settings draft locked')
+      release()
+      // Wait for all scope and identity reads and their render continuations, not just the first answer.
+      await page.evaluate(async () => {
+        await window.scopeReady
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      if (!await kept(true)) throw new Error('late scope redraw replaced or unlocked the draft')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => kept(false), 'draft editable again in its original scope')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('History reloads changed refs after Follow reconfirms the same repository', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    const git = handlers.git
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'live app')
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('History')).click())
+      await until(() => page.$('.commit-row'), 'initial History')
+      // Consume the startup refresh's stale flag before losing confirmation.
+      let tag = 'before-focus-loss'
+      handlers.git = async (input) => {
+        const out = await git(input)
+        if (input.op === 'status') return { ...out, refsSig: tag }
+        if (input.op === 'log') return [{ ...out[0], refs: [...out[0].refs, 'tag: ' + tag] }, ...out.slice(1)]
+        return out
+      }
+      await refresh()
+      await until(() => page.$('.commit-row [data-ref="before-focus-loss"]'), 'settled History')
+      handlers['repo.resolve'] = rejectFocus
+      await page.evaluate(() => window.workspaceChanged())
+      await until(readOnly, 'lost confirmation')
+      tag = 'after-focus-loss'
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$('.commit-row [data-ref="after-focus-loss"]'), 'new tag without manual refresh', 3000)
+    } finally {
+      handlers.git = git
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('All loads the new repository while the previous merged page is pending', () => withPreview(async () => {
+    const more = handlers['reviews.moreMerged']
+    const release = gate('reviews.moreMerged', undefined, (i) => i.repo === repo && i.page === 2)
+    const pages = []
+    handlers['reviews.moreMerged'] = async ({ repo: p, page }) => {
+      const title = path.basename(p) + ' merged ' + page
+      pages.push(title)
+      const number = (p === repo ? 100 : 200) + page
+      return { items: [{ ...fakeReviews.items[1], state: 'merged', title, number, url: 'https://github.com/o/r/pull/' + number }], moreMerged: true }
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'live app')
+      const reviews = () => page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
+      await reviews()
+      await clickCurrent('.rv-tabs button:last-child')
+      await clickCurrent('.rv-more-btn')
+      await until(() => heldState['reviews.moreMerged'] === 'asked', 'second merged page held')
+      await switchFocus(repo2)
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'other' && !!document.querySelector('.branch-chip')), 'live other')
+      if (!await page.$('.rv-tabs')) await reviews()
+      const otherShown = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].some((e) => e.textContent.includes('other merged 1')))
+      await until(otherShown, 'other merged page before releasing app', 2500)
+      release()
+      await until(() => heldState['reviews.moreMerged'] === 'answered', 'late app page returned')
+      await clickCurrent('.rv-tabs button:last-child')
+      await until(otherShown, 'other merged page retained')
+      if (pages.join() !== 'app merged 1,other merged 1,app merged 2') throw new Error('merged pages: ' + pages)
+    } finally {
+      release()
+      focusedRepo = repo
+      handlers['reviews.moreMerged'] = more
+    }
+  }, { pinned: false }))
+  await step('without a saved path a rejected focus stays retryable through Refresh and focus checks', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await page.evaluate(() => localStorage.removeItem('gitx.lastRepo'))
+      handlers['repo.resolve'] = rejectFocus
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(readOnly, 'retryable startup error', 1500)
+      await refresh()
+      await until(() => page.$('#toasts .toast.error + .toast.error'), 'retry reported')
+      await page.evaluate(() => window.workspaceChanged())
+      if (!await readOnly()) throw new Error('retry replaced by empty workspace')
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }, { pinned: false }))
+  await step('a pin still refreshes with unresolved or rejected focus', () => withPreview(async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'pin ready')
+      for (const fail of [async () => unavailable, rejectFocus]) {
+        handlers['repo.resolve'] = fail
+        const before = await page.evaluate(() => window.statusReads.length)
+        await refresh()
+        await until(() => page.evaluate(([n, p]) => window.statusReads.length > n && window.statusReads.at(-1) === p &&
+          document.querySelector('#toolbar [data-op="push"]:enabled') && !document.querySelector('#toolbar .working'), [before, repo]), 'pin refreshed')
+      }
+    } finally {
+      handlers['repo.resolve'] = resolve
+    }
+  }))
+  for (const failure of ['unresolved', 'rejected']) {
+    await step('a focus change supersedes a ' + failure + ' startup lookup immediately', () => withPreview(async () => {
+      const resolve = handlers['repo.resolve']
+      const release = gate('repo.resolve', true)
+      let reads = 0
+      try {
+        handlers['repo.resolve'] = async () => {
+          if (++reads > 1) return { focused: repo2, workspaces: [] }
+          return failure === 'rejected' ? rejectFocus() : unavailable
+        }
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => heldState['repo.resolve'] === 'asked', 'startup lookup held')
+        await page.evaluate(() => window.workspaceChanged())
+        release()
+        await until(() => page.evaluate((p) => window.statusReads?.[0] === p, repo2), 'new focus before the poll', 2000)
+        if (reads !== 2 || await page.$('#toasts .toast.error')) throw new Error('superseded failure surfaced or retried twice')
+      } finally {
+        release()
+        handlers['repo.resolve'] = resolve
+      }
+    }, { pinned: false }))
+  }
+  await step('a preview followed by no repository restores the toolbar and tabs', async () => {
+    const release = gate('status', repo2)
+    const resolve = handlers['repo.resolve']
+    try {
+      await switchFocus(repo2)
+      await until(() => page.$('.repo-loading'), 'preview shown')
+      handlers['repo.resolve'] = async () => ({ focused: null, workspaces: [] })
+      await switchFocus(null)
+      await until(() => page.$eval('#main', (el) => el.textContent.includes('No repository for this workspace')), 'empty workspace')
+      if (await page.evaluate(() => document.body.classList.contains('is-loading-repo') || getComputedStyle(document.querySelector('#tabs')).pointerEvents === 'none')) throw new Error('empty workspace controls still blocked')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main textarea'), 'changes restored')
+    }
+  })
+  await step('a second workspace change during resolution follows the latest focus without waiting for a poll', async () => {
+    const resolve = handlers['repo.resolve']
+    let release, reads = 0
+    const held = new Promise((r) => { release = r })
+    handlers['repo.resolve'] = async (i) => {
+      const answer = await resolve(i)
+      if (++reads === 1) await held
+      return answer
+    }
+    try {
+      await switchFocus(repo2)
+      await until(() => reads === 1, 'first focus lookup')
+      await switchFocus(repo)
+      await until(() => reads >= 2, 'immediate follow-up lookup', 1200)
+      release()
+      await new Promise((r) => setTimeout(r, 100))
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'latest project shown', 1500)
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+    }
+  })
+  await step('returning to a project shows a read-only preview without waiting for the previous project', async () => {
+    const letOther = gate('status', repo2)
+    let letApp
+    try {
+      await switchFocus(repo2)
+      await until(() => heldState.status === 'asked', 'other status requested')
+      letApp = gate('status', repo)
+      await switchFocus(repo)
+      await until(() => heldState.status === 'asked', 'return status starts before old read finishes', 1500)
+      await until(() => page.$eval('.repo-loading', (el) => el.textContent.includes('f1.txt') && !el.querySelector('button, input, textarea, a')), 'cached file preview with no controls', 1500)
+      if (await page.$('#toolbar [data-op="push"]:enabled')) throw new Error('push active before live status')
+      letApp()
+      await until(() => page.$('#main textarea'), 'live view available', 2000)
+      letOther()
+      await new Promise((r) => setTimeout(r, 150))
+      if (!await page.$eval('#repoName', (e) => e.textContent === 'app')) throw new Error('old answer won')
+    } finally {
+      letApp?.()
+      letOther()
+    }
+  })
+  await step("case-distinct repositories never display each other's preview", async () => {
+    const resolve = handlers['repo.resolve']
+    const target = '/Work/app'
+    const release = gate('status', target)
+    try {
+      await page.evaluate((path) => {
+        const saved = { repo: '/Work/App', status: { toplevel: '/Work/App', files: [{ path: 'wrong-project.txt' }] } }
+        localStorage.setItem('gitx.snap.' + path.toLowerCase(), JSON.stringify(saved))
+        localStorage.setItem('gitx.snap.' + path, JSON.stringify(saved))
+      }, target)
+      handlers['repo.resolve'] = async () => ({ focused: target, workspaces: [] })
+      rewrite = { from: target, to: repo2 }
+      await switchFocus(target)
+      await until(() => heldState.status === 'asked', 'status held for case-sensitive path')
+      if (await page.$eval('.repo-loading', (el) => el.textContent.includes('wrong-project.txt'))) throw new Error('wrong repository preview')
+      release()
+      await until(() => page.evaluate(() => JSON.parse(localStorage.getItem('gitx.snap./Work/app'))?.repo === '/Work/app'), 'case preserved in snapshot key', 1500)
+    } finally {
+      release()
+      rewrite = null
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main [data-path="f1.txt"]'), 'back to app')
+    }
+  })
+  await step('a mixed-case SSH snapshot retires only the obsolete lowercased cache', async () => {
+    const resolve = handlers['repo.resolve']
+    const target = 'ssh://Host/Work/App'
+    try {
+      await page.evaluate((path) => {
+        localStorage.setItem('gitx.snap.' + path.toLowerCase(), JSON.stringify({ status: { toplevel: path }, refs: {}, commits: [] }))
+        localStorage.setItem('gitx.snap.ssh://host/work/other', JSON.stringify({ repo: 'ssh://host/work/other' }))
+      }, target)
+      handlers['repo.resolve'] = async () => ({ focused: target, workspaces: [] })
+      rewrite = { from: target, to: repo2 }
+      await switchFocus(target)
+      await until(() => page.evaluate((path) => !!localStorage.getItem('gitx.snap.' + path), target), 'new exact SSH snapshot')
+      if (!await page.evaluate((path) => !localStorage.getItem('gitx.snap.' + path.toLowerCase()) && !!localStorage.getItem('gitx.snap.ssh://host/work/other'), target)) throw new Error('legacy SSH snapshot cleanup')
+    } finally {
+      rewrite = null
+      handlers['repo.resolve'] = resolve
+      await switchFocus(repo)
+      await until(() => page.$('#main [data-path="f1.txt"]'), 'back to app')
+    }
+  })
   await step('switching projects shows a loading skeleton, then the new project; coming back restores the tab', async () => {
     const letStash = gate('stashList', repo) // app's Stash list is still on its way when the project changes
     await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Stash')).click())
@@ -276,6 +2030,29 @@ try {
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('scrolls sideways')
     await page.screenshot({ path: path.join(SHOTS, 'side-reviews.png') })
   })
+  await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
+    const more = handlers['reviews.moreMerged']
+    const pages = []
+    handlers['reviews.moreMerged'] = async ({ page }) => {
+      pages.push(page)
+      const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
+      return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
+    }
+    try {
+      await clickCurrent('.rv-tabs button:last-child')
+      await clickCurrent('.rv-more button:not(.rv-more-btn)')
+      await clickCurrent('.rv-more-btn')
+      await until(() => pages.length === 3 && page.$('.rv-more-btn:enabled'), 'second page retry available')
+      await clickCurrent('.rv-more-btn')
+      await until(() => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Merged page')).length === 2), 'two complete pages')
+      if (pages.join() !== '1,1,2,2') throw new Error('merged pages: ' + pages)
+    } finally {
+      handlers['reviews.moreMerged'] = more
+      // Drop the simulated pages and their error toast before testing the branch row.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
+    }
+  })
   // ---------- the branch row: Create button and merge request pill ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const realResolve = handlers['repo.resolve']
@@ -301,7 +2078,6 @@ try {
       branch: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent ?? null,
       toast: [...document.querySelectorAll('#toasts .toast')].filter((e) => !/^Refreshed/.test(e.textContent)).length // the Refresh button's own tick does not count
     }))
-  const refresh = () => page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
   /** A new answer for the branch the test repository is on, asked for by the toolbar's Refresh. */
   const ask = async (answer, { delay = 0, fail = false } = {}) => {
     Object.assign(mr, { answer, delay, fail })
@@ -634,22 +2410,45 @@ try {
     if (r[0] !== 'main' || r[1] !== 'feature-x') throw new Error('route ' + JSON.stringify(r))
     await closeDialog()
   })
-  await step('dialog: answer for another repository dropped', async () => {
-    let release
-    const held = new Promise((res) => (release = res))
-    await openFromButton(async () => (await held, infoOf()))
-    await until(() => mi.calls.length === 1, 'mr.info asked')
-    focusedRepo = repo2
-    await refresh()
-    await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'the panel moved to the other repository')
-    release()
-    await sleep(700)
-    if ((await page.$('.mr-dialog')) || created.length) throw new Error('a dialog opened for the old repository')
-    focusedRepo = repo
-    await refresh()
-    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back on app')
-    await rowIs((r) => r.branch === 'feature-x', 'on feature-x again')
-  })
+  for (const race of ['another repository', 'a pending path', 'a focus round trip']) {
+    await step(`dialog: stale MR answer dropped after ${race}`, async () => {
+      await pickScene(async (sc) => {
+        const release = gate('mr.info', undefined)
+        let check
+        try {
+          await openFromButton(infoOf())
+          await until(() => heldState['mr.info'] === 'asked', 'mr.info held')
+          if (race === 'a pending path') {
+            check = gate('repo.check', repo2)
+            await openPath(sc, repo2)
+            await until(() => heldState['repo.check'] === 'asked', 'newer path held')
+          } else {
+            focusedRepo = repo2
+            if (race === 'another repository') await refresh()
+            else await switchFocus(repo2)
+            await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'switched to other')
+            if (race === 'a focus round trip') {
+              await switchFocus(repo)
+              await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'returned to app')
+            }
+          }
+          if (!await page.$('#main .loading')) throw new Error('lost progress while mr.info was held')
+          release()
+          await until(async () => heldState['mr.info'] === 'answered' && !(await page.$('#main .loading')), 'mr.info settled')
+          if ((await page.$('.mr-dialog')) || created.length) throw new Error('a dialog opened for the old repository')
+          if (check) {
+            check()
+            await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'newer path opened without dismissing a dialog')
+          }
+        } finally {
+          release()
+          check?.()
+          focusedRepo = repo
+        }
+      })
+      await rowIs((r) => r.branch === 'feature-x', 'on feature-x again')
+    })
+  }
   await step('dialog: check again keeps an unknown default', async () => {
     const answer = infoOf({ target: null, targetRef: null, defaultBranch: null, commits: [], reverse: 0, targets: ['trunk'], tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: null } })
     await openFromButton(answer)
@@ -1145,6 +2944,152 @@ try {
     await until(async () => (await row()).button === 'Create MR', 'the button before the slow list answered', 3000)
     slowReviews = 0
     await closeSheets()
+  })
+
+  const withPendingReviews = async (body, { unbound = false } = {}) => {
+    const pending = handlers['ui.pending']
+    const release = gate('ui.pending', undefined)
+    let consumed = false
+    handlers['ui.pending'] = async () => {
+      if (consumed) return null
+      consumed = true
+      return { tab: 'reviews' }
+    }
+    try {
+      await page.goto('http://tab.gitx.test/graph.html' + (unbound ? '?unbound' : ''), { waitUntil: 'domcontentloaded' })
+      await until(() => heldState['ui.pending'] === 'asked', 'startup held')
+      await body(release)
+    } finally {
+      release()
+      handlers['ui.pending'] = pending
+      await page.goto('about:blank')
+    }
+  }
+  const reviewsShown = () => page.$eval('#tabs .tab.active', (el) => el.textContent.includes('MR / PR'))
+  await step('a startup Reviews request survives F5 in a Git Control tab', async () => {
+    await withPendingReviews(async (release) => {
+      await page.keyboard.press('F5')
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'F5 resolved the document repository')
+      release()
+      await until(reviewsShown, 'pending Reviews tab applied')
+    })
+  })
+  for (const order of ['cancel before', 'cancel after', 'fail after']) {
+    await step(`Open path: ${order} ui.pending restores the document and Reviews`, async () => {
+      await withPendingReviews(async (release) => {
+        const target = path.join(root, 'empty-' + order)
+        mkdirSync(target)
+        const check = handlers['repo.check']
+        const fail = order === 'fail after' ? gate('repo.check', target) : null
+        if (fail) handlers['repo.check'] = async () => { throw new Error('path check refused') }
+        try {
+          await openPath(picker, target)
+          if (fail) await until(() => heldState['repo.check'] === 'asked', 'path check held')
+          else await until(() => page.$eval('.dialog button[type=submit]', (b) => b.textContent === 'git init'), 'init prompt')
+          if (order.endsWith('after')) {
+            release()
+            await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+          }
+          if (fail) {
+            fail()
+            await until(() => page.$eval('#toasts', (el) => el.textContent.includes('path check refused')), 'failure reported')
+          } else {
+            await page.keyboard.press('Escape')
+            await until(async () => !(await page.$('.dialog')), 'init cancelled')
+          }
+          release()
+          await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'document repository loaded')
+          await until(reviewsShown, 'Reviews restored')
+        } finally {
+          fail?.()
+          handlers['repo.check'] = check
+        }
+      })
+    })
+  }
+  const askInit = async (name) => {
+    const target = path.join(root, name)
+    mkdirSync(target)
+    await openPath(picker, target)
+    await until(() => page.evaluate(() => document.querySelector('.dialog button[type=submit]')?.textContent === 'git init'), 'init prompt')
+  }
+  await step('showing an unbound tab resumes interrupted startup once across both visibility listeners', async () => {
+    await withPendingReviews(async (release) => {
+      await askInit('hidden-unbound-tab')
+      release()
+      await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+      await setShown(false)
+      await clickCurrent('.dialog button[type=button]')
+      await until(async () => !(await page.$('.dialog')), 'init cancelled while hidden')
+      await showStartupOnce({ tab: true })
+    }, { unbound: true })
+  })
+  await step('cancelling Open path at startup resolves focus for a tab without a document repository', async () => {
+    await withPendingReviews(async (release) => {
+      await askInit('unbound-tab')
+      release()
+      await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+      const status = gate('status', repo, (input) => input.args?.fresh)
+      try {
+        await page.keyboard.press('Escape')
+        await until(() => heldState.status === 'asked', 'initial focused status before the focus poll', 2500)
+        status()
+        await until(reviewsShown, 'Reviews on the focused repository')
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'focused repository loaded')
+      } finally {
+        status()
+      }
+    }, { unbound: true })
+  })
+  for (const preview of [false, true]) {
+    await step(preview ? 'cancelling Open path resumes the cached document preview' : 'a second cancellation restarts an interrupted document fallback', async () => {
+      await withPendingReviews(async (release) => {
+        let reads = 0
+        const lookup = gate('repo.inside', repo, () => ++reads === 1)
+        const status = gate('status', repo, (input) => input.args?.fresh)
+        try {
+          if (preview) {
+            await page.evaluate((p) => localStorage.setItem('gitx.snap.' + p, JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } })), repo)
+          } else await askInit('first-cancel')
+          release()
+          await until(() => heldState['ui.pending'] === 'answered', 'startup answered')
+          if (!preview) await page.keyboard.press('Escape')
+          await until(() => heldState['repo.inside'] === 'asked', 'document lookup held')
+          if (preview && !await page.$('body.is-loading-repo #main .repo-loading')) throw new Error('expected cached preview')
+          await askInit(preview ? 'preview-cancel' : 'second-cancel')
+          await page.keyboard.press('Escape')
+          await until(() => heldState.status === 'asked', 'initial document status resumed')
+          lookup()
+          await until(() => heldState['repo.inside'] === 'answered', 'superseded lookup finished')
+          status()
+          await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app'
+            && !document.body.classList.contains('is-loading-repo') && !document.querySelector('#main .repo-loading')), 'live document repository')
+          await until(reviewsShown, 'startup Reviews preserved')
+        } finally {
+          lookup()
+          status()
+        }
+      })
+    })
+  }
+  await step('a running clone lets the startup Reviews request through', async () => {
+    await withPendingReviews(async (release) => {
+      const git = handlers.git
+      handlers.git = (input) => input.op === 'clone' ? repo2 : git(input)
+      const finish = gate('clone', repo2)
+      try {
+        await startCreation(picker, 'clone', repo2)
+        await until(() => heldState.clone === 'asked', 'clone held')
+        release()
+        await until(reviewsShown, 'Reviews applied before clone finished')
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'document loaded during clone')
+        finish()
+        await until(() => page.$eval('#repoName', (el) => el.textContent === 'other'), 'clone opened')
+      } finally {
+        finish()
+        handlers.git = git
+      }
+    })
   })
 
   if (errors.length) results.push([false, 'page errors: ' + errors.join(' | ')]), console.log('FAIL  page errors', errors)
