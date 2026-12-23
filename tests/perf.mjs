@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
 const PLUGIN = process.argv[2]
 const SHOTS = process.argv[3]
@@ -20,8 +20,11 @@ const REPO = process.argv[4]
 const repo = REPO
 const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trim()
 // ---------- the worker, with a stand-in Orca host ----------
-const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
+const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
 const handlers = {}
+handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 const settings = { aiAgent: 'claude', keepGraphOpen: false }
 activate({
   api: { major: 1, minor: 3 },
@@ -67,7 +70,7 @@ await page.evaluateOnNewDocument((repoPath) => {
         return r.out
       }
     },
-    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+    document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
     host: { has: () => false, call: async () => ({}) },
     on: () => ({ dispose() {} })
   })

@@ -5,7 +5,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-queue-'))
@@ -30,6 +30,7 @@ const mrs = {
   '43/5': { state: 'opened', st: 'mergeable' }
 }
 const events = []
+const asked = {} // how many events came before the first request for each merge request
 const mergeBodies = {}
 let checks = 0
 const server = http.createServer((rq, rs) => {
@@ -45,6 +46,7 @@ const server = http.createServer((rq, rs) => {
     const key = `${m[1]}/${m[2]}`
     const mr = mrs[key]
     const sub = m[3] || ''
+    asked[key] ??= events.length
     if (rq.method === 'POST' && sub === '/approve') {
       mr.approved = true
       events.push(`approve ${key}`)
@@ -94,12 +96,14 @@ process.env.GITX_API_BASE = `http://127.0.0.1:${port}/api/v4`
 const handlers = {}
 const notes = []
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: (n) => n === 'notifications.show', call: async (n, a) => (notes.push(a), {}) }, commands: { register() {} }, events: { on() {} }, log() {} }
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 mod.default(orca)
 
 const item = (p, n, extra = {}) => ({ provider: 'gitlab', host: `127.0.0.1:${port}`, protocol: 'http', via: 'git', projectId: p, number: n, repo: `group/p${p}`, url: `http://127.0.0.1:${port}/group/p${p}/-/merge_requests/${n}`, title: `MR ${p}/${n}`, ...extra })
 try {
-  const first = await handlers['reviews.queue']({ items: [item(42, 1, { wantApprove: true }), item(42, 2), item(43, 5)] })
+  const first = await handlers['reviews.queue']({ items: [item(42, 1, { wantApprove: true }), item(42, 2, { repo: '' }), item(43, 5)] }) // !2 as an old GitLab with an odd link names it
   const pos = Object.fromEntries(first.jobs.map((j) => [j.number, j]))
   ok(first.jobs.length === 3, 'three queued', JSON.stringify(first.jobs))
   // queueing the same one again does not add it twice
@@ -118,6 +122,7 @@ try {
   const at = (e) => events.indexOf(e)
   ok(at('approve 42/1') >= 0 && at('approve 42/1') < at('merge 42/1'), 'approved before merging', events.join(', '))
   ok(at('merge 42/1') < at('rebase 42/2') && at('rebase 42/2') < at('merge 42/2'), 'same project: one after the other, rebased in between', events.join(', '))
+  ok(asked['42/2'] > at('merge 42/1'), 'the second one is not even looked at before the first is merged', `${asked['42/2']} ${events.join(', ')}`)
   ok(at('merge 43/5') < at('merge 42/2'), 'another project does not wait', events.join(', '))
   ok(events.filter((e) => e.startsWith('merge')).length === 3, 'each merged once', events.join(', '))
   ok(checks > 0, 'waited while GitLab was checking')

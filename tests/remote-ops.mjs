@@ -145,7 +145,8 @@ const orca = {
   events: { on: (name, fn) => (events[name] = fn) },
   log() {}
 }
-;(await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)).default(orca)
+const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
+worker.default(orca)
 const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
@@ -306,6 +307,15 @@ try {
   ok(Array.isArray(commits) && commits.length === 3, 'log over ssh', JSON.stringify(log).slice(0, 200))
   write('a.txt', '3\n')
   ok(/\+3/.test(await op('diff', { file: 'a.txt' })), 'diff over ssh')
+  // Discard over ssh: a name that is a folder on the host now is refused in one look, a plain file is discarded
+  fs.mkdirSync(path.join(repo, 'became dir'))
+  fs.writeFileSync(path.join(repo, 'became dir', 'keep.txt'), 'keep\n')
+  const dirRefused = await op('discard', { untracked: ['became dir'] }).then(() => null, (e) => e)
+  ok(!!dirRefused && fs.existsSync(path.join(repo, 'became dir', 'keep.txt')), 'discard over ssh refuses a name that is a folder on the host', dirRefused?.message)
+  fs.rmSync(path.join(repo, 'became dir'), { recursive: true, force: true })
+  fs.writeFileSync(path.join(repo, 'scrap.txt'), 'x\n')
+  await op('discard', { untracked: ['scrap.txt'] })
+  ok(!fs.existsSync(path.join(repo, 'scrap.txt')), 'discard over ssh still removes a plain untracked file')
   g(repo, 'checkout', '--', 'a.txt')
 
   // working-tree files: read, write (new folder) + stage, and the outside-the-repo guard
@@ -390,6 +400,223 @@ try {
   await handlers['file.open']({ repo: R, file: 'dir one/b.txt' })
   ok(opened.at(-1)?.path === 'dir one/b.txt', 'file opened by workspace-relative path', JSON.stringify(opened.at(-1)))
 
+  // Open path on a server: whether a folder (here one whose name ends in a space) exists is asked on that server
+  {
+    const em = path.join(W, process.platform === 'win32' ? 'EM' : 'EM ') // Windows drops a trailing space from a folder name
+    fs.mkdirSync(em)
+    const sent = dests().length
+    const there = await handlers['repo.inside']({ path: loc(em), fresh: true })
+    ok(there.isDir === true && !there.isRepo && dests().length - sent >= 2, 'repo.inside on a server asks the server whether the folder exists', JSON.stringify([there.isDir, dests().length - sent]))
+  }
+  // a folder of repositories on a server: looked for there, each answered by locator
+  {
+    const fr = path.join(W, 'folder-of-repos')
+    for (const k of ['kid', 'two', 'three']) g(W, 'init', '-q', '-b', `${k}main`, path.join(fr, k))
+    g(W, 'init', '-q', path.join(fr, 'kid', 'inner')) // inside a repository: that repository's business
+    g(W, 'init', '-q', '-b', 'x/ymain', path.join(fr, 'x', 'y')) // two folders down: found
+    g(W, 'init', '-q', path.join(fr, 'a', 'b', 'c')) // three folders down: further than a folder is searched
+    const trips = dests().length
+    const ans = await handlers['repo.inside']({ path: loc(fr), fresh: true })
+    const used = dests().length - trips
+    // asked of the server (a scan of this computer asks it nothing), all branches in one question (one each would be 6)
+    // four questions: is it a repository, the search, the branches, what is there
+    const want = ['kid', 'three', 'two', 'x/y']
+    ok(!ans.isRepo && ans.path === loc(fr) && ans.children.map((c) => c.name).join() === want.join() && ans.children.every((c) => c.path === loc(path.join(fr, c.name)) && c.branch === `${c.name}main`) && used === 4, 'repo.inside on a server finds the repositories two folders down on that server, by locator, with all branches in one question', JSON.stringify({ ans, used }))
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(fr, path.join(W, 'link-to-repos'))
+      const viaLink = await handlers['repo.inside']({ path: loc(path.join(W, 'link-to-repos')), fresh: true })
+      ok(viaLink.children.length === 4 && viaLink.children[0].name === 'kid', 'a server folder opened through a link still shows the repositories inside it', JSON.stringify(viaLink.children))
+      fs.unlinkSync(path.join(W, 'link-to-repos'))
+    }
+    fs.rmSync(fr, { recursive: true, force: true }) // the server scans below this folder later
+    // more than 50 repositories, some with a quote in the name: two branch questions, each branch in its place
+    const many = path.join(W, 'many-repos')
+    const names = Array.from({ length: 52 }, (_, i) => `r${String(i).padStart(2, '0')}${i % 5 ? '' : "'q"}`)
+    for (const [i, n] of names.entries()) g(W, 'init', '-q', '-b', `b${i}`, path.join(many, n))
+    const before = dests().length
+    const lot = await handlers['repo.inside']({ path: loc(many), fresh: true })
+    const asked = dests().length - before
+    // not on Windows: Git's sh, the server here, starts git too slowly for the 10 s budget and gives git.exe no usable path with a quote
+    if (process.platform === 'win32') ok(lot.children.length === 52, 'a server folder of 52 repositories lists them all', String(lot.children.length))
+    else ok(lot.children.length === 52 && lot.children.every((c) => c.branch === `b${names.indexOf(c.name)}`) && asked === 5, 'a server folder of 52 repositories gets every branch, in two questions', JSON.stringify({ asked, bad: lot.children.filter((c) => c.branch !== `b${names.indexOf(c.name)}`).slice(0, 3) }))
+    if (process.platform !== 'win32') {
+      // the server's shell fails one branch command (FAIL_AT): that batch and every later one get no branch, the server
+      // is not asked again, the folder still opens; the paths travel on stdin, never in the command
+      const wrap = path.join(W, 'fail-branch.sh')
+      fs.writeFileSync(wrap, '#!/bin/sh\ncase "$2" in *"read -r d"*) case "$2" in *many-repos*) echo paths >> "$BRANCH_CALLS" ;; *) echo stdin >> "$BRANCH_CALLS" ;; esac; [ -n "$STALL" ] && { exec >/dev/null 2>&1; sleep 20; exit 1; }; [ -n "$SLOW" ] && { [ "$(wc -l < "$BRANCH_CALLS")" -eq 1 ] && sleep 1 || { exec >/dev/null 2>&1; sleep 6; exit 1; }; }; [ -n "$FAIL_AT" ] && [ "$(wc -l < "$BRANCH_CALLS")" -eq "$FAIL_AT" ] && exit 1 ;; esac\n[ -n "$STALL_CONNECT" ] && [ "$2" = "exit 0" ] && { exec >/dev/null 2>&1; sleep 4; exit 0; }\n[ -n "$STALL_LOGIN" ] && case "$2" in *gc-path*) exec >/dev/null 2>&1; sleep 4; exit 0 ;; esac\n[ -n "$FAIL_ALL" ] && [ -s "$BRANCH_CALLS" ] && exit 1\nexec sh "$@"\n', { mode: 0o755 })
+      for (const failAt of [1, 2]) {
+        const calls = path.join(W, `branch-calls-${failAt}`)
+        Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: calls, FAIL_AT: String(failAt) })
+        try {
+          const part = await handlers['repo.inside']({ path: loc(many), fresh: true })
+          const byName = part.children.map((c) => [names.indexOf(c.name), c.branch]).sort((a, b) => a[0] - b[0])
+          const right = byName.every(([i, b]) => b === (failAt === 2 && i < 50 ? `b${i}` : ''))
+          const sent = fs.readFileSync(calls, 'utf8').trim().split('\n')
+          ok(part.children.length === 52 && right && sent.join() === Array(failAt).fill('stdin').join(), `a failed branch command (number ${failAt}) blanks its batch and the rest, asks no more, and paths go on stdin`, JSON.stringify({ sent, wrong: byName.filter(([i, b]) => b !== (failAt === 2 && i < 50 ? `b${i}` : '')).slice(0, 3) }))
+        } finally {
+          for (const k of ['FAKE_LOGIN_SHELL', 'BRANCH_CALLS', 'FAIL_AT']) delete process.env[k]
+        }
+      }
+      // the server fails every command once the branch questions start: the list still comes, without branches
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: path.join(W, 'branch-calls-all'), FAIL_AT: '1', FAIL_ALL: '1' })
+      try {
+        const lost = await handlers['repo.inside']({ path: loc(many), fresh: true }).then((x) => x, (e) => e)
+        ok(lost.isDir === true && lost.children?.length === 52 && lost.children.every((c) => c.branch === ''), 'a server that fails every command once the branch questions start still gives the folder and its repositories', lost.message || JSON.stringify({ isDir: lost.isDir, n: lost.children?.length }))
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'BRANCH_CALLS', 'FAIL_AT', 'FAIL_ALL']) delete process.env[k]
+      }
+      // the long sleeps below let go of the pipes first: a real ssh, once stopped, closes its end, while this stand-in
+      // hands its pipes to the shell, which would keep them open until it ends
+      const { branchesOf, onHost, remote } = await import(pathToFileURL(path.resolve(ROOT, '../worker/hosts.mjs')).href)
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+      const same = (got, want) => got.length === want.length && want.every((x, k) => got[k] === x) // walks the expected: a hole in got fails
+      const blanks = (n) => Array(n).fill('')
+      const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).length : 0)
+      // all six session slots free: six 1 s commands end together, while one slot still held makes the sixth wait a second more
+      const slotsFree = async () => {
+        const t = Date.now()
+        await Promise.all(Array.from({ length: 6 }, () => onHost(HOST, () => remote(HOST, 'sleep 1'))))
+        return Date.now() - t < 1900
+      }
+      // four batches that all answer within the budget: every branch in its place
+      const all = await onHost(HOST, () => branchesOf([0, 1, 2].flatMap(() => names.map((n) => sp(path.join(many, n))))))
+      ok(all.length === 156 && all.every((b, k) => b === `b${k % 52}`), 'four branch batches within the budget answer in full', JSON.stringify({ blank: all.filter((b) => !b).length }))
+      // the server stops answering at the first branch question: after the 10 s budget the list comes without branches,
+      // the stalled command is stopped (its slot free again) and nothing more is asked
+      const stallLog = path.join(W, 'branch-calls-stall')
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: stallLog, STALL: '1' })
+      try {
+        const t0 = Date.now()
+        const hung = await handlers['repo.inside']({ path: loc(many), fresh: true }).then((x) => x, (e) => e)
+        const took = Date.now() - t0
+        ok(took > 9000 && took < 12000 && hung.isDir === true && hung.children?.length === 52 && hung.children.every((c) => c.branch === '') && lines(stallLog) === 1, 'a server that hangs on the branch questions gives the list after the 10 s budget, asked once', hung.message || JSON.stringify({ took, isDir: hung.isDir, n: hung.children?.length, asked: lines(stallLog) }))
+        ok(await slotsFree(), 'the stalled branch command no longer holds a session slot')
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'BRANCH_CALLS', 'STALL']) delete process.env[k]
+      }
+      // one budget for every branch question: the first answers in 1 s, the second would take 6 s, so after the 3 s budget
+      // only the first counts, the second is stopped and no third is sent
+      const dirs = [0, 1, 2].flatMap(() => names.map((n) => sp(path.join(many, n))))
+      const slowLog = path.join(W, 'branch-calls-slow')
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: slowLog, SLOW: '1' })
+      try {
+        const t0 = Date.now()
+        const got = await onHost(HOST, () => branchesOf(dirs, 3000))
+        const took = Date.now() - t0
+        const want = dirs.map((_, k) => (k < 50 ? `b${k % 52}` : ''))
+        await pause(500)
+        ok(took > 2500 && took < 4000 && same(got, want) && lines(slowLog) === 2, 'the branch questions share one budget: the first answered, the second stopped at it, no third', JSON.stringify({ took, kept: got.filter(Boolean).length, asked: lines(slowLog) }))
+        ok(await slotsFree(), 'the branch command stopped at the budget no longer holds a session slot')
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'BRANCH_CALLS', 'SLOW']) delete process.env[k]
+      }
+      // the budget covers the wait for a session slot: with every slot busy for 3 s, a 1 s budget answers in about 1 s,
+      // and the batch still waiting is dropped: it never runs once the slots free. An ordinary request queued ahead of
+      // it keeps its place and runs
+      const busyLog = path.join(W, 'branch-calls-busy')
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: busyLog })
+      try {
+        const busy = Array.from({ length: 6 }, () => onHost(HOST, () => remote(HOST, 'sleep 3')).then((r) => r.code, (e) => e.message))
+        const ahead = onHost(HOST, () => remote(HOST, 'echo ahead')).then((r) => r.out.toString().trim(), (e) => e.message)
+        const t1 = Date.now()
+        const queued = await onHost(HOST, () => branchesOf(dirs.slice(0, 52), 1000))
+        const waited = Date.now() - t1
+        const held = await Promise.all(busy)
+        const aheadSaid = await Promise.race([ahead, pause(3000).then(() => 'still waiting')])
+        await pause(500)
+        ok(aheadSaid === 'ahead' && held.every((c) => c === 0) && waited > 800 && waited < 2000 && same(queued, blanks(52)) && lines(busyLog) === 0, 'the branch budget covers the wait for a session slot, and the waiting batch never runs', JSON.stringify({ waited, aheadSaid, kept: queued.filter(Boolean).length, ranLater: lines(busyLog) }))
+        ok(await slotsFree(), 'the batch given up while it waited takes no session slot later')
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'BRANCH_CALLS']) delete process.env[k]
+      }
+      // the budget covers opening the connection: a server not reached yet whose first contact takes 4 s gets a 1 s
+      // budget answer in about 1 s; that first contact had started, and nothing more (login path, branch command)
+      // is sent there once it ends for the lookup given up. Another request waiting on the same first contact is not
+      // given up with it: the contact goes on, and that request runs once it is open
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, STALL_CONNECT: '1' })
+      try {
+        const toBox = () => dests().filter((d) => d === 'slow-box').length
+        const t3 = Date.now()
+        const lookup = onHost('slow-box', () => branchesOf(dirs.slice(0, 52), 1000))
+        for (let i = 0; i < 80 && toBox() < 1; i++) await pause(10) // the lookup has started the first contact
+        const joined = toBox() // the other request joins it, rather than opening it
+        const other = onHost('slow-box', () => remote('slow-box', 'echo still-here')).then((r) => r.out.toString().trim(), (e) => e.message)
+        const fresh = await lookup
+        const opened = Date.now() - t3
+        const started = toBox()
+        const otherSaid = await other
+        await pause(300)
+        // after the first contact: the other request's login-path question and its command, nothing for the lookup
+        ok(opened > 800 && opened < 2000 && same(fresh, blanks(52)) && joined === 1 && started === 1 && otherSaid === 'still-here' && toBox() === 3, 'the branch budget covers opening the connection, the contact goes on for another request, and nothing more is sent for the lookup', JSON.stringify({ opened, joined, started, otherSaid, after: toBox() }))
+        // alone on a host not reached yet: once the slow first contact ends, the lookup given up sends nothing more
+        const toBox2 = () => dests().filter((d) => d === 'slow-box-2').length
+        const t4 = Date.now()
+        const alone = await onHost('slow-box-2', () => branchesOf(dirs.slice(0, 52), 1000))
+        const gaveUp = Date.now() - t4
+        await pause(5500) // the 4 s first contact may have started up to 1 s before the lookup gave up
+        ok(gaveUp < 2000 && same(alone, blanks(52)) && toBox2() === 1, 'a lookup given up while the first contact opens sends nothing once it is open', JSON.stringify({ gaveUp, after: toBox2() }))
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'STALL_CONNECT']) delete process.env[k]
+      }
+      // the budget covers the login-path question too: on a host whose connection opens at once but whose login shell
+      // takes 4 s to answer, a 1 s budget answers in about 1 s and the branch command is never sent there
+      Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, STALL_LOGIN: '1' })
+      try {
+        const toBox3 = () => dests().filter((d) => d === 'slow-login').length
+        const t5 = Date.now()
+        const asked = await onHost('slow-login', () => branchesOf(dirs.slice(0, 52), 1000))
+        const answered = Date.now() - t5
+        await pause(4500)
+        // connection and login-path question only: no branch command after the login shell answers
+        ok(answered > 800 && answered < 2000 && same(asked, blanks(52)) && toBox3() === 2, 'the branch budget covers the login-path question, and the command never runs after', JSON.stringify({ answered, after: toBox3() }))
+      } finally {
+        for (const k of ['FAKE_LOGIN_SHELL', 'STALL_LOGIN']) delete process.env[k]
+      }
+    }
+    fs.rmSync(many, { recursive: true, force: true })
+  }
+  // a detached tab on the host: written there, opened through editor.open, old tab files pruned (R6-S2, R9-S1)
+  {
+    const DAY = 24 * 3600 * 1000
+    const td = path.join(repo, '.git-control')
+    fs.mkdirSync(td, { recursive: true })
+    const aged = (n, ms) => {
+      const f = path.join(td, n)
+      fs.writeFileSync(f, '{}')
+      fs.utimesSync(f, new Date(Date.now() - ms), new Date(Date.now() - ms))
+      return f
+    }
+    const oldTab = aged('old 0000000001.gitgraph', 7 * DAY + 3600e3)
+    const midTab = aged('mid 0000000002.gitgraph', 7 * DAY - 3600e3)
+    const hash = g(repo, 'rev-parse', 'HEAD')
+    const trips0 = dests().length
+    const d = await handlers['tab.detach']({ repo: R, sheet: { kind: 'commit', hash }, label: `Commit ${hash.slice(0, 7)}` })
+    // every question to the server is a round trip that Detach waits for: few, asked together where they can be
+    const trips = dests().length - trips0
+    ok(trips <= 7, 'a Detach on a server asks it at most 7 times (the old tab files are tidied after the tab opens)', String(trips))
+    const name = path.basename(d.file)
+    ok(fs.existsSync(path.join(td, name)) && JSON.parse(fs.readFileSync(path.join(td, name), 'utf8')).repo === R, 'detached tab file written on the host, naming the repository by locator', d.file)
+    ok(opened.at(-1)?.workspaceId === 'ws-remote' && opened.at(-1)?.path === `.git-control/${name}`, 'detached tab opened by workspace-relative path', JSON.stringify(opened.at(-1)))
+    for (let i = 0; i < 100 && fs.existsSync(oldTab); i++) await new Promise((r) => setTimeout(r, 50)) // tidied after the tab opens
+    ok(!fs.existsSync(oldTab) && fs.existsSync(midTab), 'remote tab files unused over 7 days are pruned', JSON.stringify(fs.readdirSync(td)))
+    ok(!g(repo, 'status', '--porcelain', '--', '.git-control'), 'the remote tab folder is ignored')
+    fs.utimesSync(path.join(td, name), new Date(Date.now() - 9 * DAY), new Date(Date.now() - 9 * DAY))
+    const t = await handlers['tab.touch']({ repo: R, key: d.file.slice(-19, -9) })
+    ok(t.touched && Date.now() - fs.statSync(path.join(td, name)).mtimeMs < 60e3, 'tab.touch marks a remote tab file as used', JSON.stringify(t))
+  }
+
+  // a merge request's checkout, asked from a repository on the host: checked there, answered by locator (R16)
+  {
+    const sp2 = path.join(W, 'ssh-proj')
+    g(W, 'init', '-q', sp2)
+    g(sp2, 'remote', 'add', 'origin', 'https://gitlab.one.test/team/sshproj.git')
+    const mine = await handlers['reviews.checkout']({ provider: 'gitlab', host: 'gitlab.one.test', repo: 'team/sshproj', local: loc(sp2) })
+    ok(mine.path === loc(sp2), "the host repository is the checkout of its own project's request", JSON.stringify(mine))
+    const theirs = await handlers['reviews.checkout']({ provider: 'gitlab', host: 'gitlab.one.test', repo: 'team/elsewhere', local: loc(sp2) })
+    ok(theirs.path === null, "another project's request has no checkout in the host repository", JSON.stringify(theirs))
+    fs.rmSync(sp2, { recursive: true, force: true }) // later scans of the folder count its projects
+  }
+
   // Git.control and .gitignore committed as symlinks: never written through (the file they point to stays)
   const linkGuard = async (dir, r, where) => {
     const victim = path.join(W, `victim-${where}`)
@@ -415,6 +642,63 @@ try {
   const before = dests().filter((d) => d === 'down-host').length
   const e2 = await op('status', {}, down).then(() => null, (e) => e)
   ok(e2 && dests().filter((d) => d === 'down-host').length === before, 'unreachable host fails fast without dialing again')
+  // a repository Git refuses to read there (here a broken config; also another owner) is not a plain folder with one inside
+  const refused = path.join(W, '.refused')
+  for (const d of [refused, path.join(refused, 'sub')]) g(W, 'init', '-q', d)
+  fs.writeFileSync(path.join(refused, '.git', 'config'), '[core\n')
+  const no = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(no instanceof Error && /bad config/.test(no.message), 'repo.inside on a server says why Git refuses a repository, never the one inside it', JSON.stringify(no.message || no))
+  fs.rmSync(path.join(refused, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(refused, '.git'), 'gitdir: /gone/worktrees/app\n')
+  const cut = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(cut instanceof Error && /not a git repository|gitfile/.test(cut.message), 'nor a worktree whose repository is gone', JSON.stringify(cut.message || cut))
+  fs.rmSync(path.join(refused, '.git'))
+  fs.mkdirSync(path.join(refused, '.git', 'objects'), { recursive: true }) // no HEAD
+  const hurt = await handlers['repo.inside']({ path: loc(refused), fresh: true }).then((x) => x, (e) => e)
+  ok(hurt instanceof Error && /not a git repository/.test(hurt.message), 'nor a damaged .git folder', JSON.stringify(hurt.message || hurt))
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  const plain = await handlers['repo.inside']({ path: loc(refused), fresh: true })
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
+  const later = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(plain.children.length === 1 && later instanceof Error, 'an answer from before the damage is not used again', JSON.stringify([plain.children.length, later.message || later]))
+  // a look begun before the damage that ends after it is not kept either
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  let between, goOn
+  const reached = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const older = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await reached
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  await handlers['repo.inside']({ path: loc(refused), fresh: true }).catch(() => {})
+  goOn()
+  await older
+  const last = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(last instanceof Error, 'nor one that was still being looked for', JSON.stringify(last.message || last))
+  // a folder with a repository inside that becomes one itself while it is looked at
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-away'))
+  const seen = new Promise((r) => (between = r))
+  worker.testHooks.insideBetween = () => {
+    worker.testHooks.insideBetween = null
+    between()
+    return new Promise((r) => (goOn = r))
+  }
+  const looking = handlers['repo.inside']({ path: loc(refused), fresh: true })
+  await seen
+  g(refused, 'init')
+  const now = await handlers['repo.check']({ path: loc(refused) })
+  goOn()
+  const was = await looking
+  const is = await handlers['repo.inside']({ path: loc(refused) }).then((x) => x, (e) => e)
+  ok(now.ok && was.children.length === 1 && is.isRepo === true, 'a folder made a repository is one at once', JSON.stringify([now, is.message || is]))
+  fs.renameSync(path.join(refused, '.git'), path.join(refused, 'git-new'))
+  fs.renameSync(path.join(refused, 'git-away'), path.join(refused, '.git'))
+  const e3 = await handlers['repo.inside']({ path: `ssh://down-host/nowhere`, fresh: true }).then(() => null, (e) => e)
+  ok(e3 && /Could not reach down-host/.test(e3.message), 'repo.inside on an unreachable host says so (never "not a folder")', e3?.message)
 
   // a host Orca shows by its address reaches it through the ~/.ssh/config alias for that address
   const n0 = dests().length

@@ -213,6 +213,17 @@ Tabs opened for a specific repository stay there. Leave the setting empty to dis
 Git Control ignores unknown, hidden or ambiguous servers and duplicate environment IDs. A mapping
 never overrides an SSH target Orca already supplies.
 
+### Any view in its own tab
+**Detach** (in a view's header) opens that one view as its own Orca tab: a merge request or its diff, a
+commit, a working-tree, staged, commit or compared file diff, a stash, and a pipeline list, run or job log.
+Use Orca's tab menu to move the tab to a new window or a split, to keep it beside your code. The tab shows
+only that view and keeps it current, and it acts only on its own repository, item and forge project. It
+works the same from the sidebar and from the full tab (Orca's web client has no Detach), and Orca brings the tab back after a restart.
+Detaching the same item again reuses its tab file, so Orca shows that tab rather than a second one in the same
+tab group. Each tab is a small file in the `.git-control/` folder of the repository (or of the Orca folder workspace it belongs to); in a
+repository a line in `.git/info/exclude` keeps that folder out of `git status`. Each Detach deletes the tab
+files there that were not used (opened or shown) for 7 days.
+
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
 ↑ ↓ (or j k) move, Enter opens, / searches and Esc closes. **Ctrl+Z** undoes the last action.
@@ -262,7 +273,7 @@ anywhere else.
 
 Merge request descriptions, comments and AI answers are treated as untrusted: their Markdown becomes
 text and plain `https` links, never markup of its own. The files Git Control writes in a working tree
-(`Git.control`, `.gitignore`) are never written through a symlink a repository commits.
+(`Git.control`, `.gitignore`, the `.git-control/` tab folder) are never written through a symlink a repository commits.
 
 ## Development
 
@@ -282,6 +293,7 @@ node e2e.mjs <plugin folder> <shots folder>       # the full tab, clicked throug
 node zoom.mjs <plugin folder> <shots folder>      # zoom keys, wheel and pinch; menus and tooltips still placed right
 node mobile.mjs <plugin folder> <shots folder>    # phone size, loaded the way Orca's web client loads it
 node sidebar.mjs <plugin folder> <shots folder>   # the right-sidebar panel at several widths
+node detach.mjs <plugin folder> <shots folder>    # Detach: each view in its own tab, current, acting on its own item
 node worker-api.mjs github|gitlab|bitbucket       # merge requests, reviews and CI through the Git login
 node bitbucket.mjs <plugin folder> <shots folder> # Bitbucket Cloud end to end: sign-in, list, approve, Pipelines, new PR
 node bitbucket-login.mjs                          # "Save it in Git" / "Replace the saved login" run in real shells

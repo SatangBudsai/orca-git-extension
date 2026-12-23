@@ -26,6 +26,8 @@ writeFileSync(GLOBAL_CFG, '[user]\n\tname = Compare Tester\n\temail = compare@e2
 process.env.GIT_CONFIG_GLOBAL = GLOBAL_CFG
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONTROL_ORCA_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url))
+process.env.GIT_CONTROL_GH_BIN = path.join(root, 'no-gh')
+process.env.GIT_CONTROL_GLAB_BIN = path.join(root, 'no-glab')
 process.env.PATH = process.env.PATH.split(path.delimiter)
   .filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } }))
   .join(path.delimiter)
@@ -167,8 +169,9 @@ try {
 
   const REPO = repo.replace(/\\/g, '/')
 
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
+  handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   const settings = { keepGraphOpen: false }
   activate({
     api: { major: 1, minor: 3 },
@@ -252,12 +255,14 @@ try {
       locale: 'en',
       plugin: {
         request: async (name, input) => {
-          const r = await window.__orcaRequest(name, input ?? null)
+          const reply = window.__orcaRequest(name, input ?? null)
+          if (name === 'git' && ['pipelines', 'pipelineJobs'].includes(input.op)) window.pipeReads?.push(reply)
+          const r = await reply
           if (r.error) throw Object.assign(new Error(r.error), { code: r.code || 'action_failed' })
           return r.out
         }
       },
-      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify({ repo: repoPath }) } }), onDidChange() {} },
+      document: { get: async () => ({ version: 1, readOnly: false, content: { kind: 'text', text: JSON.stringify((await window.__orcaRequest('test.sign', { repo: repoPath })).out) } }), onDidChange() {} },
       host: { has: () => false, call: async () => ({}) },
       on: () => ({ dispose() {} })
     })
@@ -877,6 +882,7 @@ try {
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #1')
+    await until(() => page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path).then((x) => x === 'keep2.txt'), 'keep2.txt selected').catch(() => {})
     const keptSel = await page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path)
     check(keptSel === 'keep2.txt', '2.2: keep retains selected second file across showDiff reload when still present', keptSel)
 
@@ -888,6 +894,7 @@ try {
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #2')
+    await until(() => page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path).then((x) => x === 'keep1.txt'), 'keep1.txt selected').catch(() => {}) // the reload may still be on its way
     const fallbackSel = await page.$eval('.cmp-file[aria-selected="true"]', (el) => el.dataset.path)
     delete overrides.git
     check(fallbackSel === 'keep1.txt', '2.2: keep selects first file when previously selected file is absent after reload', fallbackSel)
@@ -1090,8 +1097,39 @@ try {
     // 3. Remembered Compare eager-image check + Rich stash checks
     // Open Images stash (pic.png first, pic2.png second) with Compare remembered: only pic.png should be fetched, once per side (no duplicate from eager Unified draw, zero requests for unselected pic2.png)
     const imgReqsBeforeImages = requests.filter((r) => r.input?.op === 'fileImage').length
+    // Split one real picture. The first part returns last, so completion order cannot be join order.
+    let pieces, active = 0, peak = 0
+    const indices = []
+    let releasePart
+    const firstPiece = new Promise((resolve) => { releasePart = resolve })
+    overrides.git = async ({ op }, next) => {
+      if (op !== 'fileImage' || pieces) return
+      pieces = []
+      const text = JSON.stringify(await next())
+      const width = Math.ceil(text.length / 7)
+      for (let i = 0; i < text.length; i += width) pieces.push(text.slice(i, i + width))
+      return { __parts: { id: 'picture', count: pieces.length }, part: pieces[0] }
+    }
+    overrides['answer.part'] = async ({ id, index }) => {
+      if (id !== 'picture') return
+      indices.push(index)
+      peak = Math.max(peak, ++active)
+      if (index === 1) await firstPiece
+      else if (index === 2) await until(() => indices.length >= 3, 'third picture part')
+      active--
+      return { part: pieces[index] }
+    }
     await clickText('.changes-list .item', 'Images stash')
+    try {
+      await until(() => indices.length >= 4, 'picture parts overlap while the first waits')
+    } finally {
+      releasePart()
+    }
     await until(() => page.$$eval('.cmp-panes .img-preview img', (imgs) => imgs.length === 2), 'Images stash first PNG loaded')
+    delete overrides.git
+    delete overrides['answer.part']
+    const source = JSON.parse(pieces.join('')).src
+    check(peak === 3 && eq(indices, [1, 2, 3, 4, 5, 6]) && await page.$$eval('.cmp-panes .img-preview img', (imgs, src) => imgs.some((img) => img.src === src), source), 'picture parts joined in order with at most three in flight')
     await sleep(150)
     const imagesStashFileImage = requests
       .filter((r) => r.input?.op === 'fileImage')
@@ -1786,8 +1824,11 @@ try {
 
     // 3.1.6: Cut diff (\n… (truncated)): last file (tracked, added, deleted) gets cut note & 0 fileText; earlier file shown whole
     const primaryRealDiff = await handlers.git({ repo: REPO, op: 'stashShow', args: { ref: 'stash@{0}' } })
+    // the stash list reads a stash by its commit
+    const primaryHash = execFileSync('git', ['rev-parse', 'stash@{0}'], { cwd: REPO, encoding: 'utf8' }).trim()
+    const isPrimary = (args) => args?.ref === 'stash@{0}' || args?.hash === primaryHash
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return primaryRealDiff + '\n… (truncated)'
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return primaryRealDiff + '\n… (truncated)'
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -1810,7 +1851,7 @@ try {
     // Cut diff where last file is a tracked changed file (b.txt)
     const cutTrackedPatch = primaryRealDiff.slice(0, primaryRealDiff.indexOf('diff --git a/dir/wide.txt')) + '\n… (truncated)'
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return cutTrackedPatch
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return cutTrackedPatch
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -1833,7 +1874,7 @@ try {
       primaryRealDiff.slice(0, primaryRealDiff.indexOf('diff --git a/b.txt')) +
       'diff --git a/gone_cut.txt b/gone_cut.txt\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/gone_cut.txt\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-d1\n-d2\n-d3\n… (truncated)'
     overrides.git = async (input, next) => {
-      if (input?.op === 'stashShow' && input.args?.ref === 'stash@{0}') return cutDeletedPatch
+      if (input?.op === 'stashShow' && isPrimary(input.args)) return cutDeletedPatch
       return next()
     }
     await clickText('.changes-list .item', 'Empty delete stash')
@@ -2441,7 +2482,8 @@ try {
     const compareReqs = fileTextReqsSince(reqIdxCompare).map((r) => ({ ref: r.input.args?.ref, file: r.input.args?.file }))
     await closeSheets()
     check(
-      compareViewCheck.folds >= 1 && !compareViewCheck.note && eq(compareReqs, [{ ref: 'cmp-branch', file: 'cmp_file.txt' }]),
+      // the second branch by the commit it was when the comparison was built
+      compareViewCheck.folds >= 1 && !compareViewCheck.note && eq(compareReqs, [{ ref: g('rev-parse', 'cmp-branch'), file: 'cmp_file.txt' }]),
       '3.2: branch comparison view loads whole file with folded bar, no note, and fileText ref = second branch',
       JSON.stringify({ compareViewCheck, compareReqs })
     )
@@ -4052,6 +4094,7 @@ try {
       stats: { files: 3, add: 4, del: 4 },
       merge: {}
     })
+    overrides['reviews.checkout'] = async () => ({ path: REPO }) // the request's project is checked out here: Open file opens there
     overrides['reviews.diff'] = async () => ({
       diff: mrP5Diff,
       title: mrP5Item.title,
@@ -4153,6 +4196,7 @@ try {
     await page.$eval('.sheet .dv-bar .dv-wrap', (b) => b.click())
     await closeSheets()
     delete overrides['file.open']
+    delete overrides['reviews.checkout']
     delete overrides['reviews.list']
     delete overrides['reviews.detail']
     delete overrides['reviews.diff']
@@ -4398,6 +4442,294 @@ try {
       )
       await waitSettled('restored English refresh settled')
     }
+  }
+
+  // Reads started before the click, and the first list shown before its details are known
+  {
+    const mr = (number, title) => ({
+      provider: 'github', host: 'github.com', repo: 'acme/app', number, url: `https://github.com/acme/app/pull/${number}`, title,
+      author: 'dana', source: `feat/ahead-${number}`, target: 'main', state: 'open', updated: Math.floor(Date.now() / 1000), roles: ['review']
+    })
+    const items = [mr(601, 'Ahead one'), mr(602, 'Ahead two')]
+    const list = (extra = {}) => ({ items, providers: [], errors: [], repoPath: null, repoHost: null, ...extra })
+    let releaseFull
+    const fullHeld = new Promise((r) => { releaseFull = r })
+    const listAsks = []
+    overrides['reviews.list'] = async (input) => {
+      listAsks.push(!!input?.quick)
+      if (input?.quick) return list({ partial: true })
+      await fullHeld
+      return list()
+    }
+    overrides['reviews.detail'] = async (input) => {
+      const it = items.find((m) => m.url === input?.url) || items[0]
+      return {
+        title: it.title, body: 'Ahead description', state: 'open', draft: false, author: it.author, created: it.updated, url: it.url,
+        source: it.source, target: it.target, headSha: '6'.repeat(40), commits: [], comments: [], reviewers: [], assignees: [], labels: [],
+        approvals: { given: 0, required: 0 }, myApproved: false, stats: { files: 1, add: 1, del: 1 }, merge: {}
+      }
+    }
+    const row = (n) => `.review-row[data-url="https://github.com/acme/app/pull/${n}"]`
+    const closeSheetsAll = async () => {
+      while (await page.$('.sheet .sheet-close')) {
+        await page.$eval('.sheet .sheet-close', (b) => b.click())
+        await sleep(60)
+      }
+      await until(() => page.evaluate(() => !document.querySelector('.sheet')), 'sheets closed')
+    }
+    const details = (n) => requests.filter((r) => r.name === 'reviews.detail' && r.input?.url === items[n - 601].url).length
+    await page.evaluate(() => localStorage.removeItem('gitx.reviewsCache'))
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.tab'), 'tabs loaded for the read-ahead checks')
+    await openTab('MR / PR')
+    await until(() => page.$(`.reviews.rv-partial ${row(601)}`), 'first rows shown before their details')
+    const lockedWhilePartial = await page.evaluate(() => {
+      const els = [...document.querySelectorAll('.reviews .review-actions, .reviews .rv-check, .reviews .rv-bulk')]
+      return els.length > 0 && els.every((el) => el.inert)
+    })
+    releaseFull()
+    await until(() => page.$(`.reviews:not(.rv-partial) ${row(601)}`), 'full list replaces the first rows')
+    const openAfterFull = await page.evaluate(() => ![...document.querySelectorAll('.reviews .review-actions, .reviews .rv-check, .reviews .rv-bulk')].some((el) => el.inert))
+    check(lockedWhilePartial && openAfterFull && eq(listAsks.slice(0, 2), [true, false]),
+      'the first MR / PR rows are read-only until their details arrive', JSON.stringify({ lockedWhilePartial, openAfterFull, listAsks }))
+
+    await page.hover(row(601))
+    await until(() => details(601) === 1, 'a resting pointer reads the request ahead')
+    await page.click(row(601))
+    await until(() => page.$eval('.sheet', (el) => el.textContent.includes('Ahead description')).catch(() => false), 'request opened from the read started ahead')
+    const afterOpen = details(601)
+    await closeSheetsAll()
+    await page.hover(row(602))
+    await until(() => details(602) === 1, 'second request read ahead')
+    await new Promise((r) => setTimeout(r, 4300)) // older than a read ahead may be: the click reads again
+    await page.click(row(602))
+    await until(() => page.$eval('.sheet', (el) => el.textContent.includes('Ahead description')).catch(() => false), 'second request opened')
+    await until(() => details(602) >= 2, 'a read ahead that got old is not used')
+    await closeSheetsAll()
+    check(afterOpen === 1, 'a request opens from the read its row started, asked once', `asked ${afterOpen} times`)
+
+    const hold = () => {
+      let release
+      const wait = new Promise((resolve) => { release = resolve })
+      return { wait, release }
+    }
+    const press = (sel) => page.$eval(sel, (el) => el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    const click = (sel) => page.$eval(sel, (el) => el.click())
+    const locked = (sel) => page.$eval(sel, (el) => !!el.closest('[inert]'))
+    const shows = (sel, text) => page.$eval(sel, (el, text) => el.textContent.includes(text), text)
+    await page.mouse.move(1, 1)
+    const detail = overrides['reviews.detail']
+    const detailGate = hold()
+    let reads = 0
+    overrides['reviews.detail'] = async (input) => {
+      const n = ++reads
+      if (n > 1) await detailGate.wait
+      return { ...await detail(input), canApprove: true, body: 'Detail version ' + n }
+    }
+    await press(row(601))
+    await until(() => reads === 1, 'detail started on press')
+    await sleep(1150)
+    await click(row(601))
+    await until(async () => reads === 2 && await shows('.mrd', 'Detail version 1'), 'older detail preview while reading again')
+    check(await locked('.mrd-bar') && await locked('.mrw-approve'), 'detail preview locks decisions and comments')
+    detailGate.release()
+    await until(() => shows('.mrd', 'Detail version 2'), 'fresh detail replaces preview')
+    check(reads === 2 && !await locked('.mrd-bar') && !await locked('.mrw-approve'), 'one fresh detail unlocks decisions and comments')
+
+    const diffGate = hold()
+    let diffs = 0
+    overrides['reviews.diff'] = async () => {
+      const n = ++diffs
+      if (n > 1) await diffGate.wait
+      return { diff: `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+version ${n}\n` }
+    }
+    const changes = '.mrd-tab:nth-child(3)'
+    await press(changes)
+    await until(() => diffs === 1, 'diff started on press')
+    await sleep(1150)
+    await click(changes)
+    await until(async () => diffs === 2 && await shows('.sheet .dv', 'version 1'), 'older diff preview while reading again')
+    check(await locked('.sheet .dv') && await locked('.sheet-head .btn.primary'), 'diff preview locks line comments and Review')
+    diffGate.release()
+    await until(() => shows('.sheet .dv', 'version 2'), 'fresh diff replaces preview')
+    check(diffs === 2 && !await locked('.sheet .dv') && !await locked('.sheet-head .btn.primary'), 'one fresh diff unlocks Review')
+    await closeSheetsAll()
+    delete overrides['reviews.diff']
+
+    const other = path.join(root, 'other').replace(/\\/g, '/')
+    g('init', '-q', '-b', 'main', other)
+    g('-C', other, 'commit', '--allow-empty', '-qm', 'Initial')
+    overrides['repo.inside'] = () => ({ path: root, isRepo: false, children: [{ path: REPO, name: 'First' }, { path: other, name: 'Second' }] })
+    const firstFull = hold(), secondQuick = hold(), secondFull = hold()
+    const asks = []
+    overrides['reviews.list'] = async ({ repo, quick, fresh }) => {
+      asks.push({ repo, quick, fresh })
+      if (repo === REPO) {
+        if (!quick) await firstFull.wait
+        return list({ partial: quick })
+      }
+      if (!fresh) await (quick ? secondQuick : secondFull).wait
+      return list({ partial: quick, items: [mr(fresh ? 604 : 603, fresh ? 'Refreshed' : 'Second list')] })
+    }
+    const project = (path) => ({ provider: 'gitlab', host: 'gitlab.example', path })
+    let current = project('group/one')
+    const pipes = { pipelines: [], pipelineJobs: [], jobLog: [] }
+    const gates = { pipelines: hold(), pipelineJobs: hold(), jobLog: hold() }
+    let aheadJobs = hold()
+    let missing = false
+    overrides.git = async ({ op, args }) => {
+      if (op === 'pipeline' && missing) throw new Error('not found')
+      if (!Object.hasOwn(pipes, op)) return
+      const target = args.project || current
+      const n = args.all ? 0 : pipes[op].push(args.project)
+      if (op === 'pipelineJobs' && n === 1) await aheadJobs.wait
+      if (n === 2) await gates[op].wait
+      if (op === 'pipelines' && missing && n === 2) return { project: target, items: [{ id: 9, name: 'Replacement run', state: 'passed' }] }
+      if (op === 'pipelines') return { kind: 'gitlab', host: target.host, project: target, branch: 'main', items: [{ id: 7, name: 'Run ' + n, state: 'failed', branch: 'main', title: target.path }] }
+      if (op === 'pipelineJobs') return [{ id: 8, name: 'Job ' + n, stage: 'build', state: 'failed' }]
+      return { log: 'Log ' + n }
+    }
+    await page.evaluate(() => localStorage.removeItem('gitx.reviewsCache'))
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.folder-tab'), 'folder for review switch')
+    await openTab('MR / PR')
+    await until(() => page.$(`.rv-partial ${row(601)}`), 'first repository partial list')
+    await clickText('.folder-tab', 'Second')
+    await until(async () => asks.some((a) => a.repo === other && a.quick) && await page.$('.reviews .skeleton-list'), 'second repository starts its own list')
+    check(!await page.$(row(601)), 'switch drops the previous partial list')
+    secondQuick.release()
+    await until(() => page.$(`.rv-partial ${row(603)}`), 'second partial list')
+    firstFull.release()
+    await sleep(150)
+    check(!!await page.$(`.rv-partial ${row(603)}`) && !await page.$(row(601)), 'late full list cannot replace another repository’s partial list')
+    await clickText('.reviews .history-bar button', 'Refresh')
+    await until(() => page.$(`.reviews:not(.rv-partial) ${row(604)}`), 'Refresh bypasses pending list')
+    secondFull.release()
+    await sleep(150)
+    check(asks.filter((a) => a.repo === other && a.fresh).length === 1 && !!await page.$(row(604)) && !await page.$(row(603)), 'older answer cannot overwrite Refresh')
+
+    // A complete inbox covers every repository and stays usable while the new one loads.
+    const reload = hold()
+    overrides['reviews.list'] = async () => { await reload.wait; return list() }
+    await clickText('.folder-tab', 'First')
+    await until(() => shows('.folder-tab.on .folder-tab-name', 'First'), 'first repository selected')
+    await openTab('MR / PR')
+    await until(() => page.$(`.reviews:not(.rv-partial) ${row(604)}`), 'last complete inbox retained')
+    check(!await locked(`${row(604)} .review-actions`), 'switch keeps complete inbox actions available')
+    reload.release()
+    await until(() => page.$(row(601)), 'new inbox replaces previous rows')
+
+    await openTab('Pipelines')
+    const run = '#main .pipe-row'
+    const job = '.sheet .pipe-job'
+    await until(() => shows(run, current.path), 'project of pipeline row')
+    await press(run)
+    await until(() => pipes.pipelines.length === 1 && pipes.pipelineJobs.length === 1, 'run and jobs started ahead')
+    await sleep(1150)
+    await click(run)
+    await until(async () => pipes.pipelines.length === 2 && pipes.pipelineJobs.length === 2 && await shows('.sheet .pipe-row', 'Run 1'), 'preview of pipeline list')
+    check(await locked('.sheet .pipe-row') && await locked('.sheet .history-bar .btn'), 'list preview locks run selection and actions')
+    aheadJobs.release()
+    await until(() => shows(job, 'Job 1'), 'preview of jobs')
+    check(await locked(job) && await locked('.sheet .history-bar .btn'), 'preview locks jobs and retry')
+    gates.pipelines.release()
+    await until(() => shows('.sheet .history-bar', 'Run 2'), 'fresh list with older jobs')
+    check(await locked(job), 'fresh list alone cannot unlock older jobs')
+    gates.pipelineJobs.release()
+    await until(() => shows(job, 'Job 2'), 'fresh jobs')
+    check(!await locked(job) && !await locked('.sheet .history-bar .btn'), 'fresh jobs unlock retry')
+    await press(job)
+    await until(() => pipes.jobLog.length === 1, 'log started ahead')
+    await sleep(1150)
+    await click(job)
+    await until(async () => pipes.jobLog.length === 2 && await shows('.sheet .pl', 'Log 1'), 'preview of log')
+    check(await locked('.pipe-crumbs .btn'), 'log preview locks retry')
+    gates.jobLog.release()
+    await until(() => shows('.sheet .pl', 'Log 2'), 'fresh log')
+    check(!await locked('.pipe-crumbs .btn') && Object.values(pipes).every((values) => eq(values, [current, current])), 'each ahead and fresh read uses the row project exactly once')
+    await closeSheetsAll()
+
+    // Identical run and job ids in different projects must not share even a recent read.
+    await press(run)
+    await until(() => pipes.pipelineJobs.length === 3, 'jobs ahead for first project')
+    current = project('group/two')
+    await click('.pipes-refresh')
+    await until(() => shows(run, current.path), 'same run id in second project')
+    await click(run)
+    await until(() => shows(job, 'Job 4'), 'second project reads its own jobs')
+    await press(job)
+    await until(() => pipes.jobLog.length === 3, 'log ahead for second project')
+    current = project('group/three')
+    await click('.sheet .crumb')
+    await until(() => shows('.sheet .pipe-row', current.path), 'same run in refreshed list')
+    await click('.sheet .pipe-row')
+    await until(() => shows(job, 'Job 5'), 'third project jobs')
+    await click(job)
+    await until(() => shows('.sheet .pl', 'Log 4'), 'third project reads its own log')
+    check(eq(pipes.pipelineJobs.slice(2), [project('group/one'), project('group/two'), current]) && eq(pipes.jobLog.slice(2), [project('group/two'), current]), 'jobs and logs with equal ids stay separate by project')
+    await closeSheetsAll()
+
+    // Going back during the preview cancels the original run, even if the new project has the same run id.
+    await click('.pipes-refresh')
+    await until(() => shows(run, current.path), 'refresh the tab before going back')
+    gates.pipelines = hold()
+    const startPreview = async () => {
+      pipes.pipelines.length = pipes.pipelineJobs.length = 0
+      await page.evaluate(() => { window.pipeReads = [] })
+      await press(run)
+      await until(() => pipes.pipelines.length === 1 && pipes.pipelineJobs.length === 1, 'both preview reads started')
+      await sleep(1150) // older than a fresh read, still eligible for preview
+      await click(run)
+      await until(() => pipes.pipelines.length === 2 && pipes.pipelineJobs.length === 2, 'both fresh reads started')
+    }
+    const finishReads = () => page.evaluate(async () => { await Promise.all(window.pipeReads); delete window.pipeReads })
+    await startPreview()
+    await until(async () => await shows(job, 'Job 1') && await locked(job), 'run preview before going back')
+    current = project('group/four')
+    await click('.sheet .crumb')
+    await until(() => shows('.sheet .pipe-row', current.path), 'breadcrumb shows the new project list')
+    gates.pipelines.release()
+    await finishReads()
+    check(!await page.$(job) && !await locked('.sheet .pipe-row'), 'late original list cannot reopen the previewed run')
+    await click('.sheet .pipe-row')
+    await until(() => shows(job, 'Job 3'), 'same id opened from the new project')
+    check(!await locked(job) && eq(pipes.pipelineJobs, [project('group/three'), project('group/three'), current]), 'only the new project supplies actionable jobs')
+    await closeSheetsAll()
+
+    // The run disappeared from the list and by id. Its outstanding jobs preview must not replace the live list.
+    await click('.pipes-refresh')
+    await until(() => shows(run, current.path), 'refresh the tab for the missing run')
+    aheadJobs = hold()
+    missing = true
+    await startPreview()
+    await until(async () => await shows('.sheet .pipe-row', 'Replacement run') && !await locked('.sheet .pipe-row'), 'fresh list after missing run')
+    aheadJobs.release()
+    await finishReads()
+    check(!await page.$(job) && await shows('.sheet .pipe-row', 'Replacement run') && !await locked('.sheet .pipe-row'), 'late jobs preview leaves the fresh list usable')
+    await closeSheetsAll()
+
+    const failedFull = hold()
+    overrides['reviews.list'] = async ({ quick }) => {
+      if (quick) return list({ partial: true })
+      await failedFull.wait
+      throw new Error('Full list unavailable')
+    }
+    await page.evaluate(() => localStorage.removeItem('gitx.reviewsCache'))
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.tab'), 'tabs for failed review read')
+    await openTab('MR / PR')
+    await until(() => page.$(`.rv-partial ${row(601)}`), 'partial rows before a failed read')
+    failedFull.release()
+    await until(() => shows('.reviews .empty', 'Full list unavailable'), 'follow-up error shown in the active list')
+    check(!await page.$('.rv-partial') && !await page.$(row(601)), 'failed follow-up clears the read-only rows')
+    overrides['reviews.list'] = () => list()
+    await openTab('Pipelines')
+    await openTab('MR / PR')
+    await until(() => page.$(`.reviews:not(.rv-partial) ${row(601)}`), 'reopening after an error loads a usable list')
+    delete overrides.git
+    delete overrides['repo.inside']
+    delete overrides['reviews.list']
+    delete overrides['reviews.detail']
   }
 
   check(consoleErrors.length === 0, 'no page or console errors', JSON.stringify(consoleErrors))

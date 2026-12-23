@@ -19,6 +19,8 @@ process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Side Tester\n\temail = side@e2e.test\n')
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONTROL_ORCA_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
+process.env.GIT_CONTROL_GH_BIN = path.join(root, 'no-gh')
+process.env.GIT_CONTROL_GLAB_BIN = path.join(root, 'no-glab')
 // Hide gh/glab: the test must never reach the person's real GitHub/GitLab accounts.
 process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
 process.env.GITX_NO_BROWSER = '1'
@@ -70,8 +72,9 @@ try {
   let rewrite = null // { from, to }: requests naming the locator `from` run on the local repository `to`, except the ones recorded as sent
   const RAW = new Set(['reviews.detail', 'reviews.act', 'reviews.queue'])
 
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
+  handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   activate({
     api: { major: 1, minor: 3 },
     log() {},
@@ -120,12 +123,14 @@ try {
       const target = name === 'git' ? input.repo ?? input.args?.path : name === 'repo.resolve' ? input.focusOnly : input?.path
       const held = hold[key] && hold[key].repo === target && hold[key].matches(input) ? key : null
       const heldGate = held && gateId[held]
+      const heldBy = held && hold[held].open
       if (held) {
         heldState[held] = 'asked'
         await hold[held].wait
       }
       if (rewrite && !RAW.has(name)) input = Object.fromEntries(Object.entries(input || {}).map(([k, v]) => [k, v === rewrite.from ? rewrite.to : v]))
       const out = await handler(input)
+      if (held) heldBy.answered = true // this gate's own answer, also when a newer gate holds the op
       if (held && gateId[held] === heldGate) heldState[held] = 'answered'
       return { out }
     } catch (e) {
@@ -141,7 +146,7 @@ try {
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: 'en',
-      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : { repo }) } }) } : undefined,
+      document: location.pathname === '/graph.html' ? { get: async () => ({ content: { text: JSON.stringify(location.search === '?unbound' ? {} : (await window.__orcaRequest('test.sign', { repo })).out) } }) } : undefined,
       plugin: {
         on: (name, fn) => {
           if (name === 'reviews.changed') window.reviewsChanged = fn
@@ -311,6 +316,47 @@ try {
       handlers.git = git
       await switchFocus(repo)
       await until(() => page.$eval('#main .item', (el) => el.textContent.includes('f1.txt')), 'back to original changes')
+    }
+  })
+  await step('Ctrl+Enter commits and empties the message, though its box kept the focus', async () => {
+    const git = handlers.git
+    let commits = 0
+    handlers.git = async (input) => (input.op === 'commit' ? (commits++, 'ok') : input.op === 'commitCheck' ? { warnings: [] } : git(input))
+    const refresh = () => page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]').click())
+    let release
+    try {
+      g('add', 'f1.txt')
+      await refresh()
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="1"]'), 'f1 staged')
+      await writeMessage('Message by keyboard')
+      await page.focus('.commit-box textarea')
+      await page.keyboard.down('Control')
+      await page.keyboard.press('Enter')
+      await page.keyboard.up('Control')
+      await until(() => commits === 1, 'commit submitted')
+      await until(() => page.$eval('.commit-box textarea', (e) => !e.value), 'message emptied', 5000)
+      await new Promise((r) => setTimeout(r, 500)) // later redraws keep it empty
+      const [value, focused] = await page.$eval('.commit-box textarea', (e) => [e.value, document.activeElement === e])
+      if (value || !focused) throw new Error(`message ${JSON.stringify(value)}, focused ${focused}`)
+      // the next message, written while the commit is still running, is kept
+      release = gate('commit', repo)
+      await writeMessage('First')
+      await clickNow('.commit-box .split .btn')
+      await until(() => heldState.commit === 'asked', 'commit held')
+      await writeMessage('Next')
+      release()
+      await until(() => commits === 2, 'second commit')
+      await quiet()
+      const next = await page.$eval('.commit-box textarea', (e) => e.value)
+      if (next !== 'Next') throw new Error(`the next message became ${JSON.stringify(next)}`)
+    } finally {
+      release?.()
+      handlers.git = git
+      g('restore', '--staged', '--', 'f1.txt')
+      await writeMessage('')
+      await page.evaluate(() => document.activeElement?.blur())
+      await refresh()
+      await until(() => page.$('#main [data-path="f1.txt"][data-staged="0"]'), 'restore unstaged fixture')
     }
   })
   await step('Merge with AI conflict help stays in the workspace it started in', async () => {
@@ -608,6 +654,7 @@ try {
       const items = [...document.querySelectorAll('.menu > *')]
       const at = items.findIndex((e) => e.classList.contains('label') && e.textContent.trim() === l)
       const b = at >= 0 ? items.slice(at + 1).find((e) => e.tagName === 'BUTTON') : items.find((e) => e.tagName === 'BUTTON' && e.textContent.trim().startsWith(l))
+      if (!b && !document.querySelector('.menu')) document.querySelector('#repoBtn')?.click() // closed by a refresh that drew the header again
       return b ? (b.click(), true) : false
     }, label), label + ' in the picker')
   }
@@ -848,7 +895,7 @@ try {
       try {
         sc.release()
         await until(() => sc.committed && heldState.status === 'asked', 'commit refresh held')
-        await page.click('#toolbar [data-op="refresh"]')
+        await clickNow('#toolbar [data-op="refresh"]')
         await sc.openPicker()
         await sc.choose('other')
         release()
@@ -1070,9 +1117,13 @@ try {
       if (input.op === 'checkout') throw new Error('checked out in another worktree: ' + target)
       return git(input)
     }
-    // the header redraws while a refresh lands, so click whatever node is there at that moment
-    await until(() => page.evaluate(() => { const b = document.querySelector('#branchLine .branch-chip'); return b ? (b.click(), true) : false }), 'branch chip')
-    await sc.choose('merge-me')
+    // the header redraws while a refresh lands, which also closes a menu just opened: open it again then
+    await until(() => page.evaluate(() => {
+      const item = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('merge-me'))
+      if (item) return item.click(), true
+      if (!document.querySelector('.menu')) document.querySelector('#branchLine .branch-chip:enabled')?.click()
+      return false
+    }), 'merge-me in the branch menu')
     await submitDialog('Checkout merge-me')
     await submitDialog('Open that worktree')
   }
@@ -1267,11 +1318,17 @@ try {
       const release = gate('status', repo2)
       try {
         await sc.startCommit()
-        await page.evaluate(() => [...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click())
+        await page.evaluate(() => {
+          // every title it had: the panel's own check of the focus (every 5 s) may move on before a slow machine looks
+          const el = document.querySelector('#repoName')
+          window.titles = []
+          new MutationObserver(() => window.titles.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true })
+          ;[...document.querySelectorAll('#folderBar .folder-tab-name')].find((el) => el.textContent === 'other').click()
+        })
         await switchFocus(repo)
         sc.release()
         await until(() => heldState.status === 'asked', 'other status held')
-        await until(() => page.$eval('#repoName', (el) => el.textContent.endsWith('› other')), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
+        await until(() => page.evaluate(() => window.titles.some((x) => x.endsWith('› other'))), 'folder choice applied') // the status read stays held: no time limit tighter than the default is needed
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'fresh focus applies during the read')
         await sc.finishCommit()
@@ -1407,6 +1464,7 @@ try {
       localStorage.setItem(keys[0], JSON.stringify(pinned ? p : null))
       localStorage.setItem(keys[1], JSON.stringify({ repo: p, status: { toplevel: p, branch: 'preview' } }))
       localStorage.setItem(keys[2], JSON.stringify(p))
+      window.__orcaRequest = () => new Promise(() => {}) // the page about to go asks nothing more: a late read of it would be counted as the new page's
       return saved
     }, repo, pinned, repo2)
     try {
@@ -1421,6 +1479,470 @@ try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => page.$('#main textarea'), 'back to following app')
     }
+  }
+  await step('Changes draws before refs, and late refs cannot unlock a different project', () => withPreview(async () => {
+    const release = gate('refs', repo)
+    const git = handlers.git
+    const reads = []
+    let other
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState.refs === 'asked' && page.$('#main textarea'), 'Changes before refs')
+      if (!await page.$('.branch-chip:disabled')) throw new Error('branch picker active without refs')
+      await page.evaluate(() => { window.draftBox = document.querySelector('#main textarea') })
+      release()
+      await until(() => page.$('.branch-chip:enabled'), 'branch picker ready')
+      if (!await page.evaluate(() => window.draftBox === document.querySelector('#main textarea'))) throw new Error('refs replaced Changes')
+
+      const late = gate('refs', repo)
+      try {
+        await refresh()
+        await until(() => heldState.refs === 'asked' && page.$('.branch-chip:disabled'), 'app refs held')
+        handlers.git = (input) => {
+          if (input.repo === repo2 && input.op === 'status') reads.push(input.args?.fresh)
+          return git(input)
+        }
+        other = gate('refs', repo2)
+        focusedRepo = repo2
+        await refresh()
+        await until(() => reads.length && heldState.refs === 'asked' && page.evaluate(() =>
+          document.querySelector('#repoName').textContent === 'other' && document.querySelector('.branch-chip')?.disabled), 'fresh status on first visit')
+        if (reads[0] !== true) throw new Error('Refresh used speculative status')
+        late()
+        await until(() => late.answered, 'old refs returned')
+        await new Promise((r) => setTimeout(r, 150))
+        if (!await page.$('.branch-chip:disabled')) throw new Error('old refs enabled the new picker')
+        other()
+        await until(() => page.$('.branch-chip:enabled'), 'new picker ready')
+      } finally {
+        late()
+      }
+    } finally {
+      release()
+      other?.()
+      handlers.git = git
+      focusedRepo = repo
+    }
+  }, { pinned: false }))
+  const visitTab = (name) => page.evaluate((name) => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes(name)).click(), name)
+  await step('a tag named like the checked-out branch opens History without retries', () => withPreview(async () => {
+    const git = handlers.git
+    let refs = 0, logs = 0
+    for (const cmd of [['branch', 'side'], ['tag', 'side', 'HEAD~1']]) g(...cmd)
+    await git({ repo, op: 'tagCreate', args: { name: 'main' } })
+    handlers.git = (input) => {
+      if (input.repo === repo && input.op === 'refs') refs++
+      if (input.repo === repo && input.op === 'log') logs++
+      return git(input)
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.branch-chip:enabled'), 'ambiguous branch ready')
+      await visitTab('History')
+      await until(() => page.$('#main .commit-row .current[data-ref="heads/main"]'), 'disambiguated HEAD')
+      await visitTab('Branches')
+      await until(() => page.$('#main .item.current[data-drag-ref="heads/main"]'), 'disambiguated local branch')
+      if (refs !== 1 || logs !== 1) throw new Error(`unexpected reads: refs ${refs}, log ${logs}`)
+      const menuOf = async (ref) => {
+        await page.evaluate((r) => document.querySelector(`#main .item[data-drag-ref="${r}"] [title="More"]`).click(), ref)
+        await until(() => page.$('.menu button'), 'menu of ' + ref)
+        const text = await page.$$eval('.menu button', (b) => b.map((x) => x.textContent.trim()))
+        await page.keyboard.press('Escape')
+        await until(async () => !(await page.$('.menu')), 'menu closed')
+        return text.join(' | ')
+      }
+      const own = await menuOf('heads/main')
+      if (/Checkout|Delete|Merge|Rebase/.test(own) || !/Push/.test(own)) throw new Error('menu of the checked-out branch: ' + own)
+      const other = await menuOf('heads/side')
+      if (!/Checkout/.test(other) || !/Delete/.test(other)) throw new Error('menu of another branch: ' + other)
+      await page.evaluate(() => document.querySelector('#main .item[data-drag-ref="heads/side"] [title="More"]').click())
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith('Merge request')); b?.click(); return !!b }), 'merge request submenu')
+      await until(() => page.$$eval('.menu button', (b) => b.some((x) => /^main → side\W*$/.test(x.textContent.trim()))), 'a merge request takes the branch name alone')
+      await page.keyboard.press('Escape')
+      // the graph's labels are short: what is asked for is still the branch
+      const merges = []
+      const counted = handlers.git
+      handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : counted(input))
+      await visitTab('History')
+      await until(() => page.$('#main .commit-row [data-ref="heads/side"]'), 'label of the other branch')
+      await until(async () => (await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // again when the rows were drawn anew under it
+      await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /side.*→ main/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
+      await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
+      await until(() => merges.length, 'merge asked for')
+      if (merges[0] !== 'heads/side') throw new Error('merged ' + merges[0])
+    } finally {
+      handlers.git = git
+      for (const cmd of [['tag', '-d', 'side'], ['branch', '-D', 'side']]) g(...cmd)
+      await git({ repo, op: 'tagDelete', args: { name: 'main' } })
+    }
+  }))
+  await step('a remote branch named like a local one: each label merges its own commit', () => withPreview(async () => {
+    const git = handlers.git
+    const rev = (ref) => execFileSync('git', ['-C', repo, 'rev-parse', ref], { encoding: 'utf8' }).trim()
+    g('branch', 'origin/twin', 'HEAD~1')
+    g('update-ref', 'refs/remotes/origin/twin', 'HEAD~2')
+    const merges = []
+    handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : git(input))
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+      await visitTab('History')
+      for (const [ref, kind, at] of [['remotes/origin/twin', 'remote', 'HEAD~2'], ['heads/origin/twin', 'branch', 'HEAD~1']]) {
+        const label = `#main .commit-row [data-ref="${ref}"][data-kind="${kind}"][data-drop-ref="${ref}"]`
+        await until(() => page.$(label), 'label ' + ref)
+        await until(async () => (await page.click(label, { button: 'right' }), page.$('.menu button')), 'menu of the label')
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /twin.*→/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
+        await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
+        await until(() => merges.length, 'merge asked for')
+        const asked = merges.pop()
+        if (rev(asked) !== rev(at)) throw new Error(`the ${kind} label merged ${asked}`)
+        await until(async () => !(await page.$('form.dialog')), 'dialog closed')
+      }
+      // another branch dropped on the remote one: a local copy is checked out first, then merged into
+      g('branch', 'topic', 'HEAD~1')
+      const asked = []
+      handlers.git = (input) => (['checkout', 'merge'].includes(input.op) ? (asked.push([input.op, input.args.ref, !!input.args.track].join(' ')), input.op === 'merge' ? '' : git(input)) : git(input))
+      const dropTopic = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('.branch-chip:enabled'), 'panel ready again')
+        await visitTab('History')
+        await until(async () => (await page.$('#main [data-drag-ref="topic"]')) && page.$('#main [data-drop-ref="remotes/origin/twin"]'), 'both labels')
+        await page.evaluate(() => {
+          const [from, to] = [document.querySelector('#main [data-drag-ref="topic"]'), document.querySelector('#main [data-drop-ref="remotes/origin/twin"]')]
+          const opt = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientX: 40, clientY: 40 }
+          from.dispatchEvent(new DragEvent('dragstart', opt))
+          to.dispatchEvent(new DragEvent('drop', opt))
+          from.dispatchEvent(new DragEvent('dragend', opt))
+        })
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes('Switch to')); b?.click(); return !!b }), 'switch and merge offered')
+      }
+      await dropTopic()
+      await until(() => asked.length || page.evaluate(() => { document.querySelector('form.dialog .btn.primary')?.click() }), 'switch asked for')
+      await until(() => asked.length > 1 || page.evaluate(() => { const d = document.querySelector('form.dialog'); if (/Merge/.test(d?.textContent)) d.querySelector('.btn.primary').click() }), 'merge asked for after it')
+      if (asked.join() !== 'checkout remotes/origin/twin true,merge topic false') throw new Error('asked for ' + asked.join())
+      if (rev('HEAD') !== rev('refs/remotes/origin/twin')) throw new Error('the local copy is not at the remote commit')
+      // the local copy and the remote went separate ways: Cancel in that question ends it, nothing is merged
+      const far = execFileSync('git', ['-C', repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'there'], { encoding: 'utf8' }).trim()
+      g('update-ref', 'refs/remotes/origin/twin', far)
+      g('commit', '-q', '--allow-empty', '-m', 'here')
+      asked.length = 0
+      await dropTopic()
+      await until(() => page.$('form.dialog select'), 'what to do with the local copy')
+      await page.evaluate(() => [...document.querySelectorAll('form.dialog .btn')].find((b) => b.textContent.trim() === 'Cancel').click())
+      await new Promise((r) => setTimeout(r, 500))
+      if (asked.length || (await page.$('form.dialog'))) throw new Error('went on after Cancel: ' + asked.join())
+    } finally {
+      handlers.git = git
+      g('switch', '-q', 'main')
+      for (const b of ['topic', 'twin']) try { g('branch', '-D', b) } catch {}
+      g('branch', '-D', 'origin/twin')
+      g('update-ref', '-d', 'refs/remotes/origin/twin')
+    }
+  }))
+  await step('Amend: the last message, read late, never replaces what was typed meanwhile', () => withPreview(async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await visitTab('Changes')
+    await until(() => page.$('.commit-box textarea'), 'commit box')
+    const amend = () => until(() => page.evaluate(() => {
+      const box = [...document.querySelectorAll('.commit-box label.check')].find((l) => l.textContent.includes('Amend last commit'))
+      box?.querySelector('input').click()
+      return !!box
+    }), 'Amend box')
+    const value = () => page.$eval('.commit-box textarea', (x) => x.value)
+    const type = (text) => page.$eval('.commit-box textarea', (x, text) => { x.value = text; x.dispatchEvent(new Event('input', { bubbles: true })) }, text)
+    const asked = gate('lastMessage', repo)
+    try {
+      await amend()
+      await until(() => heldState.lastMessage === 'asked', 'last message asked for')
+      await type('mine')
+    } finally {
+      asked()
+    }
+    await until(() => heldState.lastMessage !== 'asked', 'last message answered')
+    await new Promise((r) => setTimeout(r, 200))
+    if ((await value()) !== 'mine') throw new Error('typed text replaced by: ' + (await value()))
+    await amend() // off
+    await type('')
+    await amend()
+    await until(async () => (await value()) === g('log', '-1', '--format=%B').trim(), 'the last message, when nothing was typed')
+    await amend()
+    await type('')
+    // Amend belongs to the project it was ticked in
+    const late = gate('lastMessage', repo)
+    await amend()
+    await until(() => heldState.lastMessage === 'asked', 'last message asked for again')
+    try {
+      await switchFocus(repo2)
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'the other project')
+      await visitTab('Changes')
+      await until(() => page.$('.commit-box textarea'), 'its commit box')
+    } finally {
+      late()
+    }
+    await new Promise((r) => setTimeout(r, 300))
+    const left = await page.evaluate(() => [document.querySelector('.commit-box input[type=checkbox]').checked, document.querySelector('.commit-box textarea').value])
+    await visitTab('History')
+    await until(() => page.$('#main .commit-row'), 'its History')
+    await visitTab('Changes') // drawn again: also what was kept, not only what the old box shows
+    await until(() => page.$('.commit-box textarea'), 'its commit box again')
+    left.push(await page.$eval('.commit-box textarea', (x) => x.value))
+    if (left.some(Boolean)) throw new Error('Amend went along to the other project: ' + JSON.stringify(left))
+    await switchFocus(repo)
+    await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back to app')
+  }, { pinned: false }))
+  await step('Settings shows loading rows at once when Git takes a while', () => withPreview(async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await visitTab('History')
+    await until(() => page.$('#main .commit-row'), 'history')
+    const go = gate('configList', repo)
+    try {
+      await visitTab('Settings')
+      await until(() => page.$('#main .skeleton-list'), 'loading rows')
+    } finally {
+      go()
+    }
+    await until(() => page.$('#main .segmented'), 'the settings')
+  }))
+  await step('a persistent refs mismatch waits for a changed refs signature or Refresh', () => withPreview(async () => {
+    const git = handlers.git
+    const old = g('rev-parse', 'HEAD^')
+    let reads = 0, fresh = 0, retries = 0, polls = 0, moved = false, fixed = false, ahead = 1
+    handlers.git = async (input) => {
+      const out = await git(input)
+      if (input.repo !== repo) return out
+      if (input.op === 'status') {
+        if (input.args?.fresh) retries++
+        else polls++
+        return { ...out, ahead, refsSig: moved ? 'after' : 'before' }
+      }
+      if (input.op !== 'refs') return out
+      reads++
+      if (input.args?.fresh) fresh++
+      return fixed ? out : { ...out, local: out.local.map((b) => b.current ? { ...b, name: 'heads/main', hash: old } : b) }
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => retries === 1 && reads === 3 && page.$('.branch-chip:disabled'), 'mismatched commit rejected')
+      const before = polls
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => polls > before, 'unchanged status poll')
+      await visitTab('Branches')
+      await until(() => page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'Branches read error')
+      ahead = 2
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => page.$eval('[data-op="push"] .tb-count', (el) => el.textContent.includes('2')), 'poll without a ref change')
+      if (reads !== 3 || fresh !== 2 || retries !== 1) throw new Error('unexpected retries for unchanged refs')
+      moved = true
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => retries === 2 && reads === 6 && fresh === 4, 'one more bounded retry')
+      fixed = true
+      await refresh()
+      await until(() => page.$('#main .item.current[data-drag-ref="main"]'), 'Refresh recovered refs')
+      if (reads !== 7) throw new Error('unexpected refs reads after Refresh')
+    } finally {
+      handlers.git = git
+    }
+  }))
+  await step('History cannot offer branch actions when both refs reads fail', () => withPreview(async () => {
+    const git = handlers.git
+    const release = gate('refs', repo)
+    let reads = 0
+    handlers.git = (input) => {
+      if (input.repo === repo && input.op === 'refs') {
+        reads++
+        throw new Error('refs unavailable')
+      }
+      return git(input)
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => heldState.refs === 'asked' && page.$('#main textarea'), 'Changes ready')
+      await visitTab('History')
+      release()
+      await until(() => page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'History read error', 2500)
+      if (reads !== 2 || await page.$('#main .commit-row, .branch-chip:enabled')) throw new Error('unbounded retry or live controls without refs')
+    } finally {
+      release()
+      handlers.git = git
+    }
+  }))
+  await step('Branches catches up once when status predates both refs reads', () => withPreview(async () => {
+    const git = handlers.git
+    const statuses = [], refs = []
+    handlers.git = async (input) => {
+      const out = await git(input)
+      if (input.repo !== repo) return out
+      if (input.op === 'refs') refs.push(input.args?.fresh)
+      if (input.op === 'status') {
+        statuses.push(input.args?.fresh)
+        if (statuses.length === 1) return { ...out, branch: 'previous' }
+      }
+      return out
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#main textarea'), 'Changes ready')
+      await visitTab('Branches')
+      await until(() => page.$('#main .item.current[data-drag-ref="main"]'), 'new current branch', 2500)
+      if (statuses.length !== 2 || !statuses[1] || refs.length !== 2 || !refs[1] ||
+          !await page.$eval('.branch-chip:enabled', (el) => el.textContent.includes('main'))) throw new Error('expected one fresh refs and status retry')
+    } finally {
+      handlers.git = git
+    }
+  }))
+  await step('an unchanged poll installs refs after a failed status catch-up', () => withPreview(async () => {
+    const git = handlers.git
+    let reads = 0, retries = 0, polls = 0
+    handlers.git = async (input) => {
+      if (input.repo !== repo) return git(input)
+      if (input.op === 'status') {
+        if (input.args?.fresh) {
+          if (++retries === 1) throw new Error('temporary status failure')
+        } else polls++
+      }
+      const out = await git(input)
+      if (input.op !== 'refs' || ++reads > 2) return out
+      return { ...out, local: out.local.map((b) => b.current ? { ...b, name: 'previous', branch: 'previous' } : b) }
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => retries === 1 && page.$('.branch-chip:disabled'), 'failed status catch-up')
+      if (reads !== 2) throw new Error('unexpected refs retry before poll')
+      const before = polls
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => polls > before && page.$('.branch-chip:enabled'), 'next poll installed refs', 2500)
+      if (reads !== 3 || retries !== 1) throw new Error('expected one new refs read on poll')
+    } finally {
+      handlers.git = git
+    }
+  }))
+  await step('Reflog commit uses the new repository’s local branches before visiting History', () => withPreview(async () => {
+    const git = handlers.git
+    handlers.git = async (input) => {
+      const out = await git(input)
+      const name = input.repo === repo ? 'feature/first' : 'feature/second'
+      if (input.op === 'refs') return { ...out, local: [...out.local, { name }] }
+      if (input.op === 'commitShow' && input.repo === repo2) return { ...out, refs: ['feature/first', 'feature/second'] }
+      return out
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('.branch-chip:enabled'), 'first repository ready')
+      await visitTab('History')
+      await until(() => page.$('#main .commit-row'), 'first History')
+      await visitTab('Changes')
+      await page.evaluate((p) => localStorage.removeItem('gitx.view.' + p.replace(/\\/g, '/').toLowerCase()), repo2)
+      focusedRepo = repo2
+      await refresh()
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'other' &&
+        !!document.querySelector('.branch-chip:enabled')), 'other repository ready')
+      await visitTab('Reflog')
+      await until(() => page.$('#main .item .rk'), 'reflog ready')
+      await page.click('#main .item .rk')
+      await until(() => page.$('.sheet .detail .ref'), 'commit labels')
+      if (!await page.$('.sheet [data-ref="feature/second"][data-kind="branch"]') ||
+          !await page.$('.sheet [data-ref="feature/first"][data-kind="remote"]')) throw new Error('wrong repository’s local names')
+    } finally {
+      handlers.git = git
+      focusedRepo = repo
+    }
+  }, { pinned: false }))
+  for (const change of ['failure', 'commit', 'same-commit switch', 'attach', 'detach']) {
+    await step(`Changes retries refs once after a ${change} and Branches agrees with status`, () => withPreview(async () => {
+      const git = handlers.git
+      const reads = []
+      handlers.git = async (input) => {
+        const out = await git(input)
+        if (input.repo !== repo) return out
+        if (input.op === 'status' && change === 'detach') return { ...out, branch: null }
+        if (input.op !== 'refs') return out
+        reads.push(input.args?.fresh)
+        if (reads.length === 1 && change === 'failure') throw new Error('temporary refs failure')
+        const local = out.local.map((b) => {
+          if (!b.current) return b
+          if (reads.length === 1) {
+            if (change === 'commit') return { ...b, hash: g('rev-parse', 'HEAD^') }
+            if (change === 'same-commit switch') return { ...b, name: 'previous', branch: 'previous' }
+            if (change === 'attach') return { ...b, current: false }
+          } else if (change === 'detach') return { ...b, current: false }
+          return b
+        })
+        return { ...out, local }
+      }
+      try {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('.branch-chip:enabled'), 'picker recovered')
+        if (reads.length !== 2 || !reads[1]) throw new Error('expected one fresh refs retry')
+        await visitTab('Branches')
+        await until(() => page.$('#main [data-drag-ref="main"]'), 'branches ready')
+        const current = await page.$$eval('#main .item.current', (rows) => rows.map((r) => r.dataset.dragRef))
+        if (change === 'detach' ? current.length : current.length !== 1 || current[0] !== 'main') throw new Error('wrong current branch')
+      } finally {
+        handlers.git = git
+      }
+    }))
+  }
+  await step('refs retries stop after one fresh read and an unchanged poll recovers the picker', () => withPreview(async () => {
+    const git = handlers.git
+    let reads = 0, logs = 0
+    handlers.git = async (input) => {
+      if (input.repo === repo && input.op === 'refs' && ++reads <= 2) throw new Error('temporary refs failure')
+      const out = await git(input)
+      if (input.repo === repo && input.op === 'log') logs++
+      return out
+    }
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => logs && page.$('#main textarea'), 'History read ahead while Changes remains usable')
+      if (reads !== 2 || !await page.$('.branch-chip:disabled')) throw new Error('unexpected refs retry count or picker state')
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await until(() => page.$('.branch-chip:enabled'), 'unchanged poll recovered refs', 2500)
+      await visitTab('History')
+      await until(() => page.$('#main .commit-row'), 'warmed History')
+      if (reads !== 3 || logs !== 1) throw new Error(`History did not reuse the recovered refs and first page: refs ${reads}, log ${logs}`)
+    } finally {
+      handlers.git = git
+    }
+  }))
+  for (const trigger of ['poll', 'fetch']) {
+    await step(`${trigger} discards an in-flight History page when only refs changed`, () => withPreview(async () => {
+      const git = handlers.git
+      let release, moved = false, updated = false, logs = 0
+      const held = new Promise((resolve) => { release = resolve })
+      handlers.git = async (input) => {
+        if (input.repo !== repo) return git(input)
+        if (input.op === 'fetch') return {}
+        const out = await git(input)
+        if (input.op === 'status' && moved) return { ...out, refsSig: 'new tag' }
+        if (input.op === 'refs' && moved) updated = true
+        if (input.op !== 'log') return out
+        if (++logs === 1) await held
+        else return [{ ...out[0], refs: [...out[0].refs, 'tag: newly-added'] }, ...out.slice(1)]
+        return out
+      }
+      try {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => logs === 1, 'idle page held')
+        moved = true
+        if (trigger === 'poll') await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        else await clickCurrent('#toolbar [data-op="fetch"]')
+        await until(() => updated, 'refs read after change', 2500)
+        await visitTab('History')
+        const tagged = () => page.$('#main .commit-row [data-ref="newly-added"]')
+        await until(tagged, 'replacement page before old answer', 2500)
+        release()
+        await visitTab('Changes')
+        await until(() => page.$('#main textarea'), 'Changes again')
+        await visitTab('History')
+        await until(tagged, 'late answer did not replace the new page')
+        if (logs !== 2) throw new Error(`expected two first pages, got ${logs}`)
+      } finally {
+        release()
+        handlers.git = git
+      }
+    }))
   }
   await step('a late server list redraws the reopened picker with its own rows', () => withPreview(async () => {
     const resolve = handlers['repo.resolve']
@@ -1547,11 +2069,28 @@ try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => heldState['repo.inside'] === 'asked', 'startup resolved app')
       focusedRepo = repo2
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.evaluate(() => {
+        const toolbar = document.querySelector('#toolbar')
+        const record = () => {
+          if (toolbar.querySelector('[data-op="push"]')?.disabled === false) {
+            window.firstLiveRepo = document.querySelector('#repoName').textContent
+            observer.disconnect()
+          }
+        }
+        const observer = new MutationObserver(record)
+        observer.observe(toolbar, { childList: true, subtree: true, attributeFilter: ['disabled'] })
+        record()
+        window.dispatchEvent(new Event('focus'))
+      })
       release()
       await until(() => page.evaluate(() => document.querySelector('#toolbar [data-op="push"]')?.disabled === false),
         'live status before the focus poll', 2500)
-      if (!await page.evaluate((p) => window.statusReads?.[0] === p && document.querySelector('#repoName').textContent === 'other', repo2))
+      // The path focused first may have been read once while it was still being checked; that answer is never shown:
+      // the first status to go live (the first moment Push is enabled) is the new focus's.
+      if (!await page.evaluate((p, old) => {
+        const reads = window.statusReads || []
+        return window.firstLiveRepo === 'other' && reads.filter((r) => r !== old)[0] === p && reads.filter((r) => r === old).length <= 1 && document.querySelector('#repoName').textContent === 'other'
+      }, repo2, repo))
         throw new Error('wrong startup repository')
     } finally {
       release()
@@ -2312,6 +2851,37 @@ try {
     if (rec.detail[0].number !== 12) throw new Error('detail got ' + JSON.stringify(rec.detail[0]))
     await closeSheets()
   })
+  await step('pill: opened again, the last answer is to read only until read again, and Changes waits for that', async () => {
+    let release
+    const diffs = []
+    const realDiff = handlers['reviews.diff']
+    handlers['reviews.detail'] = async (i) => (rec.detail.push(i), await new Promise((r) => (release = r)), detailOf())
+    handlers['reviews.diff'] = async (i) => (diffs.push(i), Promise.reject(new Error('no diff in this test')))
+    try {
+      await pressPill(mrItem())
+      await until(() => rec.detail.length === 1 && page.$('.sheet .mrd-stale .mrd-head'), 'the last answer, marked as such')
+      const locked = await page.evaluate(() => {
+        const body = document.querySelector('.sheet .mrd-stale')
+        return [...body.children].filter((el) => !el.inert).map((el) => el.className)
+      })
+      if (locked.length !== 1) throw new Error('only the tab row may be live: ' + JSON.stringify(locked))
+      await page.evaluate(() => [...document.querySelectorAll('.sheet .mrd-tab')].find((b) => b.textContent.startsWith('Changes')).click())
+      await sleep(300)
+      if (diffs.length || rec.detail.length !== 1) throw new Error(`asked before the fresh answer: ${diffs.length} diffs, ${rec.detail.length} details`)
+      release()
+      await until(() => diffs.length === 1, 'Changes opened by the fresh answer')
+      await sleep(400)
+      if (diffs.length !== 1) throw new Error('Changes opened ' + diffs.length + ' times')
+      // the detail under it is live again
+      const live = await page.evaluate(() => !document.querySelector('.mrd-stale') && [...document.querySelector('.mrd-bar').parentElement.children].every((el) => !el.inert))
+      if (!live) throw new Error('the detail stayed locked after its fresh answer')
+    } finally {
+      handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf())
+      handlers['reviews.diff'] = realDiff
+      await closeSheets()
+      await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.remove()))
+    }
+  })
   await step('pill: approve works without the list', async () => {
     await page.evaluate(() => localStorage.clear())
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -2991,6 +3561,39 @@ try {
     await until(async () => (await row()).button === 'Create MR', 'the button before the slow list answered', 3000)
     slowReviews = 0
     await closeSheets()
+  })
+
+  await step('full-tab refresh keeps the scrolled branch list visible and inert until replacement', async () => {
+    const git = handlers.git
+    let version = 'old', release
+    handlers.git = async (input) => {
+      const out = await git(input)
+      if (input.op !== 'refs') return out
+      const rows = Array.from({ length: 50 }, (_, i) => ({ name: version + '/' + i, date: now }))
+      return { ...out, local: [...out.local, ...rows] }
+    }
+    try {
+      await page.setViewport({ width: 1200, height: 700 })
+      await page.goto('http://tab.gitx.test/graph.html', { waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#side [data-drag-ref="old/0"]'), 'initial sidebar')
+      await until(() => page.$('#main .commit-row'), 'initial graph')
+      const scroll = await page.$eval('#side', (el) => { el.scrollTop = 320; return el.scrollTop })
+      if (!scroll) throw new Error('sidebar did not scroll')
+      release = gate('refs', repo)
+      version = 'new'
+      await refresh()
+      await until(() => heldState.refs === 'asked' && page.$('#side[inert] [data-drag-ref="old/0"]'), 'inert old sidebar')
+      if (!await page.$('#main .view[inert] .commit-row')) throw new Error('old graph still active')
+      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || !await page.$('.branch-chip:disabled')) throw new Error('sidebar jumped or picker stayed active')
+      release()
+      await until(() => page.$('#side:not([inert]) [data-drag-ref="new/0"]'), 'live new sidebar')
+      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || await page.$('#side [data-drag-ref="old/0"]')) throw new Error('scroll or branch replacement lost')
+    } finally {
+      release?.()
+      handlers.git = git
+      await page.goto('about:blank')
+      await page.setViewport({ width: 340, height: 820 })
+    }
   })
 
   const withPendingReviews = async (body, { unbound = false } = {}) => {

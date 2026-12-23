@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..')
 const W = fs.mkdtempSync(path.join(os.tmpdir(), 'gitx-bblogin-'))
@@ -25,6 +25,8 @@ const ok = (cond, name, extra = '') => {
 }
 
 const handlers = {}
+process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.join(ROOT, 'worker/main.mjs')).href)
 mod.default({ panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} })
 const shells = process.platform === 'win32' ? ['powershell.exe', 'cmd.exe'] : ['/bin/sh']
