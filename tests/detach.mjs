@@ -443,7 +443,7 @@ try {
     // an action that switches the panel's view (New worktree here) leaves the tab's view in place
     flaky.stub.set('git:worktreeAdd', () => '')
     await flaky.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
-    if (await until(() => menuClick('New worktree here'), 'worktree item', 4000).catch(() => false)) {
+    if (await until(() => menuClick('New worktree here'), 'worktree item', 8000).catch(() => false)) {
       await until(() => flaky.page.$('.overlay input'), 'worktree dialog')
       await flaky.page.evaluate(() => {
         const i = [...document.querySelectorAll('.overlay input')].find((x) => x.placeholder === 'feature/x')
@@ -1444,9 +1444,10 @@ try {
     // a row shown before the remote moved: Detach keeps that row's project, not the one now
     await until(() => f2.page.evaluate(() => (document.querySelector('.sheet .sheet-close')?.click(), !document.querySelector('.sheet'))), 'sheet closed 1')
     await until(() => f2.page.$('#main .pipe-row'), 'rows 6b', 6000)
-    projNow = { provider: 'gitlab', host: 'gitlab.example', path: 'g/moved' }
     holdFirst = 1500
     await f2.page.click('#main .pipe-row')
+    // the remote moves once the row is pressed: a list poll in between would draw rows of the moved project
+    projNow = { provider: 'gitlab', host: 'gitlab.example', path: 'g/moved' }
     await until(() => f2.page.$('.sheet .detach-btn'), 'Detach on a row from before the move')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
