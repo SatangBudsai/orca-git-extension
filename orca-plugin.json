@@ -69,7 +69,7 @@
       {
         "id": "git",
         "title": "Git Control",
-        "icon": "layers",
+        "icon": "branch",
         "entry": "panel/sidebar.html"
       }
     ],
