@@ -856,10 +856,10 @@ try {
       await panel.page.waitForSelector(row('new-click.txt'))
       return panel
     }
-    const clickLayer = async (panel, file, expectedKind) => {
+    const clickLayer = async (panel, file, expectedKind, staged = '0') => {
       const count = opens().length
       const reads = panel.log.filter((n) => n === 'git:diff').length
-      await panel.page.click(row(file))
+      await panel.page.click(row(file, staged))
       await until(() => opens().length === count + 1, `open ${file} directly`)
       const desc = lastTab()
       ok(desc?.sheet?.kind === expectedKind && desc.sheet.file === file && panel.log.filter((n) => n === 'git:diff').length === reads, `a click opens the ${file} tab without requesting an inline diff`)
@@ -884,9 +884,8 @@ try {
     await direct.page.keyboard.press('F5')
     await until(() => direct.log.filter((n) => n === 'git:diff').length > beforeRefresh, 'refresh refills the preview')
     ok(requests() === beforeNavigation, 'arrow navigation and refresh do not request a tab')
-    await direct.page.click(row('b.txt', '1'))
-    await until(() => direct.page.$eval('.diff-pane .sheet-title', (el) => el.textContent === 'b.txt'), 'staged inline preview')
-    ok(requests() === beforeNavigation, 'staged files keep the inline preview while the setting is on')
+    const stagedDesc = await clickLayer(direct, 'b.txt', 'index', '1')
+    ok(!!stagedDesc && requests() === beforeNavigation + 1, 'a staged file opens its staged diff in a tab while the setting is on')
     await direct.page.close()
 
     const sidebar = await changesPage('sidebar.html')
