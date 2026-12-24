@@ -302,7 +302,7 @@ async function request(name, input, timeoutMs = 30000) {
 }
 // The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
 const AHEAD_KEEPS = new Set([
-  'answer.part', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'servers.repos', 'repos.overview',
+  'answer.part', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
   'repo.resolve', 'repo.inside', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
@@ -1179,6 +1179,7 @@ function setRepo(p, followPreview = false) {
   if (p !== state.repo) {
     repoGeneration++
     state.amend = false // it was about the last commit of the project left
+    state.changesSel = null
     reviewsLoading = null
     state.rvPartial = null
     mergedLoading = null // let the new repository load immediately and ignore the old page
@@ -2787,7 +2788,7 @@ async function pollStatus(force) {
       renderHeader()
       renderBanner()
       renderTabs()
-      if ((!state.sheets.length || force || state.tab === 'history' || state.tab === 'branches') && (state.tab === 'changes' || headMoved)) renderView()
+      if ((!state.sheets.length || state.sheets.at(-1)?.changesDiff || force || state.tab === 'history' || state.tab === 'branches') && (state.tab === 'changes' || headMoved)) renderView()
     }
     if (!refsReady && !pendingRefs) {
       const refs = await installRefs()
@@ -2913,6 +2914,7 @@ async function renderView({ force = false } = {}) {
   // the caret as it is now (typing may have gone on while the view was built)
   const caret = typing?.isConnected ? [typing.selectionStart, typing.selectionEnd] : null
   replaceView(main, el)
+  el._restoreChanges?.()
   el.querySelectorAll('.live-slot').forEach((s) => s.replaceWith(s._live))
   // a field the new view built again (the commit message) takes over the focus and caret of the old one
   const key = typing?.dataset.focusKey
@@ -3472,10 +3474,10 @@ let cmpListSeq = 0
 
 /** `openIn`: the repository Open file uses (default: the panel's); null when the files are not checked out here;
  * a promise of either while it is being looked for (Open file waits, the diff does not). */
-function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn } = {}) {
+function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fileNav } = {}) {
   const openLater = typeof openIn?.then === 'function' ? openIn : null
   if (openLater) openIn = null
-  if (!text.trim() && !whole?.cutFiles?.length) return h('div', { class: 'empty' }, t('No changes to show (binary or identical file)'))
+  if (!text.trim() && !whole?.cutFiles?.length) return emptyDiff(t('No changes to show (binary or identical file)'), fileNav)
   const TRUNC_MARK = '\n… (truncated)'
   const textCut = text.endsWith(TRUNC_MARK)
   const cleanText = textCut ? text.slice(0, -TRUNC_MARK.length) : text
@@ -3598,6 +3600,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn } =
       seg,
       wrapBtn,
       cmpNavSlot,
+      fileNav,
       h('span', { class: 'grow' }),
       files.length > 1 && h('span', { class: 'dim' }, t('{n} files', { n: files.length })),
       openSlot,
@@ -4614,8 +4617,9 @@ async function openRepoFile(file, repo) {
 function splitWrap(root, hint) {
   const empty = () => h('div', { class: 'empty' }, icon('file', 26), h('div', null, hint), h('div', { class: 'dim' }, t('↑ ↓ move between files')))
   const pane = h('div', { class: 'diff-pane' }, empty())
-  pane._empty = () => {
+  pane._empty = (keepSelection = false) => {
     clear(pane).append(empty())
+    if (keepSelection) return
     root.querySelectorAll('.item.sel').forEach((x) => x.classList.remove('sel'))
     if (state.tab === 'changes') state.changesSel = null
   }
@@ -4686,13 +4690,24 @@ function imagePreview(f, images) {
  * shows `whole.empty` when nothing is left. `hunkActions` and `images` may be functions, asked at each read.
  */
 let refilling = false // a redraw shows the selected file again
+const emptyDiff = (message, fileNav) => {
+  const empty = h('div', { class: 'empty' }, message)
+  return fileNav ? h('div', null, h('div', { class: 'dv-bar' }, fileNav), empty) : empty
+}
+
 async function showDiff(title, loader, actions = [], hunkActions, images, whole) {
   // In the Commit and Stash tabs the diff opens beside the list, not over it (unless opened from inside an active sheet).
   const pane = IN_TAB && (refilling || !state.sheets.length) && (state.tab === 'changes' || state.tab === 'stash') ? document.querySelector('#main .diff-pane') : null
   let sheet
   const spec = whole?.spec
   // closes the view only while it still shows this diff (the pane may have moved on to another file)
-  const detach = spec && detachBtn(() => ({ sheet: spec, label: diffLabel(spec) }), () => (sheet.inPane ? detach.isConnected && pane._empty?.() : state.sheets.at(-1) === sheet && closeSheet()))
+  const inChanges = spec && whole.fileNav
+  const detach = spec && detachBtn(() => ({ sheet: spec, label: diffLabel(spec), changes: inChanges && changesContext() }), () => {
+    if (sheet.inPane ? !detach.isConnected : state.sheets.at(-1) !== sheet) return
+    if (inChanges && sameChange(state.changesSel, spec)) state.changesSel.detached = true
+    if (sheet.inPane) pane._empty?.(!!inChanges)
+    else closeSheet()
+  })
   if (detach) actions = [...actions, detach]
   if (pane) {
     clear(pane).append(
@@ -4704,6 +4719,7 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
     openSheet(title, h('div', { class: 'empty' }, t('Loading…')), actions)
     sheet = state.sheets[state.sheets.length - 1]
   }
+  if (inChanges) sheet.changesDiff = spec
   const keep = {}
   let loaded = false
   let failed = false
@@ -4735,11 +4751,13 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
       const acts = typeof hunkActions === 'function' ? hunkActions() : hunkActions
       body.firstChild?._dispose?.()
       if (!text.trim() && (acts || whole?.live)) {
-        const empty = h('div', { class: 'empty' }, whole?.empty || t('No changes left in this file'))
+        const empty = emptyDiff(whole?.empty || t('No changes left in this file'), whole?.fileNav)
         loaded = true
-        if (sheet.inPane) clear(sheet.el).append(empty)
+        if (sheet.inPane && inChanges) clear(body).append(empty) // the refreshed list decides whether the selected entry is still present
+        else if (sheet.inPane) clear(sheet.el).append(empty)
         else if (sheet.base) clear(body).append(empty) // a detached tab keeps its view: it says the file has no changes now
         else if (state.sheets.includes(sheet)) closeSheet()
+        whole?.fileNav?._sync?.()
         return
       }
       clear(body).append(
@@ -4759,9 +4777,10 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
               return load()
             })
           })),
-          { images: typeof images === 'function' ? images() : images, keep, whole: wholeOpt }
+          { images: typeof images === 'function' ? images() : images, keep, whole: wholeOpt, fileNav: whole?.fileNav }
         )
       )
+      whole?.fileNav?._sync?.()
       loaded = true
     } catch (e) {
       if (!loaded && sheet.base) return (failed = true), notLoaded(whole?.what || 'diff')
@@ -4795,8 +4814,13 @@ function diffFromSpec(spec) {
   // working tree or index: the file's state, asked at each read, says how to read its diff, or that there is none
   const staged = spec.kind === 'index'
   let untracked = false
-  const whole = { ref: staged ? ':' : '', live: true, empty: staged ? t('No staged changes for {file}', { file }) : t('No changes in the working tree for {file}', { file }) }
+  const { nav, refresh } = detachedChangesNav(spec)
+  const whole = { ref: staged ? ':' : '', live: true, fileNav: nav, empty: staged ? t('No staged changes for {file}', { file }) : t('No changes in the working tree for {file}', { file }) }
+  let listedAt = 0
+  let lastSt = null
   const loader = async () => {
+    // the list around this file: read when the tab is shown and before a move; the 4-second re-read asks for it at most every 15 seconds
+    if (Date.now() - listedAt > 15000) (listedAt = Date.now()), refresh()
     const off = (v) => actions.forEach((b) => (b.disabled = v))
     const { state: st, untracked: u } = await call('fileStatus', { file }).catch((e) => {
       off(true)
@@ -4804,7 +4828,12 @@ function diffFromSpec(spec) {
     })
     // the file actions are on only while a change is on screen (the name may even be a folder now), and act
     // on the file as the diff on screen read it
-    if (!(staged ? ['staged', 'both'] : ['modified', 'both', 'untracked']).includes(st)) return off(true), ''
+    if (!(staged ? ['staged', 'both'] : ['modified', 'both', 'untracked']).includes(st)) {
+      if (lastSt !== st) (listedAt = Date.now()), refresh() // the file left this side: its arrows follow at once
+      lastSt = st
+      return off(true), ''
+    }
+    lastSt = st
     const d = await call('diff', { file, staged, untracked: !staged && !!u }).catch((e) => {
       off(true)
       throw e
@@ -4850,6 +4879,71 @@ const HUNK_UNSTAGE = [{ label: t('Unstage'), icon: 'minus', args: { cached: true
    ========================================================================= */
 const treeIndent = (depth) => ({ paddingLeft: `${16 + depth * 16}px` })
 let openingChangesDiff = null
+const changesRepo = () => state.status?.toplevel || state.repo
+const changesSource = IN_TAB ? 'commit' : 'sidebar'
+const sameChange = (a, b) => !!a && !!b && a.file === b.file && a.kind === b.kind
+const changeOfRow = (row) => ({ kind: row.dataset.changeKind, file: row.dataset.path })
+const changeRows = (root = $('#main .changes-files')) => [...(root?.querySelectorAll('.item[data-path]') || [])]
+const visibleRows = (rows) => rows.filter((row) => !row.closest('[hidden]'))
+const diffRows = () => visibleRows(changeRows()).filter((row) => row.dataset.changeKind !== 'conflict')
+const changeGroups = (files) => ({
+  conflicts: files.filter((f) => f.conflict),
+  staged: files.filter((f) => !f.conflict && !f.untracked && f.x !== '.'),
+  changes: files.filter((f) => !f.conflict && (f.untracked || f.y !== '.'))
+})
+
+function neighborChange(entries, current, offset) {
+  const index = entries.findIndex((entry) => sameChange(entry, current))
+  return index < 0 ? undefined : entries[index + offset]
+}
+
+function changesFileNav(current, entries, open) {
+  const button = (name, label, offset) => iconBtn(name, label, () => {
+    const next = neighborChange(entries(), current, offset)
+    if (next) open(next, offset)
+  }, { class: 'btn sm cmp-nav-btn', disabled: true })
+  const prev = button('left', t('Previous file'), -1)
+  const next = button('right', t('Next file'), 1)
+  return Object.assign(h('span', { class: 'cmp-nav changes-file-nav' }, prev, next), {
+    _sync() {
+      const rows = entries()
+      prev.disabled = !neighborChange(rows, current, -1)
+      next.disabled = !neighborChange(rows, current, 1)
+    }
+  })
+}
+
+const syncChangesNav = () => document.querySelectorAll('.changes-file-nav').forEach((nav) => nav._sync())
+
+function detachedChangesNav(spec) {
+  let entries = []
+  let reading = null
+  let moving = false
+  const refresh = () => (reading ||= Promise.all([call('status'), request('changes.layout', { repo: state.repo }).catch(() => null)])
+    .then(([st, layout]) => { entries = orderedChanges(st.files, layout || changesContext().layout) }, () => { entries = [] })
+    .finally(() => { reading = null; nav._sync() }))
+  const nav = changesFileNav(spec, () => moving ? [] : entries, async (_next, offset) => {
+    moving = true
+    nav._sync()
+    try {
+      await refresh()
+      const next = neighborChange(entries, spec, offset)
+      if (next) await openDetached({ sheet: next, label: diffLabel(next) }, { changesNavigation: true })
+    } finally {
+      moving = false
+      nav._sync()
+    }
+  })
+  const select = async () => {
+    if (!isShown()) return
+    await refresh()
+    if (isShown() && entries.some((entry) => sameChange(entry, spec))) request('changes.select', { repo: state.repo, sheet: spec }).catch(() => {})
+  }
+  onShown(select)
+  select()
+  return { nav, refresh }
+}
+
 /*
  * The "Open Changes diffs in their own tabs" setting (openChangesDiffInTab), read when the page starts, when it
  * is shown again and as a file row is pressed: a click in the default (off) sends no request first, and a change
@@ -4878,7 +4972,7 @@ function fileRow(f, { staged, onClick, actions, depth }) {
   const dir = inTree ? '' : dirname(f.path)
   return h(
     'div',
-    { class: 'item', style: inTree ? treeIndent(depth) : null, title: f.orig ? `${f.orig} → ${f.path}` : f.path, 'data-path': f.path, 'data-staged': staged ? '1' : '0', onClick: (e) => (markSelected(e.currentTarget), onClick && onClick(e)) },
+    { class: 'item', style: inTree ? treeIndent(depth) : null, title: f.orig ? `${f.orig} → ${f.path}` : f.path, 'data-path': f.path, 'data-staged': staged ? '1' : '0', 'data-change-kind': f.conflict ? 'conflict' : staged ? 'index' : 'worktree', onClick: (e) => (markSelected(e.currentTarget), onClick && onClick(e)) },
     inTree && h('span', { class: 'tree-twist' }),
     h('span', { class: `status-letter s-${letter}`, title: f.untracked ? t('Untracked') : '' }, f.untracked ? 'U' : letter),
     h('span', { class: 'file-name' }, name),
@@ -4914,11 +5008,8 @@ async function openChangesDiff(f, event, staged = false) {
       changesDiffsOpening.add(key)
       openingChangesDiff = selection
       try {
-        if (await openDetached({ sheet, label: diffLabel(sheet) }, { fromChangesClick: true })) {
-          if (current()) {
-            document.querySelector('#main .diff-pane')?._empty?.()
-            state.changesSel = null // in its own tab now: a redraw does not show it in the pane again
-          }
+        if (await openDetached({ sheet, label: diffLabel(sheet), changes: changesContext() }, { fromChangesClick: true })) {
+          if (current()) showChangesSelection(sheet) // in its own tab now: a redraw marks the row but does not show it in the pane again
           return
         }
       } finally {
@@ -4928,20 +5019,67 @@ async function openChangesDiff(f, event, staged = false) {
       if (!current()) return
     }
   }
-  if (staged) return showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path], single: true })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }, { ref: ':', spec: sheet })
+  if (!refilling && state.sheets.at(-1)?.changesDiff) closeSheet()
+  const files = () => diffRows().map((row) => ({ ...changeOfRow(row), row }))
+  const fileNav = changesFileNav(sheet, files, ({ row }) => {
+    row.click()
+    row.scrollIntoView({ block: 'nearest' })
+  })
   return showDiff(
     f.path,
-    () => call('diff', { file: f.path, untracked: f.untracked }),
-    [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
-    f.untracked ? undefined : HUNK_STAGE,
-    { old: f.untracked ? null : ':', new: '' },
-    { ref: '', spec: sheet }
+    () => call('diff', { file: f.path, staged, untracked: f.untracked }),
+    staged
+      ? [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path], single: true })))]
+      : [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
+    staged ? HUNK_UNSTAGE : f.untracked ? undefined : HUNK_STAGE,
+    staged ? { old: 'HEAD', new: ':' } : { old: f.untracked ? null : ':', new: '' },
+    { ref: staged ? ':' : '', spec: sheet, fileNav }
   )
 }
 
 const collapsedDirs = new Set()
 
-function fileTree(files, { key, row, dirActions }) {
+function changesContext() {
+  const repo = changesRepo()
+  const prefix = `${repo}\0`
+  return {
+    repo, source: changesSource,
+    layout: {
+      tree: store.get('changesView', 'list') === 'tree',
+      folded: store.get('commitFolds', {}) || {},
+      collapsed: [...collapsedDirs].filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length))
+    }
+  }
+}
+
+let publishedChangesLayout = ''
+function publishChangesLayout() {
+  if (!window.orca?.shell) return
+  const context = changesContext()
+  const signature = JSON.stringify(context)
+  if (signature === publishedChangesLayout) return
+  publishedChangesLayout = signature
+  request('changes.layout', context).catch(() => {
+    if (publishedChangesLayout === signature) publishedChangesLayout = ''
+  })
+}
+
+let changesSelectionLookup = null
+function restoreDetachedSelection() {
+  if (!window.orca?.shell) return
+  const repo = changesRepo()
+  const generation = repoGeneration
+  if (changesSelectionLookup?.generation === generation && changesSelectionLookup.repo === repo) return
+  changesSelectionLookup = { repo, generation }
+  // Orca can recreate the full editor when the user returns from a detached tab.
+  request('changes.select', { repo, source: changesSource }).then((sheet) => {
+    if (!sheet || generation !== repoGeneration || state.tab !== 'changes' || state.changesSel) return
+    if (changeRows().some((row) => sameChange(changeOfRow(row), sheet))) showChangesSelection(sheet)
+  }).catch(() => {})
+}
+
+// Both the visible file tree and detached navigation use directory-first ordering and the same collapsed paths.
+function changesTree(files) {
   const newDir = () => ({ dirs: new Map(), files: [] })
   const top = newDir()
   for (const f of files) {
@@ -4954,7 +5092,7 @@ function fileTree(files, { key, row, dirActions }) {
   }
   const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true })
   const filesUnder = (node) => [...node.files, ...[...node.dirs.values()].flatMap(filesUnder)]
-  const draw = (node, prefix, depth) => {
+  const ordered = (node, prefix) => {
     const out = []
     for (const name of [...node.dirs.keys()].sort(byName)) {
       let label = name
@@ -4965,10 +5103,36 @@ function fileTree(files, { key, row, dirActions }) {
         dir = only
       }
       const path = prefix + label
-      const id = `${state.repo}\0${key}\0${path}`
+      out.push({ path, label, children: ordered(dir, path + '/'), inside: filesUnder(dir) })
+    }
+    for (const file of [...node.files].sort((a, b) => byName(basename(a.path), basename(b.path)))) out.push({ file })
+    return out
+  }
+  return ordered(top, '')
+}
+
+function orderedChanges(files, { tree, folded, collapsed }) {
+  const groups = changeGroups(files)
+  const closed = new Set(collapsed)
+  const flatten = (nodes, section) => nodes.flatMap((node) => node.file ? [node.file] : closed.has(`${section}\0${node.path}`) ? [] : flatten(node.children, section))
+  return ['staged', 'changes'].flatMap((section) => {
+    if (folded[section]) return []
+    const rows = tree ? flatten(changesTree(groups[section]), section) : groups[section]
+    return rows.map((f) => ({ file: f.path, kind: section === 'staged' ? 'index' : 'worktree' }))
+  })
+}
+
+function fileTree(files, { key, row, dirActions }) {
+  const draw = (nodes, depth) => {
+    const out = []
+    for (const { file, path, label, children, inside } of nodes) {
+      if (file) {
+        out.push(row(file, depth))
+        continue
+      }
+      const id = `${changesRepo()}\0${key}\0${path}`
       const closed = collapsedDirs.has(id)
-      const inside = filesUnder(dir)
-      const kids = h('div', { class: 'tree-kids', hidden: closed }, draw(dir, path + '/', depth + 1))
+      const kids = h('div', { class: 'tree-kids', hidden: closed }, draw(children, depth + 1))
       const toggle = () => {
         const open = kids.hidden
         kids.hidden = !open
@@ -4976,6 +5140,8 @@ function fileTree(files, { key, row, dirActions }) {
         else collapsedDirs.add(id)
         head.classList.toggle('folded', !open)
         head.setAttribute('aria-expanded', String(open))
+        syncChangesNav()
+        publishChangesLayout()
       }
       const head = h(
         'div',
@@ -4997,10 +5163,9 @@ function fileTree(files, { key, row, dirActions }) {
       )
       out.push(head, kids)
     }
-    for (const f of [...node.files].sort((a, b) => byName(basename(a.path), basename(b.path)))) out.push(row(f, depth))
     return out
   }
-  return draw(top, '', 0)
+  return draw(changesTree(files), 0)
 }
 
 /**
@@ -5016,11 +5181,35 @@ async function lastMessageToDraft() {
 }
 async function viewChanges() {
   const st = state.status
-  const conflicts = st.files.filter((f) => f.conflict)
-  const staged = st.files.filter((f) => !f.conflict && !f.untracked && f.x !== '.')
-  const unstaged = st.files.filter((f) => !f.conflict && (f.untracked || f.y !== '.'))
+  const { conflicts, staged, changes: unstaged } = changeGroups(st.files)
 
-  const root = h('div', { class: 'view', style: { paddingTop: 0 } })
+  const root = h('div', { class: 'view changes-files', style: { paddingTop: 0 } })
+  const finish = (hint) => {
+    const view = IN_TAB ? splitWrap(root, hint) : root
+    view._restoreChanges = () => {
+      publishChangesLayout()
+      restoreDetachedSelection()
+      const sel = state.changesSel
+      if (!sel) return
+      const files = sel.kind === 'index' ? staged : sel.kind === 'conflict' ? conflicts : unstaged
+      if (!files.some((f) => f.path === sel.file)) {
+        state.changesSel = null
+        if (sameChange(state.sheets.at(-1)?.changesDiff, sel)) closeSheet()
+        return
+      }
+      const row = changeRows(root).find((r) => sameChange(changeOfRow(r), sel))
+      if (row && IN_TAB && !sel.detached && !row.closest('[hidden]')) {
+        refilling = true // refill the pane under any sheet opened during the redraw
+        try {
+          row.click()
+        } finally {
+          refilling = false
+        }
+      } else if (row) markSelected(row, false)
+      syncChangesNav()
+    }
+    return view
+  }
   if (st.filesTotal > st.files.length)
     root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: '11.5px' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
 
@@ -5157,10 +5346,10 @@ async function viewChanges() {
   if (!st.files.length) {
     if (IN_TAB) {
       root.append(h('div', { class: 'empty clean-note' }, icon('check', 28), h('div', null, t('Working tree clean')), h('div', { class: 'dim', style: { fontSize: '12px', marginTop: '4px' } }, pushMode === 'push' ? (st.ahead > 1 ? t('Nothing to commit · {n} commits waiting to push', { n: st.ahead }) : t('Nothing to commit · {n} commit waiting to push', { n: st.ahead })) : pushMode === 'publish' ? t('Nothing to commit · {branch} is not on the remote yet', { branch: st.branch }) : t('Nothing to commit. Edits you make will show up here.'))))
-      return splitWrap(root, t('Nothing to show: the working tree is clean'))
+      return finish(t('Nothing to show: the working tree is clean'))
     }
     root.append(h('div', { class: 'empty clean-note' }, icon('check', 28), h('div', null, t('Working tree clean'))))
-    return root
+    return finish()
   }
 
   const folded = store.get('commitFolds', {}) || {}
@@ -5243,32 +5432,35 @@ async function viewChanges() {
       (inside) => [iconBtn('undo', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
     )
   }
-  if (!IN_TAB) return root
-  // Full tab: the file list on the left, the selected file's diff on the right (↑/↓ to move).
-  const split = splitWrap(root, t('Select a file to see its changes'))
-  requestAnimationFrame(() => {
-    if (!root.isConnected || state.tab !== 'changes') return // another view came first
-    const sel = state.changesSel
-    const row = sel && [...root.querySelectorAll('.item[data-path]')].find((r) => r.dataset.path === sel.path && r.dataset.staged === sel.staged)
-    refilling = true // a sheet may have opened since this redraw: the pane is filled under it, never over it
-    try {
-      row?.click()
-    } finally {
-      refilling = false
-    }
-  })
-  return split
+  return finish(t('Select a file to see its changes'))
 }
 
-function markSelected(row) {
+function markSelected(row, record = !refilling) {
   row.parentElement?.closest('.view, .changes-list')?.querySelectorAll('.item.sel').forEach((r) => r.classList.remove('sel'))
   row.classList.add('sel')
-  if (!refilling && row.dataset.path) state.changesSel = { path: row.dataset.path, staged: row.dataset.staged }
+  if (record) {
+    // only a selection that came from a tab is remembered by the worker: a plain click with nothing detached sends nothing more
+    const wasDetached = state.changesSel?.detached
+    state.changesSel = changeOfRow(row)
+    if (wasDetached && window.orca?.shell) request('changes.select', { repo: changesRepo(), source: changesSource, clear: true }).catch(() => {})
+  }
+}
+
+function showChangesSelection(sheet) {
+  const row = changeRows().find((r) => sameChange(changeOfRow(r), sheet))
+  const preview = state.sheets.at(-1)
+  if (preview?.changesDiff) closeSheet()
+  $('#main .diff-pane')?._empty?.(true)
+  state.changesSel = { ...sheet, detached: true }
+  if (row) {
+    markSelected(row, false)
+    if (isShown()) row.scrollIntoView({ block: 'nearest' })
+  } else changeRows().forEach((r) => r.classList.remove('sel'))
 }
 document.addEventListener('keydown', (e) => {
   if (state.tab !== 'changes' || !IN_TAB || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
   if (e.target.closest?.('input, textarea, select, .overlay, .menu')) return
-  const rows = [...document.querySelectorAll('#main .changes-list .item[data-path]')].filter((r) => !r.closest('[hidden]'))
+  const rows = visibleRows(changeRows())
   if (!rows.length) return
   e.preventDefault()
   const i = rows.findIndex((r) => r.classList.contains('sel'))
@@ -11974,6 +12166,9 @@ function applyUi({ tab, overview } = {}) {
 // the status bar "reviews" item opens this tab on Reviews
 if (hasOrca) fullTab(() => {
   try {
+    window.orca.plugin?.on?.('changes.selected', ({ repo, source, sheet }) => {
+      if (repo === changesRepo() && source === changesSource && state.tab === 'changes' && !state.loadingRepo) showChangesSelection(sheet)
+    })
     // shown now: at once; hidden (another tab in front, Orca brings this one up next): when it shows
     window.orca.plugin?.on?.('ui.show', (ui = {}) => (isShown() ? applyUi(ui) : (queuedUi = ui)))
     // the status bar's ↻ checked MR / PR now: an open MR / PR tab reads the new list
@@ -12135,9 +12330,9 @@ function onShown(fn) {
 }
 const canDetach = () => !!window.orca?.shell && !(DETACHED && !state.sheets.length)
 
-async function openDetached({ sheet, label }, options) {
+async function openDetached({ sheet, label, changes }, options) {
   try {
-    const result = await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : state.folder?.path, sheet, label, ...options })
+    const result = await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : state.folder?.path, sheet, label, changes, ...options })
     return result?.opened === true
   } catch (e) {
     toast(t('The tab could not be opened: {error}', { error: e.message }), 'error')

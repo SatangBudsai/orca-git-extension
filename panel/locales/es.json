@@ -405,6 +405,8 @@
   "Wrap": "Ajustar",
   "Previous change": "Cambio anterior",
   "Next change": "Cambio siguiente",
+  "Previous file": "Archivo anterior",
+  "Next file": "Archivo siguiente",
   "Open file": "Abrir archivo",
   "Open {file} in the editor": "Abrir {file} en el editor",
   "Unified": "Unificado",

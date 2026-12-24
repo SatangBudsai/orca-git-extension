@@ -12,7 +12,7 @@ the Git login you already have (or `gh` / `glab` when they are set up), so there
 1. Install **Git Control** from Orca's plugin marketplace (Settings → Plugins), or from this repository's Git URL.
 2. Open a project that is a Git repository.
 3. Click **Git** in the status bar (or run **Git: Open Git Control**) for the full tab, or open the
-   **Git Control** panel (layers icon) in the right sidebar.
+   **Git Control** panel (branch icon, like **Git** in the status bar) in the right sidebar.
 
 Requires Orca 1.4.248 or later and `git` on your PATH (and on your servers, for projects there; see
 [Projects on a server](#projects-on-a-server-ssh)).
@@ -231,6 +231,8 @@ the side you clicked, and a conflicted file still opens the conflict resolver. L
 tab files in `.git-control/`. The setting is off by default. The inline preview is used when the setting
 is off, in Orca's web client, or when the tab cannot open. Ctrl+click or Shift+click and the arrow keys in
 the full tab still show the inline preview.
+In a Changes diff, **Previous file** and **Next file** follow the visible file order in the list,
+including staged and working-tree entries for the same path. They stop at the first and last file.
 
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,

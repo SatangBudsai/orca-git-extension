@@ -405,6 +405,8 @@
   "Wrap": "折り返し",
   "Previous change": "前の変更",
   "Next change": "次の変更",
+  "Previous file": "前のファイル",
+  "Next file": "次のファイル",
   "Open file": "ファイルを開く",
   "Open {file} in the editor": "{file} をエディターで開く",
   "Unified": "統合",

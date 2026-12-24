@@ -107,10 +107,17 @@ try {
   // ---------- the worker, with a stand-in Orca host ----------
   const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
+  const openFrames = new Set()
   activate({
     api: { major: 1, minor: 3 },
     log() {},
-    panels: { handle: (n, f) => (handlers[n] = f), post() {} },
+    panels: {
+      handle: (n, f) => (handlers[n] = f),
+      post(name, detail) {
+        if (name !== 'changes.selected') return
+        for (const frame of openFrames) frame.evaluate((detail) => window.dispatchEvent(new CustomEvent('orca:changes.selected', { detail })), detail).catch(() => {})
+      }
+    },
     commands: { register: () => ({ dispose() {} }) },
     events: { on: () => ({ dispose() {} }) },
     host: {
@@ -139,6 +146,8 @@ try {
       if (d && typeof d === 'object' && (d.repo || d.sheet || d.key) && !d.sig) doc = JSON.stringify({ ...d, sig: await signTab(d) })
     } catch {}
     const page = await browser.newPage()
+    openFrames.add(page)
+    page.once('close', () => openFrames.delete(page))
     await page.setViewport({ width, height })
     const log = []
     const errors = []
@@ -172,6 +181,7 @@ try {
           api: { major: 1, minor: 3 },
           locale: 'en',
           plugin: {
+            on: (name, receive) => window.addEventListener(`orca:${name}`, (e) => receive(e.detail)),
             request: async (name, input) => {
               const r = await window.__orcaRequest(name, input ?? null)
               if (r.error) throw Object.assign(new Error(r.error), { code: r.code || 'action_failed' })
@@ -433,7 +443,7 @@ try {
     // an action that switches the panel's view (New worktree here) leaves the tab's view in place
     flaky.stub.set('git:worktreeAdd', () => '')
     await flaky.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
-    if (await until(() => menuClick('New worktree here'), 'worktree item', 4000).catch(() => false)) {
+    if (await until(() => menuClick('New worktree here'), 'worktree item', 8000).catch(() => false)) {
       await until(() => flaky.page.$('.overlay input'), 'worktree dialog')
       await flaky.page.evaluate(() => {
         const i = [...document.querySelectorAll('.overlay input')].find((x) => x.placeholder === 'feature/x')
@@ -910,6 +920,105 @@ try {
     g('restore', '--staged', '--worktree', 'b.txt')
     rmSync(path.join(repo, 'new-click.txt'))
 
+    // Changes file arrows use visible tree order, including the staged and unstaged versions of one path.
+    g('add', 'a.txt')
+    write('a.txt', 'one\nTWO\nthree\nfour\nworking copy only\n')
+    mkdirSync(path.join(repo, 'nested'))
+    write('nested/item.txt', 'nested change\n')
+    write('zz-tail.txt', 'tail change\n')
+    const previous = '.changes-file-nav [aria-label="Previous file"]'
+    const next = '.changes-file-nav [aria-label="Next file"]'
+    const selected = async (page, file, kind) => !!(await page.$(`.changes-files .item.sel[data-path="${file}"][data-change-kind="${kind}"]`))
+    const canMove = (page, selector, enabled) => page.$eval(selector, (button) => !button.disabled).then((on) => on === enabled, () => false)
+    const titleIs = (page, selector, file) => page.$eval(selector, (title) => title.textContent).then((title) => title === file, () => false)
+    const button = (page, selector) => until(() => page.evaluate((selector) => {
+      const el = document.querySelector(selector)
+      if (!el) return false
+      el.click()
+      return true
+    }, selector), `click ${selector}`)
+    const orderPage = await openPage({ doc: JSON.stringify({ repo: REPO }), pin: REPO, width: 1300 })
+    await tab(orderPage.page, 'Commit')
+    await orderPage.page.waitForSelector(row('zz-tail.txt'))
+    await button(orderPage.page, 'button[aria-label="View as tree"]')
+    await orderPage.page.waitForSelector('.tree-dir[title="nested"]')
+    await button(orderPage.page, row('a.txt', '1'))
+    await until(() => canMove(orderPage.page, next, true), 'first Changes entry')
+    ok(await canMove(orderPage.page, previous, false), 'the first file cannot move left')
+    await button(orderPage.page, previous)
+    ok(await selected(orderPage.page, 'a.txt', 'index'), 'pressing a disabled arrow keeps the first staged entry selected')
+    await button(orderPage.page, next)
+    await until(() => selected(orderPage.page, 'nested/item.txt', 'worktree'), 'nested row selected')
+    ok(await titleIs(orderPage.page, '.diff-pane .sheet-title', 'nested/item.txt'), 'the next inline diff is the visible directory-first row')
+    await button(orderPage.page, next)
+    await until(() => selected(orderPage.page, 'a.txt', 'worktree'), 'working-tree a selected')
+    await until(() => orderPage.page.evaluate(() => document.querySelector('.diff-pane .sheet-body')?.innerText.includes('working copy only')), 'working-tree contents')
+    ok(true, 'two entries for the same path keep separate selection and diff contents')
+    await button(orderPage.page, next)
+    await until(() => canMove(orderPage.page, next, false), 'last Changes entry')
+    ok(await selected(orderPage.page, 'zz-tail.txt', 'worktree'), 'the last file cannot move right or wrap')
+    await button(orderPage.page, '.tree-dir[title="nested"]')
+    await button(orderPage.page, previous)
+    await until(() => selected(orderPage.page, 'a.txt', 'worktree'), 'previous is working a')
+    await button(orderPage.page, previous)
+    await until(() => selected(orderPage.page, 'a.txt', 'index'), 'previous skips collapsed nested files')
+    ok(true, 'file navigation skips hidden rows when a directory is collapsed')
+
+    SETTINGS.openChangesDiffInTab = true
+    await orderPage.page.click(row('a.txt'))
+    await until(() => selected(orderPage.page, 'a.txt', 'worktree').then((on) => on && orderPage.page.$('.diff-pane .sheet-head').then((head) => !head)), 'detached working-tree selection')
+    const detachedOrder = await openPage({ doc: readFileSync(wt.file, 'utf8') })
+    await until(() => canMove(detachedOrder.page, previous, true), 'working-tree tab navigation')
+    const compare = () => detachedOrder.page.evaluate(() => [...document.querySelectorAll('.dv-bar .segmented button')].find((el) => el.textContent === 'Compare')?.click())
+    await detachedOrder.page.waitForFunction(() => [...document.querySelectorAll('.dv-bar button')].some((el) => el.textContent === 'Compare'))
+    await compare()
+    await detachedOrder.page.waitForSelector('.cmp-nav [aria-label="Next change"]')
+    ok(await canMove(detachedOrder.page, next, true), 'Compare keeps hunk navigation beside the file arrows')
+    const beforeTabArrow = opens().length
+    await button(detachedOrder.page, previous)
+    await until(() => opens().length === beforeTabArrow + 1, 'previous file focuses its detached tab')
+    await until(() => selected(orderPage.page, 'a.txt', 'index'), 'origin selects the opened staged entry')
+    ok(lastTab()?.file === st.file && await titleIs(detachedOrder.page, '.sheet-title', 'a.txt'), 'detached navigation focuses the existing staged tab and updates the originating Changes selection')
+    const stagedOrder = await openPage({ doc: readFileSync(st.file, 'utf8') })
+    await until(() => canMove(stagedOrder.page, next, true), 'staged tab navigation')
+    ok(await canMove(stagedOrder.page, previous, false), 'the first detached diff disables its left arrow')
+    const beforeRight = opens().length
+    await button(stagedOrder.page, next)
+    await until(() => opens().length === beforeRight + 1, 'next file focuses its detached tab')
+    ok(lastTab()?.file === wt.file, 'the detached right arrow skips the hidden directory and reuses the working-tree tab')
+    await until(() => selected(orderPage.page, 'a.txt', 'worktree'), 'origin selects the opened working-tree entry')
+    await orderPage.page.bringToFront()
+    await orderPage.page.reload()
+    await tab(orderPage.page, 'Commit')
+    await until(() => selected(orderPage.page, 'a.txt', 'worktree'), 'selection restored after the full editor resumes')
+    ok(!await orderPage.page.$('.diff-pane .sheet-head'), 'a recreated full editor remembers the detached selection without reopening a preview')
+
+    // Refresh removes the active entry rather than treating the other version of that path as selected.
+    g('restore', '--worktree', 'a.txt')
+    await showVisible(detachedOrder.page)
+    await until(() => body(detachedOrder.page).then((s) => s.includes('No changes in the working tree')), 'removed detached entry')
+    await until(() => canMove(detachedOrder.page, next, false), 'removed detached entry disables file navigation')
+    ok(await canMove(detachedOrder.page, previous, false), 'a vanished detached entry has no neighbors even if the same path is staged')
+    await orderPage.page.bringToFront()
+    await button(orderPage.page, '#toolbar button[aria-label="Refresh"]')
+    await until(() => orderPage.page.$(row('a.txt')).then((item) => !item), 'working-tree row removed')
+    ok(!(await selected(orderPage.page, 'a.txt', 'index')), 'the list does not silently select the staged version when the working entry disappears')
+    await stagedOrder.page.close()
+    await detachedOrder.page.close()
+    await orderPage.page.close()
+
+    delete SETTINGS.openChangesDiffInTab
+    rmSync(path.join(repo, 'nested'), { recursive: true })
+    g('restore', '--staged', '--worktree', 'a.txt')
+    const oneFile = await openPage({ file: 'sidebar.html', shell: false, pin: REPO })
+    await tab(oneFile.page, 'Changes')
+    await oneFile.page.waitForSelector(row('zz-tail.txt'))
+    await button(oneFile.page, row('zz-tail.txt'))
+    await oneFile.page.waitForSelector('.sheet .changes-file-nav')
+    ok(await canMove(oneFile.page, previous, false) && await canMove(oneFile.page, next, false), 'an inline sidebar diff with one file disables both arrows')
+    await oneFile.page.close()
+    rmSync(path.join(repo, 'zz-tail.txt'))
+
     // a working-tree tab stays current (R8-S1, R8-S2)
     write('a.txt', 'one\nTWO\nthree\nfour\n')
     const live = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }) })
@@ -1335,9 +1444,10 @@ try {
     // a row shown before the remote moved: Detach keeps that row's project, not the one now
     await until(() => f2.page.evaluate(() => (document.querySelector('.sheet .sheet-close')?.click(), !document.querySelector('.sheet'))), 'sheet closed 1')
     await until(() => f2.page.$('#main .pipe-row'), 'rows 6b', 6000)
-    projNow = { provider: 'gitlab', host: 'gitlab.example', path: 'g/moved' }
     holdFirst = 1500
     await f2.page.click('#main .pipe-row')
+    // the remote moves once the row is pressed: a list poll in between would draw rows of the moved project
+    projNow = { provider: 'gitlab', host: 'gitlab.example', path: 'g/moved' }
     await until(() => f2.page.$('.sheet .detach-btn'), 'Detach on a row from before the move')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')

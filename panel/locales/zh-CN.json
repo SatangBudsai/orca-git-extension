@@ -405,6 +405,8 @@
   "Wrap": "换行",
   "Previous change": "上一处更改",
   "Next change": "下一处更改",
+  "Previous file": "上一个文件",
+  "Next file": "下一个文件",
   "Open file": "打开文件",
   "Open {file} in the editor": "在编辑器中打开 {file}",
   "Unified": "合并视图",
