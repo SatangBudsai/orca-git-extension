@@ -203,10 +203,14 @@ try {
   // ---------- the default: the inline preview, as before ----------
   {
     const full = await openFull()
+    await sleep(600)
+    const clickFrom = full.calls.length
     await full.page.click(row('a.txt', false))
     await until(() => paneShows(full.page, 'a.txt'), 'inline pane').then(() => ok(true, 'default, full tab: a click shows the diff in the pane'), () => ok(false, 'default, full tab: a click shows the diff in the pane'))
     await sleep(400)
     ok(!detaches(full.calls).length, 'default, full tab: nothing is detached', JSON.stringify(detaches(full.calls)))
+    const extra = full.calls.slice(clickFrom).filter((c) => c.n.startsWith('changes.') || c.n === 'tab.detach').map((c) => c.n)
+    ok(!extra.length, 'default, full tab: a click asks for the diff and sends no tab or selection request', extra.join(', '))
     ok(!full.errors.length, 'default, full tab: no page errors', full.errors.join(' | '))
     await full.page.close()
     const side = await openSide()
@@ -314,7 +318,9 @@ try {
     }
     {
       const bb = detaches(full.calls).length
-      await full.page.click(row('a.txt', false), { button: 'right' })
+      // the reset above redraws the list: right click the row as it is drawn once that is done
+      await until(() => full.page.$(row('n.txt', false)), 'n.txt back under Changes').catch(() => {})
+      await until(() => full.page.click(row('a.txt', false), { button: 'right' }).then(() => true, () => false), 'right click a.txt')
       await sleep(400)
       ok(detaches(full.calls).length === bb && !!(await full.page.$('.menu')), 'a right click opens the file menu and no tab')
       await full.page.keyboard.press('Escape')

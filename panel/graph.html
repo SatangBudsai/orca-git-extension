@@ -7004,8 +7004,11 @@ function diffFromSpec(spec) {
   let untracked = false
   const { nav, refresh } = detachedChangesNav(spec)
   const whole = { ref: staged ? ':' : '', live: true, fileNav: nav, empty: staged ? t('No staged changes for {file}', { file }) : t('No changes in the working tree for {file}', { file }) }
+  let listedAt = 0
+  let lastSt = null
   const loader = async () => {
-    refresh()
+    // the list around this file: read when the tab is shown and before a move; the 4-second re-read asks for it at most every 15 seconds
+    if (Date.now() - listedAt > 15000) (listedAt = Date.now()), refresh()
     const off = (v) => actions.forEach((b) => (b.disabled = v))
     const { state: st, untracked: u } = await call('fileStatus', { file }).catch((e) => {
       off(true)
@@ -7013,7 +7016,12 @@ function diffFromSpec(spec) {
     })
     // the file actions are on only while a change is on screen (the name may even be a folder now), and act
     // on the file as the diff on screen read it
-    if (!(staged ? ['staged', 'both'] : ['modified', 'both', 'untracked']).includes(st)) return off(true), ''
+    if (!(staged ? ['staged', 'both'] : ['modified', 'both', 'untracked']).includes(st)) {
+      if (lastSt !== st) (listedAt = Date.now()), refresh() // the file left this side: its arrows follow at once
+      lastSt = st
+      return off(true), ''
+    }
+    lastSt = st
     const d = await call('diff', { file, staged, untracked: !staged && !!u }).catch((e) => {
       off(true)
       throw e
@@ -7619,8 +7627,10 @@ function markSelected(row, record = !refilling) {
   row.parentElement?.closest('.view, .changes-list')?.querySelectorAll('.item.sel').forEach((r) => r.classList.remove('sel'))
   row.classList.add('sel')
   if (record) {
+    // only a selection that came from a tab is remembered by the worker: a plain click with nothing detached sends nothing more
+    const wasDetached = state.changesSel?.detached
     state.changesSel = changeOfRow(row)
-    if (window.orca?.shell) request('changes.select', { repo: changesRepo(), source: changesSource, clear: true }).catch(() => {})
+    if (wasDetached && window.orca?.shell) request('changes.select', { repo: changesRepo(), source: changesSource, clear: true }).catch(() => {})
   }
 }
 
