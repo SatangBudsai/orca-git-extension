@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "git-control",
   "name": "Git Control",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "description": "A Git client inside Orca, with AI: commit graph, commits, merges with a side-by-side conflict resolver, interactive rebase, stashes and worktrees; GitHub, GitLab and Bitbucket Cloud merge requests (approve, merge in the background, AI review before you open one) and every branch's pipelines (GitHub Actions, GitLab CI, Bitbucket Pipelines); Repo Overview for many repos at once (grouped like Orca, fetch, pull, push and tag them together). Works on projects on your SSH servers too. Uses your existing Git login. In a full tab and the right sidebar.",
   "license": "MIT",
   "author": {
@@ -130,7 +130,7 @@
       {
         "key": "openChangesDiffInTab",
         "title": "Open Changes diffs in their own tabs",
-        "description": "Click an unstaged or untracked file in Changes to open or focus its diff tab. The inline preview is used when this is off or the tab cannot open.",
+        "description": "One click on a file in Changes (unstaged, untracked, staged, deleted or renamed) opens its diff in its own Orca tab, or brings back the one already open, like Detach. This creates small files in .git-control/ in the repository, which Git ignores. Conflicted files still open the conflict resolver. The inline preview is used when this is off, in Orca's web client, or when the tab cannot open.",
         "type": "boolean",
         "default": false
       }

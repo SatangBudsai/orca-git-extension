@@ -6497,6 +6497,8 @@ Click to open Git Control`
     }
     return result
   })
+  // the panel reads the setting ahead, so a click with it off sends nothing first; off when it cannot be read
+  orca.panels.handle('ui.changesDiffInTab', async () => ({ on: (await orca.host.call('settings.get', {}).catch(() => null))?.settings?.openChangesDiffInTab === true }))
   orca.panels.handle('tab.verify', ({ desc } = {}) => verifyTab(desc))
   orca.panels.handle('tab.touch', async ({ repo, folder, key } = {}) => touchTab({ repo: reqPath(repo, 'repo'), folder, key }))
 
