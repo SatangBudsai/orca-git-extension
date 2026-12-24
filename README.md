@@ -12,7 +12,7 @@ the Git login you already have (or `gh` / `glab` when they are set up), so there
 1. Install **Git Control** from Orca's plugin marketplace (Settings → Plugins), or from this repository's Git URL.
 2. Open a project that is a Git repository.
 3. Click **Git** in the status bar (or run **Git: Open Git Control**) for the full tab, or open the
-   **Git Control** panel (layers icon) in the right sidebar.
+   **Git Control** panel (branch icon, like **Git** in the status bar) in the right sidebar.
 
 Requires Orca 1.4.248 or later and `git` on your PATH (and on your servers, for projects there; see
 [Projects on a server](#projects-on-a-server-ssh)).
