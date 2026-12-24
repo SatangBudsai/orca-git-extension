@@ -405,6 +405,8 @@
   "Wrap": "ตัดบรรทัด",
   "Previous change": "การเปลี่ยนแปลงก่อนหน้า",
   "Next change": "การเปลี่ยนแปลงถัดไป",
+  "Previous file": "ไฟล์ก่อนหน้า",
+  "Next file": "ไฟล์ถัดไป",
   "Open file": "เปิดไฟล์",
   "Open {file} in the editor": "เปิด {file} ในเอดิเตอร์",
   "Unified": "Unified",

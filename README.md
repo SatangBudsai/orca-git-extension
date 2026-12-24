@@ -228,6 +228,8 @@ To open a diff with one click, enable **Open Changes diffs in their own tabs** i
 **Settings → Plugins → Git Control**. This applies to unstaged and untracked files in **Changes**
 in both the full tab and sidebar. The setting is off by default. The inline preview is used when
 the setting is off or the tab cannot open. Arrow keys in the full tab still move through previews.
+In a Changes diff, **Previous file** and **Next file** follow the visible file order in the list,
+including staged and working-tree entries for the same path. They stop at the first and last file.
 
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,

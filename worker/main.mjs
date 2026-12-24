@@ -6448,14 +6448,54 @@ Click to open Git Control`
   })
   orca.panels.handle('shell.open', async ({ url } = {}) => ({ opened: await openInBrowser(String(url || '')) }))
   orca.panels.handle('tab.open', async ({ repo } = {}) => openGraphTab(reqPath(repo, 'repo')))
+  // A detached local diff follows the layout of the Changes surface that opened it. The status itself is read live.
+  const changesLayouts = new Map()
+  const saveChangesLayout = ({ repo, source, layout }, activate = false) => {
+    if (source !== 'commit' && source !== 'sidebar') return
+    if (typeof repo !== 'string' || !layout || !Array.isArray(layout.collapsed)) return
+    const entry = changesLayouts.get(repo) || { source, selected: {} }
+    entry[source] = { tree: layout.tree === true, folded: layout.folded || {}, collapsed: layout.collapsed }
+    if (activate) entry.source = source
+    remember(changesLayouts, repo, entry, 60)
+  }
+  const selectChange = (repo, sheet, source = changesLayouts.get(repo)?.source, notify = true) => {
+    const entry = changesLayouts.get(repo)
+    if (entry && (source === 'commit' || source === 'sidebar') && ['worktree', 'index'].includes(sheet?.kind) && typeof sheet.file === 'string') {
+      const change = { kind: sheet.kind, file: sheet.file }
+      entry.selected[source] = change
+      if (notify) orca.panels.post?.('changes.selected', { repo, source, sheet: change })
+    }
+  }
+  orca.panels.handle('changes.layout', ({ repo, source, layout } = {}) => {
+    const locator = toLocator(reqPath(repo, 'repo'))
+    if (layout) saveChangesLayout({ repo: locator, source, layout })
+    const entry = changesLayouts.get(locator)
+    return entry?.[entry.source] || null
+  })
+  orca.panels.handle('changes.select', ({ repo, sheet, source, clear } = {}) => {
+    const locator = toLocator(reqPath(repo, 'repo'))
+    if (source === 'commit' || source === 'sidebar') {
+      const selected = changesLayouts.get(locator)?.selected
+      if (clear && selected) delete selected[source]
+      return selected?.[source] || null
+    }
+    selectChange(locator, sheet)
+  })
   // one detach at a time: two at once for one item would both find no file and write two
   // one tab folder at a time (detachTab queues by folder): two Detaches never write the same file together
-  orca.panels.handle('tab.detach', async ({ repo, folder, sheet, label, fromChangesClick } = {}) => {
+  orca.panels.handle('tab.detach', async ({ repo, folder, sheet, label, fromChangesClick, changesNavigation, changes } = {}) => {
     if (fromChangesClick) {
       const settings = await orca.host.call('settings.get', {}).catch(() => null)
       if (settings?.settings?.openChangesDiffInTab !== true) return { opened: false }
     }
-    return detachTab({ repo: reqPath(repo, 'repo'), folder, sheet, label })
+    const path = reqPath(repo, 'repo')
+    if (changes) saveChangesLayout(changes, true)
+    const result = await detachTab({ repo: path, folder, sheet, label })
+    if (result.opened) {
+      if (changesNavigation) selectChange(toLocator(path), sheet)
+      else if (changes) selectChange(changes.repo, sheet, changes.source, false)
+    }
+    return result
   })
   orca.panels.handle('tab.verify', ({ desc } = {}) => verifyTab(desc))
   orca.panels.handle('tab.touch', async ({ repo, folder, key } = {}) => touchTab({ repo: reqPath(repo, 'repo'), folder, key }))
