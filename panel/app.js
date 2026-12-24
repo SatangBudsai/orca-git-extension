@@ -302,7 +302,7 @@ async function request(name, input, timeoutMs = 30000) {
 }
 // The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
 const AHEAD_KEEPS = new Set([
-  'answer.part', 'ui.language', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'servers.repos', 'repos.overview',
+  'answer.part', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'servers.repos', 'repos.overview',
   'repo.resolve', 'repo.inside', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
@@ -4850,6 +4850,26 @@ const HUNK_UNSTAGE = [{ label: t('Unstage'), icon: 'minus', args: { cached: true
    ========================================================================= */
 const treeIndent = (depth) => ({ paddingLeft: `${16 + depth * 16}px` })
 let openingChangesDiff = null
+/*
+ * The "Open Changes diffs in their own tabs" setting (openChangesDiffInTab), read when the page starts, when it
+ * is shown again and as a file row is pressed: a click in the default (off) sends no request first, and a change
+ * made in Orca's settings counts from the next click.
+ */
+let changesDiffInTab = false
+let changesDiffRead = null
+function readChangesDiffSetting() {
+  if (!hasOrca || DETACHED) return Promise.resolve(changesDiffInTab)
+  return (changesDiffRead ||= request('ui.changesDiffInTab', {}, 10000)
+    .then((r) => (changesDiffInTab = r?.on === true), () => changesDiffInTab)
+    .finally(() => (changesDiffRead = null)))
+}
+fullTab(() => {
+  readChangesDiffSetting()
+  onShown(readChangesDiffSetting)
+  window.addEventListener('focus', readChangesDiffSetting)
+  document.addEventListener('pointerdown', (e) => e.button === 0 && e.target.closest?.('.item[data-path]') && readChangesDiffSetting(), true)
+})
+const changesDiffsOpening = new Set() // repository, kind and file of each tab being opened: a double click opens one
 
 function fileRow(f, { staged, onClick, actions, depth }) {
   const letter = f.conflict ? 'U' : f.untracked ? '?' : staged ? f.x : f.y === '.' ? f.x : f.y
@@ -4868,26 +4888,47 @@ function fileRow(f, { staged, onClick, actions, depth }) {
   )
 }
 
-async function openChangesDiff(f, event) {
-  const sheet = { kind: 'worktree', file: f.path }
+/**
+ * A click on a file in Changes: its working-tree diff, or for a row under Staged its staged diff. With the
+ * setting on, a plain mouse click (no Ctrl, Shift, Alt or Meta) opens it in its own tab through Detach, or brings
+ * back the tab already open for it; modified clicks, the arrow keys and a redraw keep the inline preview, as does
+ * a page that cannot open Orca tabs and a tab that could not be opened. The repository is the one shown at the click.
+ */
+async function openChangesDiff(f, event, staged = false) {
+  const sheet = { kind: staged ? 'index' : 'worktree', file: f.path }
   const selection = state.changesSel
   // A redraw must not refill the preview while a click is opening this diff.
   if (refilling && openingChangesDiff === selection) return
   // Redraw and arrow navigation both use synthetic clicks and keep the preview behavior.
-  if (event.isTrusted && canDetach()) {
+  const plain = event?.isTrusted && event.detail > 0 && event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
+  if (plain && !refilling && canDetach()) {
     const generation = repoGeneration
-    const current = () => generation === repoGeneration && state.tab === 'changes' && state.changesSel === selection
-    openingChangesDiff = selection
-    try {
-      if (await openDetached({ sheet, label: diffLabel(sheet) }, { fromChangesClick: true })) {
-        if (current()) document.querySelector('#main .diff-pane')?._empty?.()
-        return
+    const repo = state.repo
+    // the setting asked as the row was pressed: wait a moment for that answer (the inline preview is the safe side)
+    if (changesDiffRead) await Promise.race([changesDiffRead, new Promise((r) => setTimeout(r, 500))])
+    if (generation !== repoGeneration) return // another repository came meanwhile: its list is drawn anew
+    if (changesDiffInTab) {
+      const key = JSON.stringify([repo, sheet.kind, sheet.file])
+      if (changesDiffsOpening.has(key)) return // the same file is already being opened: one tab
+      const current = () => generation === repoGeneration && state.tab === 'changes' && state.changesSel === selection
+      changesDiffsOpening.add(key)
+      openingChangesDiff = selection
+      try {
+        if (await openDetached({ sheet, label: diffLabel(sheet) }, { fromChangesClick: true })) {
+          if (current()) {
+            document.querySelector('#main .diff-pane')?._empty?.()
+            state.changesSel = null // in its own tab now: a redraw does not show it in the pane again
+          }
+          return
+        }
+      } finally {
+        changesDiffsOpening.delete(key)
+        if (openingChangesDiff === selection) openingChangesDiff = null
       }
-    } finally {
-      if (openingChangesDiff === selection) openingChangesDiff = null
+      if (!current()) return
     }
-    if (!current()) return
   }
+  if (staged) return showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path], single: true })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }, { ref: ':', spec: sheet })
   return showDiff(
     f.path,
     () => call('diff', { file: f.path, untracked: f.untracked }),
@@ -5175,7 +5216,7 @@ async function viewChanges() {
         fileRow(f, {
           staged: true,
           depth,
-          onClick: () => showDiff(f.path, () => call('diff', { file: f.path, staged: true }), [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path], single: true })))], HUNK_UNSTAGE, { old: 'HEAD', new: ':' }, { ref: ':', spec: { kind: 'index', file: f.path } }),
+          onClick: (e) => openChangesDiff(f, e, true),
           actions: [iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)), iconBtn('minus', t('Unstage'), () => run('unstage', { files: [f.path], single: true }))]
         }),
       (inside) => [iconBtn('minus', t('Unstage'), () => run('unstage', { files: paths(inside) }))]

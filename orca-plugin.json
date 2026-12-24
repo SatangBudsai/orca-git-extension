@@ -130,7 +130,7 @@
       {
         "key": "openChangesDiffInTab",
         "title": "Open Changes diffs in their own tabs",
-        "description": "Click an unstaged or untracked file in Changes to open or focus its diff tab. The inline preview is used when this is off or the tab cannot open.",
+        "description": "One click on a file in Changes (unstaged, untracked, staged, deleted or renamed) opens its diff in its own Orca tab, or brings back the one already open, like Detach. This creates small files in .git-control/ in the repository, which Git ignores. Conflicted files still open the conflict resolver. The inline preview is used when this is off, in Orca's web client, or when the tab cannot open.",
         "type": "boolean",
         "default": false
       }

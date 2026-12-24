@@ -225,9 +225,12 @@ repository a line in `.git/info/exclude` keeps that folder out of `git status`. 
 files there that were not used (opened or shown) for 7 days.
 
 To open a diff with one click, enable **Open Changes diffs in their own tabs** in Orca's
-**Settings → Plugins → Git Control**. This applies to unstaged and untracked files in **Changes**
-in both the full tab and sidebar. The setting is off by default. The inline preview is used when
-the setting is off or the tab cannot open. Arrow keys in the full tab still move through previews.
+**Settings → Plugins → Git Control**. This applies to unstaged, untracked, staged, deleted and renamed
+files in **Changes**, in both the full tab and the sidebar; a file with staged and unstaged changes opens
+the side you clicked, and a conflicted file still opens the conflict resolver. Like Detach, it writes the
+tab files in `.git-control/`. The setting is off by default. The inline preview is used when the setting
+is off, in Orca's web client, or when the tab cannot open. Ctrl+click or Shift+click and the arrow keys in
+the full tab still show the inline preview.
 
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
