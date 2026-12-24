@@ -6450,7 +6450,15 @@ Click to open Git Control`
   orca.panels.handle('tab.open', async ({ repo } = {}) => openGraphTab(reqPath(repo, 'repo')))
   // one detach at a time: two at once for one item would both find no file and write two
   // one tab folder at a time (detachTab queues by folder): two Detaches never write the same file together
-  orca.panels.handle('tab.detach', ({ repo, folder, sheet, label } = {}) => detachTab({ repo: reqPath(repo, 'repo'), folder, sheet, label }))
+  orca.panels.handle('tab.detach', async ({ repo, folder, sheet, label, fromChangesClick } = {}) => {
+    if (fromChangesClick) {
+      const settings = await orca.host.call('settings.get', {}).catch(() => null)
+      if (settings?.settings?.openChangesDiffInTab !== true) return { opened: false }
+    }
+    return detachTab({ repo: reqPath(repo, 'repo'), folder, sheet, label })
+  })
+  // the panel reads the setting ahead, so a click with it off sends nothing first; off when it cannot be read
+  orca.panels.handle('ui.changesDiffInTab', async () => ({ on: (await orca.host.call('settings.get', {}).catch(() => null))?.settings?.openChangesDiffInTab === true }))
   orca.panels.handle('tab.verify', ({ desc } = {}) => verifyTab(desc))
   orca.panels.handle('tab.touch', async ({ repo, folder, key } = {}) => touchTab({ repo: reqPath(repo, 'repo'), folder, key }))
 

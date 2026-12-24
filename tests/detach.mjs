@@ -843,6 +843,73 @@ try {
     await full.page.close()
     g('reset', '-q', 'a.txt')
 
+    // Real row clicks can open diffs directly from either surface. Synthetic row clicks
+    // used by the full tab to refill its preview and move between rows must stay inline.
+    write('new-click.txt', 'untracked click diff\n')
+    write('b.txt', 'staged click diff\n')
+    g('add', 'b.txt')
+    const row = (file, staged = '0') => `#main .item[data-path="${file}"][data-staged="${staged}"] .file-name`
+    const changesPage = async (file, shell = true) => {
+      const doc = file === 'graph.html' ? JSON.stringify({ repo: REPO }) : null
+      const panel = await openPage({ file, shell, doc, pin: REPO })
+      await tab(panel.page, doc ? 'Commit' : 'Changes')
+      await panel.page.waitForSelector(row('new-click.txt'))
+      return panel
+    }
+    const clickLayer = async (panel, file, expectedKind, staged = '0') => {
+      const count = opens().length
+      const reads = panel.log.filter((n) => n === 'git:diff').length
+      await panel.page.click(row(file, staged))
+      await until(() => opens().length === count + 1, `open ${file} directly`)
+      const desc = lastTab()
+      ok(desc?.sheet?.kind === expectedKind && desc.sheet.file === file && panel.log.filter((n) => n === 'git:diff').length === reads, `a click opens the ${file} tab without requesting an inline diff`)
+      return desc.file
+    }
+    const direct = await changesPage('graph.html')
+    const inline = '.diff-pane .sheet-body'
+    const nBefore = opens().length
+    await direct.page.click(row('a.txt'))
+    await direct.page.waitForSelector(`${inline} .dv`)
+    ok(opens().length === nBefore, 'the default setting keeps worktree diffs inline')
+    SETTINGS.openChangesDiffInTab = true
+    const directA = await clickLayer(direct, 'a.txt', 'worktree')
+    await until(() => direct.page.evaluate(() => !document.querySelector('.diff-pane .sheet-head')), 'pane cleared after direct open')
+    ok(directA === wt.file && await clickLayer(direct, 'a.txt', 'worktree') === directA, 'repeated clicks use the same file as manual Detach')
+
+    const requests = () => direct.log.filter((n) => n === 'tab.detach').length
+    const beforeNavigation = requests()
+    await direct.page.keyboard.press('ArrowDown')
+    await direct.page.waitForSelector(`${inline} .dv`)
+    const beforeRefresh = direct.log.filter((n) => n === 'git:diff').length
+    await direct.page.keyboard.press('F5')
+    await until(() => direct.log.filter((n) => n === 'git:diff').length > beforeRefresh, 'refresh refills the preview')
+    ok(requests() === beforeNavigation, 'arrow navigation and refresh do not request a tab')
+    const stagedDesc = await clickLayer(direct, 'b.txt', 'index', '1')
+    ok(!!stagedDesc && requests() === beforeNavigation + 1, 'a staged file opens its staged diff in a tab while the setting is on')
+    await direct.page.close()
+
+    const sidebar = await changesPage('sidebar.html')
+    await clickLayer(sidebar, 'new-click.txt', 'worktree')
+    // A real CLI open failure takes the same path back to the existing inline sheet.
+    writeFileSync(OPEN_FAIL, '')
+    try {
+      await sidebar.page.click(row('a.txt'))
+      await sidebar.page.waitForSelector('.sheet .sheet-body .dv')
+      ok((await sidebar.page.$eval('.sheet .sheet-title', (el) => el.textContent)) === 'a.txt', 'an open failure falls back to the inline diff in the sidebar')
+    } finally {
+      rmSync(OPEN_FAIL, { force: true })
+    }
+    await sidebar.page.close()
+
+    const webChanges = await changesPage('sidebar.html', false)
+    await webChanges.page.click(row('new-click.txt'))
+    await webChanges.page.waitForSelector('.sheet .sheet-body .dv')
+    ok(!webChanges.log.includes('tab.detach'), 'the web client previews changes inline even with the setting on')
+    await webChanges.page.close()
+    delete SETTINGS.openChangesDiffInTab
+    g('restore', '--staged', '--worktree', 'b.txt')
+    rmSync(path.join(repo, 'new-click.txt'))
+
     // a working-tree tab stays current (R8-S1, R8-S2)
     write('a.txt', 'one\nTWO\nthree\nfour\n')
     const live = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }) })

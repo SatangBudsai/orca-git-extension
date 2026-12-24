@@ -126,6 +126,13 @@
         "description": "When you switch projects while looking at Git Control, open that project's Git Control too. Off: Git Control opens only from the status bar.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "openChangesDiffInTab",
+        "title": "Open Changes diffs in their own tabs",
+        "description": "One click on a file in Changes (unstaged, untracked, staged, deleted or renamed) opens its diff in its own Orca tab, or brings back the one already open, like Detach. This creates small files in .git-control/ in the repository, which Git ignores. Conflicted files still open the conflict resolver. The inline preview is used when this is off, in Orca's web client, or when the tab cannot open.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "commands": [
