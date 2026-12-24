@@ -7037,6 +7037,7 @@ const HUNK_UNSTAGE = [{ label: t('Unstage'), icon: 'minus', args: { cached: true
    Changes
    ========================================================================= */
 const treeIndent = (depth) => ({ paddingLeft: `${16 + depth * 16}px` })
+let openingChangesDiff = null
 
 function fileRow(f, { staged, onClick, actions, depth }) {
   const letter = f.conflict ? 'U' : f.untracked ? '?' : staged ? f.x : f.y === '.' ? f.x : f.y
@@ -7052,6 +7053,36 @@ function fileRow(f, { staged, onClick, actions, depth }) {
     dir && h('span', { class: 'file-dir grow' }, dir),
     !dir && h('span', { class: 'grow' }),
     h('div', { class: 'hover-actions', onClick: (e) => e.stopPropagation() }, actions)
+  )
+}
+
+async function openChangesDiff(f, event) {
+  const sheet = { kind: 'worktree', file: f.path }
+  const selection = state.changesSel
+  // A redraw must not refill the preview while a click is opening this diff.
+  if (refilling && openingChangesDiff === selection) return
+  // Redraw and arrow navigation both use synthetic clicks and keep the preview behavior.
+  if (event.isTrusted && canDetach()) {
+    const generation = repoGeneration
+    const current = () => generation === repoGeneration && state.tab === 'changes' && state.changesSel === selection
+    openingChangesDiff = selection
+    try {
+      if (await openDetached({ sheet, label: diffLabel(sheet) }, { fromChangesClick: true })) {
+        if (current()) document.querySelector('#main .diff-pane')?._empty?.()
+        return
+      }
+    } finally {
+      if (openingChangesDiff === selection) openingChangesDiff = null
+    }
+    if (!current()) return
+  }
+  return showDiff(
+    f.path,
+    () => call('diff', { file: f.path, untracked: f.untracked }),
+    [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
+    f.untracked ? undefined : HUNK_STAGE,
+    { old: f.untracked ? null : ':', new: '' },
+    { ref: '', spec: sheet }
   )
 }
 
@@ -7349,15 +7380,7 @@ async function viewChanges() {
       (f, depth) =>
         fileRow(f, {
           depth,
-          onClick: () =>
-            showDiff(
-              f.path,
-              () => call('diff', { file: f.path, untracked: f.untracked }),
-              [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
-              f.untracked ? undefined : HUNK_STAGE,
-              { old: f.untracked ? null : ':', new: '' },
-              { ref: '', spec: { kind: 'worktree', file: f.path } }
-            ),
+          onClick: (e) => openChangesDiff(f, e),
           actions: [
             iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)),
             iconBtn('undo', t('Discard changes'), () => discard([f])),
@@ -7387,7 +7410,7 @@ async function viewChanges() {
 function markSelected(row) {
   row.parentElement?.closest('.view, .changes-list')?.querySelectorAll('.item.sel').forEach((r) => r.classList.remove('sel'))
   row.classList.add('sel')
-  if (row.dataset.path) state.changesSel = { path: row.dataset.path, staged: row.dataset.staged }
+  if (!refilling && row.dataset.path) state.changesSel = { path: row.dataset.path, staged: row.dataset.staged }
 }
 document.addEventListener('keydown', (e) => {
   if (state.tab !== 'changes' || !IN_TAB || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
@@ -14257,13 +14280,25 @@ function onShown(fn) {
   window.addEventListener('resize', check)
   new ResizeObserver(check).observe(document.documentElement)
 }
+const canDetach = () => !!window.orca?.shell && !(DETACHED && !state.sheets.length)
+
+async function openDetached({ sheet, label }, options) {
+  try {
+    const result = await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : state.folder?.path, sheet, label, ...options })
+    return result?.opened === true
+  } catch (e) {
+    toast(t('The tab could not be opened: {error}', { error: e.message }), 'error')
+    return false
+  }
+}
+
 /**
  * Detach: this view in its own Orca tab. `getDesc()` gives `{ sheet, label }`; `onDone(desc)` closes the
  * view here and checks that it still shows the same item. Null where Orca opens no editor tabs (its web
  * client gives no `shell`) and on a detached tab's own view.
  */
 function detachBtn(getDesc, onDone) {
-  if (!window.orca?.shell || (DETACHED && !state.sheets.length)) return null
+  if (!canDetach()) return null
   const btn = iconBtn(
     'detach',
     t('Detach into its own tab'),
@@ -14273,9 +14308,7 @@ function detachBtn(getDesc, onDone) {
       try {
         // a view still loading may need one read to describe itself (the tab then loads on its own)
         const desc = await getDesc()
-        if (!desc) return
-        await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : state.folder?.path, sheet: desc.sheet, label: desc.label })
-        onDone(desc)
+        if (desc && await openDetached(desc)) onDone(desc)
       } catch (e) {
         toast(t('The tab could not be opened: {error}', { error: e.message }), 'error')
       } finally {

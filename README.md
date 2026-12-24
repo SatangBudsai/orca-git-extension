@@ -224,6 +224,11 @@ tab group. Each tab is a small file in the `.git-control/` folder of the reposit
 repository a line in `.git/info/exclude` keeps that folder out of `git status`. Each Detach deletes the tab
 files there that were not used (opened or shown) for 7 days.
 
+To open a diff with one click, enable **Open Changes diffs in their own tabs** in Orca's
+**Settings → Plugins → Git Control**. This applies to unstaged and untracked files in **Changes**
+in both the full tab and sidebar. The setting is off by default. The inline preview is used when
+the setting is off or the tab cannot open. Arrow keys in the full tab still move through previews.
+
 ### Work by keyboard
 **Ctrl+.** opens every command by name (fetch, pull, push, stash, new branch, any tab). In the graph,
 ↑ ↓ (or j k) move, Enter opens, / searches and Esc closes. **Ctrl+Z** undoes the last action.

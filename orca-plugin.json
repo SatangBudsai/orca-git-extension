@@ -126,6 +126,13 @@
         "description": "When you switch projects while looking at Git Control, open that project's Git Control too. Off: Git Control opens only from the status bar.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "openChangesDiffInTab",
+        "title": "Open Changes diffs in their own tabs",
+        "description": "Click an unstaged or untracked file in Changes to open or focus its diff tab. The inline preview is used when this is off or the tab cannot open.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "commands": [
