@@ -234,15 +234,44 @@ try {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
   })
-  await step('Follow shows changes from task checkouts and opens the right copy of a shared filename', async () => {
+  const taskResolve = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+  const taskCleanup = async (resolve) => {
+    handlers['repo.resolve'] = resolve
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('gitx.allChanges')) localStorage.removeItem(k); window.workspaceChanged() })
+    await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app' && document.querySelector('.commit-box textarea') !== null), 'back to app')
+  }
+  await step('This repository: a task worktree opens at once as before, the task lookup runs afterwards', async () => {
+    const resolve = handlers['repo.resolve']
+    g('worktree', 'add', '-qb', 'api-task', anchor)
+    execFileSync('git', ['worktree', 'add', '-qb', 'web-task', companion], { cwd: repo2 })
+    writeFileSync(path.join(anchor, 'shared.txt'), 'from api\n')
+    writeFileSync(path.join(companion, 'shared.txt'), 'from web\n')
+    execFileSync('git', ['add', 'shared.txt'], { cwd: companion })
+    const release = gate('repo.task', anchor)
+    try {
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => { window.statusReads = []; window.workspaceChanged() })
+      // The lookup is held: the focused worktree must still be shown and usable.
+      await until(() => heldState['repo.task'] === 'asked', 'task lookup asked')
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'api' && !!document.querySelector('.commit-box textarea')), 'api shown while the lookup is held')
+      if (await page.$('#folderBar, .changes-scope, .workspace-changes')) throw new Error('task controls before the lookup answered')
+      release()
+      await until(() => page.$('.changes-scope'), 'All repositories offered')
+      if (await page.$('#folderBar')) throw new Error('a task must not add the folder bar')
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'api') throw new Error('the focused worktree changed')
+      if (!(await page.$('.changes-scope button.on:first-child'))) throw new Error('This repository is not the default')
+      // Only the focused worktree is read: the lookup neither reads the companions nor drops the read made ahead.
+      const reads = await page.evaluate(() => window.statusReads)
+      if (reads.some((r) => r !== anchor) || reads.length !== 1) throw new Error('status reads: ' + reads.join())
+    } finally {
+      release()
+      await taskCleanup(resolve)
+    }
+  })
+  await step('All repositories opens the right copy of a shared filename, and Follow returns to the focused worktree', async () => {
     const resolve = handlers['repo.resolve']
     try {
-      g('worktree', 'add', '-qb', 'api-task', anchor)
-      execFileSync('git', ['worktree', 'add', '-qb', 'web-task', companion], { cwd: repo2 })
-      writeFileSync(path.join(anchor, 'shared.txt'), 'from api\n')
-      writeFileSync(path.join(companion, 'shared.txt'), 'from web\n')
-      execFileSync('git', ['add', 'shared.txt'], { cwd: companion })
-      handlers['repo.resolve'] = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+      handlers['repo.resolve'] = taskResolve
       await page.evaluate(() => window.workspaceChanged())
       await clickNow('.changes-scope button:last-child')
       await until(() => page.$$eval('.workspace-changes section', (rows) => rows.length === 2 &&
@@ -251,23 +280,50 @@ try {
       if (await page.$('.commit-box')) throw new Error('commit visible across repositories')
       await page.screenshot({ path: path.join(SHOTS, 'side-workspace.png') })
       await clickNow('.workspace-changes section:last-child .item')
-      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent.includes('web') &&
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'web' &&
         document.body.innerText.includes('from web') && !document.body.innerText.includes('from api')), 'diff from web')
       await page.keyboard.press('Escape')
-    } finally {
+      await until(() => page.$('.task-pick'), 'the companion is named as shown from the task')
+      if (await page.evaluate(() => localStorage.getItem('gitx.pinnedRepo')) !== null) throw new Error('opening a companion pinned it')
+      // The same focus again keeps the companion.
+      await page.evaluate(() => window.workspaceChanged())
+      await new Promise((r) => setTimeout(r, 400))
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'web') throw new Error('the same focus left the companion')
+      // Another focus, then the task again: back to the worktree Orca focused.
       handlers['repo.resolve'] = resolve
-      await page.evaluate(() => { localStorage.removeItem('gitx.allChanges'); window.workspaceChanged() })
-      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app' && document.querySelector('.commit-box textarea') !== null), 'back to app')
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'app after a focus change')
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'api'), 'the focused worktree, not the last companion')
+    } finally {
+      await taskCleanup(resolve)
     }
   })
-  await step('a late companion status cannot populate the next workspace', async () => {
+  await step('a late task lookup or companion status cannot reach the next workspace', async () => {
     const resolve = handlers['repo.resolve']
-    const release = gate('status', anchor)
+    let release = () => {}
     try {
-      handlers['repo.resolve'] = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+      handlers['repo.resolve'] = taskResolve
       await page.evaluate(() => window.workspaceChanged())
-      await until(() => page.$eval('#repoName', (el) => el.textContent.includes('web')), 'remembered companion')
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'api'), 'api')
+      // Refresh drops the cached lookup; hold the new one and leave the task before it answers.
+      release = gate('repo.task', anchor)
+      await page.keyboard.press('F5')
+      await until(() => heldState['repo.task'] === 'asked', 'fresh lookup asked')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'app')
+      release()
+      await until(() => heldState['repo.task'] === 'answered', 'late lookup answered')
+      await new Promise((r) => setTimeout(r, 300))
+      if (await page.$('.changes-scope, .workspace-changes, #folderBar')) throw new Error('late task lookup leaked')
+      // A companion status still on its way when the task is left.
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
       await clickNow('.changes-scope button:last-child')
+      release = gate('status', companion)
+      await page.keyboard.press('F5')
       await until(() => heldState.status === 'asked' && page.$('.workspace-changes'), 'companion read held')
       handlers['repo.resolve'] = resolve
       await page.evaluate(() => window.workspaceChanged())
@@ -277,8 +333,7 @@ try {
       if (await page.$('.workspace-changes, .changes-scope, #folderBar')) throw new Error('task controls leaked')
     } finally {
       release()
-      handlers['repo.resolve'] = resolve
-      await page.evaluate(() => { localStorage.removeItem('gitx.allChanges'); window.workspaceChanged() })
+      await taskCleanup(resolve)
     }
   })
   await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {

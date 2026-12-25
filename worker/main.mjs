@@ -3746,6 +3746,7 @@ async function reposInside(dir, { fresh = false } = {}) {
 // be registered projects. Never infer membership from siblings or sourcePath.
 async function taskFolderFor(anchor) {
   try {
+    if (/^[\\/]{2}wsl(\$|\.localhost)[\\/]/i.test(anchor)) return null // WSL: Orca names its paths in Linux form
     if (!statSync(path.join(anchor, '.git')).isFile()) return null
     const r = await runProc(ORCA_BIN, ['worktree', 'show', '--worktree', `path:${anchor}`, '--json'], { timeout: 3000 })
     const task = JSON.parse(r.stdout).result.worktree
@@ -6537,11 +6538,12 @@ Click to open Git Control`
   orca.panels.handle('repos.tagPatterns', ({ repos = [] } = {}) => tagPatterns(repos.map((r) => reqPath(r, 'repo'))))
   orca.panels.handle('repos.tagPlan', (input = {}) => tagPlan({ ...input, repos: (input.repos || []).map((r) => reqPath(r, 'repo')) }))
   orca.panels.handle('repos.tagApply', (input = {}) => tagApply(input))
-  orca.panels.handle('repo.inside', async ({ path: p, fresh, followTask } = {}) => {
-    const inside = await reposInside(reqPath(p, 'path'), { fresh: !!fresh })
-    if (!followTask || !inside.isRepo || isLocator(p) || currentHost()) return inside
-    const task = await taskFolderFor(p)
-    return task ? { ...inside, task } : inside
+  orca.panels.handle('repo.inside', ({ path: p, fresh } = {}) => reposInside(reqPath(p, 'path'), { fresh: !!fresh }))
+  // The other checkouts of the Orca task focused at this local worktree, or null (SSH, WSL and
+  // paired-server workspaces, an older Orca without task fields, or anything unclear).
+  orca.panels.handle('repo.task', ({ path: p } = {}) => {
+    const anchor = reqPath(p, 'path')
+    return isLocator(p) || currentHost() ? null : taskFolderFor(anchor)
   })
   orca.panels.handle('repos.setScan', async ({ folders = '' } = {}) => {
     const value = String(folders).split(/[;\n]/).map((x) => x.trim()).filter(Boolean).join('; ')

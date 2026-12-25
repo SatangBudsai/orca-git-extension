@@ -857,6 +857,8 @@
   ".": ".",
   "Global identity: ": "Identidad global: ",
   "No profiles yet. Add one with +, then switch with one click.": "Aún no hay perfiles. Añade uno con + y cambia con un clic.",
+  "Showing {repo} from this task. Follow returns to the focused worktree when Orca focus changes.": "Mostrando {repo} de esta tarea. Seguir vuelve al worktree enfocado cuando cambia el foco de Orca.",
+  "Back to {repo}": "Volver a {repo}",
   "All repositories": "Todos los repositorios",
   "This repository": "Este repositorio",
   "Applies to every repository for your user (~/.gitconfig).": "Se aplica a todos los repositorios de tu usuario (~/.gitconfig).",

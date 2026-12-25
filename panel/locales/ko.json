@@ -857,6 +857,8 @@
   ".": ".",
   "Global identity: ": "전역 사용자 정보: ",
   "No profiles yet. Add one with +, then switch with one click.": "아직 프로필이 없습니다. +로 추가한 뒤 클릭 한 번으로 전환하세요.",
+  "Showing {repo} from this task. Follow returns to the focused worktree when Orca focus changes.": "이 작업의 {repo}을(를) 표시하고 있습니다. Orca 포커스가 바뀌면 따라가기가 포커스된 worktree로 돌아갑니다.",
+  "Back to {repo}": "{repo}(으)로 돌아가기",
   "All repositories": "모든 저장소",
   "This repository": "이 저장소",
   "Applies to every repository for your user (~/.gitconfig).": "내 사용자의 모든 저장소에 적용됩니다 (~/.gitconfig).",
