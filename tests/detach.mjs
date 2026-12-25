@@ -108,11 +108,15 @@ async function until(fn, label, ms = 8000) {
 }
 // What the newest page shows and which of its requests are still unanswered, for a wait that was missed.
 let newestPage = null
+const allCalls = [] // every request of every page, with handler start and end times
 async function missedContext() {
   if (!newestPage) return ''
   const text = await Promise.race([newestPage.page.evaluate(() => document.body.innerText).catch((e) => 'unreadable: ' + e.message), sleep(3000).then(() => 'no answer from the page')])
-  const pending = newestPage.calls.filter((c) => !c.done).map((c) => c.n)
-  return `\n      page: ${String(text).replace(/\s+/g, ' ').slice(0, 400)}\n      pending: ${JSON.stringify(pending)}`
+  const now = Date.now()
+  const pending = newestPage.calls.filter((c) => !c.done).map((c) => `${c.n} ${now - c.at} ms`)
+  // real handler calls (git, the worker) that took over 2 s, across every page: slow git shows here
+  const slowCalls = allCalls.filter((c) => c.done && c.ranAt && c.doneAt - c.ranAt > 2000).slice(-12).map((c) => `${c.n} ${c.doneAt - c.ranAt} ms`)
+  return `\n      page: ${String(text).replace(/\s+/g, ' ').slice(0, 400)}\n      pending: ${JSON.stringify(pending)}\n      slow handler calls: ${JSON.stringify(slowCalls)}`
 }
 const opens = () => readFileSync(ORCA_LOG, 'utf8').split('\n').filter((l) => l.startsWith('file open'))
 
@@ -191,6 +195,7 @@ try {
       log.push(n)
       const entry = { n, input, at: Date.now() }
       calls.push(entry)
+      allCalls.push(entry)
       if (slow.has(n)) await sleep(slow.get(n))
       if (SLOW_SEED !== null) await sleep(slowDelay())
       try {
@@ -200,6 +205,7 @@ try {
         return { error: e.message, code: e.code }
       } finally {
         entry.done = true
+        entry.doneAt = Date.now()
       }
     })
     await page.evaluateOnNewDocument(
