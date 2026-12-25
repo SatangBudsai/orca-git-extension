@@ -1407,7 +1407,7 @@ try {
       'git:pipelines': async (input) => {
         if (holdList && !input.args?.all) await sleep(holdList)
         if (holdFirst && !input.args?.all) await sleep(holdFirst, (holdFirst = 0))
-        return { ...pipeStubs['git:pipelines'](input), project: projNow, items: [run(7), run(11, { branch: '', sha: 'abcdef1234567' })] }
+        return { ...pipeStubs['git:pipelines'](input), project: input?.args?.project || projNow, items: [run(7), run(11, { branch: '', sha: 'abcdef1234567' })] }
       }
     }
     const f2 = await openPage({ doc: JSON.stringify({ repo: REPO }), width: 1300, stubs: fullStubs })
@@ -1494,6 +1494,22 @@ try {
     await until(() => dn() > n0, 'detach a row from before the move', 6000)
     const sentMv = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentMv?.sheet?.project?.path === 'g/p', 'Detach on a run still loading keeps the project its row came from', JSON.stringify(sentMv?.sheet?.project))
+    // the same, with the run's own answer in before Detach (as on a slow machine): the panel asked for the
+    // row's project, and the worker answers for the project it is asked about
+    await until(() => f2.page.evaluate(() => (document.querySelector('.sheet .sheet-close')?.click(), !document.querySelector('.sheet'))), 'sheet closed 1b')
+    projNow = PROJ
+    await until(() => f2.page.$('#main .pipe-row'), 'rows 6c', 6000)
+    const listReads = () => f2.calls.filter((c) => c.n === 'git:pipelines' && c.done).length
+    const readsBefore = listReads()
+    // the remote moves before the press, so no read the row starts can come from before the move
+    projNow = { provider: 'gitlab', host: 'gitlab.example', path: 'g/moved' }
+    await f2.page.click('#main .pipe-row')
+    await until(() => listReads() > readsBefore && body(f2.page).then((t) => t.includes('lint')), 'run drawn from its own answer')
+    n0 = dn()
+    await f2.page.click('.sheet .detach-btn')
+    await until(() => dn() > n0, 'detach a drawn row from before the move', 6000)
+    const sentMv2 = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
+    ok(sentMv2?.sheet?.project?.path === 'g/p', 'Detach on a run drawn after the remote moved keeps the project its row came from', JSON.stringify(sentMv2?.sheet?.project))
     projNow = PROJ
     await sleep(1600)
     // a branchless run detached while loading keeps its own commit
