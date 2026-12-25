@@ -1,0 +1,180 @@
+# Runs the test suites on GitHub's machines (Windows, like the owner's own computer).
+#
+# One job per browser suite, so no two browser suites ever share a machine; the quick logic
+# suites together in one job; the build check and the translation check in one job.
+# Every suite reports through its exit code; there are no automatic retries, so a flaky
+# failure stays visible.
+#
+# Left out on purpose:
+#   bitbucket-live.mjs  talks to the real api.bitbucket.org, which limits requests per address;
+#                       a shared GitHub runner address would make it fail for reasons outside the code.
+#   perf.mjs            a timing report that always exits 0, so it cannot fail a check.
+#   bench-*.mjs, promo.mjs  tools, not tests.
+#
+# Run by hand (Actions > Tests > Run workflow): optionally one suite name and a repeat count
+# from 1 to 10. Each repeat is a separate job on its own machine, so repeats run at the same time.
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, screenshots'
+        required: false
+        default: ''
+      repeat:
+        description: 'How many times to run each chosen suite, 1 to 10 (each time on its own machine)'
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  # a newer push to the same pull request cancels the older run; runs on main never cancel each other
+  group: tests-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22.22.0'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          INPUT_SUITE: ${{ github.event.inputs.suite }}
+          INPUT_REPEAT: ${{ github.event.inputs.repeat }}
+          # suite:count pairs used when nothing was chosen by hand
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 screenshots:1'
+        run: |
+          set -euo pipefail
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui screenshots "
+          repeat="${INPUT_REPEAT:-1}"
+          if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
+          if [ -n "${INPUT_SUITE:-}" ]; then
+            if [[ "$KNOWN" != *" $INPUT_SUITE "* ]] || ! [[ "$INPUT_SUITE" =~ ^[a-z-]+$ ]]; then echo "::error::unknown suite; use one of:$KNOWN"; exit 1; fi
+            spec="$INPUT_SUITE:$repeat"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            spec=""; for s in $KNOWN; do spec="$spec $s:$repeat"; done
+          else
+            spec="$DEFAULT_SPEC"
+          fi
+          items=""
+          for pair in $spec; do
+            name="${pair%%:*}"; count="${pair##*:}"
+            if [[ "$KNOWN" != *" $name "* ]] || ! [[ "$count" =~ ^[0-9]+$ ]]; then echo "::error::bad plan entry"; exit 1; fi
+            for i in $(seq 1 "$count"); do items="$items{\"suite\":\"$name\",\"copy\":$i},"; done
+          done
+          echo "matrix={\"include\":[${items%,}]}" >> "$GITHUB_OUTPUT"
+          echo "Plan: $spec"
+
+  suite:
+    needs: plan
+    name: ${{ matrix.suite }} (${{ matrix.copy }})
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up (tools, Chrome, test packages)
+        working-directory: tests
+        run: |
+          set -euo pipefail
+          node --version; git --version
+          CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe'
+          if [ -f "$CHROME" ]; then "$CHROME" --version || true; else echo "::warning::Chrome not at $CHROME"; fi
+          npm ci --no-audit --no-fund
+
+      - name: Run ${{ matrix.suite }}
+        working-directory: tests
+        env:
+          SUITE: ${{ matrix.suite }}
+          # The runner's default TEMP is the 8.3 short form (C:\Users\RUNNER~1\...), while git reports
+          # long paths, so path comparisons in the tests would fail for a reason that is not the code.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          # GitHub starts bash with -e: turn it off so one failing suite does not stop the others in this job
+          set +e -uo pipefail
+          mkdir -p ../.orca/ci/logs ../.orca/ci/shots
+          failed=""
+          run() { # run <log name> <command...>: prints and logs, remembers a failure, goes on
+            local name="$1"; shift
+            echo "::group::$name"
+            echo "> $*"
+            local start=$SECONDS
+            "$@" 2>&1 | tee "../.orca/ci/logs/$name.log"
+            local code=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            echo "$name: exit $code after $((SECONDS - start)) s"
+            if [ "$code" -ne 0 ]; then echo "::error title=$name failed::exit code $code"; failed="$failed $name"; fi
+          }
+          shots=../.orca/ci/shots
+          case "$SUITE" in
+            quick)
+              run compare-rows node compare-rows.mjs
+              run orca-cli node orca-cli.mjs
+              run worker-api-github node worker-api.mjs github
+              run worker-api-gitlab node worker-api.mjs gitlab
+              run worker-api-bitbucket node worker-api.mjs bitbucket
+              run worker-ops node worker-ops.mjs
+              run remote-ops node remote-ops.mjs
+              run bitbucket-login node bitbucket-login.mjs
+              run merge-queue node merge-queue.mjs
+              run statusbar node statusbar.mjs
+              run github-ratelimit node github-ratelimit.mjs
+              run pipelines-perf node pipelines-perf.mjs --check
+              run tag-many node tag-many.mjs
+              run ai-review-local node ai-review-local.mjs
+              run notify node notify.mjs
+              run keep-last-list node keep-last-list.mjs
+              run md node md.mjs
+              run wsl-focus node --test wsl-focus.test.mjs
+              ;;
+            build)
+              run build node ../tools/build.mjs
+              run build-unchanged git diff --exit-code --stat -- ../panel
+              run i18n node ../tools/i18n.mjs --check
+              ;;
+            e2e|zoom|mobile|sidebar|detach|diff-tabs|bitbucket|compare)
+              run "$SUITE" node "$SUITE.mjs" .. "$shots/$SUITE" ;;
+            servers-ui)
+              run servers-ui node servers-ui.mjs .. "$shots/servers-ui" ;;
+            screenshots)
+              run screenshots node screenshots.mjs .. "$shots/screenshots" ;;
+            *)
+              echo "::error::unknown suite"; exit 1 ;;
+          esac
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+          echo "All passed"
+
+      - name: Upload logs and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.suite }}-${{ matrix.copy }}-logs
+          path: .orca/ci
+          retention-days: 7
+          if-no-files-found: ignore
