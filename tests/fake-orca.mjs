@@ -7,6 +7,12 @@
 // Anything else fails.
 import fs from 'node:fs'
 const [a, b] = process.argv.slice(2)
+if (a === 'worktree' && b === 'show' && process.env.FAKE_ORCA_TASK) {
+  const worktree = JSON.parse(process.env.FAKE_ORCA_TASK)
+  if (process.argv[process.argv.indexOf('--worktree') + 1] !== 'path:' + worktree.path) process.exit(1)
+  process.stdout.write(JSON.stringify({ ok: true, result: { worktree } }))
+  process.exit(0)
+}
 // remote-ops also uses this binary for forge discovery. One fake GitLab host has an empty inbox.
 if (process.env.FAKE_GITLAB_HOST) {
   if (a === '--version') process.exit(0)

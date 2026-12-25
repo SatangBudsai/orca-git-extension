@@ -149,6 +149,15 @@ deep) and Git Control opens one of them instead of saying *Not a Git repository*
 tabs under the header, each with its branch; one click switches, and the folder opens on the one you used last.
 The repository menu and **Ctrl+.** (type its name) switch too, and Repo Overview lists them all.
 
+In the sidebar, choose **Changes → All repositories** to see changed files grouped by repository and
+branch, for a folder of repositories or, with **Follow focused workspace**, for a local multi-repo Orca task
+(the checkouts Orca lists for the task, including companions that are not separate projects). The choice is
+remembered per folder or task; **This repository** stays the default, and a task changes nothing else: the
+sidebar still opens the worktree Orca focused. Choose a file to open its diff, or a repository to stage and
+commit there; a companion opened this way stays shown until Orca's focus changes. For more than eight
+repositories, use Refresh to update the other checkouts. SSH, WSL and paired-server workspaces show only
+their own repository.
+
 ### All your repos on one page
 Working in several repos at once? **Repo Overview** (the button beside the branch, or **Ctrl+.**) is a dashboard: tiles
 for what needs you (attention, changes, to pull, to push) that filter the list, a health bar, and the open merge

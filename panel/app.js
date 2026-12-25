@@ -303,7 +303,7 @@ async function request(name, input, timeoutMs = 30000) {
 // The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
 const AHEAD_KEEPS = new Set([
   'answer.part', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
-  'repo.resolve', 'repo.inside', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
+  'repo.resolve', 'repo.inside', 'repo.task', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
 ])
@@ -1031,16 +1031,23 @@ function pinRepo(path, tab) {
 function applyPin(p, tab) {
   // Picking a child keeps its folder, including when the tab is already selected.
   const child = state.folder?.children.some((c) => sameRepoPath(c.path, p))
+  // A checkout of the focused task, picked from All repositories, keeps Follow on: the next
+  // Orca focus change returns to the focused worktree.
+  const group = !child && !state.pinned && !IN_TAB ? taskGroup() : null
+  const member = group?.children.find((c) => sameRepoPath(c.path, p))
+  if (member) taskPick = sameRepoPath(member.path, group.anchor) ? null : { anchor: group.anchor, path: member.path }
   // A focus event queued behind this click predates the applied selection.
   // The next live focus event can still leave an unpinned folder.
-  if (child) pendingFocus = false
+  if (child || member) pendingFocus = false
   if (tab === 'reviews') store.set('reviewsAllRepos', false)
-  if (child && !state.followPreview && sameRepoPath(p, state.repo || '')) {
+  if ((child || member) && !state.followPreview && sameRepoPath(p, state.repo || '')) {
     if (tab) setTab(tab)
     return false
   }
+  if (member) p = member.path
   if (child) store.set(folderKey(state.folder.path), p)
-  else {
+  else if (!member) {
+    taskPick = null
     state.folder = null
     savePin(p)
   }
@@ -1094,6 +1101,34 @@ function renderFolderBar() {
   ].filter(Boolean))
 }
 
+/* A multi-repo Orca task. Its other checkouts are looked up in the background, after the
+   focused repository is shown, and only add Changes > All repositories. */
+const taskCache = new Map() // anchor → { at, value }
+let taskPick = null // { anchor, path }: a companion opened from All repositories while following
+let taskSeq = 0
+function taskGroup() {
+  const g = state.task
+  return g && !state.pinned && !state.folder && g.children.some((c) => sameRepoPath(c.path, state.repo || '')) ? g : null
+}
+function setTask(next) {
+  const shown = !!taskGroup()
+  state.task = next
+  if ((shown || taskGroup()) && state.tab === 'changes' && state.status && !state.followPreview && !state.loadingRepo) renderView()
+}
+async function lookUpTask(target) {
+  const anchor = taskPick?.anchor || target
+  const seq = ++taskSeq
+  if (IN_TAB || DETACHED || state.pinned || state.folder || !anchor || isRemotePath(anchor)) return state.task && setTask(null)
+  const hit = taskCache.get(anchor)
+  if (hit && Date.now() - hit.at < 60000) return state.task?.source !== hit.value && setTask(hit.value && { ...hit.value, anchor, source: hit.value })
+  if (state.task && state.task.anchor !== anchor) setTask(null)
+  const value = await request('repo.task', { path: anchor }).catch(() => null)
+  taskCache.set(anchor, { at: Date.now(), value })
+  // A late answer for an anchor that is no longer focused is ignored.
+  if (seq !== taskSeq || state.pinned || state.folder || (taskPick?.anchor || state.repo) !== anchor) return
+  setTask(value && { ...value, anchor, source: value })
+}
+
 /** Resolve against a proposed pin without changing the displayed or remembered repository. */
 async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
   if (IN_TAB && !docRepo) {
@@ -1133,6 +1168,8 @@ async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
       target = (inside.children.find((c) => sameRepoPath(c.path, last || '')) || inside.children[0]).path
     }
   }
+  // A companion chosen from Changes > All repositories stays shown until Orca focuses something else.
+  if (!pinned && !folder && taskPick && target === taskPick.anchor) target = taskPick.path
   return { target, folder, workspaces: res.workspaces }
 }
 
@@ -1164,6 +1201,8 @@ function applyRepo({ target, folder, workspaces, error }, pinned) {
   if (target !== state.repo) setRepo(target)
   else if (pinned !== undefined || folderChanged) renderHeader()
   renderFolderBar()
+  if (taskPick && target !== taskPick.path) taskPick = null
+  lookUpTask(target)
   // A Git Control tab file (untitled.gitgraph from the + menu) must never show up as a change.
   if (IN_TAB && target && !ignoredGraphIn.has(target)) {
     ignoredGraphIn.add(target)
@@ -2441,6 +2480,7 @@ async function openTab() {
 
 /** Refresh from the button or F5: the icon spins, then a short tick and what changed. */
 async function manualRefresh() {
+  taskCache.clear()
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
   repoAhead = null
   const refresh = chooseRepo({ full: true })
@@ -2776,7 +2816,9 @@ async function pollStatus(force) {
   try {
     const st = await call('status')
     if (poll !== pollingStatus || poll.generation !== repoGeneration) return
-    if (JSON.stringify(st) !== JSON.stringify(state.status)) {
+    if (JSON.stringify(st) === JSON.stringify(state.status)) {
+      $('#main .workspace-changes')?.refreshMembers()
+    } else {
       // HEAD moving, or any branch/tag/remote moving (an agent committing, a fetch), redraws the graph
       const headMoved = st.oid !== state.status?.oid || st.branch !== state.status?.branch || st.refsSig !== state.status?.refsSig
       state.status = st
@@ -2914,6 +2956,7 @@ async function renderView({ force = false } = {}) {
   // the caret as it is now (typing may have gone on while the view was built)
   const caret = typing?.isConnected ? [typing.selectionStart, typing.selectionEnd] : null
   replaceView(main, el)
+  el.refreshMembers?.()
   el._restoreChanges?.()
   el.querySelectorAll('.live-slot').forEach((s) => s.replaceWith(s._live))
   // a field the new view built again (the commit message) takes over the focus and caret of the old one
@@ -5179,11 +5222,101 @@ async function lastMessageToDraft() {
   if (state.amend && !state.commitDraft.trim()) state.commitDraft = (last || '').trim()
   return true
 }
+// Changes > All repositories: a folder of repositories, or the checkouts of the focused Orca task.
+// The choice is remembered for that folder or task only.
+function changesGroup() {
+  if (IN_TAB) return null
+  return state.folder?.children.length > 1 ? state.folder : taskGroup()
+}
+const allChangesKey = (group) => 'allChanges:' + String(group.path).replace(/\\/g, '/').toLowerCase()
+// The grouped list only reads status. Open the ordinary Changes view before
+// offering a diff or any action, even for two checkouts with identical files.
+function workspaceChanges(root, folder) {
+  root.className = 'view workspace-changes'
+  const generation = repoGeneration
+  const current = () => root.isConnected && generation === repoGeneration && changesGroup() === folder && !state.followPreview
+  const open = async (child, file, kind) => {
+    if (!current() || focusBlocked()) return
+    store.set(allChangesKey(folder), false)
+    await pinRepo(child.path, 'changes')
+    if (!file || state.repo !== child.path || !state.status || state.tab !== 'changes' || state.followPreview || state.loadingRepo) return
+    const row = changeRows().find((r) => r.dataset.path === file && r.dataset.changeKind === kind)
+    if (row) row.click()
+    else if (kind !== 'conflict') {
+      // A folded group or directory has no row. Only open a still-live file.
+      const groups = changeGroups(state.status.files)
+      const live = (kind === 'index' ? groups.staged : groups.changes).find((f) => f.path === file)
+      if (live) openChangesDiff(live, null, kind === 'index')
+    }
+  }
+  const rows = folder.children.map((child) => {
+    const section = h('section', {}, h('div', { class: 'section-head' }, child.name, t('Loading…')))
+    root.append(section)
+    let previous
+    return async () => {
+      const st = child.path === state.repo ? state.status : await request('git', { op: 'status', repo: child.path }).catch((e) => ({ error: e.message }))
+      if (!current() || !st) return
+      const signature = JSON.stringify(st)
+      if (signature === previous) return
+      previous = signature
+      const error = st.error || (st.toplevel && !sameRepoPath(st.toplevel, child.path) && t('Not a Git repository'))
+      const header = h('button', { class: 'workspace-repo', title: child.path, disabled: !!error, onClick: () => open(child) },
+        icon('folder', 14), h('strong', {}, child.name), h('span', { class: 'mono dim' }, st.branch || st.oid?.slice(0, 7)),
+        !error && h('span', { class: 'badge' }, st.filesTotal ?? st.files.length))
+      clear(section).append(header)
+      if (error || !st.files.length) {
+        section.append(h('div', { class: 'section-head' }, error || t('Working tree clean')))
+        return
+      }
+      const { conflicts, staged, changes } = changeGroups(st.files)
+      for (const [kind, label, files] of [['conflict', t('Conflicts'), conflicts], ['index', t('Staged'), staged], ['worktree', t('Changes'), changes]]) {
+        if (!files.length) continue
+        section.append(h('div', { class: 'section-head' }, label, h('span', { class: 'count' }, files.length)))
+        for (const f of files) {
+          const letter = f.conflict || f.untracked ? 'U' : kind === 'index' ? f.x : f.y
+          section.append(h('button', { class: 'item', title: f.path, onClick: () => open(child, f.path, kind) },
+            h('span', { class: `status-letter s-${letter}` }, letter), h('span', { class: 'file-name' }, basename(f.path)),
+            h('span', { class: 'file-dir' }, dirname(f.path))))
+        }
+      }
+      if (st.filesTotal > st.files.length) section.append(h('div', { class: 'section-head' }, t('Showing {shown} of {total} changed files', { shown: st.files.length, total: st.filesTotal })))
+    }
+  })
+  // Bound fan-out. Large folders refresh on demand, never on every poll.
+  let next = 0
+  root.refreshMembers = async () => {
+    if (!current() || Date.now() < next) return
+    next = Infinity
+    let i = 0
+    await Promise.all(Array.from({ length: Math.min(3, rows.length) }, async () => {
+      while (current() && i < rows.length) await rows[i++]()
+    }))
+    if (rows.length <= 8) next = Date.now() + 10000
+  }
+  return root
+}
+
 async function viewChanges() {
   const st = state.status
   const { conflicts, staged, changes: unstaged } = changeGroups(st.files)
 
   const root = h('div', { class: 'view changes-files', style: { paddingTop: 0 } })
+  const group = changesGroup()
+  if (group) {
+    if (taskPick && group === state.task && sameRepoPath(taskPick.path, state.repo || '')) {
+      const anchor = group.children.find((c) => sameRepoPath(c.path, group.anchor))
+      root.append(h('div', { class: 'task-pick' },
+        h('span', {}, t('Showing {repo} from this task. Follow returns to the focused worktree when Orca focus changes.', { repo: group.children.find((c) => sameRepoPath(c.path, state.repo)).name })),
+        anchor && h('button', { class: 'link-btn', onClick: () => pinRepo(anchor.path, 'changes') }, t('Back to {repo}', { repo: anchor.name }))))
+    }
+    const all = store.get(allChangesKey(group), false)
+    const scope = (value, label) => h('button', {
+      class: all === value ? 'on' : '', 'aria-pressed': String(all === value),
+      onClick: () => { store.set(allChangesKey(group), value); renderView({ force: true }) }
+    }, label)
+    root.append(h('div', { class: 'segmented changes-scope' }, scope(false, t('This repository')), scope(true, t('All repositories'))))
+    if (all) return workspaceChanges(root, group)
+  }
   const finish = (hint) => {
     const view = IN_TAB ? splitWrap(root, hint) : root
     view._restoreChanges = () => {
@@ -9143,7 +9276,12 @@ function prefetchReviews() {
 async function loadReviews(force, fresh = false) {
   if (!force && freshReviews()) return state.reviews
   if (reviewsLoading && !fresh) return reviewsLoading
-  if (force && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null // a fresh list: merged ones again too
+  // the Refresh button reads every merged page again; a background reload (poll, reviews.changed, after an action)
+  // reads the newest merged page into the pages loaded with Show more, which stay until the project changes
+  if (force && state.rvMore?.repo === state.repo && !mergedLoading) {
+    if (fresh || !(state.rvMore.page > 1)) state.rvMore = null
+    else refreshNewestMerged()
+  }
   const repo = state.repo
   const ask = (quick) => request('reviews.list', { repo, fresh, quick }, 90000) // fresh: the Refresh button, past the shared answer
   // nothing to show yet: the rows as the hosts list them come first, to read only; checks, approvals and merge rights follow
@@ -9666,6 +9804,24 @@ function loadMerged(page) {
     })
   mergedLoading = pending
   return pending
+}
+/** The newest merged page read again into the older pages already loaded: none skipped, none twice. */
+let mergedRefresh = null
+function refreshNewestMerged() {
+  const repo = state.repo
+  const pending = request('reviews.moreMerged', { repo, page: 1, refresh: true }, 60000)
+    .then((r) => {
+      const now = state.rvMore
+      // a newer refresh, a page load still on its way, or another project: leave the pages to them
+      if (mergedRefresh !== pending || mergedLoading || r.scanFailed || now?.repo !== repo || !(now.page > 1)) return
+      const got = r.items || []
+      const urls = new Set(got.map((it) => it.url))
+      state.rvMore = { ...now, items: got.concat(now.items.filter((it) => !urls.has(it.url))) }
+      if (state.tab === 'reviews' && state.repo === repo) renderView({ force: true })
+    })
+    .catch(() => {}) // the pages already loaded stay as they are
+    .finally(() => mergedRefresh === pending && (mergedRefresh = null))
+  mergedRefresh = pending
 }
 function moreMergedFooter(data, extra, filtering) {
   const foot = h('div', { class: 'rv-more' })

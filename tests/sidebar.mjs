@@ -51,6 +51,17 @@ try {
   execFileSync('git', ['add', '.'], { cwd: repo2 })
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
   let focusedRepo = repo
+  const task = path.join(root, '.task')
+  const anchor = path.join(task, 'api')
+  const companion = path.join(task, 'web')
+  process.env.FAKE_ORCA_TASK = JSON.stringify({
+    path: anchor, taskFolderRoot: task, taskFolderMembers: [
+      { kind: 'git', checkoutPath: anchor, sourcePath: repo },
+      { kind: 'git', checkoutPath: companion, sourcePath: repo2 },
+      { kind: 'folder', checkoutPath: path.join(task, 'docs') },
+      { kind: 'git', checkoutPath: repo2 }
+    ]
+  })
   let openWorkspace = null
   let slowStatus = 0
   // Hold Git or repository requests so the test can release the answers in a set order.
@@ -222,6 +233,108 @@ try {
   await step('follows the focused project and shows its changes', async () => {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
+  })
+  const taskResolve = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+  const taskCleanup = async (resolve) => {
+    handlers['repo.resolve'] = resolve
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('gitx.allChanges')) localStorage.removeItem(k); window.workspaceChanged() })
+    await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app' && document.querySelector('.commit-box textarea') !== null), 'back to app')
+  }
+  await step('This repository: a task worktree opens at once as before, the task lookup runs afterwards', async () => {
+    const resolve = handlers['repo.resolve']
+    g('worktree', 'add', '-qb', 'api-task', anchor)
+    execFileSync('git', ['worktree', 'add', '-qb', 'web-task', companion], { cwd: repo2 })
+    writeFileSync(path.join(anchor, 'shared.txt'), 'from api\n')
+    writeFileSync(path.join(companion, 'shared.txt'), 'from web\n')
+    execFileSync('git', ['add', 'shared.txt'], { cwd: companion })
+    const release = gate('repo.task', anchor)
+    try {
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => { window.statusReads = []; window.workspaceChanged() })
+      // The lookup is held: the focused worktree must still be shown and usable.
+      await until(() => heldState['repo.task'] === 'asked', 'task lookup asked')
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'api' && !!document.querySelector('.commit-box textarea')), 'api shown while the lookup is held')
+      if (await page.$('#folderBar, .changes-scope, .workspace-changes')) throw new Error('task controls before the lookup answered')
+      release()
+      await until(() => page.$('.changes-scope'), 'All repositories offered')
+      if (await page.$('#folderBar')) throw new Error('a task must not add the folder bar')
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'api') throw new Error('the focused worktree changed')
+      if (!(await page.$('.changes-scope button.on:first-child'))) throw new Error('This repository is not the default')
+      // Only the focused worktree is read: the lookup neither reads the companions nor drops the read made ahead.
+      const reads = await page.evaluate(() => window.statusReads)
+      if (reads.some((r) => r !== anchor) || reads.length !== 1) throw new Error('status reads: ' + reads.join())
+    } finally {
+      release()
+      await taskCleanup(resolve)
+    }
+  })
+  await step('All repositories opens the right copy of a shared filename, and Follow returns to the focused worktree', async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
+      await clickNow('.changes-scope button:last-child')
+      await until(() => page.$$eval('.workspace-changes section', (rows) => rows.length === 2 &&
+        rows.every((r) => r.textContent.includes('shared.txt')) && rows[0].textContent.includes('api-task') &&
+        rows[1].textContent.includes('web-task') && rows[1].textContent.includes('Staged')), 'both task checkouts')
+      if (await page.$('.commit-box')) throw new Error('commit visible across repositories')
+      await page.screenshot({ path: path.join(SHOTS, 'side-workspace.png') })
+      await clickNow('.workspace-changes section:last-child .item')
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'web' &&
+        document.body.innerText.includes('from web') && !document.body.innerText.includes('from api')), 'diff from web')
+      await page.keyboard.press('Escape')
+      await until(() => page.$('.task-pick'), 'the companion is named as shown from the task')
+      if (await page.evaluate(() => localStorage.getItem('gitx.pinnedRepo')) !== null) throw new Error('opening a companion pinned it')
+      // The same focus again keeps the companion.
+      await page.evaluate(() => window.workspaceChanged())
+      await new Promise((r) => setTimeout(r, 400))
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'web') throw new Error('the same focus left the companion')
+      // Another focus, then the task again: back to the worktree Orca focused.
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'app after a focus change')
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'api'), 'the focused worktree, not the last companion')
+    } finally {
+      await taskCleanup(resolve)
+    }
+  })
+  await step('a late task lookup or companion status cannot reach the next workspace', async () => {
+    const resolve = handlers['repo.resolve']
+    let release = () => {}
+    try {
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'api'), 'api')
+      // Refresh drops the cached lookup; hold the new one and leave the task before it answers.
+      release = gate('repo.task', anchor)
+      await page.keyboard.press('F5')
+      await until(() => heldState['repo.task'] === 'asked', 'fresh lookup asked')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'app')
+      release()
+      await until(() => heldState['repo.task'] === 'answered', 'late lookup answered')
+      await new Promise((r) => setTimeout(r, 300))
+      if (await page.$('.changes-scope, .workspace-changes, #folderBar')) throw new Error('late task lookup leaked')
+      // A companion status still on its way when the task is left.
+      handlers['repo.resolve'] = taskResolve
+      await page.evaluate(() => window.workspaceChanged())
+      await clickNow('.changes-scope button:last-child')
+      release = gate('status', companion)
+      await page.keyboard.press('F5')
+      await until(() => heldState.status === 'asked' && page.$('.workspace-changes'), 'companion read held')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'normal workspace')
+      release()
+      await until(() => heldState.status === 'answered' && page.$('.commit-box textarea'), 'normal Changes')
+      if (await page.$('.workspace-changes, .changes-scope, #folderBar')) throw new Error('task controls leaked')
+    } finally {
+      release()
+      await taskCleanup(resolve)
+    }
   })
   await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {
     try {
@@ -928,8 +1041,12 @@ try {
     await pickScene(async (sc) => {
       const release = gate('status', repo)
       try {
-        await until(() => page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="fetch"]'); return b ? (b.click(), true) : false }), 'fetch button')
-        await until(() => heldState.status === 'asked', 'fetch refresh held')
+        let fetchState = null
+        await until(async () => (fetchState = await page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="fetch"]'); return b ? (b.click(), { disabled: b.disabled }) : false })), 'fetch button')
+        await until(() => heldState.status === 'asked', 'fetch refresh held').catch(async (e) => {
+          console.log('DEBUG fetch: button when clicked', JSON.stringify(fetchState), 'status', heldState.status, 'page', (await page.evaluate(() => document.body.innerText)).slice(0, 300).replace(/\s+/g, ' '))
+          throw e
+        })
         await sc.openPicker()
         await sc.choose('other')
         if ((await savedPin()) === repo2) throw new Error('pin applied during the fetch refresh')
@@ -1166,6 +1283,34 @@ try {
       }
     })
   })
+  // The same pick with each answer on its path held in turn: the worktree's own open, the Refresh status
+  // read and the task lookup (on a build that has one). The fallback pin must land whatever the order.
+  for (const order of ['open, then refresh status', 'refresh status, then open', 'open, then task lookup', 'task lookup, then open']) {
+    await step(`F5 during worktree.open keeps the fallback pin: ${order} answered last`, async () => {
+      const hasTask = 'repo.task' in handlers
+      if (order.includes('task') && !hasTask) return console.log('      (no task lookup in this build)')
+      await pickScene(async (sc) => {
+        const releaseOpen = gate('worktree.open', repo2)
+        let releaseOther = () => {}
+        try {
+          await confirmWorktree(sc, repo2)
+          await until(() => heldState['worktree.open'] === 'asked', 'worktree open held')
+          const other = order.includes('task') ? 'repo.task' : 'status'
+          releaseOther = other === 'status' ? gate('status', repo, (input) => input.args?.fresh) : gate('repo.task', repo)
+          await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
+          await page.keyboard.press('F5')
+          await until(() => heldState[other] === 'asked', other + ' held')
+          if (order.startsWith('open')) { releaseOpen(); await until(() => heldState['worktree.open'] === 'answered', 'open answered'); releaseOther() }
+          else { releaseOther(); await until(() => heldState[other] === 'answered', other + ' answered'); releaseOpen() }
+          await until(async () => (await savedPin()) === repo2, 'fallback opened')
+          await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'other shown')
+        } finally {
+          releaseOpen()
+          releaseOther()
+        }
+      })
+    })
+  }
   for (const op of ['repo.inside', 'init', 'clone', 'worktree.open']) {
     await step(`a late ${op} answer cannot prompt or pin over a newer choice`, async () => {
       await pickScene(async (sc) => {
@@ -2619,9 +2764,10 @@ try {
   await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
     const more = handlers['reviews.moreMerged']
     const pages = []
-    handlers['reviews.moreMerged'] = async ({ page }) => {
-      pages.push(page)
+    handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
+      if (refresh) return { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
+      pages.push(page)
       return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
     }
     try {
@@ -2635,6 +2781,38 @@ try {
     } finally {
       handlers['reviews.moreMerged'] = more
       // Drop the simulated pages and their error toast before testing the branch row.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
+    }
+  })
+  await step('a background reviews refresh adds the newest merged ones and keeps older pages loaded with Show more', async () => {
+    const more = handlers['reviews.moreMerged']
+    const pages = []
+    let newest = 0 // merged just now: shows up first on the newest page
+    handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
+      pages.push(refresh ? 'refresh' : page)
+      const item = { ...fakeReviews.items[1], state: 'merged', number: 300 + page, title: 'Kept page ' + page, url: 'https://github.com/o/r/pull/' + (300 + page) }
+      const fresh = newest ? [{ ...item, number: 399, title: 'Kept page new', url: 'https://github.com/o/r/pull/399' }] : []
+      return { items: page === 1 ? fresh.concat(item) : [item], moreMerged: true }
+    }
+    const kept = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Kept page')).length)
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
+      await clickCurrent('.rv-tabs button:last-child')
+      await until(async () => (await kept()) === 1 && (await page.$('.rv-more-btn:enabled')), 'first merged page')
+      await clickCurrent('.rv-more-btn')
+      await until(async () => (await kept()) === 2, 'second merged page')
+      // what the 15-second poll and a reviews.changed event do: reload the open list in the background
+      newest = 1
+      const lists = await page.evaluate(() => (window.reviewReads ||= []).length)
+      await page.evaluate(() => window.reviewsChanged())
+      await until(() => page.evaluate((n) => window.reviewReads.length > n, lists), 'background list reload')
+      // the one merged meanwhile shows, and both pages loaded before stay, each once
+      await until(async () => (await kept()) === 3, 'newest merged one added, older pages kept')
+      await new Promise((r) => setTimeout(r, 500))
+      if ((await kept()) !== 3 || pages.join() !== '1,2,refresh') throw new Error(`after the refresh: ${await kept()} rows shown, pages asked ${pages}`)
+    } finally {
+      handlers['reviews.moreMerged'] = more
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
     }
@@ -3066,6 +3244,24 @@ try {
       await rowIs((r) => r.branch === 'feature-x', 'on feature-x again')
     })
   }
+  await step('dialog: a focus recheck of the same repository does not lose the merge request click', async () => {
+    const release = gate('mr.info', undefined)
+    try {
+      await openFromButton(infoOf())
+      await until(() => heldState['mr.info'] === 'asked', 'mr.info held')
+      await page.evaluate(() => window.workspaceChanged())
+      await sleep(600) // the recheck resolves to the same repository
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'app') throw new Error('the recheck changed the repository')
+      release()
+      await until(() => heldState['mr.info'] === 'answered', 'mr.info answered')
+      await until(() => page.$('.mr-dialog'), 'the dialog for the same repository', 3000)
+      const r = await route()
+      if (r[0] !== 'feature-x' || r[1] !== 'main') throw new Error('route ' + JSON.stringify(r))
+      await closeDialog()
+    } finally {
+      release()
+    }
+  })
   await step('dialog: check again keeps an unknown default', async () => {
     const answer = infoOf({ target: null, targetRef: null, defaultBranch: null, commits: [], reverse: 0, targets: ['trunk'], tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: null } })
     await openFromButton(answer)

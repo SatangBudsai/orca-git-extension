@@ -3749,6 +3749,29 @@ async function reposInside(dir, { fresh = false } = {}) {
   return value
 }
 
+// A multi-repo task is focused by its anchor worktree. Its companions need not
+// be registered projects. Never infer membership from siblings or sourcePath.
+async function taskFolderFor(anchor) {
+  try {
+    if (/^[\\/]{2}wsl(\$|\.localhost)[\\/]/i.test(anchor)) return null // WSL: Orca names its paths in Linux form
+    if (!statSync(path.join(anchor, '.git')).isFile()) return null
+    const r = await runProc(ORCA_BIN, ['worktree', 'show', '--worktree', `path:${anchor}`, '--json'], { timeout: 3000 })
+    const task = JSON.parse(r.stdout).result.worktree
+    const root = task.taskFolderRoot
+    if (!root || !path.isAbsolute(root) || path.relative(anchor, task.path) || !Array.isArray(task.taskFolderMembers)) return null
+    const children = []
+    for (const { kind, checkoutPath: p, branch } of task.taskFolderMembers) {
+      if (kind !== 'git' || !p || !path.isAbsolute(p)) continue
+      const name = path.relative(root, p)
+      if (!name || name === '..' || name.startsWith('..' + path.sep) || path.isAbsolute(name)) continue
+      if (children.some((c) => !path.relative(c.path, p))) continue
+      children.push({ name: name.split(path.sep).join('/'), path: path.relative(anchor, p) ? p : anchor, branch })
+    }
+    if (children.length > 1 && children.some((c) => c.path === anchor)) return { path: root, children, task: true }
+  } catch {} // older CLI, ambiguous workspace or missing metadata: keep the focused repository
+  return null
+}
+
 /** Run fn over items, at most n at a time (many repos must not start many git processes at once). */
 async function pool(items, n, fn) {
   const out = new Array(items.length)
@@ -6523,6 +6546,12 @@ Click to open Git Control`
   orca.panels.handle('repos.tagPlan', (input = {}) => tagPlan({ ...input, repos: (input.repos || []).map((r) => reqPath(r, 'repo')) }))
   orca.panels.handle('repos.tagApply', (input = {}) => tagApply(input))
   orca.panels.handle('repo.inside', ({ path: p, fresh } = {}) => reposInside(reqPath(p, 'path'), { fresh: !!fresh }))
+  // The other checkouts of the Orca task focused at this local worktree, or null (SSH, WSL and
+  // paired-server workspaces, an older Orca without task fields, or anything unclear).
+  orca.panels.handle('repo.task', ({ path: p } = {}) => {
+    const anchor = reqPath(p, 'path')
+    return isLocator(p) || currentHost() ? null : taskFolderFor(anchor)
+  })
   orca.panels.handle('repos.setScan', async ({ folders = '' } = {}) => {
     const value = String(folders).split(/[;\n]/).map((x) => x.trim()).filter(Boolean).join('; ')
     await orca.host.call('settings.set', { key: 'scanFolders', value })
