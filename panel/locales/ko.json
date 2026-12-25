@@ -857,6 +857,7 @@
   ".": ".",
   "Global identity: ": "전역 사용자 정보: ",
   "No profiles yet. Add one with +, then switch with one click.": "아직 프로필이 없습니다. +로 추가한 뒤 클릭 한 번으로 전환하세요.",
+  "All repositories": "모든 저장소",
   "This repository": "이 저장소",
   "Applies to every repository for your user (~/.gitconfig).": "내 사용자의 모든 저장소에 적용됩니다 (~/.gitconfig).",
   "Applies only to this repository (.git/config) and overrides global values.": "이 저장소에만 적용되며 (.git/config) 전역 값을 덮어씁니다.",

@@ -1936,6 +1936,14 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .folder-tab-branch { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--t3); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .folder-tab.on .folder-tab-branch { color: var(--t2); }
 .folder-tab.overview { border-color: var(--line-hi); }
+.segmented.changes-scope { margin: 8px 12px; max-width: calc(100% - 24px); }
+.workspace-changes section { border-top: 1px solid var(--line); padding-bottom: 10px; }
+.workspace-changes button.item, .workspace-repo { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; }
+.workspace-repo { display: flex; align-items: center; gap: 8px; padding: 10px 16px; cursor: pointer; }
+.workspace-repo strong, .workspace-repo .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-repo .badge { margin-left: auto; }
+.workspace-repo:hover, .workspace-changes button.item:hover { background: var(--card-hi); }
+.workspace-changes .section-head { padding-top: 4px; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .folder-bar { padding: 0 12px 8px; } .folder-tab { height: 34px; } .folder-tab-branch { display: none; } }
 /* Review with AI: purple like the other AI actions, next to Merge request */
 .menu .ai-item, .menu .ai-item .menu-ic { color: #b794f6; }

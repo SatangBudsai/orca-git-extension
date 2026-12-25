@@ -1053,11 +1053,11 @@ function applyPin(p, tab) {
 
 /* A folder of repositories (ABC with A, B and C inside, no .git of its own) */
 const folderCache = new Map() // path → { at, value }
-async function folderInside(p, seq) {
+async function folderInside(p, seq, followTask) {
   const hit = folderCache.get(p)
-  if (hit && Date.now() - hit.at < 60000) return hit.value
-  const value = await request('repo.inside', { path: p }).catch(() => null)
-  if (seq === pickSeq) folderCache.set(p, { at: Date.now(), value })
+  if (hit && (!followTask || hit.followTask) && Date.now() - hit.at < 60000) return hit.value
+  const value = await request('repo.inside', { path: p, followTask }).catch(() => null)
+  if (seq === pickSeq) folderCache.set(p, { at: Date.now(), value, followTask })
   return value
 }
 const folderKey = (p) => 'folderRepo:' + String(p).replace(/\\/g, '/').toLowerCase()
@@ -1125,12 +1125,15 @@ async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
   if (target) {
     // the focus Orca just named (not a pin, not a tab's own file), with nothing of it read yet
     if (allowAhead && res.focused === target && !folderCache.has(target) && (target !== state.repo || (!state.status && !state.statusError))) readRepoAhead(target)
-    const inside = await folderInside(target, seq)
+    const followTask = !IN_TAB && !pinned && !isRemotePath(target)
+    const inside = await folderInside(target, seq, followTask)
     if (seq !== pickSeq) return
-    if (inside && !inside.isRepo && inside.children.length) {
-      folder = inside
-      const last = store.get(folderKey(inside.path), null)
-      target = (inside.children.find((c) => sameRepoPath(c.path, last || '')) || inside.children[0]).path
+    if (followTask && inside?.task) folder = inside.task
+    else if (inside && !inside.isRepo && inside.children.length) folder = inside
+    if (folder) {
+      const last = store.get(folderKey(folder.path), null)
+      const remembered = folder.children.find((c) => sameRepoPath(c.path, last || ''))
+      target = remembered?.path || (folder.task ? target : folder.children[0].path)
     }
   }
   return { target, folder, workspaces: res.workspaces }
@@ -1158,11 +1161,14 @@ function applyRepo({ target, folder, workspaces, error }, pinned) {
     const prev = known.get(w.path)
     return !w.repoName && prev?.namedAt && prev.id === w.id ? { ...w, repoName: prev.repoName, main: prev.main, namedAt: prev.namedAt } : w
   })
-  const folderChanged = state.folder?.path !== folder?.path
+  const folderChanged = state.folder?.path !== folder?.path || state.folder?.children !== folder?.children
   state.folder = folder
   state.followPreview = false
   if (target !== state.repo) setRepo(target)
-  else if (pinned !== undefined || folderChanged) renderHeader()
+  else if (pinned !== undefined || folderChanged) {
+    renderHeader()
+    if (folderChanged && state.tab === 'changes' && state.status) renderView()
+  }
   renderFolderBar()
   // A Git Control tab file (untitled.gitgraph from the + menu) must never show up as a change.
   if (IN_TAB && target && !ignoredGraphIn.has(target)) {
@@ -2441,6 +2447,7 @@ async function openTab() {
 
 /** Refresh from the button or F5: the icon spins, then a short tick and what changed. */
 async function manualRefresh() {
+  folderCache.clear()
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
   repoAhead = null
   const refresh = chooseRepo({ full: true })
@@ -2776,7 +2783,9 @@ async function pollStatus(force) {
   try {
     const st = await call('status')
     if (poll !== pollingStatus || poll.generation !== repoGeneration) return
-    if (JSON.stringify(st) !== JSON.stringify(state.status)) {
+    if (JSON.stringify(st) === JSON.stringify(state.status)) {
+      $('#main .workspace-changes')?.refreshMembers()
+    } else {
       // HEAD moving, or any branch/tag/remote moving (an agent committing, a fetch), redraws the graph
       const headMoved = st.oid !== state.status?.oid || st.branch !== state.status?.branch || st.refsSig !== state.status?.refsSig
       state.status = st
@@ -2914,6 +2923,7 @@ async function renderView({ force = false } = {}) {
   // the caret as it is now (typing may have gone on while the view was built)
   const caret = typing?.isConnected ? [typing.selectionStart, typing.selectionEnd] : null
   replaceView(main, el)
+  el.refreshMembers?.()
   el._restoreChanges?.()
   el.querySelectorAll('.live-slot').forEach((s) => s.replaceWith(s._live))
   // a field the new view built again (the commit message) takes over the focus and caret of the old one
@@ -5179,11 +5189,87 @@ async function lastMessageToDraft() {
   if (state.amend && !state.commitDraft.trim()) state.commitDraft = (last || '').trim()
   return true
 }
+// The grouped list only reads status. Open the ordinary Changes view before
+// offering a diff or any action, even for two checkouts with identical files.
+function workspaceChanges(root, folder) {
+  root.className = 'view workspace-changes'
+  const generation = repoGeneration
+  const current = () => root.isConnected && generation === repoGeneration && state.folder === folder && !state.followPreview
+  const open = async (child, file, kind) => {
+    if (!current() || focusBlocked()) return
+    store.set('allChanges', false)
+    await pinRepo(child.path, 'changes')
+    if (!file || state.repo !== child.path || !state.status || state.tab !== 'changes' || state.followPreview || state.loadingRepo) return
+    const row = changeRows().find((r) => r.dataset.path === file && r.dataset.changeKind === kind)
+    if (row) row.click()
+    else if (kind !== 'conflict') {
+      // A folded group or directory has no row. Only open a still-live file.
+      const groups = changeGroups(state.status.files)
+      const live = (kind === 'index' ? groups.staged : groups.changes).find((f) => f.path === file)
+      if (live) openChangesDiff(live, null, kind === 'index')
+    }
+  }
+  const rows = folder.children.map((child) => {
+    const section = h('section', {}, h('div', { class: 'section-head' }, child.name, t('Loading…')))
+    root.append(section)
+    let previous
+    return async () => {
+      const st = child.path === state.repo ? state.status : await request('git', { op: 'status', repo: child.path }).catch((e) => ({ error: e.message }))
+      if (!current() || !st) return
+      const signature = JSON.stringify(st)
+      if (signature === previous) return
+      previous = signature
+      const error = st.error || (st.toplevel && !sameRepoPath(st.toplevel, child.path) && t('Not a Git repository'))
+      const header = h('button', { class: 'workspace-repo', title: child.path, disabled: !!error, onClick: () => open(child) },
+        icon('folder', 14), h('strong', {}, child.name), h('span', { class: 'mono dim' }, st.branch || st.oid?.slice(0, 7)),
+        !error && h('span', { class: 'badge' }, st.filesTotal ?? st.files.length))
+      clear(section).append(header)
+      if (error || !st.files.length) {
+        section.append(h('div', { class: 'section-head' }, error || t('Working tree clean')))
+        return
+      }
+      const { conflicts, staged, changes } = changeGroups(st.files)
+      for (const [kind, label, files] of [['conflict', t('Conflicts'), conflicts], ['index', t('Staged'), staged], ['worktree', t('Changes'), changes]]) {
+        if (!files.length) continue
+        section.append(h('div', { class: 'section-head' }, label, h('span', { class: 'count' }, files.length)))
+        for (const f of files) {
+          const letter = f.conflict || f.untracked ? 'U' : kind === 'index' ? f.x : f.y
+          section.append(h('button', { class: 'item', title: f.path, onClick: () => open(child, f.path, kind) },
+            h('span', { class: `status-letter s-${letter}` }, letter), h('span', { class: 'file-name' }, basename(f.path)),
+            h('span', { class: 'file-dir' }, dirname(f.path))))
+        }
+      }
+      if (st.filesTotal > st.files.length) section.append(h('div', { class: 'section-head' }, t('Showing {shown} of {total} changed files', { shown: st.files.length, total: st.filesTotal })))
+    }
+  })
+  // Bound fan-out. Large folders refresh on demand, never on every poll.
+  let next = 0
+  root.refreshMembers = async () => {
+    if (!current() || Date.now() < next) return
+    next = Infinity
+    let i = 0
+    await Promise.all(Array.from({ length: Math.min(3, rows.length) }, async () => {
+      while (current() && i < rows.length) await rows[i++]()
+    }))
+    if (rows.length <= 8) next = Date.now() + 10000
+  }
+  return root
+}
+
 async function viewChanges() {
   const st = state.status
   const { conflicts, staged, changes: unstaged } = changeGroups(st.files)
 
   const root = h('div', { class: 'view changes-files', style: { paddingTop: 0 } })
+  if (!IN_TAB && state.folder?.children.length > 1) {
+    const all = store.get('allChanges', false)
+    const scope = (value, label) => h('button', {
+      class: all === value ? 'on' : '', 'aria-pressed': String(all === value),
+      onClick: () => { store.set('allChanges', value); renderView({ force: true }) }
+    }, label)
+    root.append(h('div', { class: 'segmented changes-scope' }, scope(false, t('This repository')), scope(true, t('All repositories'))))
+    if (all) return workspaceChanges(root, state.folder)
+  }
   const finish = (hint) => {
     const view = IN_TAB ? splitWrap(root, hint) : root
     view._restoreChanges = () => {
@@ -12332,7 +12418,8 @@ const canDetach = () => !!window.orca?.shell && !(DETACHED && !state.sheets.leng
 
 async function openDetached({ sheet, label, changes }, options) {
   try {
-    const result = await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : state.folder?.path, sheet, label, changes, ...options })
+    const folder = state.folder?.task ? undefined : state.folder?.path
+    const result = await request('tab.detach', { repo: state.repo, folder: DETACHED ? DETACHED.folder : folder, sheet, label, changes, ...options })
     return result?.opened === true
   } catch (e) {
     toast(t('The tab could not be opened: {error}', { error: e.message }), 'error')

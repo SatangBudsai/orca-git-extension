@@ -857,6 +857,7 @@
   ".": "。",
   "Global identity: ": "全局身份： ",
   "No profiles yet. Add one with +, then switch with one click.": "还没有配置文件。用 + 添加一个，然后一键切换。",
+  "All repositories": "全部仓库",
   "This repository": "此仓库",
   "Applies to every repository for your user (~/.gitconfig).": "适用于你用户下的所有仓库（~/.gitconfig）。",
   "Applies only to this repository (.git/config) and overrides global values.": "仅适用于此仓库（.git/config），并覆盖全局值。",

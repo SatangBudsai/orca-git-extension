@@ -857,6 +857,7 @@
   ".": "。",
   "Global identity: ": "グローバル ID: ",
   "No profiles yet. Add one with +, then switch with one click.": "プロファイルはまだありません。+ で追加し、ワンクリックで切り替えられます。",
+  "All repositories": "すべてのリポジトリ",
   "This repository": "このリポジトリ",
   "Applies to every repository for your user (~/.gitconfig).": "このユーザーのすべてのリポジトリに適用されます (~/.gitconfig)。",
   "Applies only to this repository (.git/config) and overrides global values.": "このリポジトリにのみ適用され (.git/config)、グローバル値より優先されます。",

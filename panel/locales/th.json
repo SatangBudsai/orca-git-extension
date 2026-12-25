@@ -857,6 +857,7 @@
   ".": ".",
   "Global identity: ": "ตัวตน global: ",
   "No profiles yet. Add one with +, then switch with one click.": "ยังไม่มีโปรไฟล์ เพิ่มด้วย + แล้วสลับได้ในคลิกเดียว",
+  "All repositories": "ที่เก็บทั้งหมด",
   "This repository": "Repository นี้",
   "Applies to every repository for your user (~/.gitconfig).": "ใช้กับทุก repository ของผู้ใช้คุณ (~/.gitconfig)",
   "Applies only to this repository (.git/config) and overrides global values.": "ใช้เฉพาะ repository นี้ (.git/config) และแทนที่ค่า global",

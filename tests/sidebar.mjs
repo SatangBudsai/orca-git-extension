@@ -51,6 +51,17 @@ try {
   execFileSync('git', ['add', '.'], { cwd: repo2 })
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
   let focusedRepo = repo
+  const task = path.join(root, '.task')
+  const anchor = path.join(task, 'api')
+  const companion = path.join(task, 'web')
+  process.env.FAKE_ORCA_TASK = JSON.stringify({
+    path: anchor, taskFolderRoot: task, taskFolderMembers: [
+      { kind: 'git', checkoutPath: anchor, sourcePath: repo },
+      { kind: 'git', checkoutPath: companion, sourcePath: repo2 },
+      { kind: 'folder', checkoutPath: path.join(task, 'docs') },
+      { kind: 'git', checkoutPath: repo2 }
+    ]
+  })
   let openWorkspace = null
   let slowStatus = 0
   // Hold Git or repository requests so the test can release the answers in a set order.
@@ -222,6 +233,53 @@ try {
   await step('follows the focused project and shows its changes', async () => {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'repo name app')
     await until(() => page.$$eval('#main .item', (r) => r.some((x) => x.textContent.includes('f1.txt'))), 'changed file listed')
+  })
+  await step('Follow shows changes from task checkouts and opens the right copy of a shared filename', async () => {
+    const resolve = handlers['repo.resolve']
+    try {
+      g('worktree', 'add', '-qb', 'api-task', anchor)
+      execFileSync('git', ['worktree', 'add', '-qb', 'web-task', companion], { cwd: repo2 })
+      writeFileSync(path.join(anchor, 'shared.txt'), 'from api\n')
+      writeFileSync(path.join(companion, 'shared.txt'), 'from web\n')
+      execFileSync('git', ['add', 'shared.txt'], { cwd: companion })
+      handlers['repo.resolve'] = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+      await page.evaluate(() => window.workspaceChanged())
+      await clickNow('.changes-scope button:last-child')
+      await until(() => page.$$eval('.workspace-changes section', (rows) => rows.length === 2 &&
+        rows.every((r) => r.textContent.includes('shared.txt')) && rows[0].textContent.includes('api-task') &&
+        rows[1].textContent.includes('web-task') && rows[1].textContent.includes('Staged')), 'both task checkouts')
+      if (await page.$('.commit-box')) throw new Error('commit visible across repositories')
+      await page.screenshot({ path: path.join(SHOTS, 'side-workspace.png') })
+      await clickNow('.workspace-changes section:last-child .item')
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent.includes('web') &&
+        document.body.innerText.includes('from web') && !document.body.innerText.includes('from api')), 'diff from web')
+      await page.keyboard.press('Escape')
+    } finally {
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => { localStorage.removeItem('gitx.allChanges'); window.workspaceChanged() })
+      await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'app' && document.querySelector('.commit-box textarea') !== null), 'back to app')
+    }
+  })
+  await step('a late companion status cannot populate the next workspace', async () => {
+    const resolve = handlers['repo.resolve']
+    const release = gate('status', anchor)
+    try {
+      handlers['repo.resolve'] = async () => ({ focused: anchor, workspaces: [{ kind: 'worktree', path: anchor }] })
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (el) => el.textContent.includes('web')), 'remembered companion')
+      await clickNow('.changes-scope button:last-child')
+      await until(() => heldState.status === 'asked' && page.$('.workspace-changes'), 'companion read held')
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => window.workspaceChanged())
+      await until(() => page.$eval('#repoName', (el) => el.textContent === 'app'), 'normal workspace')
+      release()
+      await until(() => heldState.status === 'answered' && page.$('.commit-box textarea'), 'normal Changes')
+      if (await page.$('.workspace-changes, .changes-scope, #folderBar')) throw new Error('task controls leaked')
+    } finally {
+      release()
+      handlers['repo.resolve'] = resolve
+      await page.evaluate(() => { localStorage.removeItem('gitx.allChanges'); window.workspaceChanged() })
+    }
   })
   await step('typing a commit message keeps focus and caret when the Changes view is redrawn', async () => {
     try {

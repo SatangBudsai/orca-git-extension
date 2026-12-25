@@ -857,6 +857,7 @@
   ".": ".",
   "Global identity: ": "Identidad global: ",
   "No profiles yet. Add one with +, then switch with one click.": "Aún no hay perfiles. Añade uno con + y cambia con un clic.",
+  "All repositories": "Todos los repositorios",
   "This repository": "Este repositorio",
   "Applies to every repository for your user (~/.gitconfig).": "Se aplica a todos los repositorios de tu usuario (~/.gitconfig).",
   "Applies only to this repository (.git/config) and overrides global values.": "Se aplica solo a este repositorio (.git/config) y reemplaza los valores globales.",
