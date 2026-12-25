@@ -433,6 +433,8 @@ export const fsx = {
    */
   async write(p, data) {
     if (!currentHost()) {
+      // Windows has no O_NOFOLLOW, so the open below would follow a link there: look first
+      if (fs.constants.O_NOFOLLOW === undefined && fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) throw symlinkRefused(p)
       try {
         return fs.writeFileSync(p, data, { flag: NO_FOLLOW_WRITE })
       } catch (e) {
