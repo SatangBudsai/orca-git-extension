@@ -75,6 +75,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // Every page acts as the tab the person is looking at: focused, visible and running, also when Chrome would
 // hide or freeze a page that is not in front (seen on a loaded machine: a covered tab stopped its reads and
 // ignored clicks). Steps about a hidden tab fake its visibility themselves.
+// The setting was changed in Orca: let the panel read it (as it does when a file row is pressed) before the click,
+// since a click waits only half a second for a fresh answer and otherwise keeps the inline preview.
+async function learnSetting(panel) {
+  const changed = Date.now()
+  const read = () => panel.calls.some((c) => c.n === 'ui.changesDiffInTab' && c.ranAt >= changed && c.done)
+  await until(async () => read() || (await panel.page.evaluate(() => void document.querySelector('#main .item[data-path]')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))), read()), 'the panel read the new setting')
+}
 async function keepActive(page) {
   const cdp = await page.createCDPSession()
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -187,6 +194,7 @@ try {
       if (slow.has(n)) await sleep(slow.get(n))
       if (SLOW_SEED !== null) await sleep(slowDelay())
       try {
+        entry.ranAt = Date.now()
         return { out: stub.has(n) ? await stub.get(n)(input) : await handlers[name](input) }
       } catch (e) {
         return { error: e.message, code: e.code }
@@ -912,6 +920,7 @@ try {
     await direct.page.waitForSelector(`${inline} .dv`)
     ok(opens().length === nBefore, 'the default setting keeps worktree diffs inline')
     SETTINGS.openChangesDiffInTab = true
+    await learnSetting(direct)
     const directA = await clickLayer(direct, 'a.txt', 'worktree')
     await until(() => direct.page.evaluate(() => !document.querySelector('.diff-pane .sheet-head')), 'pane cleared after direct open')
     ok(directA === wt.file && await clickLayer(direct, 'a.txt', 'worktree') === directA, 'repeated clicks use the same file as manual Detach')
@@ -995,6 +1004,7 @@ try {
     ok(true, 'file navigation skips hidden rows when a directory is collapsed')
 
     SETTINGS.openChangesDiffInTab = true
+    await learnSetting(orderPage)
     await orderPage.page.click(row('a.txt'))
     await until(() => selected(orderPage.page, 'a.txt', 'worktree').then((on) => on && orderPage.page.$('.diff-pane .sheet-head').then((head) => !head)), 'detached working-tree selection')
     const detachedOrder = await openPage({ doc: readFileSync(wt.file, 'utf8') })
