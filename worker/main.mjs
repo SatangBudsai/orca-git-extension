@@ -2896,15 +2896,17 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
     // and Git then refuses the request ("missing protocol field") and saves nothing.
     const inputFile = `${name}-request.txt`
     writeFileSync(path.join(dir, inputFile), `protocol=https\nhost=${host}\n\n`)
-    const git = (args) => `cmd /d /c "${args}"`
-    const lines = ['Set-Location -LiteralPath $PSScriptRoot']
+    // by its full path in an environment variable, not as cmd's current folder: cmd cannot start in a UNC folder
+    // (a TEMP on \\server\share), and the quotes keep a path with spaces whole
+    const git = (args) => `cmd /d /s /c "${args.replace('REQUEST', '""%GITX_BB_REQUEST%""')}"`
+    const lines = [`$env:GITX_BB_REQUEST = Join-Path $PSScriptRoot '${inputFile}'`]
     if (replace)
       lines.push(
         `if ((git config --get-all credential.helper) -match 'manager') { git config --global credential.https://${host}.provider generic }`,
-        git(`git credential reject < ${inputFile}`),
+        git('git credential reject < REQUEST'),
         `Write-Host 'The old saved login for ${host} was removed.'`
       )
-    lines.push(`Write-Host '${say}'`, git(`git credential fill < ${inputFile} | git credential approve`), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, '')
+    lines.push(`Write-Host '${say}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, '')
     writeFileSync(file, lines.join('\r\n'))
     return `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`
   }
