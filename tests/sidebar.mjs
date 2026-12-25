@@ -2764,9 +2764,10 @@ try {
   await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
     const more = handlers['reviews.moreMerged']
     const pages = []
-    handlers['reviews.moreMerged'] = async ({ page }) => {
-      pages.push(page)
+    handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
+      if (refresh) return { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
+      pages.push(page)
       return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
     }
     try {
@@ -2784,13 +2785,15 @@ try {
       await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
     }
   })
-  await step('older merged pages loaded with Show more stay through a background reviews refresh', async () => {
+  await step('a background reviews refresh adds the newest merged ones and keeps older pages loaded with Show more', async () => {
     const more = handlers['reviews.moreMerged']
     const pages = []
-    handlers['reviews.moreMerged'] = async ({ page }) => {
-      pages.push(page)
+    let newest = 0 // merged just now: shows up first on the newest page
+    handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
+      pages.push(refresh ? 'refresh' : page)
       const item = { ...fakeReviews.items[1], state: 'merged', number: 300 + page, title: 'Kept page ' + page, url: 'https://github.com/o/r/pull/' + (300 + page) }
-      return { items: [item], moreMerged: true }
+      const fresh = newest ? [{ ...item, number: 399, title: 'Kept page new', url: 'https://github.com/o/r/pull/399' }] : []
+      return { items: page === 1 ? fresh.concat(item) : [item], moreMerged: true }
     }
     const kept = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Kept page')).length)
     try {
@@ -2800,11 +2803,14 @@ try {
       await clickCurrent('.rv-more-btn')
       await until(async () => (await kept()) === 2, 'second merged page')
       // what the 15-second poll and a reviews.changed event do: reload the open list in the background
+      newest = 1
       const lists = await page.evaluate(() => (window.reviewReads ||= []).length)
       await page.evaluate(() => window.reviewsChanged())
       await until(() => page.evaluate((n) => window.reviewReads.length > n, lists), 'background list reload')
-      await new Promise((r) => setTimeout(r, 800))
-      if ((await kept()) !== 2 || pages.join() !== '1,2') throw new Error(`after the refresh: ${await kept()} pages shown, pages asked ${pages}`)
+      // the one merged meanwhile shows, and both pages loaded before stay, each once
+      await until(async () => (await kept()) === 3, 'newest merged one added, older pages kept')
+      await new Promise((r) => setTimeout(r, 500))
+      if ((await kept()) !== 3 || pages.join() !== '1,2,refresh') throw new Error(`after the refresh: ${await kept()} rows shown, pages asked ${pages}`)
     } finally {
       handlers['reviews.moreMerged'] = more
       await page.reload({ waitUntil: 'domcontentloaded' })

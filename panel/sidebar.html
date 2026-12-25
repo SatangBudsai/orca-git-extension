@@ -11469,9 +11469,12 @@ function prefetchReviews() {
 async function loadReviews(force, fresh = false) {
   if (!force && freshReviews()) return state.reviews
   if (reviewsLoading && !fresh) return reviewsLoading
-  // the Refresh button reads everything again, merged ones too; a background reload (poll, reviews.changed) keeps
-  // the older merged pages loaded with Show more, which stay until the project changes
-  if (force && fresh && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null
+  // the Refresh button reads every merged page again; a background reload (poll, reviews.changed, after an action)
+  // reads the newest merged page into the pages loaded with Show more, which stay until the project changes
+  if (force && state.rvMore?.repo === state.repo && !mergedLoading) {
+    if (fresh || !(state.rvMore.page > 1)) state.rvMore = null
+    else refreshNewestMerged()
+  }
   const repo = state.repo
   const ask = (quick) => request('reviews.list', { repo, fresh, quick }, 90000) // fresh: the Refresh button, past the shared answer
   // nothing to show yet: the rows as the hosts list them come first, to read only; checks, approvals and merge rights follow
@@ -11994,6 +11997,24 @@ function loadMerged(page) {
     })
   mergedLoading = pending
   return pending
+}
+/** The newest merged page read again into the older pages already loaded: none skipped, none twice. */
+let mergedRefresh = null
+function refreshNewestMerged() {
+  const repo = state.repo
+  const pending = request('reviews.moreMerged', { repo, page: 1, refresh: true }, 60000)
+    .then((r) => {
+      const now = state.rvMore
+      // a newer refresh, a page load still on its way, or another project: leave the pages to them
+      if (mergedRefresh !== pending || mergedLoading || r.scanFailed || now?.repo !== repo || !(now.page > 1)) return
+      const got = r.items || []
+      const urls = new Set(got.map((it) => it.url))
+      state.rvMore = { ...now, items: got.concat(now.items.filter((it) => !urls.has(it.url))) }
+      if (state.tab === 'reviews' && state.repo === repo) renderView({ force: true })
+    })
+    .catch(() => {}) // the pages already loaded stay as they are
+    .finally(() => mergedRefresh === pending && (mergedRefresh = null))
+  mergedRefresh = pending
 }
 function moreMergedFooter(data, extra, filtering) {
   const foot = h('div', { class: 'rv-more' })
