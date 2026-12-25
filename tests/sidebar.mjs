@@ -1041,8 +1041,12 @@ try {
     await pickScene(async (sc) => {
       const release = gate('status', repo)
       try {
-        await until(() => page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="fetch"]'); return b ? (b.click(), true) : false }), 'fetch button')
-        await until(() => heldState.status === 'asked', 'fetch refresh held')
+        let fetchState = null
+        await until(async () => (fetchState = await page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="fetch"]'); return b ? (b.click(), { disabled: b.disabled }) : false })), 'fetch button')
+        await until(() => heldState.status === 'asked', 'fetch refresh held').catch(async (e) => {
+          console.log('DEBUG fetch: button when clicked', JSON.stringify(fetchState), 'status', heldState.status, 'page', (await page.evaluate(() => document.body.innerText)).slice(0, 300).replace(/\s+/g, ' '))
+          throw e
+        })
         await sc.openPicker()
         await sc.choose('other')
         if ((await savedPin()) === repo2) throw new Error('pin applied during the fetch refresh')

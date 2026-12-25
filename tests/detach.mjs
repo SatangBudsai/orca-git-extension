@@ -158,7 +158,7 @@ try {
     await page.exposeFunction('__orcaRequest', async (name, input) => {
       const n = name === 'git' ? `git:${input?.op}` : name
       log.push(n)
-      calls.push({ n, input })
+      calls.push({ n, input, at: Date.now() })
       if (slow.has(n)) await sleep(slow.get(n))
       try {
         return { out: stub.has(n) ? await stub.get(n)(input) : await handlers[name](input) }
@@ -431,7 +431,7 @@ try {
 
     // Checkout pressed directly (not through More) still asks about uncommitted changes
     const co = await openPage({ doc: tabDoc({ kind: 'commit', hash: HEAD }) })
-    await until(() => text(co.page).then((t) => t.includes('Change a and add b')), 'commit tab for checkout')
+    await until(() => text(co.page).then((t) => t.includes('Change a and add b')), 'commit tab for checkout').catch(async (e) => { const t0 = co.calls[0]?.at; console.log('DEBUG commit tab', JSON.stringify(co.calls.map((c) => [c.n, c.at - t0])), (await text(co.page)).slice(0, 300)); throw e })
     co.stub.set('git:status', () => ({ branch: 'main', files: [{ path: 'a.txt', x: '.', y: 'M' }] }))
     co.stub.set('git:checkout', () => '')
     await co.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'Checkout').click())
@@ -1094,7 +1094,7 @@ try {
     await until(() => dsc.page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'Discard'); b?.click(); return !!b }), 'discard confirm', 4000).catch(() => {})
     const t0d = Date.now()
     await until(() => body(dsc.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'discarded', 6000).catch(() => {})
-    ok(Date.now() - t0d < 2500 && !readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('discard me'), 'Discard file in a tab shows the no-changes state right after the discard', `${Date.now() - t0d} ms`)
+    ok(Date.now() - t0d < 2500 && !readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('discard me'), 'Discard file in a tab shows the no-changes state right after the discard', `${Date.now() - t0d} ms DEBUG ` + JSON.stringify(dsc.calls.map((c) => [c.n, c.at - t0d])) + ' BODY ' + (await body(dsc.page)).slice(0, 300))
     const offNow = await dsc.page.evaluate(() => ['Discard file', 'Stage file'].map((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.disabled)) // the label, not the title: a tooltip moves the title aside while hovered
     ok(offNow.every((d) => d === true), 'with no changes shown, Discard file and Stage file are off', JSON.stringify(offNow))
     // the actions wait for the file's state: off while it is read, and off when the diff comes back empty

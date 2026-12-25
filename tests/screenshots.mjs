@@ -292,7 +292,10 @@ try {
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+  const reqLog = []
   await page.exposeFunction('__orcaRequest', async (name, input) => {
+    const entry = [name === 'git' ? 'git:' + input?.op : name, Date.now()]
+    reqLog.push(entry)
     try {
       return { out: await handlers[name](input) }
     } catch (e) {
@@ -395,7 +398,8 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))
   await clickText('.menu button', 'Merge request')
   await clickText('.menu button', 'feature/search-filters → main')
-  await until(() => page.$('.mr-dialog').then(Boolean), 'MR dialog')
+  const mrAt = Date.now()
+  await until(() => page.$('.mr-dialog').then(Boolean), 'MR dialog').catch(async (e) => { console.log('DEBUG MR', JSON.stringify(reqLog.filter((r) => r[1] >= mrAt - 3000).map((r) => [r[0], r[1] - mrAt])), await page.evaluate(() => document.querySelector('#toasts')?.innerText)); throw e })
   await sleep(1500)
   await shot('new-merge-request')
   await page.keyboard.press('Escape')
