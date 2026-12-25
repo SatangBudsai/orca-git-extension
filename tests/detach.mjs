@@ -72,8 +72,23 @@ const WORKSPACES = [] // the stand-in Orca's workspace list
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// Every page acts as the tab the person is looking at: focused, visible and running, also when Chrome would
+// hide or freeze a page that is not in front (seen on a loaded machine: a covered tab stopped its reads and
+// ignored clicks). Steps about a hidden tab fake its visibility themselves.
+async function keepActive(page) {
+  const cdp = await page.createCDPSession()
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await cdp.send('Page.enable')
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' })
+}
+// GITX_SLOW=<seed>: every reply from the fake layer waits 300-2000 ms (seeded), the way a loaded machine answers.
+const SLOW_SEED = process.env.GITX_SLOW ? Number(process.env.GITX_SLOW) || Date.now() % 100000 : null
+let slowState = SLOW_SEED
+const slowDelay = () => { slowState = (slowState * 1103515245 + 12345) % 2147483648; return 300 + (slowState % 1701) }
+if (SLOW_SEED !== null) console.log('slow replies, seed', SLOW_SEED)
+const SLOW_FACTOR = SLOW_SEED !== null ? 5 : 1 // waits for several slow replies in a row
 async function until(fn, label, ms = 8000) {
-  const end = Date.now() + ms
+  const end = Date.now() + ms * SLOW_FACTOR
   let last
   while (Date.now() < end) {
     try {
@@ -149,6 +164,7 @@ try {
     openFrames.add(page)
     page.once('close', () => openFrames.delete(page))
     await page.setViewport({ width, height })
+    await keepActive(page)
     const log = []
     const errors = []
     const slow = new Map() // request name -> ms it waits first
@@ -160,6 +176,7 @@ try {
       log.push(n)
       calls.push({ n, input, at: Date.now() })
       if (slow.has(n)) await sleep(slow.get(n))
+      if (SLOW_SEED !== null) await sleep(slowDelay())
       try {
         return { out: stub.has(n) ? await stub.get(n)(input) : await handlers[name](input) }
       } catch (e) {
@@ -1094,7 +1111,7 @@ try {
     await until(() => dsc.page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'Discard'); b?.click(); return !!b }), 'discard confirm', 4000).catch(() => {})
     const t0d = Date.now()
     await until(() => body(dsc.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'discarded', 6000).catch(() => {})
-    ok(Date.now() - t0d < 2500 && !readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('discard me'), 'Discard file in a tab shows the no-changes state right after the discard', `${Date.now() - t0d} ms DEBUG ` + JSON.stringify(dsc.calls.map((c) => [c.n, c.at - t0d])) + ' BODY ' + (await body(dsc.page)).slice(0, 300))
+    ok(Date.now() - t0d < 2500 + (SLOW_SEED !== null ? 6000 : 0) && !readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('discard me'), 'Discard file in a tab shows the no-changes state right after the discard', `${Date.now() - t0d} ms DEBUG ` + JSON.stringify(dsc.calls.map((c) => [c.n, c.at - t0d])) + ' BODY ' + (await body(dsc.page)).slice(0, 300))
     const offNow = await dsc.page.evaluate(() => ['Discard file', 'Stage file'].map((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.disabled)) // the label, not the title: a tooltip moves the title aside while hovered
     ok(offNow.every((d) => d === true), 'with no changes shown, Discard file and Stage file are off', JSON.stringify(offNow))
     // the actions wait for the file's state: off while it is read, and off when the diff comes back empty

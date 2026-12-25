@@ -291,11 +291,23 @@ try {
   })
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
+  // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
+  const cdp = await page.createCDPSession()
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await cdp.send('Page.enable')
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' })
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
   const reqLog = []
+  // GITX_SLOW=<seed>: every reply waits 300-2000 ms (seeded), the way a loaded machine answers.
+  let slowState = process.env.GITX_SLOW ? Number(process.env.GITX_SLOW) || 1 : null
+  if (slowState !== null) console.log('slow replies, seed', slowState)
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     const entry = [name === 'git' ? 'git:' + input?.op : name, Date.now()]
     reqLog.push(entry)
+    if (slowState !== null) {
+      slowState = (slowState * 1103515245 + 12345) % 2147483648
+      await sleep(300 + (slowState % 1701))
+    }
     try {
       return { out: await handlers[name](input) }
     } catch (e) {
@@ -334,7 +346,7 @@ try {
   })
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const until = async (fn, label, ms = 15000) => {
-    const end = Date.now() + ms
+    const end = Date.now() + ms * (process.env.GITX_SLOW ? 5 : 1)
     while (Date.now() < end) {
       try {
         if (await fn()) return
