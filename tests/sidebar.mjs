@@ -2784,6 +2784,33 @@ try {
       await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
     }
   })
+  await step('older merged pages loaded with Show more stay through a background reviews refresh', async () => {
+    const more = handlers['reviews.moreMerged']
+    const pages = []
+    handlers['reviews.moreMerged'] = async ({ page }) => {
+      pages.push(page)
+      const item = { ...fakeReviews.items[1], state: 'merged', number: 300 + page, title: 'Kept page ' + page, url: 'https://github.com/o/r/pull/' + (300 + page) }
+      return { items: [item], moreMerged: true }
+    }
+    const kept = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Kept page')).length)
+    try {
+      await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
+      await clickCurrent('.rv-tabs button:last-child')
+      await until(async () => (await kept()) === 1 && (await page.$('.rv-more-btn:enabled')), 'first merged page')
+      await clickCurrent('.rv-more-btn')
+      await until(async () => (await kept()) === 2, 'second merged page')
+      // what the 15-second poll and a reviews.changed event do: reload the open list in the background
+      const lists = await page.evaluate(() => (window.reviewReads ||= []).length)
+      await page.evaluate(() => window.reviewsChanged())
+      await until(() => page.evaluate((n) => window.reviewReads.length > n, lists), 'background list reload')
+      await new Promise((r) => setTimeout(r, 800))
+      if ((await kept()) !== 2 || pages.join() !== '1,2') throw new Error(`after the refresh: ${await kept()} pages shown, pages asked ${pages}`)
+    } finally {
+      handlers['reviews.moreMerged'] = more
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
+    }
+  })
   // ---------- the branch row: Create button and merge request pill ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const realResolve = handlers['repo.resolve']

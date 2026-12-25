@@ -9276,7 +9276,9 @@ function prefetchReviews() {
 async function loadReviews(force, fresh = false) {
   if (!force && freshReviews()) return state.reviews
   if (reviewsLoading && !fresh) return reviewsLoading
-  if (force && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null // a fresh list: merged ones again too
+  // the Refresh button reads everything again, merged ones too; a background reload (poll, reviews.changed) keeps
+  // the older merged pages loaded with Show more, which stay until the project changes
+  if (force && fresh && state.rvMore?.repo === state.repo && !mergedLoading) state.rvMore = null
   const repo = state.repo
   const ask = (quick) => request('reviews.list', { repo, fresh, quick }, 90000) // fresh: the Refresh button, past the shared answer
   // nothing to show yet: the rows as the hosts list them come first, to read only; checks, approvals and merge rights follow
