@@ -484,7 +484,10 @@ html.light .overlay { background: rgba(20, 24, 32, .25); }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; }
+  /* transition-duration 0s, not a tiny one: a duration on every element turns on a transition of all its
+     properties, also where none was declared, so each width, height or margin lands a frame late (a column
+     drag saved the width of the frame before, a fold opened without keeping its line in place) */
+  *, *::before, *::after { animation-duration: .001s !important; transition-duration: 0s !important; }
 }
 
 /* a view waiting for new data (e.g. Settings switching scope): visible but not editable */

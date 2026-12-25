@@ -2875,7 +2875,7 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
 /**
  * Bitbucket's sign-in: Git asks once for the user name and an API token (its own prompt, or Git
  * Credential Manager's window) and keeps them with its credential helper. A script file, not a
- * one-liner: the terminal may be PowerShell (whose pipe can add a BOM) or cmd (whose pipe adds
+ * one-liner: the terminal may be PowerShell (whose pipe can add a BOM) or cmd (whose echo | adds
  * spaces to each line), and either would save the login under a wrong host name.
  */
 /**
@@ -2891,15 +2891,22 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
   const name = replace ? 'bitbucket-relogin' : 'bitbucket-login'
   if (process.platform === 'win32') {
     const file = path.join(dir, `${name}.ps1`)
-    const input = `"protocol=https\`nhost=${host}\`n"`
-    const lines = [`$OutputEncoding = New-Object System.Text.UTF8Encoding $false`]
+    // What Git reads comes from a file through cmd's < and |, never through a PowerShell pipe: Windows PowerShell
+    // can put a byte order mark before piped text even with $OutputEncoding set (seen on Windows Server 2025),
+    // and Git then refuses the request ("missing protocol field") and saves nothing.
+    const inputFile = `${name}-request.txt`
+    writeFileSync(path.join(dir, inputFile), `protocol=https\nhost=${host}\n\n`)
+    // by its full path in an environment variable, not as cmd's current folder: cmd cannot start in a UNC folder
+    // (a TEMP on \\server\share), and the quotes keep a path with spaces whole
+    const git = (args) => `cmd /d /s /c "${args.replace('REQUEST', '""%GITX_BB_REQUEST%""')}"`
+    const lines = [`$env:GITX_BB_REQUEST = Join-Path $PSScriptRoot '${inputFile}'`]
     if (replace)
       lines.push(
         `if ((git config --get-all credential.helper) -match 'manager') { git config --global credential.https://${host}.provider generic }`,
-        `${input} | git credential reject`,
+        git('git credential reject < REQUEST'),
         `Write-Host 'The old saved login for ${host} was removed.'`
       )
-    lines.push(`Write-Host '${say}'`, `${input} | git credential fill | git credential approve`, `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, '')
+    lines.push(`Write-Host '${say}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, '')
     writeFileSync(file, lines.join('\r\n'))
     return `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`
   }

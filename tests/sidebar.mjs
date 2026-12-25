@@ -2773,7 +2773,7 @@ try {
       await clickCurrent('.rv-tabs button:last-child')
       await clickCurrent('.rv-more button:not(.rv-more-btn)')
       await clickCurrent('.rv-more-btn')
-      await until(() => pages.length === 3 && page.$('.rv-more-btn:enabled'), 'second page retry available')
+      await until(async () => pages.length === 3 && (await page.$('.rv-more-btn:enabled')), 'second page retry available')
       await clickCurrent('.rv-more-btn')
       await until(() => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Merged page')).length === 2), 'two complete pages')
       if (pages.join() !== '1,1,2,2') throw new Error('merged pages: ' + pages)
