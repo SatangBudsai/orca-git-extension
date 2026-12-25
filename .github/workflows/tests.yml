@@ -111,6 +111,10 @@ jobs:
         working-directory: tests
         env:
           SUITE: ${{ matrix.suite }}
+          # The runner's default TEMP is the 8.3 short form (C:\Users\RUNNER~1\...), while git reports
+          # long paths, so path comparisons in the tests would fail for a reason that is not the code.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           set -uo pipefail
           mkdir -p ../.orca/ci/logs ../.orca/ci/shots
