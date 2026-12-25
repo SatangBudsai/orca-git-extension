@@ -3183,6 +3183,24 @@ try {
       await rowIs((r) => r.branch === 'feature-x', 'on feature-x again')
     })
   }
+  await step('dialog: a focus recheck of the same repository does not lose the merge request click', async () => {
+    const release = gate('mr.info', undefined)
+    try {
+      await openFromButton(infoOf())
+      await until(() => heldState['mr.info'] === 'asked', 'mr.info held')
+      await page.evaluate(() => window.workspaceChanged())
+      await sleep(600) // the recheck resolves to the same repository
+      if (await page.$eval('#repoName', (e) => e.textContent) !== 'app') throw new Error('the recheck changed the repository')
+      release()
+      await until(() => heldState['mr.info'] === 'answered', 'mr.info answered')
+      await until(() => page.$('.mr-dialog'), 'the dialog for the same repository', 3000)
+      const r = await route()
+      if (r[0] !== 'feature-x' || r[1] !== 'main') throw new Error('route ' + JSON.stringify(r))
+      await closeDialog()
+    } finally {
+      release()
+    }
+  })
   await step('dialog: check again keeps an unknown default', async () => {
     const answer = infoOf({ target: null, targetRef: null, defaultBranch: null, commits: [], reverse: 0, targets: ['trunk'], tools: { cli: 'glab', installed: true, signedIn: false, gitLogin: false, canInstall: false, via: null } })
     await openFromButton(answer)
