@@ -1283,6 +1283,34 @@ try {
       }
     })
   })
+  // The same pick with each answer on its path held in turn: the worktree's own open, the Refresh status
+  // read and the task lookup (on a build that has one). The fallback pin must land whatever the order.
+  for (const order of ['open, then refresh status', 'refresh status, then open', 'open, then task lookup', 'task lookup, then open']) {
+    await step(`F5 during worktree.open keeps the fallback pin: ${order} answered last`, async () => {
+      const hasTask = 'repo.task' in handlers
+      if (order.includes('task') && !hasTask) return console.log('      (no task lookup in this build)')
+      await pickScene(async (sc) => {
+        const releaseOpen = gate('worktree.open', repo2)
+        let releaseOther = () => {}
+        try {
+          await confirmWorktree(sc, repo2)
+          await until(() => heldState['worktree.open'] === 'asked', 'worktree open held')
+          const other = order.includes('task') ? 'repo.task' : 'status'
+          releaseOther = other === 'status' ? gate('status', repo, (input) => input.args?.fresh) : gate('repo.task', repo)
+          await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
+          await page.keyboard.press('F5')
+          await until(() => heldState[other] === 'asked', other + ' held')
+          if (order.startsWith('open')) { releaseOpen(); await until(() => heldState['worktree.open'] === 'answered', 'open answered'); releaseOther() }
+          else { releaseOther(); await until(() => heldState[other] === 'answered', other + ' answered'); releaseOpen() }
+          await until(async () => (await savedPin()) === repo2, 'fallback opened')
+          await until(() => page.$eval('#repoName', (e) => e.textContent === 'other'), 'other shown')
+        } finally {
+          releaseOpen()
+          releaseOther()
+        }
+      })
+    })
+  }
   for (const op of ['repo.inside', 'init', 'clone', 'worktree.open']) {
     await step(`a late ${op} answer cannot prompt or pin over a newer choice`, async () => {
       await pickScene(async (sc) => {
