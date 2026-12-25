@@ -131,6 +131,11 @@ async function until(fn, label, ms = 8000) {
   throw new Error(`timed out: ${label}`)
 }
 const exists = (sel) => page.$(sel).then(Boolean)
+// Puppeteer's mouse and keyboard calls resolve once Chrome has taken the input, which can be before the page has
+// handled it and drawn the result. On GitHub's Windows runner a header drag read +26 px right after mouse.up and
+// +30 px a moment later, and a double-click's reset was not yet applied. Measure after two frames have been drawn:
+// by then the input has been dispatched and its layout done.
+const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 const clickSel = (sel) => until(() => page.$eval(sel, (el) => (el.click(), true)), `click ${sel}`)
 /** click the first element matching `sel` whose text contains `text` */
 const clickText = (sel, text) =>
@@ -247,6 +252,7 @@ await step('graph columns: a header edge drags to resize, kept after reopening, 
     await page.mouse.move(p.x + dx / 2, p.y, { steps: 4 })
     await page.mouse.move(p.x + dx, p.y, { steps: 4 })
     await page.mouse.up()
+    await settle()
   }
   const aligned = () =>
     page.evaluate(() => ['col-graph', 'commit-text', 'col-author', 'col-date', 'col-hash'].every((c) => Math.abs(document.querySelector('.graph-head .' + c).getBoundingClientRect().left - document.querySelector('.commit-row .' + c).getBoundingClientRect().left) < 1.5))
@@ -278,6 +284,7 @@ await step('graph columns: a header edge drags to resize, kept after reopening, 
   for (const col of ['col-graph', 'col-author', 'col-hash']) {
     const p = await gripAt(col)
     await page.mouse.click(p.x, p.y, { count: 2 })
+    await settle()
   }
   const w4 = await widths()
   for (const c of ['col-graph', 'col-author', 'col-hash']) if (Math.abs(w4[c] - w0[c]) > 1) throw new Error(`double-click left ${c} at ${w4[c]}px, not ${w0[c]}px`)
@@ -306,6 +313,7 @@ await step('graph columns and sidebar: any point of a column line or the sidebar
     await page.mouse.move(p.x + dx / 2, p.y, { steps: 4 })
     await page.mouse.move(p.x + dx, p.y, { steps: 4 })
     await page.mouse.up()
+    await settle()
   }
   const w0 = await widths()
   const open0 = await opened()
@@ -328,11 +336,13 @@ await step('graph columns and sidebar: any point of a column line or the sidebar
   if ((await opened()) !== open0) throw new Error('dragging a column line in the rows opened a commit')
   const q = await lineAt('col-date')
   await page.mouse.click(q.x, q.y)
+  await settle()
   if ((await opened()) !== open0) throw new Error('a click on a column line opened a commit')
   // a double-click on the line in the rows puts the column back
   for (const col of ['col-date', 'col-graph', 'col-hash']) {
     const d = await lineAt(col)
     await page.mouse.click(d.x, d.y, { count: 2 })
+    await settle()
   }
   const w2 = await widths()
   for (const c of ['col-date', 'col-graph', 'col-hash']) if (Math.abs(w2[c] - w0[c]) > 1) throw new Error(`double-click in the rows left ${c} at ${w2[c]}px, not ${w0[c]}px`)
@@ -357,6 +367,7 @@ await step('graph columns and sidebar: any point of a column line or the sidebar
   if (Math.abs((await sideW()) - kept) > 1) throw new Error(`the sidebar was ${kept}px, ${await sideW()}px after reopening`)
   const e2 = await edge(0.5)
   await page.mouse.click(e2.x, e2.y, { count: 2 })
+  await settle()
   if (Math.abs((await sideW()) - s0) > 1) throw new Error(`double-click left the sidebar at ${await sideW()}px, not ${s0}px`)
 })
 
@@ -364,6 +375,7 @@ await step('split view: a commit opens docked beside the graph; arrows follow; E
   await clickText('.commit-row', 'Add b')
   await until(() => page.$eval('.sheet.dock', (e) => e.textContent.includes('b.txt')).catch(() => false), 'docked details list b.txt')
   // the graph makes room instead of sliding under the pane
+  await settle()
   const room = await page.$eval('#main', (m) => parseFloat(getComputedStyle(m).marginRight))
   if (!(room > 200)) throw new Error(`graph did not make room for the docked pane (margin ${room})`)
   await shot('02-docked-details')
@@ -385,6 +397,7 @@ await step('split view: a commit opens docked beside the graph; arrows follow; E
   await until(async () => (await page.$eval('.sheet.dock .sheet-title', (e) => e.textContent)) !== before2, 'arrows follow with focus in the docked details')
   await page.keyboard.press('Escape')
   await until(() => page.$('.sheet').then((x) => !x), 'docked pane closes')
+  await settle()
   if (!(await page.$eval('#main', (m) => parseFloat(getComputedStyle(m).marginRight) === 0))) throw new Error('graph kept the room after closing')
 })
 
@@ -1961,6 +1974,7 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   // a row's branch list opens on top of the rows under it (not under them, not clipped)
   await page.click('.tag-many-dialog .tm-row:not(.tm-head) .tm-branch .combo-caret')
   await until(() => exists('.combo-list:not([hidden]) .combo-item'), 'row branch list')
+  await settle() // the list is placed once it has a size
   const onTop = await page.evaluate(() => [...document.querySelectorAll('.combo-list:not([hidden]) .combo-item')].every((it) => { const r = it.getBoundingClientRect(); return it.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }))
   if (!onTop) throw new Error('the branch list is covered by the rows under it')
   await page.keyboard.press('Escape')
