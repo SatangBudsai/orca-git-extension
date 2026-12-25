@@ -762,8 +762,6 @@ try {
     // Keyboard resize on grip
     await page.$eval('.cmp-grip', (el) => el.focus())
     await page.keyboard.press('ArrowLeft')
-    // the key press resolves once Chrome has taken it, not once the page has handled it: wait two drawn frames
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     const wAfterKey = await page.$eval('.cmp-list', (el) => Math.round(el.getBoundingClientRect().width))
     // Reset to comfortable width
     await dragGripToListWidth(260)
