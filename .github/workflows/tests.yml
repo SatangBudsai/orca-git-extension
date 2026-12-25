@@ -175,5 +175,5 @@ jobs:
         with:
           name: ${{ matrix.suite }}-${{ matrix.copy }}-logs
           path: .orca/ci
-          retention-days: 5
+          retention-days: 7
           if-no-files-found: ignore
