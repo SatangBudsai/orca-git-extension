@@ -97,7 +97,15 @@ async function until(fn, label, ms = 8000) {
     } catch {}
     await sleep(100)
   }
-  throw new Error(`timed out: ${label}`)
+  throw new Error(`timed out: ${label}` + (await missedContext()))
+}
+// What the newest page shows and which of its requests are still unanswered, for a wait that was missed.
+let newestPage = null
+async function missedContext() {
+  if (!newestPage) return ''
+  const text = await Promise.race([newestPage.page.evaluate(() => document.body.innerText).catch((e) => 'unreadable: ' + e.message), sleep(3000).then(() => 'no answer from the page')])
+  const pending = newestPage.calls.filter((c) => !c.done).map((c) => c.n)
+  return `\n      page: ${String(text).replace(/\s+/g, ' ').slice(0, 400)}\n      pending: ${JSON.stringify(pending)}`
 }
 const opens = () => readFileSync(ORCA_LOG, 'utf8').split('\n').filter((l) => l.startsWith('file open'))
 
@@ -174,13 +182,16 @@ try {
     await page.exposeFunction('__orcaRequest', async (name, input) => {
       const n = name === 'git' ? `git:${input?.op}` : name
       log.push(n)
-      calls.push({ n, input, at: Date.now() })
+      const entry = { n, input, at: Date.now() }
+      calls.push(entry)
       if (slow.has(n)) await sleep(slow.get(n))
       if (SLOW_SEED !== null) await sleep(slowDelay())
       try {
         return { out: stub.has(n) ? await stub.get(n)(input) : await handlers[name](input) }
       } catch (e) {
         return { error: e.message, code: e.code }
+      } finally {
+        entry.done = true
       }
     })
     await page.evaluateOnNewDocument(
@@ -230,7 +241,9 @@ try {
       }
     })
     await page.goto(`http://gitx.test/${file}`)
-    return { page, log, errors, slow, stub, calls }
+    const opened = { page, log, errors, slow, stub, calls }
+    newestPage = opened
+    return opened
   }
   const tabDoc = (sheet, key = 'k000000001') => JSON.stringify({ repo: REPO, sheet, key })
   const visible = (page, sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed'), sel)
@@ -274,7 +287,7 @@ try {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
       document.dispatchEvent(new Event('visibilitychange'))
     })
-    await until(() => touches() === 2, 'touch after becoming visible').catch(() => {})
+    await until(() => touches() === 2, 'touch after becoming visible')
     ok(touches() === 2, 'the tab marks its file as used when it is shown again', `${touches()}`)
     await page.evaluate(() => {
       window.__innerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
@@ -286,7 +299,7 @@ try {
       Object.defineProperty(window, 'innerWidth', window.__innerWidth)
       window.dispatchEvent(new Event('resize'))
     })
-    await until(() => touches() === 3, 'touch after the size comes back').catch(() => {})
+    await until(() => touches() === 3, 'touch after the size comes back')
     ok(touches() === 3, 'a tab shrunk to nothing and shown again marks its file as used (R9-S3)', `${touches()}`)
     ok(!errors.length, 'no page errors in the detached commit tab', errors.join(' | '))
     await page.close()
@@ -328,7 +341,7 @@ try {
     for (const [what, doc] of [['an unsigned full-tab file', JSON.stringify({ repo: ELSE })], ['a full-tab file under a tab signature', JSON.stringify({ repo: ELSE, sig: sigOf })]]) {
       const plain = await openPage({ doc, sign: false })
       // the full tab did start: it asked Orca which workspace is focused
-      await until(() => plain.log.includes('tab.verify') && plain.log.includes('repo.resolve'), 'full tab started').catch(() => {})
+      await until(() => plain.log.includes('tab.verify') && plain.log.includes('repo.resolve'), 'full tab started')
       await sleep(1500)
       const named = plain.calls.filter((c) => c.n !== 'tab.verify' && JSON.stringify(c.input ?? null).includes(ELSE)).map((c) => c.n)
       ok(plain.log.includes('tab.verify') && plain.log.includes('repo.resolve') && !named.length && !(await text(plain.page)).includes('could not be loaded'), what + ' opens the full tab without the repository it names', named.join(', '))
@@ -392,10 +405,10 @@ try {
     // when the commit's branches cannot be read now, the menu offers no branch action from the old ones
     flaky.stub.set('git:commitShow', () => { throw new Error('read failed') })
     await flaky.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
-    await until(() => flaky.page.$('.menu button'), 'menu after a failed read', 4000).catch(() => {})
+    await until(() => flaky.page.$('.menu button'), 'menu after a failed read', 4000)
     const staleMain = await flaky.page.evaluate(() => [...document.querySelectorAll('.menu button')].some((b) => /^Push main\b/.test(b.textContent.trim())))
     ok(!staleMain, 'a failed fresh read leaves no branch action from the commit as it was', String(staleMain))
-    await until(() => flaky.page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.replace('›', '').trim() === 'More'); return b ? (b.click(), true) : false }), 'More sub-menu after a failed read', 4000).catch(() => {})
+    await until(() => flaky.page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.replace('›', '').trim() === 'More'); return b ? (b.click(), true) : false }), 'More sub-menu after a failed read', 4000)
     const headItems = await flaky.page.evaluate(() => [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim()))
     ok(headItems.some((x) => x.startsWith('Reword message')) && !headItems.some((x) => x.startsWith('Reset ')), 'after a failed read the checked-out commit keeps its HEAD actions (Reword, no Reset)', headItems.join(' | ').slice(0, 240))
     await flaky.page.keyboard.press('Escape')
@@ -405,7 +418,7 @@ try {
     g('update-ref', 'refs/remotes/origin/far', HEAD)
     const more = async (what) => {
       await unread.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
-      await until(() => unread.page.$('.menu button'), 'menu ' + what, 4000).catch(() => {})
+      await until(() => unread.page.$('.menu button'), 'menu ' + what, 4000)
       const items = await unread.page.evaluate(() => [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim()))
       await unread.page.keyboard.press('Escape')
       return items
@@ -426,7 +439,7 @@ try {
     flaky.stub.delete('git:commitShow')
     flaky.stub.set('git:status', () => { throw new Error('status failed') })
     await flaky.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
-    await until(() => flaky.page.evaluate(() => (document.querySelector('#toasts')?.textContent || '').includes('could not be read just now')), 'unknown HEAD message', 4000).catch(() => {})
+    await until(() => flaky.page.evaluate(() => (document.querySelector('#toasts')?.textContent || '').includes('could not be read just now')), 'unknown HEAD message', 4000)
     const blind = await flaky.page.evaluate(() => ({ menu: !!document.querySelector('.menu button'), toast: (document.querySelector('#toasts')?.textContent || '').includes('could not be read just now') }))
     ok(!blind.menu && blind.toast, 'without a fresh status the menu is not offered and says so', JSON.stringify(blind))
     flaky.stub.delete('git:status')
@@ -436,11 +449,11 @@ try {
       const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.replace('›', '').trim() === label)
       return b ? (b.click(), true) : false
     }, label)
-    await until(() => menuClick('More'), 'More sub-menu', 4000).catch(() => {})
+    await until(() => menuClick('More'), 'More sub-menu', 4000)
     if (await until(() => menuClick('Reword message'), 'reword item', 4000).catch(() => false)) {
       await until(() => flaky.page.$('.overlay textarea'), 'reword dialog')
       await flaky.page.evaluate(() => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Save').click())
-      await until(() => flaky.calls.some((c) => c.n === 'git:rewordLast'), 'reword request').catch(() => {})
+      await until(() => flaky.calls.some((c) => c.n === 'git:rewordLast'), 'reword request')
     }
     const rw = flaky.calls.find((c) => c.n === 'git:rewordLast')
     ok(rw?.input?.args?.expect === HEAD, 'Reword sends the commit it shows', JSON.stringify(rw?.input))
@@ -448,11 +461,11 @@ try {
 
     // Checkout pressed directly (not through More) still asks about uncommitted changes
     const co = await openPage({ doc: tabDoc({ kind: 'commit', hash: HEAD }) })
-    await until(() => text(co.page).then((t) => t.includes('Change a and add b')), 'commit tab for checkout').catch(async (e) => { const t0 = co.calls[0]?.at; console.log('DEBUG commit tab', JSON.stringify(co.calls.map((c) => [c.n, c.at - t0])), (await text(co.page)).slice(0, 300)); throw e })
+    await until(() => text(co.page).then((t) => t.includes('Change a and add b')), 'commit tab for checkout')
     co.stub.set('git:status', () => ({ branch: 'main', files: [{ path: 'a.txt', x: '.', y: 'M' }] }))
     co.stub.set('git:checkout', () => '')
     await co.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'Checkout').click())
-    await until(() => co.page.evaluate(() => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Checkout')?.click() || false), 'checkout confirm', 4000).catch(() => {})
+    await until(() => co.page.evaluate(() => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Checkout')?.click() || false), 'checkout confirm', 4000).catch(() => {}) // optional: with uncommitted changes the dialog asks what to do instead
     const asked = await until(() => text(co.page).then((t) => t.includes("Don't change")), 'changes choice', 4000).then(() => true, () => false)
     ok(asked && co.log.includes('git:status') && !co.log.includes('git:checkout'), 'Checkout in a detached tab reads the status and asks about uncommitted changes first', co.log.join(', '))
     await co.page.close()
@@ -468,7 +481,7 @@ try {
         i.dispatchEvent(new Event('input', { bubbles: true }))
         ;[...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Create worktree').click()
       })
-      await until(() => flaky.log.includes('git:worktreeAdd'), 'worktree request').catch(() => {})
+      await until(() => flaky.log.includes('git:worktreeAdd'), 'worktree request')
       await sleep(500)
     }
     ok(flaky.log.includes('git:worktreeAdd'), 'the worktree action ran from the detached tab')
@@ -570,18 +583,18 @@ try {
 
     // R6-S3 in the panel: a refused Detach keeps the commit open and says the tab folder cannot be used
     const refuse = await openPage({ doc: JSON.stringify({ repo: REPO }), width: 1200, stubs: { 'tab.detach': () => { throw new Error('The tab folder .git-control cannot be used: it is a symbolic link') } } })
-    await until(() => refuse.page.$('.commit-row, [data-hash]'), 'refuse page rows', 8000).catch(() => {})
+    await until(() => refuse.page.$('.commit-row, [data-hash]'), 'refuse page rows', 8000)
     await refuse.page.evaluate(() => [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.trim() === 'Add c')?.click())
     await until(() => refuse.page.$('.sheet.dock .detach-btn'), 'dock for the refused detach', 8000)
     await refuse.page.click('.sheet.dock .detach-btn')
     const refusedToast = () => refuse.page.evaluate(() => document.querySelector('#toasts')?.innerText || '')
-    await until(() => refusedToast().then((t) => t.includes('cannot be used')), 'refused detach toast', 4000).catch(() => {})
+    await until(() => refusedToast().then((t) => t.includes('cannot be used')), 'refused detach toast', 4000)
     ok((await refusedToast()).includes('The tab folder .git-control cannot be used: it is a symbolic link') && !!(await refuse.page.$('.sheet.dock .detach-btn:not([disabled])')), 'a refused Detach keeps the commit open and says the tab folder cannot be used (R6-S3)', (await refusedToast()).slice(0, 140))
     // a reason the worker never sends (here an Object key) is shown as sent, not as a known refusal
     refuse.stub.set('tab.detach', () => { throw new Error('The tab folder .git-control cannot be used: constructor') })
     await refuse.page.evaluate(() => document.querySelectorAll('#toasts > *').forEach((x) => x.remove()))
     await refuse.page.click('.sheet.dock .detach-btn')
-    await until(() => refusedToast().then((t) => t.includes(': constructor')), 'unknown reason toast', 4000).catch(() => {})
+    await until(() => refusedToast().then((t) => t.includes(': constructor')), 'unknown reason toast', 4000)
     ok((await refusedToast()).includes('cannot be used: constructor') && !(await refusedToast()).includes('function'), 'an unknown tab-folder reason is shown as the worker sent it', (await refusedToast()).slice(0, 160))
     ok(!refuse.errors.length, 'no page errors on a refused Detach', refuse.errors.join(' | '))
     await refuse.page.close()
@@ -646,7 +659,7 @@ try {
     await side.page.evaluate(() => [...document.querySelectorAll('.mrd-tab')].find((b) => b.textContent.includes('Changes')).click())
     const topSheet = () => side.page.evaluate(() => [...document.querySelectorAll('.sheet')].map((x) => x.className + ' :: ' + [...x.querySelector('.sheet-head').children].map((c) => c.className).join(',')).join(' | ') + ' n=' + document.querySelectorAll('.sheet').length)
     await until(() => side.page.evaluate(() => !!document.querySelector('.sheet-back') && !![...document.querySelectorAll('.sheet')].at(-1).querySelector('.detach-btn')), 'the diff sheet with Detach').catch(async (e) => { throw new Error(e.message + ' ' + (await topSheet())) })
-    await until(() => side.page.evaluate(() => { const r = [...[...document.querySelectorAll('.sheet')].at(-1).querySelectorAll('.cmp-file, [data-path]')].find((x) => (x.dataset.path || x.textContent).includes('app.js')); r?.click(); return !!r }), 'app.js in the diff list').catch(() => {})
+    await until(() => side.page.evaluate(() => { const r = [...[...document.querySelectorAll('.sheet')].at(-1).querySelectorAll('.cmp-file, [data-path]')].find((x) => (x.dataset.path || x.textContent).includes('app.js')); r?.click(); return !!r }), 'app.js in the diff list')
     n = opens().length
     await side.page.evaluate(() => [...document.querySelectorAll('.sheet')].at(-1).querySelector('.detach-btn').click())
     await until(() => opens().length === n + 1, 'diff detach')
@@ -686,7 +699,7 @@ try {
     const d1 = await openPage({ doc: diffDoc })
     const d2 = await openPage({ doc: diffDoc })
     for (const [i, d] of [d1, d2].entries()) {
-      await until(() => d.page.evaluate(() => document.body.innerText.includes('!315') && !!document.querySelector('.cmp-file.on, .cmp-file.sel, [aria-selected="true"]')), 'booted diff ' + i).catch(() => {})
+      await until(() => d.page.evaluate(() => document.body.innerText.includes('!315') && !!document.querySelector('.cmp-file.on, .cmp-file.sel, [aria-selected="true"]')), 'booted diff ' + i)
       const shown = await d.page.evaluate(() => ({ title: document.querySelector('.sheet .sheet-title')?.textContent || '', sel: document.querySelector('.cmp-file.on, .cmp-file.sel, .cmp-list [aria-selected="true"]')?.textContent || '', mode: document.querySelector('.segmented .on, .segmented [aria-pressed="true"]')?.textContent || '' }))
       ok(shown.title.includes('!315') && shown.sel.includes('app.js'), `a tab booted from the diff file shows !315 with app.js selected (page ${i + 1}, R2-S1, R3-S3)`, JSON.stringify(shown))
       ok(!d.errors.length, `no page errors in the booted diff tab ${i + 1}`, d.errors.join(' | '))
@@ -698,7 +711,7 @@ try {
     const t1 = await openPage({ doc: readFileSync(file315, 'utf8') })
     await until(() => t1.page.$('.mrw-approve'), 'Approve in the tab')
     forgeLog.length = 0
-    await until(() => t1.calls.some((c) => c.n === 'reviews.checkout'), 'checkout looked for').catch(() => {})
+    await until(() => t1.calls.some((c) => c.n === 'reviews.checkout'), 'checkout looked for')
     await sleep(300) // the detail is drawn again once its checkout is found
     await t1.page.evaluate(() => document.querySelector('.mrw-approve').click())
     await until(() => forgeLog.some((e) => e.method === 'POST' && e.url.endsWith('/projects/42/merge_requests/315/approve')), 'approve request').then(() => ok(true, 'Approve in a tab posts to the request\'s project route (R4-S1)'), () => ok(false, 'Approve in a tab posts to the request\'s project route (R4-S1)', JSON.stringify(forgeLog)))
@@ -734,7 +747,7 @@ try {
     await late.page.evaluate(() => [...document.querySelectorAll('.mrd-tab')].find((b) => b.textContent.startsWith('Commits')).click())
     const titleOf = () => late.page.evaluate(() => document.querySelector('.mrd-commit')?.title || '')
     ok((await titleOf()) === 'Open this commit in the browser', 'before the checkout is found, a commit opens in the browser', await titleOf())
-    await until(() => titleOf().then((x) => x === 'Show this commit'), 'redrawn commit', 5000).catch(() => {})
+    await until(() => titleOf().then((x) => x === 'Show this commit'), 'redrawn commit', 5000)
     ok((await titleOf()) === 'Show this commit', 'once the checkout is found, the detail is drawn again and commits open here', await titleOf())
     await late.page.close()
 
@@ -743,7 +756,7 @@ try {
     await openPage({}).then((x) => x.page.close()) // warm
     const tB = await openPage({ doc: JSON.stringify(descB) })
     await until(() => tB.page.evaluate(() => document.body.innerText.includes('!7')), 'B diff')
-    await until(() => tB.page.evaluate(() => [...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Open file'))), 'Open file button').catch(() => {})
+    await until(() => tB.page.evaluate(() => [...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Open file'))), 'Open file button')
     const openB = await tB.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.includes('Open file'))?.disabled)
     ok(openB === true, 'Open file is disabled for a project with no checkout (R16-S1)', String(openB))
     const forgeCalls = tB.calls.filter((c) => c.n.startsWith('reviews.') && c.n !== 'reviews.checkout')
@@ -772,8 +785,8 @@ try {
     SETTINGS.scanFolders = scanWas
     ok(inFolder?.path && realpathSync(inFolder.path) === realpathSync(fwco), 'reviews.checkout finds a checkout inside an Orca folder workspace', JSON.stringify(inFolder))
     const tB2 = await openPage({ doc: JSON.stringify(descB) })
-    await until(() => tB2.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.includes('Open file') && !x.disabled); b?.click(); return !!b }), 'enabled Open file').catch(() => {})
-    await until(() => tB2.calls.some((c) => c.n === 'file.open'), 'file.open').catch(() => {})
+    await until(() => tB2.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.includes('Open file') && !x.disabled); b?.click(); return !!b }), 'enabled Open file')
+    await until(() => tB2.calls.some((c) => c.n === 'file.open'), 'file.open')
     const fo = tB2.calls.find((c) => c.n === 'file.open')?.input
     ok(fo && realpathSync(fo.repo) === realpathSync(bco) && fo.file === 'app.js', 'Open file opens the file in B\'s checkout, not A', JSON.stringify(fo))
     await tB2.page.close()
@@ -788,7 +801,7 @@ try {
     // the screenshot of one merge request detail filling its tab
     approved.clear()
     const shot = await openPage({ doc: readFileSync(file315, 'utf8') })
-    await until(() => shot.page.$('.mrw-approve'), 'detail for the screenshot').catch(() => {})
+    await until(() => shot.page.$('.mrw-approve'), 'detail for the screenshot')
     await shot.page.screenshot({ path: path.join(SHOTS, 'mr-tab.png') })
     await shot.page.close()
   }
@@ -827,7 +840,7 @@ try {
     await until(() => full.page.evaluate(() => !![...document.querySelectorAll('.sheet')].at(-1)?.querySelector('.detach-btn')), 'Detach on the compare diff')
     const nc = opens().length
     await full.page.evaluate(() => [...document.querySelectorAll('.sheet')].at(-1).querySelector('.detach-btn').click())
-    await until(() => opens().length === nc + 1, 'compare diff detach').catch(() => {})
+    await until(() => opens().length === nc + 1, 'compare diff detach')
     const cmp = lastTab()
     const [initNow, headNow] = [g('log', '--format=%H', '--grep=^Initial commit', '-1'), g('rev-parse', 'HEAD')]
     ok(cmp?.sheet?.kind === 'compareFile' && cmp.sheet.a === initNow && cmp.sheet.b === headNow && cmp.sheet.file === 'a.txt', 'Detach on a compared file sends both commits by full hash', JSON.stringify(cmp?.sheet))
@@ -835,7 +848,7 @@ try {
     await full.page.keyboard.press('Escape')
     g('switch', '-q', '-c', 'detach-elsewhere', initNow)
     const cmpTab = await openPage({ doc: readFileSync(cmp.file, 'utf8') })
-    await until(() => body(cmpTab.page).then((t) => t.includes('TWO')), 'booted compare diff', 6000).catch(() => {})
+    await until(() => body(cmpTab.page).then((t) => t.includes('TWO')), 'booted compare diff', 6000)
     ok((await body(cmpTab.page)).includes('TWO'), 'a compared-file tab still shows the original comparison after a branch switch', (await body(cmpTab.page)).slice(0, 160))
     await cmpTab.page.close()
     g('switch', '-q', 'main')
@@ -850,7 +863,7 @@ try {
     await until(() => full.page.$('.diff-pane .detach-btn'), 'Detach in the diff pane').then(() => ok(true, 'the Commit tab diff pane shows Detach (R1-S4)'), () => ok(false, 'the Commit tab diff pane shows Detach (R1-S4)'))
     const nw = opens().length
     await full.page.evaluate(() => document.querySelector('.diff-pane .detach-btn')?.click()) // the button on the page now: a redraw may move it from under the pointer
-    await until(() => opens().length === nw + 1, 'pane detach').catch(() => {})
+    await until(() => opens().length === nw + 1, 'pane detach')
     const wt = lastTab()
     ok(wt?.sheet?.kind === 'worktree' && wt.sheet.file === 'a.txt' && wt.name.startsWith('a.txt working '), 'Detach in the pane sends the working-tree diff of a.txt', JSON.stringify(wt?.sheet) + ' ' + wt?.name)
     await until(() => full.page.evaluate(() => !document.querySelector('.diff-pane .sheet-head')), 'pane empty').then(() => ok(true, 'the diff pane goes back to its empty state (R2-S4)'), () => ok(false, 'the diff pane goes back to its empty state (R2-S4)'))
@@ -860,11 +873,11 @@ try {
     await full.page.reload()
     await tab(full.page, 'Commit')
     await pickRow(full.page, 'a.txt', '1')
-    await until(() => full.page.$('.diff-pane .detach-btn'), 'Detach on the staged diff').catch(() => {})
+    await until(() => full.page.$('.diff-pane .detach-btn'), 'Detach on the staged diff')
     const ns = opens().length
     // the pane may still be drawing: click the button that is there now, not the place where one was
-    await until(() => full.page.evaluate(() => { const b = document.querySelector('.diff-pane .detach-btn:not(:disabled)'); b?.click(); return !!b }), 'staged Detach pressed').catch(() => {})
-    await until(() => opens().length === ns + 1, 'staged detach').catch(() => {})
+    await until(() => full.page.evaluate(() => { const b = document.querySelector('.diff-pane .detach-btn:not(:disabled)'); b?.click(); return !!b }), 'staged Detach pressed')
+    await until(() => opens().length === ns + 1, 'staged detach')
     const st = lastTab()
     ok(st?.sheet?.kind === 'index' && st.sheet.file === 'a.txt' && st.file !== wt?.file && st.name.startsWith('a.txt staged '), 'the staged diff of the same file opens another tab (R5-S3)', JSON.stringify(st?.sheet) + ' ' + st?.name)
     await full.page.close()
@@ -1039,18 +1052,18 @@ try {
     // a working-tree tab stays current (R8-S1, R8-S2)
     write('a.txt', 'one\nTWO\nthree\nfour\n')
     const live = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }) })
-    await until(() => body(live.page).then((t) => t.includes('four')), 'working-tree tab', 6000).catch(() => {})
+    await until(() => body(live.page).then((t) => t.includes('four')), 'working-tree tab', 6000)
     ok((await body(live.page)).includes('four'), 'a working-tree tab shows the change', (await body(live.page)).slice(0, 120))
     write('a.txt', 'one\nTWO\nthree\nfour\nfive-edit\n')
     await showVisible(live.page)
-    await until(() => body(live.page).then((t) => t.includes('five-edit')), 'edit shown', 4000).catch(() => {})
+    await until(() => body(live.page).then((t) => t.includes('five-edit')), 'edit shown', 4000)
     ok((await body(live.page)).includes('five-edit'), 'the tab shows a later edit when it is shown again (R8-S1)', (await body(live.page)).slice(0, 160))
     write('a.txt', 'one\nTWO\nthree\nfour\nsix-timer\n')
-    await until(() => body(live.page).then((t) => t.includes('six-timer')), 'timer refresh', 7000).catch(() => {})
+    await until(() => body(live.page).then((t) => t.includes('six-timer')), 'timer refresh', 7000)
     ok((await body(live.page)).includes('six-timer'), 'the tab reads the diff again on its own while shown', (await body(live.page)).slice(0, 160))
     g('checkout', '--', 'a.txt')
     await showVisible(live.page)
-    await until(() => body(live.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'no changes', 4000).catch(() => {})
+    await until(() => body(live.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'no changes', 4000)
     const gone = await body(live.page)
     ok(gone.includes('No changes in the working tree for a.txt') && !gone.includes('six-timer'), 'a discarded change shows the no-changes state, not the old diff (R8-S2)', gone.slice(0, 160))
     ok(!live.errors.length, 'no page errors in the working-tree tab', live.errors.join(' | '))
@@ -1062,12 +1075,12 @@ try {
       mkdirSync(path.join(repo, 'dir'), { recursive: true })
       write('dir/new.txt', 'brand new line\n')
       const nt = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'dir/new.txt' }) })
-      await until(() => body(nt.page).then((t) => t.includes('brand new line')), 'untracked tab', 6000).catch(() => {})
+      await until(() => body(nt.page).then((t) => t.includes('brand new line')), 'untracked tab', 6000)
       ok((await body(nt.page)).includes('brand new line'), `an untracked file's tab shows the whole file (${how})`, (await body(nt.page)).slice(0, 120))
       if (how === 'staged') g('add', 'dir/new.txt')
       else rmSync(path.join(repo, 'dir'), { recursive: true, force: true })
       await showVisible(nt.page)
-      await until(() => body(nt.page).then((t) => t.includes('No changes in the working tree for dir/new.txt')), 'untracked gone', 4000).catch(() => {})
+      await until(() => body(nt.page).then((t) => t.includes('No changes in the working tree for dir/new.txt')), 'untracked gone', 4000)
       const t2 = await body(nt.page)
       ok(t2.includes('No changes in the working tree for dir/new.txt') && !t2.includes('brand new line') && !nt.errors.length, `an untracked file ${how} elsewhere shows the no-changes state, no error (R8-S4)`, t2.slice(0, 160) + nt.errors.join(' | '))
       await nt.page.close()
@@ -1080,9 +1093,9 @@ try {
     // Stage file in a tab stages it and shows the no-changes state instead of going blank (R13-S2)
     write('a.txt', 'one\nTWO\nthree\nstage me\n')
     const stg = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }) })
-    await until(() => stg.page.$('.sheet .sheet-head [title="Stage file"]:not([disabled])'), 'Stage file on once the change shows', 6000).catch(() => {})
+    await until(() => stg.page.$('.sheet .sheet-head [title="Stage file"]:not([disabled])'), 'Stage file on once the change shows', 6000)
     await stg.page.click('.sheet .sheet-head [title="Stage file"]').catch(() => {})
-    await until(() => body(stg.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'staged in tab', 6000).catch(() => {})
+    await until(() => body(stg.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'staged in tab', 6000)
     ok(g('diff', '--cached', '--name-only') === 'a.txt' && (await body(stg.page)).includes('No changes in the working tree for a.txt'), 'Stage file in a tab stages it and shows the no-changes state (R13-S2)', g('diff', '--cached', '--name-only') + ' | ' + (await body(stg.page)).slice(0, 120))
     await stg.page.close()
     g('reset', '-q', 'a.txt')
@@ -1095,7 +1108,7 @@ try {
 
     // a live tab whose first read fails stays on the not-loaded message and stops reading
     const ff = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }), stubs: { 'git:fileStatus': () => { throw new Error('host not reachable yet') } } })
-    await until(() => body(ff.page).then((t) => t.includes('could not be loaded')), 'live not loaded', 6000).catch(() => {})
+    await until(() => body(ff.page).then((t) => t.includes('could not be loaded')), 'live not loaded', 6000)
     ff.stub.set('git:fileStatus', () => ({ state: 'modified', untracked: false }))
     const fs0 = ff.calls.filter((c) => c.n === 'git:fileStatus').length
     await showVisible(ff.page)
@@ -1106,29 +1119,29 @@ try {
     // Discard file in a tab shows the no-changes state as soon as git is done (not at the next timed read)
     write('a.txt', 'one\nTWO\nthree\ndiscard me\n')
     const dsc = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }) })
-    await until(() => body(dsc.page).then((t) => t.includes('discard me')), 'discard tab', 6000).catch(() => {})
+    await until(() => body(dsc.page).then((t) => t.includes('discard me')), 'discard tab', 6000)
     await dsc.page.click('.sheet .sheet-head [title="Discard file"]').catch(() => {})
-    await until(() => dsc.page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'Discard'); b?.click(); return !!b }), 'discard confirm', 4000).catch(() => {})
+    await until(() => dsc.page.evaluate(() => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === 'Discard'); b?.click(); return !!b }), 'discard confirm', 4000)
     const t0d = Date.now()
-    await until(() => body(dsc.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'discarded', 6000).catch(() => {})
+    await until(() => body(dsc.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'discarded', 6000)
     ok(Date.now() - t0d < 2500 + (SLOW_SEED !== null ? 6000 : 0) && !readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('discard me'), 'Discard file in a tab shows the no-changes state right after the discard', `${Date.now() - t0d} ms DEBUG ` + JSON.stringify(dsc.calls.map((c) => [c.n, c.at - t0d])) + ' BODY ' + (await body(dsc.page)).slice(0, 300))
     const offNow = await dsc.page.evaluate(() => ['Discard file', 'Stage file'].map((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.disabled)) // the label, not the title: a tooltip moves the title aside while hovered
     ok(offNow.every((d) => d === true), 'with no changes shown, Discard file and Stage file are off', JSON.stringify(offNow))
     // the actions wait for the file's state: off while it is read, and off when the diff comes back empty
     const offs = (pg) => pg.evaluate(() => ['Discard file', 'Stage file'].map((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.disabled)) // the label, not the title: a tooltip moves the title aside while hovered
     const slowSt = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }), stubs: { 'git:fileStatus': () => sleep(1200).then(() => ({ state: 'modified', untracked: false })), 'git:diff': () => '' } })
-    await until(() => slowSt.page.$('.sheet .sheet-head [title="Discard file"]'), 'slow status tab', 6000).catch(() => {})
+    await until(() => slowSt.page.$('.sheet .sheet-head [title="Discard file"]'), 'slow status tab', 6000)
     const whileReading = await offs(slowSt.page)
-    await until(() => body(slowSt.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'empty diff', 6000).catch(() => {})
+    await until(() => body(slowSt.page).then((t) => t.includes('No changes in the working tree for a.txt')), 'empty diff', 6000)
     const afterEmpty = await offs(slowSt.page)
     ok(whileReading.every((d) => d === true) && afterEmpty.every((d) => d === true), 'file actions are off until the state is read, and stay off for an empty diff', JSON.stringify([whileReading, afterEmpty]))
     await slowSt.page.close()
     // and stay off while the diff itself is read: on only once a change is on screen
     const slowDiff = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }), stubs: { 'git:fileStatus': () => ({ state: 'modified', untracked: false }), 'git:diff': () => sleep(1500).then(() => 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+LATE\n') } })
-    await until(() => slowDiff.log.includes('git:diff'), 'diff asked', 6000).catch(() => {})
+    await until(() => slowDiff.log.includes('git:diff'), 'diff asked', 6000)
     await sleep(300)
     const duringDiff = await offs(slowDiff.page)
-    await until(() => body(slowDiff.page).then((t) => t.includes('LATE')), 'late diff', 6000).catch(() => {})
+    await until(() => body(slowDiff.page).then((t) => t.includes('LATE')), 'late diff', 6000)
     const afterDiff = await offs(slowDiff.page)
     ok(duringDiff.every((d) => d === true) && afterDiff.every((d) => d === false), 'file actions stay off while the diff is read and come on with the change', JSON.stringify([duringDiff, afterDiff]))
     await slowDiff.page.close()
@@ -1139,21 +1152,21 @@ try {
     write('a.txt', 'one\nTWO\nthree\nrefuse me\n')
     const odd = 'odd\nname'
     const esd = await openPage({ doc: tabDoc({ kind: 'worktree', file: 'a.txt' }), stubs: { 'git:discard': () => { throw new Error(`${odd} is a folder now; nothing was discarded`) } } })
-    await until(() => esd.page.$(`.sheet .sheet-head [aria-label="${ESD['Discard file']}"]:not([disabled])`), 'Spanish discard tab', 6000).catch(() => {})
+    await until(() => esd.page.$(`.sheet .sheet-head [aria-label="${ESD['Discard file']}"]:not([disabled])`), 'Spanish discard tab', 6000)
     await esd.page.evaluate((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.click(), ESD['Discard file'])
-    await until(() => esd.page.evaluate((n) => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === n); b?.click(); return !!b }, ESD['Discard']), 'Spanish discard confirm', 4000).catch(() => {})
+    await until(() => esd.page.evaluate((n) => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === n); b?.click(); return !!b }, ESD['Discard']), 'Spanish discard confirm', 4000)
     const esdToast = () => esd.page.evaluate(() => document.querySelector('#toasts')?.textContent || '')
     const wantD = ESD['{name} is a folder now; nothing was discarded'].replace('{name}', odd.replace('\n', ''))
-    await until(() => esdToast().then((t) => t.replace(/\n/g, '').includes(wantD)), 'Spanish discard refusal', 4000).catch(() => {})
+    await until(() => esdToast().then((t) => t.replace(/\n/g, '').includes(wantD)), 'Spanish discard refusal', 4000)
     ok((await esdToast()).replace(/\n/g, '').includes(wantD), 'a discard refusal for a name with a line break is shown in the panel language', (await esdToast()).slice(0, 140))
     // names that look like other messages still get the folder refusal, not a conflict note or a tab-folder one
     for (const crafted of ['could not apply.txt', 'The tab folder x cannot be used: notes']) {
       esd.stub.set('git:discard', () => { throw new Error(`${crafted} is a folder now; nothing was discarded`) })
       await esd.page.evaluate(() => document.querySelectorAll('#toasts > *').forEach((x) => x.remove()))
       await esd.page.evaluate((n) => document.querySelector(`.sheet .sheet-head [aria-label="${n}"]`)?.click(), ESD['Discard file'])
-      await until(() => esd.page.evaluate((n) => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === n); b?.click(); return !!b }, ESD['Discard']), 'crafted discard confirm', 4000).catch(() => {})
+      await until(() => esd.page.evaluate((n) => { const b = [...document.querySelectorAll('.overlay button')].find((x) => x.textContent.trim() === n); b?.click(); return !!b }, ESD['Discard']), 'crafted discard confirm', 4000)
       const wantC = ESD['{name} is a folder now; nothing was discarded'].replace('{name}', crafted)
-      await until(() => esdToast().then((t) => t.includes(wantC)), 'crafted refusal', 4000).catch(() => {})
+      await until(() => esdToast().then((t) => t.includes(wantC)), 'crafted refusal', 4000)
       ok((await esdToast()).includes(wantC), `a file named ${JSON.stringify(crafted)} still gets the folder refusal`, (await esdToast()).slice(0, 160))
     }
     ok(!esd.errors.length, 'no page errors on a refused discard', esd.errors.join(' | '))
@@ -1177,7 +1190,7 @@ try {
 
     // a commit's file diff never reads again (R8-S3)
     const cf = await openPage({ doc: tabDoc({ kind: 'commitFile', rev: g('log', '--format=%H', '--grep=^Change a and add b', '-1'), file: 'a.txt' }) })
-    await until(() => body(cf.page).then((t) => t.includes('TWO')), 'commit file tab', 6000).catch(() => {})
+    await until(() => body(cf.page).then((t) => t.includes('TWO')), 'commit file tab', 6000)
     ok((await body(cf.page)).includes('TWO'), 'a commit file tab shows that diff', (await body(cf.page)).slice(0, 120))
     const reads = () => cf.calls.filter((c) => c.n === 'git:commitFileDiff').length
     const r0 = reads()
@@ -1200,12 +1213,12 @@ try {
     const cfp = await openPage({ doc: JSON.stringify({ repo: cfr.replace(/\\/g, '/') }) })
     await until(() => cfp.page.$('.cf-hub'), 'conflicts page', 10000).catch(async () => {
       await cfp.page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Resolve conflicts'))?.click())
-      await until(() => cfp.page.$('.cf-hub'), 'conflicts page after the button', 6000).catch(() => {})
+      await until(() => cfp.page.$('.cf-hub'), 'conflicts page after the button', 6000)
     })
     const hub = await cfp.page.$('.cf-hub')
     ok(hub && !(await cfp.page.$('.sheet .detach-btn')), 'the conflict screen has no Detach (R1-S2)')
     await cfp.page.evaluate(() => [...document.querySelectorAll('.cf-file .btn')].find((b) => b.textContent.trim() === 'Current')?.click())
-    await until(() => cfp.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.trim() === 'Review'); b?.click(); return !!b }), 'Review a resolved file', 6000).catch(() => {})
+    await until(() => cfp.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.trim() === 'Review'); b?.click(); return !!b }), 'Review a resolved file', 6000)
     await sleep(500)
     ok(!(await cfp.page.$('.sheet .detach-btn')), "a resolved file's Review diff has no Detach (R1-S2)")
     await cfp.page.close()
@@ -1226,10 +1239,10 @@ try {
     await until(() => sp.page.$('#tabs .tab'), 'tabs')
     await sp.page.evaluate(() => [...document.querySelectorAll('#tabs .tab')].find((t) => t.textContent.startsWith('Stash')).click())
     await until(() => sp.page.evaluate(() => { const r = [...document.querySelectorAll('#main .item')].find((x) => x.title.includes('first stash')); r?.click(); return !!r }), 'stash row')
-    await until(() => sp.page.$('.diff-pane .detach-btn'), 'Detach on the stash diff').catch(() => {})
+    await until(() => sp.page.$('.diff-pane .detach-btn'), 'Detach on the stash diff')
     const n0 = opens().length
     await sp.page.click('.diff-pane .detach-btn').catch(() => {})
-    await until(() => opens().length === n0 + 1, 'stash detach').catch(() => {})
+    await until(() => opens().length === n0 + 1, 'stash detach')
     const st = lastTab()
     ok(st?.sheet?.kind === 'stash' && st.sheet.hash === s1 && st.name.startsWith(`Stash ${s1.slice(0, 7)} `), 'Detach on a stash sends it by its full commit, named Stash <7>', JSON.stringify(st?.sheet) + ' ' + st?.name)
     ok(sp.calls.filter((c) => c.n === 'git:stashShow').every((c) => c.input.args.hash === s1), 'the stash pane reads the stash by its commit too', JSON.stringify(sp.calls.filter((c) => c.n === 'git:stashShow').map((c) => c.input.args)))
@@ -1239,18 +1252,18 @@ try {
     write('a.txt', 'one\nTWO\nthree\nstashed two\n')
     g('stash', 'push', '-q', '-m', 'second stash')
     const stTab = await openPage({ doc: tabDoc({ kind: 'stash', hash: s1 }) })
-    await until(() => body(stTab.page).then((t) => t.includes('stashed one')), 'stash tab', 6000).catch(() => {})
+    await until(() => body(stTab.page).then((t) => t.includes('stashed one')), 'stash tab', 6000)
     const shown = await body(stTab.page)
     ok(shown.includes('stashed one') && !shown.includes('stashed two'), 'a stash tab shows its own stash after a newer one (R14-S1)', shown.slice(0, 160))
     const showCall = stTab.calls.find((c) => c.n === 'git:stashShow')
     ok(showCall?.input?.args?.hash === s1 && showCall.input.args.ref == null, 'the stash tab reads its stash by hash', JSON.stringify(showCall?.input))
-    await until(() => stTab.page.$('.sheet .sheet-head [title="Apply"]'), 'Apply in the stash tab', 4000).catch(() => {})
+    await until(() => stTab.page.$('.sheet .sheet-head [title="Apply"]'), 'Apply in the stash tab', 4000)
     await stTab.page.click('.sheet .sheet-head [title="Apply"]').catch(() => {})
-    await until(() => stTab.calls.some((c) => c.n === 'git:stashApply'), 'apply').catch(() => {})
-    await until(() => toasts(stTab.page).then((t) => t.includes('Applied')), 'Applied toast', 4000).catch(() => {})
+    await until(() => stTab.calls.some((c) => c.n === 'git:stashApply'), 'apply')
+    await until(() => toasts(stTab.page).then((t) => t.includes('Applied')), 'Applied toast', 4000)
     const ap = stTab.calls.find((c) => c.n === 'git:stashApply')
     ok(ap?.input?.args?.hash === s1 && readFileSync(path.join(repo, 'a.txt'), 'utf8').includes('stashed one'), 'Apply in the stash tab applies that stash (R14-S1)', JSON.stringify(ap?.input))
-    await until(() => stTab.page.$('.sheet .sheet-head .stash-applied'), 'marked Applied', 4000).catch(() => {})
+    await until(() => stTab.page.$('.sheet .sheet-head .stash-applied'), 'marked Applied', 4000)
     const after = await stTab.page.evaluate(() => ({ text: document.querySelector('.sheet')?.innerText || '', applied: !!document.querySelector('.sheet .sheet-head .stash-applied'), apply: !!document.querySelector('.sheet .sheet-head [title="Apply"]') }))
     ok(after.applied && !after.apply && after.text.includes('stashed one'), 'the stash tab stays on its stash and says Applied (R14-S1)', JSON.stringify(after).slice(0, 200))
     await stTab.page.screenshot({ path: path.join(SHOTS, 'stash-tab.png') })
@@ -1296,8 +1309,8 @@ try {
     ok(await visible(full.page, '.sheet .detach-btn'), 'the pipelines sheet of branch main shows Detach in the full tab (R11)')
     const d0 = full.calls.filter((c) => c.n === 'tab.detach').length
     await full.page.click('.sheet .detach-btn').catch(() => {})
-    await until(() => full.calls.filter((c) => c.n === 'tab.detach').length > d0, 'detach sent', 4000).catch(() => {})
-    await until(async () => !(await full.page.$('.sheet')), 'the sheet closes', 4000).catch(() => {})
+    await until(() => full.calls.filter((c) => c.n === 'tab.detach').length > d0, 'detach sent', 4000)
+    await until(async () => !(await full.page.$('.sheet')), 'the sheet closes', 4000)
     const sentL = full.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentL?.label === 'Pipelines main' && sentL.sheet.kind === 'pipelines' && sentL.sheet.branch === 'main' && sentL.sheet.pipelineId == null && sentL.sheet.project?.path === 'g/p' && !(await full.page.$('.sheet')) && !!(await full.page.$('#main .pipe-row')), 'Detach sends "Pipelines main" and the sheet closes, leaving the Pipelines tab (R11-S1)', JSON.stringify(sentL))
 
@@ -1307,17 +1320,17 @@ try {
     await until(() => clickIn(full.page, '.sheet .pipe-job', 'build'), 'job build')
     await until(() => body(full.page).then((t) => t.includes('log of job 9')), 'log open')
     await clickIn(full.page, '.sheet .detach-btn', '')
-    await until(() => full.calls.filter((c) => c.n === 'tab.detach').length > d0 + 1, 'detach of the log sent', 4000).catch(() => {})
+    await until(() => full.calls.filter((c) => c.n === 'tab.detach').length > d0 + 1, 'detach of the log sent', 4000)
     const sentJ = full.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentJ?.sheet?.pipelineId == 7 && sentJ.sheet.jobId == 9 && sentJ.label === 'Pipelines main' && sentJ.sheet.project?.path === 'g/p', 'Detach on a job log sends its run and job (R15-S1)', JSON.stringify(sentJ))
     await full.page.close()
 
     // a tab booted from that description shows the job's log, with Back to its run; every read names the project
     const jt = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, jobId: 9, project: PROJ }), stubs: pipeStubs })
-    await until(() => body(jt.page).then((t) => t.includes('log of job 9')), 'tab log', 6000).catch(() => {})
+    await until(() => body(jt.page).then((t) => t.includes('log of job 9')), 'tab log', 6000)
     const jtText = await body(jt.page)
     const backOk = await clickIn(jt.page, '.sheet .crumb', '#7')
-    await until(() => body(jt.page).then((t) => t.includes('lint')), 'back to run', 4000).catch(() => {})
+    await until(() => body(jt.page).then((t) => t.includes('lint')), 'back to run', 4000)
     ok(jtText.includes('log of job 9') && backOk && (await body(jt.page)).includes('lint'), 'a tab from a job log shows that log, and Back opens its run (R15-S1)', jtText.slice(0, 160))
     const pipeCalls = jt.calls.filter((c) => PIPE_OPS.includes(c.n))
     ok(pipeCalls.length && pipeCalls.every((c) => c.input.args.project?.path === 'g/p' && c.input.args.project?.host === 'gitlab.example'), 'every pipeline read of the tab names its own project (R15)', JSON.stringify(pipeCalls.map((c) => [c.n, c.input.args.project])))
@@ -1327,7 +1340,7 @@ try {
     // a long log opens at its first error line: the way back stays on screen, above the error bar, and takes a real click
     const longLog = Array.from({ length: 600 }, (_, i) => (i === 412 ? 'error: database locked' : `line ${i + 1}`)).join('\n')
     const lt = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, jobId: 9, project: PROJ }), stubs: { ...pipeStubs, 'git:jobLog': () => ({ log: longLog, truncated: false }) } })
-    await until(() => body(lt.page).then((t) => t.includes('database locked')), 'long log', 6000).catch(() => {})
+    await until(() => body(lt.page).then((t) => t.includes('database locked')), 'long log', 6000)
     await sleep(400)
     const crumbAt = await lt.page.evaluate(() => {
       const c = [...document.querySelectorAll('.sheet .crumb')].find((x) => x.textContent.trim() === '#7')
@@ -1336,42 +1349,42 @@ try {
       return { scrolled: document.querySelector('.sheet .sheet-body').scrollTop, x: r && r.left + r.width / 2, y: r && r.top + r.height / 2, onTop: !!at && c.contains(at) }
     })
     if (crumbAt.onTop) await lt.page.mouse.click(crumbAt.x, crumbAt.y)
-    await until(() => body(lt.page).then((t) => t.includes('lint')), 'back to run by click', 4000).catch(() => {})
+    await until(() => body(lt.page).then((t) => t.includes('lint')), 'back to run by click', 4000)
     ok(crumbAt.scrolled > 0 && crumbAt.onTop && (await body(lt.page)).includes('lint'), 'a long log scrolled to its first error keeps its crumbs visible and clickable: Back to the run works', JSON.stringify(crumbAt))
     await lt.page.close()
 
     // a run that has left the recent list still shows; an unknown run is not loaded
     const old = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 8, project: PROJ }), stubs: pipeStubs })
-    await until(() => body(old.page).then((t) => t.includes('#8') && t.includes('lint')), 'old run', 6000).catch(() => {})
+    await until(() => body(old.page).then((t) => t.includes('#8') && t.includes('lint')), 'old run', 6000)
     ok((await body(old.page)).includes('#8') && old.calls.some((c) => c.n === 'git:pipeline'), 'a tab from a run that left the recent list still shows it', (await body(old.page)).slice(0, 160))
     await old.page.close()
     const gone = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 99, project: PROJ }), stubs: pipeStubs })
-    await until(() => body(gone.page).then((t) => t.includes('could not be loaded')), 'unknown run', 6000).catch(() => {})
+    await until(() => body(gone.page).then((t) => t.includes('could not be loaded')), 'unknown run', 6000)
     ok((await body(gone.page)).includes('This pipeline could not be loaded') && !(await gone.page.$('.sheet .detach-btn')), 'a tab from an unknown run says "This pipeline could not be loaded"', (await body(gone.page)).slice(0, 160))
     await gone.page.close()
 
     // R15-S2 in the tab: Retry against a moved remote is refused with the message
     const moved = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, project: PROJ }), stubs: { ...pipeStubs, 'git:pipelineAct': () => { throw new Error('The original project cannot be reached') } } })
-    await until(() => body(moved.page).then((t) => t.includes('lint')), 'moved run', 6000).catch(() => {})
+    await until(() => body(moved.page).then((t) => t.includes('lint')), 'moved run', 6000)
     await clickIn(moved.page, '.sheet .history-bar button', 'Retry all')
-    await until(() => moved.page.evaluate(() => document.querySelector('#toasts')?.innerText || '').then((t) => t.includes('The original project cannot be reached')), 'refused toast', 4000).catch(() => {})
+    await until(() => moved.page.evaluate(() => document.querySelector('#toasts')?.innerText || '').then((t) => t.includes('The original project cannot be reached')), 'refused toast', 4000)
     ok((await moved.page.evaluate(() => document.querySelector('#toasts')?.innerText || '')).includes('The original project cannot be reached'), 'Retry in a tab whose remote moved says the original project cannot be reached (R15-S2)')
     // the worker's refusal is shown in the panel's language
     const ES = JSON.parse(readFileSync(path.join(PLUGIN, 'panel', 'locales', 'es.json'), 'utf8'))
     await moved.page.evaluate(() => localStorage.setItem('gitx.lang', 'es'))
     await moved.page.close()
     const movedEs = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, project: PROJ }), stubs: { ...pipeStubs, 'git:pipelineAct': () => { throw new Error('The original project cannot be reached') } } })
-    await until(() => body(movedEs.page).then((t) => t.includes('lint')), 'moved run in Spanish', 6000).catch(() => {})
+    await until(() => body(movedEs.page).then((t) => t.includes('lint')), 'moved run in Spanish', 6000)
     await clickIn(movedEs.page, '.sheet .history-bar button', ES['Retry all'] || 'Retry all')
     const esToast = () => movedEs.page.evaluate(() => document.querySelector('#toasts')?.innerText || '')
-    await until(() => esToast().then((t) => t.includes(ES['The original project cannot be reached'])), 'refused toast in Spanish', 4000).catch(() => {})
+    await until(() => esToast().then((t) => t.includes(ES['The original project cannot be reached'])), 'refused toast in Spanish', 4000)
     ok((await esToast()).includes(ES['The original project cannot be reached']), 'the refusal is shown in the panel language', (await esToast()).slice(0, 120))
     await movedEs.page.evaluate(() => localStorage.removeItem('gitx.lang'))
     await movedEs.page.close()
 
     // the tab's run deleted after the list was read: not loaded
     const deleted = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, project: PROJ }), stubs: { ...pipeStubs, 'git:pipelineJobs': () => { throw new Error('not found') } } })
-    await until(() => body(deleted.page).then((t) => t.includes('could not be loaded')), 'deleted run', 6000).catch(() => {})
+    await until(() => body(deleted.page).then((t) => t.includes('could not be loaded')), 'deleted run', 6000)
     ok((await body(deleted.page)).includes('This pipeline could not be loaded'), 'a tab whose run was deleted after the list was read says it could not be loaded')
     await deleted.page.close()
 
@@ -1396,10 +1409,10 @@ try {
     const dn = () => f2.calls.filter((c) => c.n === 'tab.detach').length
     let n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'branchless detach', 4000).catch(() => {})
+    await until(() => dn() > n0, 'branchless detach', 4000)
     const sentB = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     const bt = await openPage({ doc: tabDoc(sentB?.sheet || {}), stubs: fullStubs })
-    await until(() => body(bt.page).then((t) => t.includes('#11')), 'branchless tab', 6000).catch(() => {})
+    await until(() => body(bt.page).then((t) => t.includes('#11')), 'branchless tab', 6000)
     ok(sentB?.sheet?.sha === 'abcdef1234567' && sentB.sheet.pipelineId == 11 && (await body(bt.page)).includes('#11'), 'Detach on a branchless run sends its commit, and the tab opens on it', JSON.stringify(sentB?.sheet))
     await bt.page.close()
     // the list refreshed against another project: Detach sends the project of the view on screen
@@ -1414,7 +1427,7 @@ try {
     await until(() => body(f2.page).then((t) => t.includes('lint')), 'run 7 of project B')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'refreshed detach', 4000).catch(() => {})
+    await until(() => dn() > n0, 'refreshed detach', 4000)
     const sentP = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentP?.sheet?.project?.path === 'o/r' && sentP.sheet.pipelineId == 7, 'after a refresh against another project, Detach sends the project of the view on screen', JSON.stringify(sentP?.sheet))
     projNow = PROJ
@@ -1443,7 +1456,7 @@ try {
     await sleep(100)
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'detach while loading', 6000).catch(() => {})
+    await until(() => dn() > n0, 'detach while loading', 6000)
     const sentW = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(dn() > n0 && sentW?.sheet?.project?.path === 'g/p' && sentW.sheet.branch === 'main', 'Detach while the pipelines are still loading opens the tab all the same', JSON.stringify(sentW?.sheet))
     holdList = 0
@@ -1455,7 +1468,7 @@ try {
     await until(() => f2.page.$('.sheet .detach-btn'), 'Detach on a loading run')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'detach a loading run', 6000).catch(() => {})
+    await until(() => dn() > n0, 'detach a loading run', 6000)
     const sentRun = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(dn() > n0 && sentRun?.sheet?.pipelineId === 7, 'Detach while a run is still loading opens that run', JSON.stringify(sentRun?.sheet))
     // a row shown before the remote moved: Detach keeps that row's project, not the one now
@@ -1468,7 +1481,7 @@ try {
     await until(() => f2.page.$('.sheet .detach-btn'), 'Detach on a row from before the move')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'detach a row from before the move', 6000).catch(() => {})
+    await until(() => dn() > n0, 'detach a row from before the move', 6000)
     const sentMv = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentMv?.sheet?.project?.path === 'g/p', 'Detach on a run still loading keeps the project its row came from', JSON.stringify(sentMv?.sheet?.project))
     projNow = PROJ
@@ -1481,14 +1494,14 @@ try {
     await until(() => f2.page.$('.sheet .detach-btn'), 'Detach on a loading branchless run')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
-    await until(() => dn() > n0, 'detach a loading branchless run', 6000).catch(() => {})
+    await until(() => dn() > n0, 'detach a loading branchless run', 6000)
     const sentBl = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(dn() > n0 && sentBl?.sheet?.pipelineId === 11 && sentBl.sheet.sha === 'abcdef1234567', 'a branchless run detached while loading keeps its own commit', JSON.stringify(sentBl?.sheet))
     await f2.page.close()
 
     // a commit-only description is titled by the short hash
     const bySha = await openPage({ doc: tabDoc({ kind: 'pipelines', sha: HEAD, project: PROJ }), stubs: pipeStubs })
-    await until(() => bySha.page.$('.sheet .pipe-row'), 'sha list', 6000).catch(() => {})
+    await until(() => bySha.page.$('.sheet .pipe-row'), 'sha list', 6000)
     const shaTitle = await bySha.page.evaluate(() => document.querySelector('.sheet .sheet-title')?.textContent || '')
     ok(shaTitle.includes(HEAD.slice(0, 7)) && !shaTitle.includes('main'), 'a tab from a commit-only description is titled with the short hash', shaTitle)
     await bySha.page.screenshot({ path: path.join(SHOTS, 'pipelines-tab.png') })
