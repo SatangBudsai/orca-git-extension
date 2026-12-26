@@ -91,11 +91,11 @@ html.light {
   --border-input: color-mix(in srgb, var(--fg) 44%, var(--surface));
   --text: color-mix(in srgb, var(--fg) 92%, var(--surface));
   --text-muted: color-mix(in srgb, var(--fg) 74%, var(--surface));
-  --text-subtle: color-mix(in srgb, var(--fg) 66%, var(--surface));
+  --text-subtle: color-mix(in srgb, var(--fg) 69%, var(--surface));
   --accent: #2f66c9;
   --accent-solid: #2f66c9;
   --accent-fg: #fff;
-  --success: #2f7a22;
+  --success: #2a6e1e;
   --error: #b8323f;
   --warning: #8a5a00;
   --info: #16707f;
@@ -555,6 +555,12 @@ html.light .overlay { background: rgba(20, 24, 32, .25); }
 .ref.current .ref-remote { color: color-mix(in srgb, var(--ink) 80%, var(--lane)); border-left-color: color-mix(in srgb, var(--ink) 30%, transparent); }
 .ref.current .ref-remote svg { color: var(--ink); }
 html.light .ref.current > span:first-child { background: color-mix(in srgb, var(--lane) 80%, #000); }
+/* light themes: a solid label in a light lane colour (yellow, green) cannot carry readable text, so the
+   current branch keeps its solid head and full-colour frame, and its name is dark on a tint of the lane */
+html.light .ref.current, html.light .ref.laned.current { background: color-mix(in srgb, var(--lane) 16%, var(--surface)); }
+html.light .ref.current .ref-t { color: color-mix(in srgb, var(--lane) 35%, #000) !important; }
+html.light .ref.current .ref-remote { color: color-mix(in srgb, var(--lane) 35%, #000); }
+html.light .ref.current .ref-remote svg { color: var(--lane); }
 
 /* ---------- Reviews tab ---------- */
 .review-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
@@ -580,9 +586,9 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 
 /* ---------- CI badge ---------- */
 .ci { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--radius-full); border: 0; font-size: var(--text-xs); font-weight: 600; cursor: pointer; white-space: nowrap; }
-.ci-passed { background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); }
-.ci-failed { background: color-mix(in srgb, var(--error) 20%, transparent); color: var(--error); }
-.ci-running { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.ci-passed { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+.ci-failed { background: color-mix(in srgb, var(--error) 13%, transparent); color: var(--error); }
+.ci-running { background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--warning); }
 .ci-running svg { animation: spin 1.4s linear infinite; }
 .ci-canceled { background: var(--surface-4); color: var(--text-muted); }
 span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: var(--text-xs); }
@@ -787,9 +793,6 @@ span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: var(--text-x
 .commit-box:has(+ .clean-note) { border-bottom: 0; }
 
 /* Merge request entries: a remote action, so they look different from a local merge */
-.menu button.mr-item { color: var(--info); }
-.menu button.mr-item svg { color: var(--info); }
-.menu button.mr-item:hover { background: color-mix(in srgb, var(--info) 14%, transparent); }
 .menu-badge { flex: none; margin-left: auto; height: 16px; padding: 0 4px; border-radius: var(--radius-xs); font: 600 var(--text-2xs)/16px var(--mono);  color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
 
 /* full width: the stash form uses the whole tab */
@@ -1503,7 +1506,7 @@ body.compact .img-preview.two, .side-panel .img-preview.two { grid-template-colu
 /* Review & MR: tabs with counts, selection, row actions, bulk bar, animations */
 .rv-tabs button { display: inline-flex; align-items: center; gap: 6px; }
 .rv-n { font-size: var(--text-xs); min-width: 18px; padding: 0 5px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 14%, transparent); text-align: center; line-height: 16px; }
-.rv-n.hot { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.rv-n.hot { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
 .rv-head { display: flex; align-items: center; gap: 8px; }
 .rv-check { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; flex: none; }
 .review-row .rv-check { opacity: .55; transition: opacity .15s; }
@@ -1980,8 +1983,6 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .workspace-changes .section-head { padding-top: 4px; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .folder-bar { padding: 0 12px 8px; } .folder-tab { height: 34px; } .folder-tab-branch { display: none; } }
 /* Review with AI: purple like the other AI actions, next to Merge request */
-.menu .ai-item, .menu .ai-item .menu-ic { color: var(--merged); }
-.menu .ai-item:hover { background: color-mix(in srgb, var(--merged) 16%, transparent); }
 .btn.ai-review-btn svg { color: var(--merged); }
 .local-review-dialog { width: min(820px, calc(94vw / var(--zoom, 1))); }
 .ai-badge { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--radius-md); color: #fff; background: #8b5cf6; flex: none; }
@@ -1999,11 +2000,10 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .pill.v-notes { color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, transparent); }
 .local-review-note { font-size: var(--text-sm); text-align: right; padding-right: 8px; white-space: nowrap; }
 /* Review with AI in menus: purple text and icon (beats .menu button svg), also on hover */
-.menu button.ai-item, .menu button.ai-item svg, .menu button.ai-item:hover svg { color: var(--merged); }
-.menu button.ai-item:hover { color: #d2bcff; background: color-mix(in srgb, var(--merged) 16%, transparent); }
+/* AI and merge-request entries: ordinary text, a coloured icon marks them */
+.menu .ai-item .menu-ic, .menu button.ai-item svg, .menu button.ai-item:hover svg { color: var(--merged); }
 /* Merge request and its directions (2nd level): text and icon in the same blue, also on hover */
-.menu button.mr-item, .menu button.mr-item svg, .menu button.mr-item:hover svg { color: var(--info); }
-.menu button.mr-item:hover { color: color-mix(in srgb, var(--info) 80%, #fff); }
+.menu button.mr-item svg, .menu button.mr-item:hover svg { color: var(--info); }
 /* branch labels: the full name when there is room; when there is not, the remote part gives way
    first and the local name last (it was cut to "f…" next to a long remote name) */
 .ref { max-width: 380px; }

@@ -24,6 +24,12 @@ process.env.GIT_CONFIG_NOSYSTEM = '1'
 // Hide gh/glab: nothing may reach a real GitHub/GitLab account.
 process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
 process.env.GITX_NO_BROWSER = '1'
+// AI windows: stand-in agents only, never a real AI CLI or account
+const aiDir = mkdtempSync(path.join(tmpdir(), 'gitx-shots-ai-'))
+const answer = ['## What changed', 'The checkout steps from feature/checkout-flow join main: address, payment and summary.', '', '## Why', 'Customers can now pay by card with 3-D Secure.', ''].join('\n')
+for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answer) + '))\n')
+process.env.GIT_CONTROL_AI_BIN_DIR = aiDir
+process.env.GITX_AI_SCRIPT = fileURLToPath(new URL('./fake-ai-agent.mjs', import.meta.url))
 
 let browser = null
 try {
@@ -424,7 +430,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => !ONLY || ONLY.includes(v)
+  const want = (v) => (ONLY ? ONLY.includes(v) : v !== 'features') // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -513,6 +519,69 @@ try {
     await shot('repos-overview')
     await page.click('.rov-nav-btn')
   }
+  if (want('features') || want('rebase')) {
+    // one picture of each main feature working, in this look (each step on its own: one failing does not stop the rest)
+    const step = async (name, fn) => { try { await fn(); await shot('feature-' + name) } catch (e) { console.log('SKIP', name, e.message.split('\n')[0]) } await page.keyboard.press('Escape').catch(() => {}); await sleep(300) }
+    const menuOn = async (sel, text) => { const at = await page.evaluate((sel, text) => { const r = [...document.querySelectorAll(sel)].find((x) => x.textContent.includes(text)).getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2] }, sel, text); await page.mouse.click(at[0], at[1], { button: 'right' }) }
+    await clickText('.tab', 'Graph')
+    await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
+    await step('stage-and-commit', async () => {
+      await clickText('.tab', 'Commit')
+      await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
+      await page.evaluate(() => [...document.querySelectorAll('.changes-list .item')].find((x) => x.textContent.includes('sort.ts'))?.querySelector('button[title^="Stage"]')?.click())
+      await sleep(1000)
+      await page.$eval('.commit-box textarea', (t) => ((t.value = 'feat(search): sort order'), t.dispatchEvent(new Event('input', { bubbles: true }))))
+      await sleep(1200)
+    })
+    await step('diff-split', async () => {
+      await clickText('.changes-list .item', 'filters.ts')
+      await until(() => page.$('.diff-pane .dv .l').then(Boolean), 'diff')
+      await clickText('.diff-pane button', 'Split')
+      await sleep(800)
+    })
+    await clickText('.tab', 'Graph')
+    await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
+    await step('ai-explain', async () => {
+      await clickText('.commit-row', 'Merge branch')
+      await until(() => page.$('.sheet.dock').then(Boolean), 'dock')
+      await clickText('.sheet.dock button', 'Explain')
+      await until(() => page.evaluate(() => document.body.innerText.includes('3-D Secure.')), 'AI answer', 20000)
+      await sleep(600)
+    })
+    await page.keyboard.press('Escape')
+    await step('interactive-rebase', async () => {
+      await menuOn('.commit-row', 'price and brand filters')
+      await clickText('.menu button', 'More')
+      await clickText('.menu button', 'Interactive rebase')
+      await sleep(1500)
+    })
+    await step('compare', async () => {
+      await menuOn('#side .item', 'main')
+      await clickText('.menu button', 'Compare with')
+      await sleep(2500)
+    })
+    await step('worktrees', async () => { await clickText('.tab', 'Worktrees'); await sleep(1200) })
+    await step('reflog', async () => { await clickText('.tab', 'Reflog'); await sleep(1200) })
+    await step('notification-stash', async () => {
+      await clickText('.tab', 'Commit')
+      await sleep(600)
+      await page.evaluate(() => [...document.querySelectorAll('.toolbar .icon-btn')].find((b) => b.textContent.includes('Stash'))?.click())
+      await sleep(700)
+      await page.evaluate(() => [...document.querySelectorAll('.overlay button, .dialog button')].find((b) => /^Stash/.test(b.textContent.trim()))?.click())
+      await until(() => page.$('#toasts .toast').then(Boolean), 'toast', 8000)
+      await page.screenshot({ path: path.join(OUT, 'feature-notification.png') })
+      await clickText('.tab', 'Stash')
+      await sleep(1200)
+    })
+    await step('conflict-resolver', async () => {
+      await page.click('.rov-nav-btn')
+      await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview')
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await sleep(2500)
+      await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Resolve/.test(b.textContent))?.click())
+      await sleep(2500)
+    })
+  }
   if (want('sidebar')) {
     // the right-sidebar panel, at sidebar width (or the phone size given)
     await page.evaluate(() => localStorage.clear())
@@ -530,6 +599,6 @@ try {
   process.exitCode = 1
 } finally {
   await browser?.close()
-  try { rmSync(root, { recursive: true, force: true }) } catch {}
+  try { rmSync(root, { recursive: true, force: true }); rmSync(aiDir, { recursive: true, force: true }) } catch {}
   process.exit(process.exitCode || 0)
 }
