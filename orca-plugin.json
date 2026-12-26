@@ -77,16 +77,41 @@
       {
         "key": "aiAgent",
         "title": "AI agent",
-        "description": "CLI used for AI commit messages and AI conflict resolution. It must be installed and signed in.",
+        "description": "CLI used for AI commit messages, reviews, explanations and conflict resolution. It must be installed and signed in.",
         "type": "string",
         "default": "claude",
         "enum": [
           "claude",
-          "codex"
+          "codex",
+          "opencode",
+          "copilot"
         ],
         "enumLabels": [
           "Claude Code",
-          "Codex"
+          "Codex",
+          "OpenCode",
+          "Copilot"
+        ]
+      },
+      {
+        "key": "aiReviewAgent",
+        "title": "AI review agent",
+        "description": "CLI used for AI reviews (a branch before a merge request, and the merge request itself). Empty follows the AI agent setting.",
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "claude",
+          "codex",
+          "opencode",
+          "copilot"
+        ],
+        "enumLabels": [
+          "Same as AI agent",
+          "Claude Code",
+          "Codex",
+          "OpenCode",
+          "Copilot"
         ]
       },
       {
