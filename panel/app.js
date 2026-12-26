@@ -5720,8 +5720,8 @@ function graphSvg(row, width, merge, head) {
   const cx = x(row.col)
   const cy = ROW_H / 2
   const dot = merge
-    ? `<circle cx="${cx}" cy="${cy}" r="4" fill="var(--bg)" stroke="${c}" stroke-width="2"/>`
-    : `<circle cx="${cx}" cy="${cy}" r="4.2" fill="${c}" stroke="var(--bg)" stroke-width="1.5"/>`
+    ? `<circle cx="${cx}" cy="${cy}" r="4" fill="var(--surface)" stroke="${c}" stroke-width="2"/>`
+    : `<circle cx="${cx}" cy="${cy}" r="4.2" fill="${c}" stroke="var(--surface)" stroke-width="1.5"/>`
   // the checked-out commit: a ring around its node, like Git Extensions' HEAD marker
   const ring = head ? `<circle cx="${cx}" cy="${cy}" r="7.5" fill="none" stroke="${c}" stroke-width="1.5" opacity=".9"/>` : ''
   const wrap = document.createElement('span')
@@ -7315,7 +7315,7 @@ async function viewStash() {
         h(
           'div',
           { class: 'grow', style: { minWidth: 0 } },
-          h('div', { class: 'ellipsis', style: { color: 'var(--t1)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref),
+          h('div', { class: 'ellipsis', style: { color: 'var(--text)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref),
           h('div', { class: 'stash-meta' }, icon('branch', 10), (s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?', ` · ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref))
         ),
         h(
@@ -12674,7 +12674,7 @@ fullTab(() => {
  * luminance and set html.light, again whenever Orca rewrites the variables (theme switch).
  */
 function syncTheme() {
-  const probe = h('div', { style: { position: 'absolute', visibility: 'hidden', background: 'var(--orca-background, var(--bg))' } })
+  const probe = h('div', { style: { position: 'absolute', visibility: 'hidden', background: 'var(--orca-background, var(--surface))' } })
   document.body.append(probe)
   const m = getComputedStyle(probe).backgroundColor.match(/[\d.]+/g)
   probe.remove()
