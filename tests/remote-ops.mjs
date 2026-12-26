@@ -268,6 +268,40 @@ try {
     orca.host.call = originalCall
     await events['workspace.changed']({ context: null })
   }
+  // a bot's home folder Orca lists as a plain folder workspace: no repository, none inside, so no row.
+  // A folder where Git fails for another reason keeps its row and its error
+  {
+    const original = orca.host.call
+    // this computer's folders, beside W and not in it: the server scan below looks through W
+    const F = fs.mkdtempSync(W + '-folders-')
+    try {
+      const at = (n) => path.join(F, n)
+      fs.mkdirSync(at('bot-home'))
+      const broken = (n, f, t) => (fs.mkdirSync(at(n)), g(at(n), 'init'), fs.writeFileSync(path.join(at(n), '.git', f), t))
+      broken('bad-head', 'HEAD', 'garbage\n') // Git calls this "not a git repository", yet it has a .git
+      broken('bad-config', 'config', '[core\n') // Git cannot read its config
+      fs.mkdirSync(path.join(F, 'deep', 'a', 'b', 'c'), { recursive: true }) // a repository deeper than the scan looks
+      g(path.join(F, 'deep', 'a', 'b', 'c'), 'init')
+      const folders = ['bot-home', 'bad-head', 'bad-config', 'gone', 'deep']
+      orca.host.call = (method, data) =>
+        method === 'workspace.list'
+          ? { workspaces: [...folders.map((n) => ({ id: 'ws-' + n, kind: 'folder', name: n, path: at(n), hostId: 'local' })), { id: 'ws-old', name: 'old host', path: at('bot-home') + '-old', hostId: 'local' }, { id: 'ws-wt', kind: 'worktree', name: 'wt', path: at('bot-home') + '-wt', hostId: 'local' }] }
+          : original(method, data)
+      fs.mkdirSync(at('bot-home-old'))
+      fs.mkdirSync(at('bot-home-wt'))
+      const { repos } = await handlers['repos.overview']({})
+      const row = (n) => repos.find((r) => path.resolve(r.path).toLowerCase() === path.resolve(at(n)).toLowerCase())
+      ok(!row('bot-home'), 'a plain folder that is no repository and holds none (a bot home) is not a repository row', JSON.stringify(repos.filter((r) => r.path.startsWith(F))))
+      ok(!row('deep'), 'a folder whose only repository is deeper than the scan looks has no row (it showed only a git error before)')
+      for (const n of ['bad-head', 'bad-config', 'gone']) ok(row(n)?.error, `a folder workspace where Git fails for another reason (${n}) keeps its row with the error`)
+      ok(row('bot-home-old')?.error, 'a workspace without kind (an older host) keeps its row as before')
+      ok(row('bot-home-wt')?.error, 'a worktree workspace with no repository keeps its row and error')
+    } finally {
+      orca.host.call = original
+      fs.rmSync(F, { recursive: true, force: true })
+      await events['workspace.changed']({ context: null })
+    }
+  }
   focusedId = 'ws-paired'
   await events['workspace.changed']({ context: { workspaceId: focusedId } })
 
