@@ -10679,7 +10679,7 @@ const AI_AGENTS = [
   { id: 'copilot', name: 'Copilot', available: true }
 ]
 /** The worker's agent list, and the agent to start with: the chosen one, or when it is not installed the first that is. */
-const agentChoice = (r) => ({ agents: r.agents, agent: r.agents.some((a) => a.id === r.agent && a.available) ? r.agent : r.agents.find((a) => a.available)?.id || r.agent })
+const agentChoice = (r, chosen = r.agent) => ({ agents: r.agents, agent: r.agents.some((a) => a.id === chosen && a.available) ? chosen : r.agents.find((a) => a.available)?.id || chosen })
 
 async function aiCommitModal({ staged, total, onUse, onCommit }) {
   closeOverlays()
@@ -10831,14 +10831,14 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
   let gen = 0
   let busy = false
   const what = staged ? t('staged changes') : `${source || state.status?.branch || t('this branch')} → ${target}`
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => (({ agents, agent } = agentChoice(r)), fillAgents()))
+    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
@@ -12172,14 +12172,14 @@ async function aiReviewModal(it) {
   let busy = false
   let verdict = 'comment'
 
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => (({ agents, agent } = agentChoice(r)), fillAgents()))
+    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
