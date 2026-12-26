@@ -522,9 +522,16 @@ try {
     await page.evaluate(() => document.querySelector('#__probe').remove())
     // 3. disabled is clear for every button kind, not by colour alone (a dashed edge and a no-entry cursor)
     const kinds = ['btn', 'btn sm', 'btn primary', 'btn sm primary', 'btn danger', 'btn danger solid', 'btn sm ai-gen', 'icon-btn', 'hunk-btn']
+    // the real themes: Orca passes its colours as --orca-* variables and the page picks light or dark from them
+    const setTheme = async (light) => {
+      await page.evaluate((light) => { const st = document.documentElement.style; for (const [k, v] of [['--orca-background', '#ffffff'], ['--orca-foreground', '#1f2328']]) light ? st.setProperty(k, v) : st.removeProperty(k) }, light)
+      await until(() => page.evaluate((light) => document.documentElement.classList.contains('light') === light, light), light ? 'light theme' : 'dark theme')
+      await sleep(150)
+    }
+    const startedLight = await page.evaluate(() => document.documentElement.classList.contains('light'))
     for (const light of [false, true]) {
+      await setTheme(light)
       const r = await page.evaluate((kinds, light) => {
-        document.documentElement.classList.toggle('light', light)
         const box = document.querySelector('#toolbar')
         const out = []
         for (const k of kinds) {
@@ -544,7 +551,7 @@ try {
         await page.evaluate(() => document.getElementById('__disrow').remove())
       }
     }
-    await page.evaluate(() => document.documentElement.classList.remove('light'))
+    await setTheme(startedLight)
     // 9. the commit box fits the phone with a long branch name, and with "Push 1 commit"
     const commitFits = async (label) => {
       for (const w of [320, 360, 390]) {

@@ -4885,6 +4885,9 @@ function fitHeader() {
   if (!head || !line || !IN_TAB) return
   const run = () => {
     head.classList.remove(...FIT_STEPS)
+    // the branch button's floor: 108px only while a longer name is being shortened; a short name keeps its own width
+    const chip = line.querySelector('.branch-chip')
+    if (chip) { chip.style.minWidth = '0'; chip.style.flexShrink = '0'; const own = chip.getBoundingClientRect().width; chip.style.flexShrink = ''; chip.style.minWidth = `${Math.ceil(Math.min(108, own))}px` }
     if (!document.body.classList.contains('wide') || innerWidth <= 820) return
     const over = () => line.scrollWidth > line.clientWidth + 1 || [...line.children].some((c) => c.getBoundingClientRect().right > line.getBoundingClientRect().right + 1)
     for (const step of FIT_STEPS) { if (!over()) break; head.classList.add(step) }
