@@ -113,13 +113,13 @@ const NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cop
 const isolated = (a) => a === 'opencode' || a === 'copilot'
 
 /** Everything one answer must satisfy: the prompt intact on stdin, nowhere in the arguments, nothing run. */
-function checkRun(label, agent, r, { cwd } = {}) {
+function checkRun(label, agent, r, { cwd, part = PROMPT_PART } = {}) {
   const all = runs()
   const run = all.find((x) => x.agent === agent)
   ok(!r.error && run, `${label}: ${agent} answered`, r.error || JSON.stringify(all.map((x) => x.agent)))
   if (!run) return
   ok(all.length === 1, `${label}: ${agent} started once`, all.length)
-  ok(run.input.includes(PROMPT_PART), `${label}: ${agent} got the whole prompt on stdin (${PROMPT_PART.length} characters, metacharacters, CRLF, unicode)`, `got ${run.input.length} characters`)
+  ok(run.input.includes(part), `${label}: ${agent} got the whole prompt on stdin (${part.length} characters, metacharacters, CRLF, unicode)`, `got ${run.input.length} characters`)
   ok(JSON.stringify(run.args) === JSON.stringify(EXPECT_ARGS[agent]), `${label}: ${agent} exact arguments, no prompt among them`, JSON.stringify(run.args).slice(0, 300))
   ok(!run.args.some((x) => /PWNED|START>|chunk-/.test(x)), `${label}: ${agent} no part of the prompt in its arguments`)
   ok(pwned().length === 0, `${label}: ${agent} the prompt ran nothing`, pwned().join(', '))
@@ -153,6 +153,10 @@ try {
       const r = await said(handlers['ai.explain']({ repo, hash, agent, instructions: PROMPT_PART }))
       checkRun(`${label} explain`, agent, r)
       if (!r.error) ok(r.text === `Answer from ${agent}\n\nSecond line` && r.agent === NAMES[agent], `${label}: ${agent} the answer only, without colour codes`, JSON.stringify(r))
+      // a short one too, which fits on a cmd.exe command line (8191 characters): nothing in it may run
+      fresh()
+      const short = `START>${hostile}<END`
+      checkRun(`${label} short explain`, agent, await said(handlers['ai.explain']({ repo, hash, agent, instructions: short })), { part: short })
       // commit message: starts in the repository for Claude Code and Codex, in its own folder for the others
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\nthree\n')
       fresh()
