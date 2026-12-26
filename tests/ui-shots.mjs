@@ -517,6 +517,7 @@ try {
     const rest = await contrastOf()
     await page.hover('#__probe'); await sleep(250)
     const hover = await contrastOf()
+    if (process.env.CLOSEUPS) { const b = await page.$eval('#__probe', (e) => { const r = e.getBoundingClientRect(); return { x: r.x - 12, y: r.y - 10, width: r.width + 24, height: r.height + 20 } }); await page.screenshot({ path: path.join(OUT, 'closeup-red-hover.png'), clip: b }) }
     if (hover < 4.5 || hover < rest - 1) fail(`1. solid red button: text ${rest}:1 at rest, ${hover}:1 on hover`); else ok(`1. solid red ${rest} → ${hover}`)
     await page.evaluate(() => document.querySelector('#__probe').remove())
     // 3. disabled is clear for every button kind, not by colour alone (a dashed edge and a no-entry cursor)
@@ -532,10 +533,16 @@ try {
           const cs = getComputedStyle(b)
           if (cs.borderTopStyle !== 'dashed' || cs.cursor !== 'not-allowed') out.push(`${k} (${light ? 'light' : 'dark'}: ${cs.borderTopStyle}, ${cs.cursor})`)
         }
-        document.querySelectorAll('.__dis').forEach((b) => b.remove())
+        if (!window.__keepDis) document.querySelectorAll('.__dis').forEach((b) => b.remove())
         return out
       }, kinds, light)
       if (r.length) fail('3. disabled not clear: ' + r.join(', ')); else ok(`3. disabled ${light ? 'light' : 'dark'}`)
+      if (process.env.CLOSEUPS) {
+        await page.evaluate((kinds) => { const row = Object.assign(document.createElement('div'), { id: '__disrow' }); row.style.cssText = 'position:fixed;left:10px;top:200px;z-index:99;display:flex;flex-wrap:wrap;gap:8px;padding:12px;width:360px;background:var(--surface)'; for (const k of kinds) { const on = Object.assign(document.createElement('button'), { className: k, textContent: k.includes('icon') ? '' : 'Merge' }); const off = on.cloneNode(true); off.disabled = true; if (k.includes('icon')) on.textContent = off.textContent = '⟳'; row.append(on, off) } document.body.append(row) }, kinds)
+        const b = await page.$eval('#__disrow', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
+        await page.screenshot({ path: path.join(OUT, `closeup-disabled-${light ? 'light' : 'dark'}.png`), clip: b })
+        await page.evaluate(() => document.getElementById('__disrow').remove())
+      }
     }
     await page.evaluate(() => document.documentElement.classList.remove('light'))
     // 9. the commit box fits the phone with a long branch name, and with "Push 1 commit"
