@@ -647,10 +647,13 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  await clickText('.tab', 'Commit')
-  await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
-  await sleep(400)
-  density.changes = await capacity('.changes-list .item')
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit') // the header check needs no other view (and its tab names are translated)
+  if (!headerOnly) {
+    await clickText('.tab', 'Commit')
+    await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
+    await sleep(400)
+    density.changes = await capacity('.changes-list .item')
+  }
   if (want('commit')) {
     await clickText('.changes-list .item', 'filters.ts')
     await until(() => page.$('.diff-pane .dv .l').then(Boolean), 'diff shown')
