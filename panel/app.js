@@ -8476,7 +8476,9 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
   const prefs = store.get('aiPrefs', { instructions: '' })
   let agents = [
     { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
+    { id: 'codex', name: 'Codex', available: true },
+    { id: 'opencode', name: 'OpenCode', available: true },
+    { id: 'copilot', name: 'Copilot', available: true }
   ]
   let agent = 'claude'
   let gen = 0 // bumps on each run so a cancelled run's answer is ignored
@@ -8622,7 +8624,9 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
   const prefs = store.get('aiReviewPrefs', { instructions: '' })
   let agents = [
     { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
+    { id: 'codex', name: 'Codex', available: true },
+    { id: 'opencode', name: 'OpenCode', available: true },
+    { id: 'copilot', name: 'Copilot', available: true }
   ]
   let agent = 'claude'
   let gen = 0
@@ -9965,7 +9969,9 @@ async function aiReviewModal(it) {
   const prefs = store.get('aiReviewPrefs', { instructions: '' })
   let agents = [
     { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
+    { id: 'codex', name: 'Codex', available: true },
+    { id: 'opencode', name: 'OpenCode', available: true },
+    { id: 'copilot', name: 'Copilot', available: true }
   ]
   let agent = 'claude'
   let gen = 0

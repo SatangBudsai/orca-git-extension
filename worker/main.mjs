@@ -1729,8 +1729,14 @@ async function touchTab({ repo, folder, key }) {
 
 const AI = {
   claude: { bin: 'claude', args: ['-p', '--output-format', 'text'], shell: false, name: 'Claude Code' },
-  codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], shell: process.platform === 'win32', name: 'Codex' }
+  codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], shell: process.platform === 'win32', name: 'Codex' },
+  opencode: { bin: 'opencode', args: ['run'], shell: process.platform === 'win32', name: 'OpenCode' },
+  // Copilot has no stdin prompt in one-shot mode: the prompt goes as the -p value (piped input is only context)
+  copilot: { bin: 'copilot', args: ['--silent', '-p'], promptArg: true, shell: process.platform === 'win32', name: 'Copilot' }
 }
+
+// One prompt to one agent CLI: the answer is stdout, the prompt is stdin unless the agent takes it as an argument
+const askAI = (a, prompt, opts) => runProc(a.bin, a.promptArg ? [...a.args, prompt] : a.args, { ...opts, input: a.promptArg ? '' : prompt, shell: a.shell })
 
 async function aiCommitMessage(repo, agent, { instructions = '', scope: want = 'auto' } = {}) {
   const a = AI[agent] || AI.claude
@@ -1752,7 +1758,7 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
     recent.trim() ? `\nRecent commits:\n${recent.trim()}` : '',
     `\nDiff:\n${diff.length > 60_000 ? diff.slice(0, 60_000) + '\n… (diff truncated)' : diff}`
   ].join('\n')
-  const r = await runProc(a.bin, a.args, { cwd: repo, input: prompt, timeout: 100_000, shell: a.shell })
+  const r = await askAI(a, prompt, { cwd: repo, timeout: 100_000 })
   if (r.code !== 0) {
     const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
     throw new GitError(why || `${a.name} failed`)
@@ -1780,7 +1786,7 @@ async function aiResolve(orca, repo, agent) {
     `Do not commit and do not run git ${op} --continue or --abort; I will review and continue myself.`
   // The command goes through the terminal's shell: keep only plain characters (no quotes, %, $, \).
   const safe = prompt.replace(/[^\w .,:;()'\/-]/g, ' ')
-  const command = a.bin === 'codex' ? `codex "${safe}"` : `claude "${safe}"`
+  const command = `${a.bin} "${safe}"`
   const { terminalId } = await orca.host.call('terminal.create', {
     workspaceId: ws.identityId || ws.id, // the same id may exist on another server
     title: `AI ${op} (${a.name})`,
@@ -4933,7 +4939,7 @@ async function aiResolveFile(repo, file, agent) {
     'Output ONLY the complete resolved file: no conflict markers, no code fences, no explanations.',
     `\n${text}`
   ].join('\n')
-  const r = await runProc(a.bin, a.args, { cwd: repo, input: prompt, timeout: 110_000, shell: a.shell })
+  const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
   if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
   let out = r.stdout.replace(/^\s*```[\w-]*\n/, '').replace(/\n```\s*$/, '')
   if (/^(<<<<<<<|>>>>>>>) /m.test(out)) throw new GitError(`${a.name} left conflict markers in ${file}`)
@@ -5011,7 +5017,7 @@ async function aiExplain(input, agent) {
     title ? `\nTitle and description:\n${title}` : '',
     `\nDiff:\n${diff.length > 80_000 ? diff.slice(0, 80_000) + '\n… (truncated)' : diff}`
   ].join('\n')
-  const r = await runProc(a.bin, a.args, { cwd: os.tmpdir(), input: prompt, timeout: 110_000, shell: a.shell })
+  const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
   if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
   return { text: r.stdout.trim(), agent: a.name }
 }
@@ -5036,7 +5042,7 @@ async function aiReview(input, agent) {
     mat.body.trim() ? `\nDescription:\n${mat.body.trim().slice(0, 4000)}` : '',
     `\nDiff:\n${diff}`
   ].join('\n')
-  const r = await runProc(a.bin, a.args, { cwd: os.tmpdir(), input: prompt, timeout: 110_000, shell: a.shell })
+  const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
   if (r.code !== 0) {
     const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
     throw new GitError(why || `${a.name} failed`)
@@ -5113,7 +5119,9 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
   ].join('\n')
   // tests only: GITX_AI_SCRIPT runs a fake agent (node <script>) instead of the real CLI
   const fake = process.env.GITX_AI_SCRIPT
-  const r = await runProc(fake ? process.execPath : a.bin, fake ? [fake] : a.args, { cwd: os.tmpdir(), input: prompt, timeout: 170_000, shell: fake ? false : a.shell })
+  const r = fake
+    ? await runProc(process.execPath, [fake], { cwd: os.tmpdir(), input: prompt, timeout: 170_000 })
+    : await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 170_000 })
   if (r.code !== 0) {
     const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
     throw new GitError(why || `${a.name} failed`)
@@ -5144,7 +5152,7 @@ async function aiMrDescription(repo, { target, source, instructions }, agent) {
     info.commits.length ? `\nCommits:\n${info.commits.map((c) => `- ${c}`).join('\n')}` : '',
     `\nDiff:\n${diff}`
   ].join('\n')
-  const r = await runProc(a.bin, a.args, { cwd: repo, input: prompt, timeout: 110_000, shell: a.shell })
+  const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
   if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
   const out = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const [first, ...rest] = out.split(/\r?\n/)

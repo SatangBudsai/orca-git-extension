@@ -82,11 +82,15 @@
         "default": "claude",
         "enum": [
           "claude",
-          "codex"
+          "codex",
+          "opencode",
+          "copilot"
         ],
         "enumLabels": [
           "Claude Code",
-          "Codex"
+          "Codex",
+          "OpenCode",
+          "Copilot"
         ]
       },
       {
