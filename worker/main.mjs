@@ -3977,6 +3977,9 @@ async function reposOverview(workspaces, scan, { servers = true } = {}) {
         for (const c of inside.children) if (!rows.has(key(c.path))) rows.set(key(c.path), { path: c.path, name: path.basename(c.path), workspace: w.name || '', main: true, source: 'folder', folder: path.basename(w.path) })
         continue
       }
+      // a plain folder that is no repository and holds none (Orca also lists a bot's home folder as a
+      // workspace) has nothing to show: listing it would only say git failed there
+      if (inside && !inside.isRepo && w.kind === 'folder') continue
     }
     rows.set(key(w.path), { path: w.path, name: w.repoName || path.posix.basename(String(w.path).replace(/\\/g, '/')), workspace: w.name || '', main: w.main !== false, source: 'orca', ...onServer(w) })
   }

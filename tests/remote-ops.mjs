@@ -85,6 +85,7 @@ const linkedTree = path.join(W, 'local worktree')
 const write = (f, t) => (fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }), fs.writeFileSync(path.join(repo, f), t))
 const commit = (f, t, m) => (write(f, t), g(repo, 'add', '.'), g(repo, 'commit', '-m', m))
 fs.mkdirSync(repo)
+fs.mkdirSync(path.join(W, 'bot-home')) // a bot's home folder Orca lists as a workspace: no repository, none inside
 g(repo, 'init')
 commit('a.txt', '1\n', 'one')
 commit('a.txt', '2\n', 'two')
@@ -266,6 +267,16 @@ try {
     ok(!retry.focused && !retry.unresolved && retry.workspaces.some((w) => w.id === 'ws-paired') && !(await open()).opened, 'a successful retry clears stale focus and retires the removed workspace id')
   } finally {
     orca.host.call = originalCall
+    await events['workspace.changed']({ context: null })
+  }
+  // a bot's home folder Orca lists as a plain folder workspace: no repository, none inside, so no row
+  {
+    const original = orca.host.call
+    orca.host.call = (method, data) =>
+      method === 'workspace.list' ? { workspaces: [{ id: 'ws-bot', kind: 'folder', name: 'bot home', path: sp(path.join(W, 'bot-home')), hostId: 'local' }] } : original(method, data)
+    const clean = await handlers['repos.overview']({})
+    ok(!clean.repos.some((r) => r.path === sp(path.join(W, 'bot-home'))), 'a plain folder that is no repository and holds none (a bot home) is not a repository row')
+    orca.host.call = original
     await events['workspace.changed']({ context: null })
   }
   focusedId = 'ws-paired'
