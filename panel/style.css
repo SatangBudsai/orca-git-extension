@@ -143,7 +143,7 @@ input[type='text'], input:not([type]), textarea, select {
 }
 input[type='text']:hover, input:not([type]):hover, textarea:hover, select:hover { border-color: var(--border-strong); }
 input[type='text']:focus, input:not([type]):focus, textarea:focus, select:focus {
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--surface)); box-shadow: var(--focus); background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--surface)); box-shadow: var(--focus); background-color: var(--surface);
 }
 input::placeholder, textarea::placeholder { color: var(--text-subtle); }
 textarea { resize: vertical; min-height: 64px; line-height: 1.5; }
