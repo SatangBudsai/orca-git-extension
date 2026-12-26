@@ -3078,13 +3078,19 @@ try {
     await page.click('.sheet .cmp-file[data-path="gl_changed.txt"]')
     await until(() => page.$('.sheet .cmp-fold'), 'recovered modified file shown whole on return')
     check(patchCalls === 3, 'recovered files do not request their patch again')
+    if (process.env.SLOW_ANIM) await page.evaluate((ms) => document.head.append(Object.assign(document.createElement('style'), { id: '__slow', textContent: `.sheet, .sheet * { animation-duration: ${ms}ms !important; transition-duration: ${ms}ms !important; }` })), Number(process.env.SLOW_ANIM))
     overrides['reviews.filePatch'] = async ({ path }) => path === 'gl_new.txt' ? { tooLarge: true } : { changed: true }
     await openMrDiff('GitLab MR (4 kinds)')
     await until(() => page.$('.sheet .cmp-note'), 'changed revision note')
     check(await page.$eval('.sheet .cmp-note', (el) => /refresh/i.test(el.textContent) && !el.querySelector('button')), 'stale patches require a refresh instead of retry')
+    // click only once the sheet has stopped sliding in (a click during the slide can miss the row), then
+    // read the note only once that file is the chosen one: the previous file's note is still on screen until then
+    await until(() => page.evaluate(() => { const sh = document.querySelector('.sheet'); return !!sh && sh.getAnimations().every((a) => a.playState !== 'running') }), 'diff sheet settled')
     await page.click('.sheet .cmp-file[data-path="gl_new.txt"]')
+    await until(() => page.$('.sheet .cmp-file.sel[data-path="gl_new.txt"]'), 'gl_new.txt chosen')
     await until(() => page.$('.sheet .cmp-note'), 'oversized response note')
     check(await page.$eval('.sheet .cmp-note', (el) => /cut/i.test(el.textContent) && !el.querySelector('button')), 'oversized patches keep the cut note without retry')
+    await page.evaluate(() => document.getElementById('__slow')?.remove()) // SLOW_ANIM=1500 slows only the step above (how its old flake was reproduced)
     collapsed.push('gl_del.txt')
     overrides['reviews.filePatch'] = async ({ path }) => ({
       diff: path === 'gl_del.txt' ? gl4Diff.slice(gl4Diff.indexOf('diff --git a/gl_del.txt'), gl4Diff.indexOf('diff --git a/gl_old.txt')) : gl4Diff.slice(gl4Diff.indexOf('diff --git a/gl_new.txt'))

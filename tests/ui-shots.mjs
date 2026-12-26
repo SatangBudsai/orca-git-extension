@@ -33,6 +33,7 @@ process.env.GIT_CONTROL_AI_BIN_DIR = aiDir
 process.env.GITX_AI_SCRIPT = fileURLToPath(new URL('./fake-ai-agent.mjs', import.meta.url))
 
 let browser = null
+const checkFails = [] // the checks view: any entry makes the run fail
 try {
   // ---------- a realistic little project ----------
   const origin = path.join(root, 'origin.git')
@@ -110,6 +111,7 @@ try {
   commit('copy(home): say how big the sale is', 3, 2 * 3600)
   // the checked-out branch: search filters, with changes still being made
   g('switch', '-q', 'feature/search-filters')
+  if (process.env.LONG_BRANCH) g('switch', '-qc', 'feature/JIRA-12345-' + 'make-the-checkout-page-remember-the-chosen-shipping-option-'.repeat(2).slice(0, 81))
   write('src/search/filters.ts', 'export const filters = {\n  price: [0, 100],\n  brand: [] as string[],\n  inStock: true\n}\n')
   write('src/search/facets.ts', 'export const facets = []\n\nexport function count(name: string) {\n  return facets.filter((f) => f === name).length\n}\n')
   write('src/search/sort.ts', 'export type Sort = "relevance" | "price-asc" | "price-desc" | "newest"\n')
@@ -483,7 +485,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -500,6 +502,120 @@ try {
   await sleep(800)
   density.graph = await capacity('.commit-row')
   if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
+  if (want('checks')) {
+    // round 4 checks: each pushes a failure; the run exits 1 if any failed
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const contrastOf = () => page.evaluate(() => {
+      const e = document.querySelector('#__probe'); const cs = getComputedStyle(e); const p = window.__pc
+      const L = (c) => { const f = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2] }
+      const a = L(p(cs.color)), b = L(p(cs.backgroundColor)); return +((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2)
+    })
+    // 1. a solid red button keeps readable text on hover
+    await page.evaluate(() => document.querySelector('header').append(Object.assign(document.createElement('button'), { id: '__probe', className: 'btn danger solid', textContent: 'Delete branch' })))
+    await page.mouse.move(0, 0); await sleep(250)
+    const rest = await contrastOf()
+    await page.hover('#__probe'); await sleep(250)
+    const hover = await contrastOf()
+    if (hover < 4.5 || hover < rest - 1) fail(`1. solid red button: text ${rest}:1 at rest, ${hover}:1 on hover`); else ok(`1. solid red ${rest} → ${hover}`)
+    await page.evaluate(() => document.querySelector('#__probe').remove())
+    // 3. disabled is clear for every button kind, not by colour alone (a dashed edge and a no-entry cursor)
+    const kinds = ['btn', 'btn sm', 'btn primary', 'btn sm primary', 'btn danger', 'btn danger solid', 'btn sm ai-gen', 'icon-btn', 'hunk-btn']
+    for (const light of [false, true]) {
+      const r = await page.evaluate((kinds, light) => {
+        document.documentElement.classList.toggle('light', light)
+        const box = document.querySelector('#toolbar')
+        const out = []
+        for (const k of kinds) {
+          const b = Object.assign(document.createElement('button'), { className: k + ' __dis', textContent: 'Merge', disabled: true })
+          box.append(b)
+          const cs = getComputedStyle(b)
+          if (cs.borderTopStyle !== 'dashed' || cs.cursor !== 'not-allowed') out.push(`${k} (${light ? 'light' : 'dark'}: ${cs.borderTopStyle}, ${cs.cursor})`)
+        }
+        document.querySelectorAll('.__dis').forEach((b) => b.remove())
+        return out
+      }, kinds, light)
+      if (r.length) fail('3. disabled not clear: ' + r.join(', ')); else ok(`3. disabled ${light ? 'light' : 'dark'}`)
+    }
+    await page.evaluate(() => document.documentElement.classList.remove('light'))
+    // 9. the commit box fits the phone with a long branch name, and with "Push 1 commit"
+    const commitFits = async (label) => {
+      for (const w of [320, 360, 390]) {
+        await page.setViewport({ width: w, height: 760 }); await sleep(300)
+        const r = await page.evaluate(() => {
+          const box = document.querySelector('.commit-box'); if (!box) return 'no commit box'
+          const over = [...box.querySelectorAll('*')].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.right > innerWidth + 1 }).map((e) => String(e.textContent || e.className).trim().slice(0, 20))
+          return over.length ? 'past the edge: ' + [...new Set(over)].slice(0, 4).join(', ') : ''
+        })
+        if (r) fail(`9. commit box at ${w}px (${label}): ${r}`); else ok(`9. commit box ${w} ${label}`)
+      }
+    }
+    await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => /Commit/.test(t.textContent))?.click())
+    await until(() => page.$('.commit-box'), 'commit box')
+    await commitFits('changes')
+    // 5. phone diff bar: nothing runs into anything
+    await page.setViewport({ width: 390, height: 844 }); await sleep(300)
+    await clickText('.changes-list .item', 'filters.ts')
+    await until(() => page.$('.dv-bar'), 'diff bar')
+    await page.evaluate(() => [...document.querySelectorAll('.dv-bar .segmented button')].find((b) => b.textContent.trim() === 'Split')?.click())
+    await sleep(400)
+    const bar = await page.evaluate(() => {
+      const bar = document.querySelector('.dv-bar'); const bb = bar.getBoundingClientRect()
+      const items = [...bar.querySelectorAll(':scope > *, :scope > .dv-open-slot > *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 1 && !e.classList.contains('grow') && !e.classList.contains('dv-open-slot') })
+      const out = []
+      for (let i = 0; i < items.length; i++) { const a = items[i].getBoundingClientRect(); if (a.right > bb.right + 1) out.push(items[i].textContent.trim().slice(0, 12) + ' past the edge')
+        if (items[i].scrollWidth > items[i].clientWidth + 1) out.push(items[i].textContent.trim().slice(0, 12) + ' spills out of its box')
+        for (let j = i + 1; j < items.length; j++) { const b = items[j].getBoundingClientRect(); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > -4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${items[i].textContent.trim().slice(0, 12)} × ${items[j].textContent.trim().slice(0, 12)}`) } }
+      return out
+    })
+    if (bar.length) fail('5. diff bar at 390px: ' + bar.join(', ')); else ok('5. diff bar')
+    // 2. a tab row scrolled by hand stays put through a redraw (a file count change), and so does the toolbar
+    await page.keyboard.press('Escape').catch(() => {})
+    const before = await page.evaluate(() => { const n = document.querySelector('#tabs'), tb = document.querySelector('#toolbar'); n.scrollLeft = n.scrollWidth; tb.scrollLeft = tb.scrollWidth; return [n.scrollLeft, tb.scrollLeft] })
+    writeFileSync(path.join(root, 'code', 'acme-web', 'src', 'new-note.md'), 'a new file\n')
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true })))
+    await until(() => page.evaluate(() => /4/.test(document.querySelector('.tab .badge.tb-changes')?.textContent || '')), 'Commit count changes to 4', 15000).catch(() => fail('2. the Commit count did not change after a new file'))
+    await sleep(500)
+    const after = await page.evaluate(() => [document.querySelector('#tabs').scrollLeft, document.querySelector('#toolbar').scrollLeft])
+    if (Math.abs(after[0] - before[0]) > 2) fail(`2. tab row jumped from ${before[0]} to ${after[0]} on a redraw`); else ok('2. tabs kept')
+    if (Math.abs(after[1] - before[1]) > 2) fail(`2. toolbar jumped from ${before[1]} to ${after[1]} on a redraw`); else ok('2. toolbar kept')
+    // 9 again, with nothing left to commit: "Push 1 commit"
+    execFileSync('git', ['add', '-A'], { cwd: path.join(root, 'code', 'acme-web') })
+    execFileSync('git', ['commit', '-qm', 'wip: everything'], { cwd: path.join(root, 'code', 'acme-web') })
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true })))
+    await until(() => page.evaluate(() => /Push|Publish/.test(document.querySelector('.commit-box')?.textContent || '')), 'Push N commits in the commit box', 15000).catch(() => fail('9. no Push button in the commit box after committing'))
+    await commitFits('push')
+    // put the changes back for the views after this one
+    execFileSync('git', ['reset', '-q', 'HEAD~1'], { cwd: path.join(root, 'code', 'acme-web') })
+    await page.setViewport({ width: VW, height: VH })
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true })))
+    await sleep(1500)
+    if (process.env.DBG) console.log('DBG', await page.evaluate(() => { let e = document.querySelector('.commit-box textarea'), o = []; while (e && e !== document.body) { const cs = getComputedStyle(e); o.push(String(e.className || e.tagName).slice(0, 24) + ':' + Math.round(e.getBoundingClientRect().width) + ':' + cs.display + ':' + cs.minWidth); e = e.parentElement } return o.join(' < ') }))
+  }
+  if (want('headerfit')) {
+    // header at every width: no two controls overlap, and the branch name keeps room
+    const bad = []
+    for (let w = 760; w <= 1500; w += 20) {
+      await page.setViewport({ width: w, height: 800 })
+      await sleep(120)
+      const r = await page.evaluate(() => {
+        const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && getComputedStyle(e).visibility !== 'hidden' }
+        const items = [document.querySelector('#repoBtn'), ...document.querySelectorAll('#branchLine > *, #toolbar > button')].filter((e) => e && vis(e))
+        const out = []
+        for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+          const a = items[i].getBoundingClientRect(), b = items[j].getBoundingClientRect()
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${(items[i].textContent || items[i].className).trim().slice(0, 14)} × ${(items[j].textContent || items[j].className).trim().slice(0, 14)}`)
+        }
+        const chip = document.querySelector('#branchLine .branch-chip')
+        const name = chip?.querySelector('.ellipsis') || chip
+        if (!chip || !vis(chip) || name.getBoundingClientRect().width < 40) out.push('branch name hidden')
+        for (const e of items) if (e.getBoundingClientRect().right > innerWidth + 1 && !['auto', 'scroll'].includes(getComputedStyle(e.parentElement).overflowX)) out.push(`${(e.textContent || '').trim().slice(0, 14)} past the edge`)
+        return out
+      })
+      if (r.length) bad.push(`${w}: ${r.join(', ')}`), checkFails.push(`4. header at ${w}px: ${r.join(', ')}`)
+    }
+    console.log('HEADERFIT', process.env.LOCALE || 'en', bad.length ? bad.join(' | ') : 'ok')
+  }
   if (want('panel')) await shot('panel')
   if (want('scrolled')) {
     // the phone rows scrolled part way: the fades show there is more on both sides
@@ -689,6 +805,7 @@ try {
       } catch (e) { console.log('SKIP all-repos', e.message) }
     }
   }
+  if (checkFails.length) (console.log('CHECKS FAILED', checkFails.length), (process.exitCode = 1))
   console.log('DENSITY', JSON.stringify(density))
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ theme: THEME, size: [VW, VH], density, contrast: report }, null, 1))
   for (const [k, v] of Object.entries(report)) console.log('CONTRAST', k, v.texts, 'texts,', v.failing, 'below,', 'min', v.min.toFixed(2), '| focus', JSON.stringify(v.focus))

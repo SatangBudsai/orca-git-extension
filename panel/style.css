@@ -2307,3 +2307,60 @@ body:has(.cf-hub) .banner .btn.primary:hover:not(:disabled) { background: var(--
 .rv-filters { padding-top: 10px; }
 /* phone: when the history switch is stretched, both parts share the width (no empty end) */
 @media (max-width: 820px) { .history-bar .segmented button { flex: 1 1 0; justify-content: center; } }
+
+/* =====================================================================
+   Round 4 fixes
+   ===================================================================== */
+/* solid red buttons keep their light text on hover (the plain red-text hover above outranked it) */
+.btn.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, #000); color: var(--danger-fg); }
+html.light .btn.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, #000); }
+/* disabled, at a glance and not by colour alone: no fill, a dashed edge, dimmed, a no-entry cursor */
+.btn:disabled, .btn.primary:disabled, .btn.danger.solid:disabled, .btn.ai-gen:disabled, .toolbar .icon-btn:disabled, .icon-btn:disabled, .hunk-btn:disabled {
+  background: transparent !important; border: 1px dashed var(--border-input) !important; color: var(--text-muted) !important; box-shadow: none !important; opacity: .6; cursor: not-allowed;
+}
+.btn:disabled svg, .icon-btn:disabled svg { opacity: .7; }
+/* wide header: the branch name gives way first, shortened with an ellipsis; nothing spills over the toolbar */
+@media (min-width: 821px) {
+  body.wide #branchLine { overflow: hidden; flex: 1 1 0; min-width: 0; }
+  body.wide #branchLine > * { flex: none; }
+  body.wide #branchLine > .branch-chip { flex: 0 1 auto; min-width: 108px; }
+  body.wide header .toolbar { flex: none; }
+  body.wide #repoBtn { min-width: 72px; }
+  /* then Repo Overview becomes its icon (its name stays as tooltip and aria-label), then the toolbar drops its words */
+  header.fit-rov .rov-nav-btn .rov-nav-t { display: none; }
+  header.fit-rov .rov-nav-btn { padding: 0 8px; }
+  header.fit-tb .toolbar .tb-label { display: none !important; }
+}
+@media (min-width: 821px) {
+  /* last step: tighter gaps and a shorter repository name (it keeps its ellipsis and tooltip) */
+  header.fit-tight, header.fit-tight #branchLine { gap: 6px; }
+  header.fit-tight #repoBtn { max-width: 96px; }
+  header.fit-tight .toolbar { gap: 0; }
+}
+/* the diff bar wraps on a narrow screen instead of running "Open file" into the totals */
+.dv-bar { flex-wrap: wrap; row-gap: 6px; }
+.dv-bar > * { flex: none; }
+.dv-bar > .grow { flex: 1 1 0; min-width: 0; }
+/* phone Commit tab: the one column never grows past the screen (a long branch in the placeholder widened it) */
+@media (max-width: 900px) { .changes-split { grid-template-columns: minmax(0, 1fr); } .changes-split > * { min-width: 0; } }
+.commit-box textarea { min-width: 0; width: 100%; box-sizing: border-box; }
+.commit-box .btn { min-width: 0; max-width: 100%; }
+.commit-box .btn .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Repo Overview: the select-all box stays beside its words; rows switch to the wrapping layout a little earlier so the MR chip is never cut */
+.rov-selbar > .rov-sel-hint { flex: 1 1 140px; min-width: 0; }
+@container (max-width: 860px) {
+  .rov-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .rov-cells > .rov-branch { max-width: 100%; }
+  .rov-cells > span:empty, .rov-ci:empty, .rov-rv:empty { display: none; }
+}
+.rov-tile::before { top: calc(12px + 0.5lh - 3px); } /* the dot centred on its label line */
+/* Windows high contrast: box-shadow is dropped there, so the chosen tab and identity get a real border */
+@media (forced-colors: active) {
+  .tab.active { border-bottom: 2px solid Highlight; }
+  .tab { border-bottom: 2px solid transparent; }
+  .idp.on { border-left: 3px solid Highlight; }
+  .segmented button.on { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* branch labels: a stronger frame in the lane colour, so it reads (the icon stays an outline) */
+.ref { border-color: color-mix(in srgb, var(--lane) 55%, var(--surface)); }
+html.light .ref:not(.current) { border-color: color-mix(in srgb, var(--lane) 60%, var(--surface)); }

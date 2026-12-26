@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, screenshots'
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, screenshots, ui-checks'
         required: false
         default: ''
       repeat:
@@ -55,10 +55,10 @@ jobs:
           INPUT_SUITE: ${{ github.event.inputs.suite }}
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 screenshots:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 screenshots:1 ui-checks:1'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui screenshots "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui screenshots ui-checks "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           if [ -n "${INPUT_SUITE:-}" ]; then
@@ -165,6 +165,12 @@ jobs:
               run servers-ui node servers-ui.mjs .. "$shots/servers-ui" ;;
             screenshots)
               run screenshots node screenshots.mjs .. "$shots/screenshots" ;;
+            ui-checks)
+              # the look: red hover, disabled buttons, phone diff bar, commit box with a long branch, tab scroll kept;
+              # then the wide header at every width from 760 to 1500 in all six languages
+              LONG_BRANCH=1 SIZE=390x844 ONLY=checks run ui-checks node ui-shots.mjs .. "$shots/ui-checks"
+              for loc in en es ja ko th zh-CN; do LOCALE=$loc ONLY=headerfit run "ui-header-$loc" node ui-shots.mjs .. "$shots/ui-header-$loc"; done
+              ;;
             *)
               echo "::error::unknown suite"; exit 1 ;;
           esac

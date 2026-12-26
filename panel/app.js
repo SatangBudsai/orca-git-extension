@@ -2412,6 +2412,7 @@ function renderHeader() {
   const side = $('#sideToggle')
   if (side && !side.querySelector('svg')) clear(side).append(icon('menu', 16))
 
+  const tbKeep = $('#toolbar')?.scrollLeft || 0 // a toolbar scrolled by hand stays where it was
   const tb = clear($('#toolbar'))
   const dis = !state.repo || !st
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
@@ -2459,13 +2460,40 @@ function renderHeader() {
       icon('down', 11)
     ),
     // every repository at once: its own page (the button shows it is open; pressed again, back)
-    h('button', { class: `rov-nav-btn ${state.tab === 'repos' ? 'on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 12), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
+    h('button', { class: `rov-nav-btn ${state.tab === 'repos' ? 'on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), 'aria-label': t('Repo Overview'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 12), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
     branchMrChip(),
     ciBadge()
   ])
+  tb.scrollLeft = tbKeep
   sideScroll(tb)
+  fitHeader()
+}
+
+/**
+ * The wide header on one line at any width: the branch name shortens first (ellipsis, CSS); if the
+ * row still does not fit, Repo Overview becomes its icon, then the toolbar drops its words (icons keep
+ * their tooltips). Measured, so it holds in every language and when the CI or MR badge arrives later.
+ */
+const FIT_STEPS = ['fit-rov', 'fit-tb', 'fit-tight']
+let fitWatch = false
+function fitHeader() {
+  const head = document.querySelector('header')
+  const line = document.querySelector('#branchLine')
+  if (!head || !line || !IN_TAB) return
+  const run = () => {
+    head.classList.remove(...FIT_STEPS)
+    if (!document.body.classList.contains('wide') || innerWidth <= 820) return
+    const over = () => line.scrollWidth > line.clientWidth + 1 || [...line.children].some((c) => c.getBoundingClientRect().right > line.getBoundingClientRect().right + 1)
+    for (const step of FIT_STEPS) { if (!over()) break; head.classList.add(step) }
+  }
+  run()
+  if (!fitWatch) {
+    fitWatch = true
+    new MutationObserver(() => requestAnimationFrame(run)).observe(line, { childList: true, subtree: true, characterData: true })
+    addEventListener('resize', () => requestAnimationFrame(run))
+  }
 }
 
 /**
@@ -2630,6 +2658,7 @@ const TABS = [
   ['settings', t('Settings'), 'settings']
 ].filter(([id]) => !(IN_TAB && id === 'branches')) // the tab shows branches in its sidebar
 function renderTabs() {
+  const keep = $('#tabs')?.scrollLeft || 0 // emptying the row resets its scroll
   const nav = clear($('#tabs'))
   const st = state.status
   for (const [id, label, ic] of TABS) {
@@ -2639,8 +2668,10 @@ function renderTabs() {
     )
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
+  // only when the chosen tab changes: a row scrolled by hand stays put when a count changes
   const on = nav.querySelector('.tab.active')
-  if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2)
+  if (on && nav.dataset.centred !== state.tab) (nav.dataset.centred = state.tab), nav.scrollWidth > nav.clientWidth && (nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2))
+  else nav.scrollLeft = keep
   sideScroll(nav)
 }
 function setTab(id) {
@@ -5415,7 +5446,7 @@ async function viewChanges() {
     if (pushMode) {
       commitBtn.disabled = false
       commitBtn.title = pushMode === 'publish' ? t('Push {branch} to the remote for the first time', { branch: st.branch }) : st.ahead > 1 ? t('Push {n} commits to {upstream}', { n: st.ahead, upstream: st.upstream }) : t('Push {n} commit to {upstream}', { n: st.ahead, upstream: st.upstream })
-      clear(commitBtn).append(icon('push', 13), pushMode === 'publish' ? t('Publish {branch}', { branch: st.branch }) : st.ahead > 1 ? t('Push {n} commits', { n: st.ahead }) : t('Push {n} commit', { n: st.ahead }))
+      clear(commitBtn).append(icon('push', 13), h('span', { class: 'ellipsis' }, pushMode === 'publish' ? t('Publish {branch}', { branch: st.branch }) : st.ahead > 1 ? t('Push {n} commits', { n: st.ahead }) : t('Push {n} commit', { n: st.ahead })))
       return
     }
     commitBtn.title = ''
@@ -5891,6 +5922,28 @@ function sideGrip() {
   body.append(grip)
 }
 if (IN_TAB) sideGrip()
+/** GitLab's reason a merge is blocked, as the worker words it, in the chosen language. */
+function mergeReason(reason) {
+  const more = /^Needs approval \((\d+) more\)$/.exec(reason || '')
+  if (more) return t('Needs approval ({n} more)', { n: more[1] })
+  const words = {
+    'Mark it as ready first: it is a draft': t('Mark it as ready first: it is a draft'),
+    'Needs approval': t('Needs approval'),
+    'Merge conflicts must be resolved first': t('Merge conflicts must be resolved first'),
+    'The source branch must be rebased onto the target first': t('The source branch must be rebased onto the target first'),
+    'All threads must be resolved first': t('All threads must be resolved first'),
+    'The pipeline must pass first': t('The pipeline must pass first'),
+    'The pipeline is still running': t('The pipeline is still running'),
+    'Blocked by another merge request': t('Blocked by another merge request'),
+    'It is not open': t('It is not open'),
+    'A reviewer requested changes': t('A reviewer requested changes'),
+    'A Jira issue must be linked first': t('A Jira issue must be linked first'),
+    'GitLab is still checking whether it can be merged': t('GitLab is still checking whether it can be merged')
+  }
+  return words[reason] || reason
+}
+/** A merge request's pipeline ref as people know it: refs/merge-requests/142/head is !142, refs/pull/7/head is #7. */
+const refLabel = (ref) => String(ref || '').replace(/^refs\/merge-requests\/(\d+)\/(head|merge)$/, '!$1').replace(/^refs\/pull\/(\d+)\/(head|merge)$/, '#$1') || ref
 /** The graph's column titles, pinned while the list scrolls; their edges resize the columns. */
 function graphHead(hasGraph) {
   const label = (text) => h('span', { class: 'ellipsis' }, text)
@@ -10884,7 +10937,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
           h(
             'div',
             { class: 'grow mrw-merge-body' },
-            h('div', null, m.autoSet ? h('b', null, t('Set to merge when the pipeline passes')) : m.ready ? h('b', null, t('Ready to merge{target}', { target })) : h('b', null, t('Merge blocked')), !m.ready && !m.autoSet && m.reason && h('span', { class: 'dim' }, ` · ${m.reason}`)),
+            h('div', null, m.autoSet ? h('b', null, t('Set to merge when the pipeline passes')) : m.ready ? h('b', null, t('Ready to merge{target}', { target })) : h('b', null, t('Merge blocked')), !m.ready && !m.autoSet && m.reason && h('span', { class: 'dim' }, ` · ${mergeReason(m.reason)}`)),
             (can || ci === 'running' || ci === 'pending') && h('div', { class: 'mrw-opts' }, h('label', { class: 'check' }, remove, t('Delete source branch')), h('label', { class: 'check' }, squash, t('Squash commits')))
           ),
           m.ready
@@ -11135,7 +11188,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     // close only the view that was sent: the sheet may have moved to another run while Orca opened the tab
     (sent) => state.sheets.at(-1) === sheet && JSON.stringify(sent.sheet) === JSON.stringify(descNow().sheet) && closeSheet()
   )
-  openSheet(t('Pipelines · {branch}', { branch: branch || (DETACHED ? sha?.slice(0, 7) : state.status?.branch) || 'HEAD' }), body, detach ? [detach] : [])
+  openSheet(t('Pipelines · {branch}', { branch: refLabel(branch) || (DETACHED ? sha?.slice(0, 7) : state.status?.branch) || 'HEAD' }), body, detach ? [detach] : [])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet')
   placeSheet(sheet.el)
@@ -11983,7 +12036,7 @@ function openConflicts() {
       h(
         'div',
         { class: 'cf-all' },
-        h('span', { class: 'cf-all-k' }, files.length > 1 ? t('All {n} files', { n: files.length }) : t('This file')),
+        h('span', { class: 'cf-all-k' }, files.length > 1 ? t('All {n} files', { n: files.length }) : t('Whole merge')),
         h('span', { class: 'cf-auto-slot' }),
         h('button', { class: 'btn sm cf-cur', title: t("Keep {branch}'s version wherever they conflict", { branch: sides.current }), onClick: () => takeWhole(left, 'ours') }, icon('left', 12), t('Accept all current')),
         h('button', { class: 'btn sm cf-inc', title: t("Keep {branch}'s version wherever they conflict", { branch: sides.incoming }), onClick: () => takeWhole(left, 'theirs') }, t('Accept all incoming'), icon('right', 12)),
