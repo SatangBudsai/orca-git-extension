@@ -402,11 +402,23 @@ await step('Ctrl+. runs a command; toolbar sits on the right', async () => {
   await until(() => page.$('.commit-row').then(Boolean), 'graph back')
 })
 
-await step('a narrow tab works like the sidebar: every button and tab inside, nothing cut off', async () => {
+await step('a narrow tab works like the sidebar: every button and tab inside or reachable by scrolling its row', async () => {
   for (const w of [420, 560, 760]) {
     await page.setViewport({ width: w, height: 900 })
     await sleep(250)
-    const cut = await page.$$eval('#toolbar > button, nav.tabs .tab', (els) => els.filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth - 1 || r.left < 0) }).map((e) => e.textContent.trim() || e.title))
+    // past the edge is allowed only inside the toolbar or tab row that scrolls sideways (the approved narrow layout),
+    // and only if scrolling brings the button fully into view
+    const cut = await page.$$eval('#toolbar > button, nav.tabs .tab', (els) => els.filter((e) => {
+      const out = (r) => r.right > innerWidth - 1 || r.left < 0
+      if (!e.getBoundingClientRect().width || !out(e.getBoundingClientRect())) return false
+      const row = e.parentElement
+      if (!/(auto|scroll)/.test(getComputedStyle(row).overflowX) || row.scrollWidth <= row.clientWidth) return true
+      const was = row.scrollLeft
+      e.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      const still = out(e.getBoundingClientRect())
+      row.scrollLeft = was
+      return still
+    }).map((e) => e.textContent.trim() || e.title))
     if (cut.length) throw new Error(`cut off at ${w}px: ${cut.join(', ')}`)
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error(`scrolls sideways at ${w}px`)
     if (w === 420) await shot('02f-narrow-tab')

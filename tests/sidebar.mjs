@@ -364,8 +364,22 @@ try {
     for (const w of [300, 340, 353, 400]) {
       await page.setViewport({ width: w, height: 820 })
       await new Promise((r) => setTimeout(r, 150))
-      const out = await page.$$eval('#toolbar > button', (bs) => bs.filter((b) => b.getBoundingClientRect().right > innerWidth - 1 || b.getBoundingClientRect().left < 0).length)
+      // the toolbar is one row that scrolls sideways (the approved narrow layout): a button past the edge
+      // must come fully into view when its row scrolls to it, and the row itself stays inside the panel
+      const out = await page.$$eval('#toolbar > button', (bs) => bs.filter((b) => {
+        const off = (r) => r.right > innerWidth - 1 || r.left < 0
+        if (!off(b.getBoundingClientRect())) return false
+        const row = b.parentElement
+        if (!/(auto|scroll)/.test(getComputedStyle(row).overflowX)) return true
+        const was = row.scrollLeft
+        b.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const still = off(b.getBoundingClientRect())
+        row.scrollLeft = was
+        return still
+      }).length)
       if (out) throw new Error(`${out} toolbar button(s) cut off at ${w}px`)
+      const row = await page.$eval('#toolbar', (t) => t.getBoundingClientRect().right <= innerWidth + 1)
+      if (!row) throw new Error(`the toolbar row runs past the panel at ${w}px`)
     }
     await page.setViewport({ width: 340, height: 820 })
     const over = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)

@@ -494,6 +494,13 @@ try {
   density.graph = await capacity('.commit-row')
   if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
   if (want('panel')) await shot('panel')
+  if (want('scrolled')) {
+    // the phone rows scrolled part way: the fades show there is more on both sides
+    await page.evaluate(() => { for (const [sel, x] of [['#toolbar', 140], ['#tabs', 160]]) { const e = document.querySelector(sel); if (e) e.scrollLeft = x } })
+    await sleep(400)
+    await shot('scrolled')
+    await page.evaluate(() => { for (const sel of ['#toolbar', '#tabs']) { const e = document.querySelector(sel); if (e) e.scrollLeft = 0 } })
+  }
 
   if (want('graph')) {
     await clickText('.commit-row', 'Merge branch')
