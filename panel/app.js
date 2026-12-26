@@ -8471,13 +8471,20 @@ function aiTicker(statusEl, name, what = t('your changes')) {
   }
 }
 
+// The agents before the worker says which are installed (the AI table in worker/main.mjs)
+const AI_AGENTS = [
+  { id: 'claude', name: 'Claude Code', available: true },
+  { id: 'codex', name: 'Codex', available: true },
+  { id: 'opencode', name: 'OpenCode', available: true },
+  { id: 'copilot', name: 'Copilot', available: true }
+]
+/** The worker's agent list, and the agent to start with: the chosen one, or when it is not installed the first that is. */
+const agentChoice = (r, chosen = r.agent) => ({ agents: r.agents, agent: r.agents.some((a) => a.id === chosen && a.available) ? chosen : r.agents.find((a) => a.available)?.id || chosen })
+
 async function aiCommitModal({ staged, total, onUse, onCommit }) {
   closeOverlays()
   const prefs = store.get('aiPrefs', { instructions: '' })
-  let agents = [
-    { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
-  ]
+  let agents = AI_AGENTS
   let agent = 'claude'
   let gen = 0 // bumps on each run so a cancelled run's answer is ignored
   let busy = false
@@ -8490,8 +8497,7 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
   fillAgents()
   request('ai.settings', {}, 20000)
     .then((r) => {
-      agents = r.agents
-      agent = r.agent
+      ;({ agents, agent } = agentChoice(r))
       fillAgents()
     })
     .catch(() => {})
@@ -8620,22 +8626,19 @@ function reviewBody(md) {
 async function localReviewModal({ source, target, staged = false, onNext } = {}) {
   closeOverlays('.menu')
   const prefs = store.get('aiReviewPrefs', { instructions: '' })
-  let agents = [
-    { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
-  ]
+  let agents = AI_AGENTS
   let agent = 'claude'
   let gen = 0
   let busy = false
   const what = staged ? t('staged changes') : `${source || state.status?.branch || t('this branch')} → ${target}`
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => ((agents = r.agents), (agent = r.agent), fillAgents()))
+    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
@@ -9963,23 +9966,20 @@ async function aiReviewModal(it) {
   closeOverlays()
   const noun = it.provider === 'gitlab' ? t('merge request') : t('pull request')
   const prefs = store.get('aiReviewPrefs', { instructions: '' })
-  let agents = [
-    { id: 'claude', name: 'Claude Code', available: true },
-    { id: 'codex', name: 'Codex', available: true }
-  ]
+  let agents = AI_AGENTS
   let agent = 'claude'
   let gen = 0
   let busy = false
   let verdict = 'comment'
 
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => ((agents = r.agents), (agent = r.agent), fillAgents()))
+    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
