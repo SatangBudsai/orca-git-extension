@@ -77,7 +77,7 @@
       {
         "key": "aiAgent",
         "title": "AI agent",
-        "description": "CLI used for AI commit messages and AI conflict resolution. It must be installed and signed in.",
+        "description": "CLI used for AI commit messages, reviews, explanations and conflict resolution. It must be installed and signed in.",
         "type": "string",
         "default": "claude",
         "enum": [

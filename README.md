@@ -259,7 +259,10 @@ the sidebar each keep their own level.
 - Comes back to the tab, scroll position and open commit you left in each project
 - Follows Orca's light and dark themes; works in the narrow sidebar and on phones through Orca's web client
 
-AI features use the Claude Code, Codex, OpenCode or Copilot CLI you have installed (Settings → Plugins → Git Control).
+AI features use the Claude Code, Codex, OpenCode or Copilot CLI you have installed (Settings → Plugins → Git Control). The text it reads (diffs, titles, descriptions) goes to the CLI on its input, never on a command line, and only
+an answer comes back: OpenCode and Copilot start with every tool turned off, in an empty folder of their own, so a
+merge request cannot make them edit files, run commands or open web pages. Resolve with AI opens the agent in a
+terminal of its own, with its usual permissions.
 
 ## Languages
 

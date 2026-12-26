@@ -1,7 +1,7 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { spawn } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { baseEnv, collect as collectProc, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
@@ -1406,12 +1406,12 @@ function glabHostArgs(name, args, env) {
   if (i < 0 || !String(args[i + 1] || '').includes(':')) return { args, env }
   return { args: [...args.slice(0, i), ...args.slice(i + 2)], env: { ...env, GITLAB_HOST: args[i + 1] } }
 }
-function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env, raw = false, maxBytes = 0 } = {}) {
+function runProc(name, args, { cwd, input, timeout = 60_000, shell = false, env, raw = false, maxBytes = 0, localCwd = false } = {}) {
   const bin = TOOL_BINS[name] || name
   ;({ args, env } = glabHostArgs(name, args, env))
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
-  if (cwd && currentHost()) cwd = os.tmpdir()
+  if (cwd && currentHost() && !localCwd) cwd = os.tmpdir() // localCwd: a folder made on this machine
   return new Promise((resolve) => {
     // a stand-in written in Node (tests, on any OS) runs with Node
     const child = /\.mjs$/.test(bin) ? spawn(process.execPath, [bin, ...args], { cwd, windowsHide: true, env: env ? { ...BASE_ENV, ...env } : BASE_ENV }) : spawn(bin, args, { cwd, shell, windowsHide: true, env: env ? { ...BASE_ENV, ...env } : BASE_ENV })
@@ -1727,16 +1727,67 @@ async function touchTab({ repo, folder, key }) {
 
 // ---------- AI ----------
 
+// The prompt holds other people's words (diffs, titles, descriptions), so it always goes on stdin:
+// never on a command line, where cmd.exe would read its quotes and & (and cut it at 8191 characters)
+// and other users of the machine could see it. Fixed arguments only, so a shell on Windows is safe.
+// An agent that answers may not act: Claude Code -p and Codex exec ask before an edit or a command and
+// nobody is there to say yes. OpenCode allows everything by default and Copilot can still run
+// read-only commands, so those two start with every tool off, in an empty folder of their own (a
+// repository's own opencode.json, .opencode/ or Copilot instructions cannot turn tools back on).
+const OPENCODE_ANSWER = JSON.stringify({
+  agent: { 'git-control-answer': { mode: 'primary', description: 'Answers from its input only, with no tools', permission: { '*': 'deny' } } },
+  permission: { '*': 'deny' }
+})
+const COPILOT_NO_TOOLS = ['--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 const AI = {
-  claude: { bin: 'claude', args: ['-p', '--output-format', 'text'], shell: false, name: 'Claude Code' },
-  codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], shell: process.platform === 'win32', name: 'Codex' },
-  opencode: { bin: 'opencode', args: ['run'], shell: process.platform === 'win32', name: 'OpenCode' },
-  // Copilot has no stdin prompt in one-shot mode: the prompt goes as the -p value (piped input is only context)
-  copilot: { bin: 'copilot', args: ['--silent', '-p'], promptArg: true, shell: process.platform === 'win32', name: 'Copilot' }
+  claude: { bin: 'claude', args: ['-p', '--output-format', 'text'], shell: false, name: 'Claude Code', session: (p) => `claude "${p}"` },
+  codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], shell: process.platform === 'win32', name: 'Codex', session: (p) => `codex "${p}"` },
+  // `opencode run` reads the message from stdin; `opencode <folder>` opens that folder, so a session's prompt is --prompt
+  opencode: {
+    bin: 'opencode',
+    args: ['run', '--agent', 'git-control-answer'],
+    env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ANSWER, NO_COLOR: '1' },
+    ownFolder: true,
+    shell: process.platform === 'win32',
+    name: 'OpenCode',
+    session: (p) => `opencode --prompt "${p}"`
+  },
+  // without -p, Copilot takes piped stdin as the prompt and answers once (-s: the answer only);
+  // a session that starts with a prompt is -i
+  copilot: {
+    bin: 'copilot',
+    args: ['-s', '--no-color', ...COPILOT_NO_TOOLS],
+    env: { COPILOT_ALLOW_PROCESS_SPAWN: '0', NO_COLOR: '1' },
+    ownFolder: true,
+    shell: process.platform === 'win32',
+    name: 'Copilot',
+    session: (p) => `copilot -i "${p}"`
+  }
 }
 
-// One prompt to one agent CLI: the answer is stdout, the prompt is stdin unless the agent takes it as an argument
-const askAI = (a, prompt, opts) => runProc(a.bin, a.promptArg ? [...a.args, prompt] : a.args, { ...opts, input: a.promptArg ? '' : prompt, shell: a.shell })
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g // colour codes
+/** One prompt to one agent CLI: the prompt on stdin, the answer on stdout. */
+async function askAI(a, prompt, opts) {
+  // the agents run on this machine, also for a repository on a remote host: the folder is local
+  const dir = a.ownFolder ? mkdtempSync(path.join(os.tmpdir(), 'orca-git-ai-')) : null
+  try {
+    // tests only: GIT_CONTROL_AI_BIN_DIR holds stand-ins named <bin>.mjs, which run with Node
+    const stand = process.env.GIT_CONTROL_AI_BIN_DIR
+    const r = await runProc(stand ? path.join(stand, a.bin + '.mjs') : a.bin, a.args, { ...opts, ...(dir ? { cwd: dir, localCwd: true } : {}), env: a.env, input: prompt, shell: a.shell })
+    return { ...r, stdout: r.stdout.replace(ANSI, '').replace(/\r\n/g, '\n') }
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
+/** What went wrong, readable: not installed, or the CLI's own error (its "Error:" line first, colour codes removed). */
+function aiFailure(a, r) {
+  const lines = r.stderr.replace(ANSI, '').split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
+  // cmd.exe without such a command: "'copilot' is not recognized as …" (in the system's language)
+  if (r.code === -1 || (a.shell && process.platform === 'win32' && lines[0]?.startsWith(`'${a.bin}' `))) return new GitError(`${a.name} CLI (${a.bin}) was not found on PATH`)
+  const at = lines.findIndex((l) => /^\s*Error:/.test(l))
+  return new GitError((at >= 0 ? lines.slice(at, at + 3) : lines.slice(-3)).join('\n') || `${a.name} failed`)
+}
 
 async function aiCommitMessage(repo, agent, { instructions = '', scope: want = 'auto' } = {}) {
   const a = AI[agent] || AI.claude
@@ -1759,10 +1810,7 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
     `\nDiff:\n${diff.length > 60_000 ? diff.slice(0, 60_000) + '\n… (diff truncated)' : diff}`
   ].join('\n')
   const r = await askAI(a, prompt, { cwd: repo, timeout: 100_000 })
-  if (r.code !== 0) {
-    const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
-    throw new GitError(why || `${a.name} failed`)
-  }
+  if (r.code !== 0) throw aiFailure(a, r)
   return r.stdout
     .trim()
     .replace(/^```[a-z]*\n?|```$/g, '')
@@ -1786,7 +1834,7 @@ async function aiResolve(orca, repo, agent) {
     `Do not commit and do not run git ${op} --continue or --abort; I will review and continue myself.`
   // The command goes through the terminal's shell: keep only plain characters (no quotes, %, $, \).
   const safe = prompt.replace(/[^\w .,:;()'\/-]/g, ' ')
-  const command = `${a.bin} "${safe}"`
+  const command = a.session(safe)
   const { terminalId } = await orca.host.call('terminal.create', {
     workspaceId: ws.identityId || ws.id, // the same id may exist on another server
     title: `AI ${op} (${a.name})`,
@@ -4940,7 +4988,7 @@ async function aiResolveFile(repo, file, agent) {
     `\n${text}`
   ].join('\n')
   const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
-  if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
+  if (r.code !== 0) throw aiFailure(a, r)
   let out = r.stdout.replace(/^\s*```[\w-]*\n/, '').replace(/\n```\s*$/, '')
   if (/^(<<<<<<<|>>>>>>>) /m.test(out)) throw new GitError(`${a.name} left conflict markers in ${file}`)
   if (!out.trim() && text.trim()) throw new GitError(`${a.name} returned nothing for ${file}`)
@@ -5018,7 +5066,7 @@ async function aiExplain(input, agent) {
     `\nDiff:\n${diff.length > 80_000 ? diff.slice(0, 80_000) + '\n… (truncated)' : diff}`
   ].join('\n')
   const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
-  if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
+  if (r.code !== 0) throw aiFailure(a, r)
   return { text: r.stdout.trim(), agent: a.name }
 }
 
@@ -5043,10 +5091,7 @@ async function aiReview(input, agent) {
     `\nDiff:\n${diff}`
   ].join('\n')
   const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
-  if (r.code !== 0) {
-    const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
-    throw new GitError(why || `${a.name} failed`)
-  }
+  if (r.code !== 0) throw aiFailure(a, r)
   const text = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const v = text.match(/^\s*\**verdict:?\**\s*(approve|request changes|comment)/im)?.[1]?.toLowerCase()
   const verdict = v === 'approve' ? 'approve' : v === 'request changes' ? 'changes' : 'comment'
@@ -5122,10 +5167,7 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
   const r = fake
     ? await runProc(process.execPath, [fake], { cwd: os.tmpdir(), input: prompt, timeout: 170_000 })
     : await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 170_000 })
-  if (r.code !== 0) {
-    const why = r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n')
-    throw new GitError(why || `${a.name} failed`)
-  }
+  if (r.code !== 0) throw aiFailure(a, r)
   const text = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const v = text.match(/^\s*\**verdict:?\**\s*(ready|fix first|ok with notes)/im)?.[1]?.toLowerCase()
   const verdict = v === 'ready' ? 'ready' : v === 'fix first' ? 'fix' : 'notes'
@@ -5153,7 +5195,7 @@ async function aiMrDescription(repo, { target, source, instructions }, agent) {
     `\nDiff:\n${diff}`
   ].join('\n')
   const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
-  if (r.code !== 0) throw new GitError(r.code === -1 ? `${a.name} CLI (${a.bin}) was not found on PATH` : r.stderr.trim().split('\n').slice(-3).join('\n') || `${a.name} failed`)
+  if (r.code !== 0) throw aiFailure(a, r)
   const out = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const [first, ...rest] = out.split(/\r?\n/)
   return { title: first.replace(/^(title:\s*|#+\s*)/i, '').trim(), body: rest.join('\n').trim() }
