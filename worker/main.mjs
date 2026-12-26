@@ -6247,6 +6247,14 @@ Click to open Git Control`
       return 'claude'
     }
   }
+  // reviews have their own setting (aiReviewAgent) and follow the main one when it is empty
+  const reviewAgentSetting = async () => {
+    try {
+      return (await orca.host.call('settings.get', {})).settings.aiReviewAgent || (await agentSetting())
+    } catch {
+      return 'claude'
+    }
+  }
   orca.panels.handle('ai.commitMessage', async ({ repo, agent, instructions, scope } = {}) =>
     aiCommitMessage(reqPath(repo, 'repo'), AI[agent] ? agent : await agentSetting(), { instructions, scope })
   )
@@ -6258,7 +6266,7 @@ Click to open Git Control`
   })
   orca.panels.handle('ai.settings', async (input) => {
     const agent = input?.agent
-    if (agent && AI[agent]) await orca.host.call('settings.set', { key: 'aiAgent', value: agent }).catch(() => {})
+    if (agent && AI[agent]) await orca.host.call('settings.set', { key: input.review ? 'aiReviewAgent' : 'aiAgent', value: agent }).catch(() => {})
     const available = {}
     await Promise.all(
       Object.entries(AI).map(async ([k, v]) => {
@@ -6266,7 +6274,12 @@ Click to open Git Control`
         available[k] = r.code === 0
       })
     )
-    return { agent: await agentSetting(), agents: Object.entries(AI).map(([id, v]) => ({ id, name: v.name, available: available[id] })) }
+    const settings = await orca.host.call('settings.get', {}).then((r) => r.settings).catch(() => ({}))
+    return {
+      agent: settings.aiAgent || 'claude',
+      reviewAgent: settings.aiReviewAgent || settings.aiAgent || 'claude',
+      agents: Object.entries(AI).map(([id, v]) => ({ id, name: v.name, available: available[id] }))
+    }
   })
   orca.panels.handle('ai.explain', async (input = {}) => aiExplain(input, AI[input.agent] ? input.agent : await agentSetting()))
   orca.panels.handle('ai.resolveFile', async ({ repo, file, agent } = {}) => aiResolveFile(reqPath(repo, 'repo'), req(file, 'file'), AI[agent] ? agent : await agentSetting()))
@@ -6287,8 +6300,8 @@ Click to open Git Control`
   orca.panels.handle('reviews.list', ({ repo, fresh, quick } = {}) => reviewsList(orca, repo, { fresh, quick: !!quick }))
   // Show more under All: the next page of merged ones only
   orca.panels.handle('reviews.moreMerged', ({ repo, page } = {}) => reviewsList(orca, repo, { page, mergedOnly: true }))
-  orca.panels.handle('ai.review', async (input = {}) => aiReview(input, AI[input.agent] ? input.agent : await agentSetting()))
-  orca.panels.handle('ai.reviewLocal', async (input = {}) => aiReviewLocal(reqPath(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await agentSetting()))
+  orca.panels.handle('ai.review', async (input = {}) => aiReview(input, AI[input.agent] ? input.agent : await reviewAgentSetting()))
+  orca.panels.handle('ai.reviewLocal', async (input = {}) => aiReviewLocal(reqPath(input.repo, 'repo'), input, AI[input.agent] ? input.agent : await reviewAgentSetting()))
   orca.panels.handle('reviews.act', (input = {}) => reviewAct(input))
   orca.panels.handle('reviews.members', async (input = {}) => {
     if (input.provider !== 'gitlab') throw new GitError('Expected a GitLab merge request')

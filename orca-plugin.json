@@ -94,6 +94,27 @@
         ]
       },
       {
+        "key": "aiReviewAgent",
+        "title": "AI review agent",
+        "description": "CLI used for AI reviews (a branch before a merge request, and the merge request itself). Empty follows the AI agent setting.",
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "claude",
+          "codex",
+          "opencode",
+          "copilot"
+        ],
+        "enumLabels": [
+          "Same as AI agent",
+          "Claude Code",
+          "Codex",
+          "OpenCode",
+          "Copilot"
+        ]
+      },
+      {
         "key": "scanFolders",
         "title": "Scan folders for repos",
         "description": "Repos overview also lists the Git repositories inside these folders (two levels deep), for repos not opened in Orca. Separate folders with ;",

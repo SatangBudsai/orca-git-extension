@@ -10825,14 +10825,14 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
   let gen = 0
   let busy = false
   const what = staged ? t('staged changes') : `${source || state.status?.branch || t('this branch')} → ${target}`
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => ((agents = r.agents), (agent = r.agent), fillAgents()))
+    .then((r) => ((agents = r.agents), (agent = r.reviewAgent), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
@@ -12171,14 +12171,14 @@ async function aiReviewModal(it) {
   let busy = false
   let verdict = 'comment'
 
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
   const fillAgents = () => {
     clear(agentSel)
     for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
   }
   fillAgents()
   request('ai.settings', {}, 20000)
-    .then((r) => ((agents = r.agents), (agent = r.agent), fillAgents()))
+    .then((r) => ((agents = r.agents), (agent = r.reviewAgent), fillAgents()))
     .catch(() => {})
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''

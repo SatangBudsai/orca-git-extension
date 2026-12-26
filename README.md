@@ -259,7 +259,7 @@ the sidebar each keep their own level.
 - Comes back to the tab, scroll position and open commit you left in each project
 - Follows Orca's light and dark themes; works in the narrow sidebar and on phones through Orca's web client
 
-AI features use the Claude Code, Codex, OpenCode or Copilot CLI you have installed (Settings → Plugins → Git Control).
+AI features use the Claude Code, Codex, OpenCode or Copilot CLI you have installed (Settings → Plugins → Git Control). Reviews can use a different CLI than the rest: set **AI review agent**, or leave it empty to follow the AI agent. Each CLI uses the model it is configured with (for example OpenCode's own default model).
 
 ## Languages
 
