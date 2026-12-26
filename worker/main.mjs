@@ -3797,7 +3797,10 @@ async function reposInside(dir, { fresh = false } = {}) {
     const children = found.map((c, i) => ({ path: host ? toLocator(c) : c, name: P.relative(p, c).replace(/\\/g, '/'), branch: branches[i] }))
     // taken: something that is not a folder is there, so git init cannot make one
     // by locator on a server, like its repositories: the folder's remembered choice is per host
-    value = { path: host ? toLocator(p) : p, isDir: kind === 'dir', taken: kind === 'other', isRepo: false, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
+    // plain: Git said only that this is no repository, the folder is there and has no .git of its own.
+    // Any other failure (its owner, no permission, a timeout, no git, a damaged .git, a folder gone) is not plain
+    const plain = kind === 'dir' && /not a git repository \(or any/i.test(error.message) && (host || !existsSync(path.join(p, '.git')))
+    value = { path: host ? toLocator(p) : p, isDir: kind === 'dir', taken: kind === 'other', isRepo: false, plain, toplevel: null, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
   }
   if (insideTurn.get(hostKey(p)) === turn) remember(insideCache, hostKey(p), { at: Date.now(), value }, 50)
   return value
@@ -4032,8 +4035,8 @@ async function reposOverview(workspaces, scan, { servers = true } = {}) {
         continue
       }
       // a plain folder that is no repository and holds none (Orca also lists a bot's home folder as a
-      // workspace) has nothing to show: listing it would only say git failed there
-      if (inside && !inside.isRepo && w.kind === 'folder') continue
+      // workspace) has nothing to show. When Git failed there for another reason the row stays, with its error
+      if (inside?.plain && !inside.children.length && w.kind === 'folder') continue
     }
     rows.set(key(w.path), { path: w.path, name: w.repoName || path.posix.basename(String(w.path).replace(/\\/g, '/')), workspace: w.name || '', main: w.main !== false, source: 'orca', ...onServer(w) })
   }
