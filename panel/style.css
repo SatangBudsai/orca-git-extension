@@ -2207,8 +2207,12 @@ nav.tabs { gap: 2px; padding-top: 4px; padding-bottom: 0; align-items: stretch; 
 
 /* areas: space and one hairline, not cards in cards */
 .card { background: transparent; border-color: transparent; border-bottom: 1px solid var(--border); border-radius: 0; }
-.idp { background: transparent; border-color: var(--border); }
-.idp.on { border-color: transparent; box-shadow: inset 2px 0 0 var(--success); background: color-mix(in srgb, var(--success) 5%, transparent); }
+.idp { background: transparent; border-color: transparent; border-radius: 0; border-bottom: 1px solid var(--border); }
+/* the identity commits use: a thin green bar, no box */
+.idp.on { border-color: transparent; border-bottom-color: var(--border); box-shadow: inset 2px 0 0 var(--success); background: transparent; }
+/* hunk actions in a diff: text buttons until hover */
+.hunk-btn { background: transparent; border-color: transparent; }
+.hunk-btn:hover { background: var(--hover); }
 .mrd-side { padding: 0 0 0 20px; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: transparent; }
 .mrd-desc { padding: 0; border: 0; background: transparent; }
 @media (max-width: 820px) { .mrd-side { padding: 0 0 16px; border-left: 0; border-bottom: 1px solid var(--border); } }

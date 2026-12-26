@@ -330,6 +330,8 @@ try {
       // a light Orca theme passes its colours as --orca-* variables
       if (theme === 'light') for (const [k, v] of [['--orca-background', '#ffffff'], ['--orca-foreground', '#1f2328']]) document.documentElement.style.setProperty(k, v)
     })
+    // the language as the globe button keeps it (graph.html carries the translations)
+    if (loc !== 'en') try { localStorage.setItem('gitx.lang', loc) } catch {}
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: loc,
@@ -367,7 +369,8 @@ try {
   page.on('request', (rq) => {
     const u = new URL(rq.url())
     if (u.hostname !== 'gitx.test') return rq.respond({ status: 404, body: '' })
-    const f = path.join(PLUGIN, 'panel', u.pathname.replace(/^\//, ''))
+    // the built pages, as Orca loads them: they carry the translations (tab.html/index.html are their sources)
+    const f = path.join(PLUGIN, 'panel', ({ '/tab.html': 'graph.html', '/index.html': 'sidebar.html' })[u.pathname] || u.pathname.replace(/^\//, ''))
     try {
       rq.respond({ status: 200, contentType: TYPES[path.extname(f)] || 'text/plain', body: readFileSync(f) })
     } catch {
@@ -468,11 +471,14 @@ try {
   }
   const shot = async (name) => {
     await settle()
+    // the picture first: measuring focus moves focus (and scrolls a sideways row to the focused button)
+    await page.screenshot({ path: path.join(OUT, `${name}.png`) })
     const c = await contrast()
     const bad = c.filter((x) => x.ratio < x.need)
+    const rows = await page.evaluate(() => ['#toolbar', '#tabs'].map((s) => document.querySelector(s)?.scrollLeft || 0))
     const focus = await focusRings()
+    await page.evaluate((r) => ['#toolbar', '#tabs'].forEach((s, i) => { const e = document.querySelector(s); if (e) e.scrollLeft = r[i] }), rows)
     report[name] = { focus, texts: c.length, failing: bad.length, min: Math.min(...c.map((x) => x.ratio)), worst: bad.sort((a, b) => a.ratio - b.ratio).slice(0, 6) }
-    await page.screenshot({ path: path.join(OUT, `${name}.png`) })
     console.log('saved', name)
   }
 
