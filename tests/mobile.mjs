@@ -199,6 +199,56 @@ await step('every tab fits the phone: no sideways scroll, nothing cut off', asyn
   if (problems.length) throw new Error(problems.join('\n      '))
 })
 
+await step('toolbar and tabs: one row each, every button reached by keyboard and wheel, the chosen tab in view', async () => {
+  // the approved phone layout: the toolbar and the tabs are each one row that scrolls sideways
+  await page.evaluate(() => [...document.querySelectorAll('.tab')][0].click())
+  await sleep(500)
+  const rows = await page.evaluate(() => {
+    const tops = (sel) => [...new Set([...document.querySelectorAll(sel)].map((b) => Math.round(b.getBoundingClientRect().top)))]
+    const small = [...document.querySelectorAll('#toolbar > button, #tabs .tab')].filter((b) => { const r = b.getBoundingClientRect(); return r.height < 40 || r.width < 40 }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
+    const tb = document.querySelector('#toolbar').getBoundingClientRect()
+    const push = document.querySelector('#toolbar [data-op="push"]').getBoundingClientRect()
+    return { toolbar: tops('#toolbar > button'), tabs: tops('#tabs .tab'), small, pushShown: push.left >= tb.left - 1 && push.right <= tb.right + 1, mainTop: document.querySelector('main').getBoundingClientRect().top, h: innerHeight }
+  })
+  if (rows.toolbar.length !== 1) throw new Error('toolbar is on ' + rows.toolbar.length + ' rows')
+  if (rows.tabs.length !== 1) throw new Error('tabs are on ' + rows.tabs.length + ' rows')
+  if (rows.small.length) throw new Error('smaller than 40px: ' + rows.small.join(', '))
+  if (!rows.pushShown) throw new Error('Push is not visible without scrolling')
+  if (rows.mainTop > rows.h / 3) throw new Error('content starts at ' + Math.round(rows.mainTop) + 'px, below the top third')
+  // keyboard: Tab through every toolbar button and every tab; each one is fully in view when focused
+  const want = await page.evaluate(() => document.querySelectorAll('#toolbar > button:not(:disabled), #tabs .tab:not(:disabled)').length) // a disabled button takes no focus
+  await page.evaluate(() => document.querySelector('#toolbar > button').focus())
+  const seen = new Set()
+  const hidden = []
+  for (let i = 0; i < 40 && seen.size < want; i++) {
+    const r = await page.evaluate(async () => {
+      await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+      const e = document.activeElement
+      const box = e && e.closest('#toolbar, #tabs')
+      if (!box) return null
+      const a = e.getBoundingClientRect(), b = box.getBoundingClientRect()
+      return { id: box.id + [...box.children].indexOf(e), label: e.textContent.trim() || e.getAttribute('aria-label'), inView: a.left >= b.left - 1 && a.right <= b.right + 1 }
+    })
+    if (r) { seen.add(r.id); if (!r.inView) hidden.push(r.label) }
+    await page.keyboard.press('Tab')
+  }
+  if (seen.size < want) throw new Error('keyboard reached ' + seen.size + ' of ' + want + ' toolbar buttons and tabs')
+  if (hidden.length) throw new Error('focused but out of view: ' + hidden.join(', '))
+  // a mouse wheel scrolls the toolbar sideways
+  await page.evaluate(() => { document.querySelector('#toolbar').scrollLeft = 0 })
+  const tb = await page.$eval('#toolbar', (t) => { const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, more: t.scrollWidth > t.clientWidth } })
+  if (!tb.more) throw new Error('expected the toolbar to scroll on a phone')
+  await page.mouse.move(tb.x, tb.y)
+  await page.mouse.wheel({ deltaY: 200 })
+  await until(() => page.$eval('#toolbar', (t) => t.scrollLeft > 0), 'wheel scrolls the toolbar')
+  // the chosen tab scrolls into view: the last tab, then the first again
+  for (const which of ['last', 'first']) {
+    await page.evaluate((w) => { const t = [...document.querySelectorAll('#tabs .tab')]; (w === 'last' ? t[t.length - 1] : t[0]).click() }, which)
+    await until(() => page.evaluate(() => { const a = document.querySelector('#tabs .tab.active').getBoundingClientRect(), b = document.querySelector('#tabs').getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1 }), which + ' tab in view')
+  }
+  await shot('mobile-05-one-row')
+})
+
 await step('no other files requested (works as one document in the web client)', async () => {
   if (extraRequests.length) throw new Error(extraRequests.slice(0, 3).join(', '))
 })

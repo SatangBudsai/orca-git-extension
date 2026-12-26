@@ -1005,14 +1005,9 @@ span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: var(--text-x
 /* ---------- phone polish ---------- */
 @media (max-width: 820px) {
   /* header: the toolbar uses the whole width, buttons share it evenly */
-  .repo-line .toolbar { margin-left: -46px; width: calc(100% + 46px); flex-basis: calc(100% + 46px); display: flex; gap: 8px; }
-  .repo-line .toolbar > button { flex: 1 1 0; min-width: 0; justify-content: center; height: 40px; }
   .repo-line .toolbar > .sep, .repo-line .toolbar > .tb-sep { display: none; }
   #branchLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   /* tabs scroll sideways; a fade on the right says there is more */
-  nav.tabs { overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); scroll-padding: 0 28px; }
-  nav.tabs::-webkit-scrollbar { display: none; }
-  nav.tabs .tab { flex: none; min-height: 38px; }
   /* finger-sized controls */
   .segmented button { min-height: 36px; padding: 0 16px; }
   .btn.sm, .icon-btn { min-height: 36px; min-width: 36px; }
@@ -1412,11 +1407,8 @@ body:has(.mrd-bar) #toasts { bottom: 72px; }
 .side-panel .repo-line { display: flex; flex-wrap: wrap; align-items: center; row-gap: 8px; width: 100%; }
 .side-panel .repo-line .repo-btn { flex: 1 1 auto; max-width: 100%; }
 .side-panel .repo-line .toolbar { order: 3; display: flex; gap: 6px; }
-.side-panel .repo-line .toolbar > button { flex: 1 1 0; min-width: 0; justify-content: center; max-width: 64px; }
 .side-panel #branchLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; width: auto; flex: none; }
 /* every tab visible: they wrap instead of hiding off the edge */
-.side-panel nav.tabs { flex-wrap: wrap; overflow: visible !important; -webkit-mask-image: none !important; mask-image: none !important; row-gap: 4px; padding: 8px 12px; }
-.side-panel nav.tabs .tab { flex: none; }
 
 /* merge request overview: description and facts side by side, activity full width below */
 .mrd-overview { grid-template-columns: minmax(0, 1fr) 260px; grid-template-areas: 'main side' 'act act'; align-items: start; gap: 16px 20px; }
@@ -1445,10 +1437,8 @@ body.is-loading-repo nav.tabs { opacity: .6; pointer-events: none; }
 
 /* narrow: icons only, but a Pull or Push with commits waiting says so in words and takes more room */
 .side-panel .tb-label { display: none; }
-.side-panel .toolbar .icon-btn.tb-hot { flex: 2.4 1 0 !important; max-width: none !important; gap: 6px; border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: color-mix(in srgb, var(--success) 10%, var(--surface-3)); }
 .side-panel .toolbar .icon-btn.tb-hot[data-op="pull"] { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 10%, var(--surface-3)); }
 .side-panel .toolbar .icon-btn.tb-hot .tb-label { display: inline; font-size: var(--text-sm); font-weight: 500; }
-@media (max-width: 820px) { body.wide .toolbar .icon-btn.tb-hot .tb-label { display: inline; } body.wide .repo-line .toolbar > button.tb-hot { flex: 2 1 0; } }
 
 /* Review & MR filters wrap onto a second line instead of hiding off the edge */
 .side-panel .reviews .segmented { flex-wrap: wrap; overflow: visible !important; row-gap: 4px; }
@@ -1456,9 +1446,7 @@ body.is-loading-repo nav.tabs { opacity: .6; pointer-events: none; }
 @media (max-width: 820px) { .reviews .segmented { flex-wrap: wrap; overflow: visible !important; row-gap: 4px; } .reviews .segmented button { flex: 1 1 auto; } }
 
 /* a Pull/Push with work waiting fits its words and number; the icon buttons give way instead */
-.side-panel .toolbar .icon-btn.tb-hot { flex: 0 0 auto !important; padding: 0 10px !important; overflow: visible; }
 .side-panel .toolbar .icon-btn.tb-hot .tb-count { margin-left: 2px; }
-.side-panel .toolbar > button:not(.tb-hot) { min-width: 28px; }
 
 /* narrow Review & MR filters: separate chips that wrap neatly, not one box broken over two lines */
 .side-panel .reviews .rv-filter, .reviews .rv-filter.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; border: 0; background: none; }
@@ -1472,22 +1460,8 @@ body.is-loading-repo nav.tabs { opacity: .6; pointer-events: none; }
 
 /* the sidebar toolbar never runs past the edge: icon buttons shrink (no side padding), and if even that
    is not enough the row wraps instead of cutting a button off */
-.side-panel .repo-line .toolbar { flex-wrap: wrap; row-gap: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; }
-.side-panel .repo-line .toolbar > button:not(.tb-hot) { flex: 1 1 32px !important; min-width: 30px !important; max-width: 64px; padding: 0 !important; }
-.side-panel .repo-line .toolbar > .tb-sep { display: none; }
 
 /* narrow full tab (body.compact): the same rules as the sidebar panel */
-body.compact .tb-label { display: none; }
-body.compact .repo-line .toolbar { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
-body.compact .repo-line .toolbar > button:not(.tb-hot) { flex: 1 1 32px !important; min-width: 30px !important; max-width: 64px; padding: 0 !important; }
-body.compact .repo-line .toolbar > .tb-sep { display: none; }
-body.compact .toolbar .icon-btn.tb-hot { flex: 0 0 auto !important; max-width: none !important; padding: 0 10px !important; gap: 6px; overflow: visible; border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: color-mix(in srgb, var(--success) 10%, var(--surface-3)); }
-body.compact .toolbar .icon-btn.tb-hot[data-op="pull"] { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 10%, var(--surface-3)); }
-body.compact .toolbar .icon-btn.tb-hot .tb-label { display: inline; font-size: var(--text-sm); font-weight: 500; }
-body.compact .toolbar .icon-btn.tb-hot .tb-count { margin-left: 2px; }
-body.compact .tb-arrow { display: none; }
-body.compact nav.tabs { flex-wrap: wrap; overflow: visible !important; -webkit-mask-image: none !important; mask-image: none !important; row-gap: 4px; padding: 8px 12px; }
-body.compact nav.tabs .tab { flex: none; }
 .mrd-when-small { flex: none; font-size: var(--text-sm); }
 
 /* image diff preview */
@@ -1721,15 +1695,8 @@ body.compact .rb-row, .side-panel .rb-row { flex-wrap: wrap; }
 @media (max-width: 820px) { .history-bar .graph-search-wrap { flex: 1 1 100%; order: 3; min-width: 0; } .history-bar .graph-search-wrap .graph-search { order: 0; } }
 .search-busy { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
 
-/* phones: each toolbar button says what it is, under its icon */
-@media (max-width: 520px) {
-  body:not(.side-panel) .repo-line .toolbar > button { flex-direction: column; gap: 2px; height: auto !important; min-height: 46px; padding: 5px 2px !important; }
-  body:not(.side-panel) .repo-line .toolbar .tb-label { display: block !important; font-size: var(--text-2xs); line-height: 1.1; color: var(--text-muted); white-space: nowrap; }
-  body:not(.side-panel) .repo-line .toolbar .tb-count { display: none; }
-}
 
 .tb-label.tb-phone { display: none; }
-@media (max-width: 520px) { body:not(.side-panel) .repo-line .toolbar .tb-label.tb-phone { display: block !important; } }
 
 /* ---------- v0.8 ---------- */
 /* a second look before committing */
@@ -2192,3 +2159,115 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .mr-target-ref { display: flex; align-items: center; gap: 6px; flex: 0 1 240px; min-width: 120px; }
 .mr-target-ref .combo { flex: 1; min-width: 0; }
 .mr-route .combo > input { height: 28px; min-height: 0; font-weight: 600; }
+
+/* =====================================================================
+   Minimal look, round 2 (last, so these win): fewer boxes.
+   Buttons: one filled primary per view; everything else is text + icon until hover, focus or press.
+   Outlines stay only where a control needs one to be recognised (segmented controls, selects, fields).
+   ===================================================================== */
+.btn, .btn.ai-gen, .btn.ai-review-btn, .btn.primary.rov-open, .rov-nav-btn, .branch-chip, .toolbar .icon-btn, .toolbar .icon-btn.tb-hot, .toolbar .icon-btn.tb-hot.diverged {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+.btn:hover:not(:disabled), .btn.ai-gen:hover:not(:disabled), .btn.primary.rov-open:hover:not(:disabled), .rov-nav-btn:hover, .branch-chip:hover, .toolbar .icon-btn:hover:not(:disabled) {
+  background: var(--hover); border-color: transparent;
+}
+.btn:active:not(:disabled), .toolbar .icon-btn:active:not(:disabled), .rov-nav-btn:active, .branch-chip:active { background: var(--press); }
+.btn.primary.rov-open { color: var(--accent); font-weight: 500; }
+.btn.primary { background: var(--accent-solid); color: var(--accent-fg); border-color: transparent; }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-solid) 88%, var(--fg)); }
+.btn.danger, .btn.danger:hover:not(:disabled) { color: var(--error); }
+.btn.danger.solid { background: var(--danger); color: var(--danger-fg); }
+/* the branch you are on and Repo Overview read as places, not boxes */
+.branch-chip { padding: 0 8px; }
+.rov-nav-btn.on { background: var(--sel); color: var(--text); border-color: transparent; }
+/* Push/Pull with commits waiting: the count carries it, plus a quiet tint so it is found at once */
+.toolbar .icon-btn.tb-hot { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.toolbar .icon-btn.tb-hot.diverged { background: color-mix(in srgb, var(--error) 10%, transparent); }
+.toolbar .icon-btn.working { border-color: transparent; background: var(--hover); }
+.toolbar .icon-btn.done { border-color: transparent; background: color-mix(in srgb, var(--success) 12%, transparent); }
+/* segmented controls keep a container, without an outline */
+.segmented { background: var(--surface-3); border-color: transparent; }
+.segmented button.on { background: var(--surface); box-shadow: var(--shadow-sm); }
+html.light .segmented { background: var(--surface-4); }
+
+/* fields: a quiet edge and a fill at rest, the accent on focus */
+input[type='text'], input:not([type]), textarea, select { border-color: var(--border-strong); background: var(--surface-2); }
+input[type='text']:hover, input:not([type]):hover, textarea:hover, select:hover { border-color: var(--border-input); }
+input[type='text']:focus, input:not([type]):focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: var(--focus); background: var(--surface); }
+
+/* tabs: weight and a thin underline, like the tabs inside a merge request */
+nav.tabs { gap: 2px; padding-top: 4px; padding-bottom: 0; align-items: stretch; }
+.tab { border-radius: 0; padding: 8px 10px; box-shadow: inset 0 -2px 0 transparent; }
+.tab:hover { background: none; color: var(--text); box-shadow: inset 0 -2px 0 var(--border-strong); }
+.tab.active { background: none; color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.tab .badge, .tab .badge.tb-changes, .tab .badge.tb-reviews, .tab .badge.tb-stash { background: none !important; padding: 0 !important; min-width: 0 !important; margin-left: 2px; color: var(--text-subtle) !important; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* the one count that asks for something: changes waiting to be committed */
+.tab .badge.tb-changes { color: var(--warning) !important; }
+.tab .badge.tb-changes::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--warning); vertical-align: 1px; }
+
+/* areas: space and one hairline, not cards in cards */
+.card { background: transparent; border-color: transparent; border-bottom: 1px solid var(--border); border-radius: 0; }
+.idp { background: transparent; border-color: var(--border); }
+.idp.on { border-color: transparent; box-shadow: inset 2px 0 0 var(--success); background: color-mix(in srgb, var(--success) 5%, transparent); }
+.mrd-side { padding: 0 0 0 20px; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: transparent; }
+.mrd-desc { padding: 0; border: 0; background: transparent; }
+@media (max-width: 820px) { .mrd-side { padding: 0 0 16px; border-left: 0; border-bottom: 1px solid var(--border); } }
+.rov-tiles { gap: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.rov-tile { border: 0; border-radius: 0; background: transparent; padding: 12px 16px; }
+.rov-tile + .rov-tile { box-shadow: inset 1px 0 0 var(--border); }
+.rov-tile::before { top: 14px; bottom: auto; left: 16px; width: 6px; height: 6px; border-radius: 50%; }
+.rov-tile.bad .rov-tile-label, .rov-tile.warn .rov-tile-label, .rov-tile.good .rov-tile-label { padding-left: 12px; }
+.rov-tile:hover { background: var(--hover); transform: none; }
+.rov-tile.on { background: var(--sel); border-color: transparent; }
+.rov-health { border: 0; border-radius: 0; background: transparent; padding: 12px 0; }
+.rov-mr-i { border-color: transparent; background: transparent; padding: 4px 6px; }
+.rov-mr-i:hover { background: var(--hover); }
+
+/* ref labels: the lane colour stays as the icon and a light frame; the checked-out branch stays solid */
+.ref { background: transparent; border-color: color-mix(in srgb, var(--lane) 32%, var(--surface)); font-weight: 500; }
+.ref > span:first-child { background: transparent; color: var(--lane); padding: 0 0 0 4px; min-width: 14px; }
+.ref-t { padding: 0 6px 0 4px; }
+.ref .ref-remote { border-left-color: color-mix(in srgb, var(--lane) 30%, transparent); }
+html.light .ref:not(.current):not(.tracking) { background: transparent; }
+.ref.current, .ref.laned.current { background: var(--lane); border-color: var(--lane); font-weight: 600; }
+.ref.current > span:first-child { background: color-mix(in srgb, var(--lane) 78%, #000); color: var(--ink); padding: 0 3px; min-width: 18px; }
+html.light .ref.current, html.light .ref.laned.current { background: color-mix(in srgb, var(--lane) 16%, var(--surface)); border-color: var(--lane); }
+html.light .ref.current > span:first-child { background: var(--lane); color: #fff; }
+
+/* keyboard focus: one ring everywhere, clear of the control */
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .rov-nav-btn:focus-visible, .branch-chip:focus-visible, .segmented button:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+.tab:focus-visible { outline-offset: -2px; }
+
+/* ---------- phones and the narrow sidebar: content starts high ----------
+   Row 1: menu, repository, branch.  Row 2 (if needed): Repo Overview and state badges.
+   Row 3: the toolbar in one row, scrolling sideways.  Row 4: the tabs in one row, scrolling sideways.
+   A fade says there is more on that side (app.js sets .more-l / .more-r); wheel and keyboard scroll too. */
+@media (max-width: 820px) {
+  header, .side-panel header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 10px 4px; }
+  header .repo-line, .side-panel header .repo-line, header #branchLine, .side-panel header #branchLine { display: contents; }
+  .side-toggle { order: 0; align-self: center; margin: 0; min-width: 40px; min-height: 40px; }
+  #repoBtn, .side-panel .repo-line .repo-btn { order: 1; flex: 0 1 auto; min-width: 0; max-width: 46%; margin-left: 0; padding: 4px 6px; min-height: 40px; }
+  #branchLine > * { order: 2; flex: none; }
+  #branchLine > .branch-chip { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 40px; }
+  #branchLine > .rov-nav-btn { height: 32px; }
+  header .toolbar, .side-panel header .repo-line .toolbar {
+    order: 5; flex: 1 1 100%; width: 100%; margin: 0; display: flex; flex-wrap: nowrap; gap: 2px;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding: 0 32px;
+  }
+  header .toolbar::-webkit-scrollbar { display: none; }
+  header .toolbar > button, body:not(.side-panel) .repo-line .toolbar > button, .side-panel .repo-line .toolbar > button {
+    flex: none !important; flex-direction: row !important; gap: 6px; min-width: 40px; max-width: none; height: 40px !important; min-height: 40px; padding: 0 10px !important;
+  }
+  header .toolbar .tb-label, body:not(.side-panel) .repo-line .toolbar .tb-label, body:not(.side-panel) .repo-line .toolbar .tb-label.tb-phone { display: inline !important; font-size: var(--text-sm); color: inherit; line-height: 1; }
+  header .toolbar .tb-count, body:not(.side-panel) .repo-line .toolbar .tb-count { display: inline-flex !important; }
+  header .toolbar > .tb-sep, header .toolbar > .sep { display: block !important; flex: none; width: 1px; align-self: center; height: 20px; background: var(--border); }
+  nav.tabs, .side-panel nav.tabs {
+    flex-wrap: nowrap; overflow-x: auto !important; overscroll-behavior-x: contain; scrollbar-width: none; padding: 0 6px; gap: 0; scroll-padding: 0 32px;
+  }
+  nav.tabs .tab, .side-panel nav.tabs .tab { flex: none; min-height: 40px; padding: 0 12px; }
+  /* the fade: only on the side where more is hidden */
+  header .toolbar, nav.tabs, .side-panel nav.tabs { -webkit-mask-image: none !important; mask-image: none !important; }
+  header .toolbar.more-r, nav.tabs.more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent) !important; mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent) !important; }
+  header .toolbar.more-l, nav.tabs.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px) !important; mask-image: linear-gradient(90deg, transparent, #000 36px) !important; }
+  header .toolbar.more-l.more-r, nav.tabs.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent) !important; mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent) !important; }
+}

@@ -17,9 +17,10 @@ mkdirSync(OUT, { recursive: true })
 // Chrome where each OS puts it (or CHROME=/path/to/chrome)
 const CHROME = process.env.CHROME || { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }[process.platform] || '/usr/bin/google-chrome'
 
-const root = mkdtempSync(path.join(tmpdir(), 'gitx-shots-'))
+// a neutral folder at the drive root, so no real user name or temp path shows in a picture
+const root = mkdtempSync(path.join(process.env.SHOTS_ROOT || path.parse(process.cwd()).root, 'work-'))
 process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the person's real config
-writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Satang B.\n\temail = satang@acme.example\n')
+writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Kit T.\n\temail = kit@acme.example\n')
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 // Hide gh/glab: nothing may reach a real GitHub/GitLab account.
 process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
@@ -48,7 +49,7 @@ try {
     writeFileSync(path.join(repo, f), t)
   }
   const people = [
-    ['Satang B.', 'satang@acme.example'],
+    ['Kit T.', 'kit@acme.example'],
     ['Mali K.', 'mali@acme.example'],
     ['Niran P.', 'niran@acme.example'],
     ['Ploy S.', 'ploy@acme.example']
@@ -115,14 +116,14 @@ try {
   // looks like a GitLab project; pushes still go to the local test remote
   g('remote', 'set-url', 'origin', 'https://gitlab.example.test/acme/web.git')
   g('remote', 'set-url', '--push', 'origin', origin.replace(/\\/g, '/'))
-  g('config', 'credential.helper', '!f() { echo username=satang; echo password=TESTTOKEN; }; f')
+  g('config', 'credential.helper', '!f() { echo username=kit; echo password=TESTTOKEN; }; f')
   const head = g('rev-parse', 'HEAD')
 
   // ---------- fake GitLab ----------
   const iso = (secAgo) => new Date((now - secAgo) * 1000).toISOString()
   const mrs = [
     { iid: 42, title: 'feat(search): price, brand and stock filters', author: 'mali', source: 'feature/search-filters', role: 'review', ago: 1800 },
-    { iid: 41, title: 'fix(cart): round the total to two decimals', author: 'satang', source: 'fix/cart-rounding', role: 'mine', ago: 5400 },
+    { iid: 41, title: 'fix(cart): round the total to two decimals', author: 'kit', source: 'fix/cart-rounding', role: 'mine', ago: 5400 },
     { iid: 39, title: 'feat(account): order history with reorder button', author: 'mali', source: 'feature/order-history', role: 'assigned', ago: 3 * 86400 }
   ]
   const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
@@ -133,9 +134,9 @@ try {
       const u = new URL(req.url, 'http://x')
       const p = u.pathname.replace(/^\/api\/v4/, '')
       const send = (o, code = 200) => (res.writeHead(code, { 'Content-Type': 'application/json' }), res.end(JSON.stringify(o)))
-      if (p === '/user') return send({ id: 1, username: 'satang', login: 'satang', name: 'Satang B.' })
+      if (p === '/user') return send({ id: 1, username: 'kit', login: 'kit', name: 'Kit T.' })
       if (p === '/projects/acme%2Fweb') return send({ id: 7, remove_source_branch_after_merge: true, squash_option: 'default_off' })
-      if (p.endsWith('/members/all')) return send([{ id: 1, username: 'satang', name: 'Satang B.' }, { id: 2, username: 'mali', name: 'Mali K.' }, { id: 3, username: 'niran', name: 'Niran P.' }, { id: 4, username: 'ploy', name: 'Ploy S.' }])
+      if (p.endsWith('/members/all')) return send([{ id: 1, username: 'kit', name: 'Kit T.' }, { id: 2, username: 'mali', name: 'Mali K.' }, { id: 3, username: 'niran', name: 'Niran P.' }, { id: 4, username: 'ploy', name: 'Ploy S.' }])
       if (/\/merge_requests$/.test(p) && req.method === 'GET') {
         const role = u.search.includes('reviewer_username') ? 'review' : u.search.includes('assignee_username') ? 'assigned' : u.search.includes('author_username') ? 'mine' : 'repo'
         return send(mrs.filter((m) => role === 'repo' || m.role === role).map(mrJson))
@@ -152,7 +153,7 @@ try {
             created_at: iso(2 * 86400),
             sha: head,
             labels: ['search', 'frontend'],
-            reviewers: [{ username: 'satang' }, { username: 'niran' }],
+            reviewers: [{ username: 'kit' }, { username: 'niran' }],
             assignees: [{ username: 'mali' }],
             changes_count: '6',
             head_pipeline: { status: 'success' },
@@ -172,18 +173,18 @@ try {
         if (sub === '/commits')
           return send([
             { id: head, title: 'feat(search): keep the chosen filters in the URL', author_name: 'Mali K.', created_at: iso(5400) },
-            { id: head.slice(0, 12) + 'a'.repeat(28), title: 'feat(search): show result counts beside each filter', author_name: 'Satang B.', created_at: iso(86400) },
-            { id: head.slice(0, 12) + 'b'.repeat(28), title: 'feat(search): price and brand filters', author_name: 'Satang B.', created_at: iso(2 * 86400) }
+            { id: head.slice(0, 12) + 'a'.repeat(28), title: 'feat(search): show result counts beside each filter', author_name: 'Kit T.', created_at: iso(86400) },
+            { id: head.slice(0, 12) + 'b'.repeat(28), title: 'feat(search): price and brand filters', author_name: 'Kit T.', created_at: iso(2 * 86400) }
           ])
       }
       // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
       const PIPES = [
         { id: 324, status: 'running', ref: 'refs/merge-requests/142/head', sha: 'c52c11e9a8', source: 'merge_request_event', at: 240, who: ['mali', 'Mali K.'], title: 'feat(search): keep the chosen filters in the URL' },
-        { id: 321, status: 'success', ref: 'v1.4.0', tag: true, sha: '024b47e1a2', source: 'push', at: 1500, dur: 346, who: ['satang', 'Satang B.'], title: 'chore(release): 1.4.0' },
-        { id: 318, status: 'failed', ref: 'feature/search-filters', sha: head, source: 'push', at: 5000, dur: 412, who: ['satang', 'Satang B.'], title: 'feat(search): price and brand filters' },
+        { id: 321, status: 'success', ref: 'v1.4.0', tag: true, sha: '024b47e1a2', source: 'push', at: 1500, dur: 346, who: ['kit', 'Kit T.'], title: 'chore(release): 1.4.0' },
+        { id: 318, status: 'failed', ref: 'feature/search-filters', sha: head, source: 'push', at: 5000, dur: 412, who: ['kit', 'Kit T.'], title: 'feat(search): price and brand filters' },
         { id: 316, status: 'success', ref: 'main', sha: 'fcfb7493b1', source: 'push', at: 9000, dur: 362, who: ['niran', 'Niran P.'], title: 'fix(cart): round the total once, at the end' },
         { id: 314, status: 'success', ref: 'refs/merge-requests/139/head', sha: '4251660c0d', source: 'merge_request_event', at: 15000, dur: 331, who: ['ploy', 'Ploy S.'], title: 'feat(account): order history page' },
-        { id: 311, status: 'success', ref: 'feature/search-filters', sha: head, source: 'push', at: 90000, dur: 388, who: ['satang', 'Satang B.'], title: 'feat(search): show result counts beside each filter' },
+        { id: 311, status: 'success', ref: 'feature/search-filters', sha: head, source: 'push', at: 90000, dur: 388, who: ['kit', 'Kit T.'], title: 'feat(search): show result counts beside each filter' },
         { id: 305, status: 'canceled', ref: 'feature/checkout-flow', sha: '2f1080d7e4', source: 'web', at: 170000, dur: 95, who: ['mali', 'Mali K.'], title: 'feat(checkout): card payment with 3-D Secure' }
       ]
       const pjson = (x) => ({ id: x.id, status: x.status, ref: x.ref, sha: x.sha, source: x.source, web_url: `https://gitlab.example.test/acme/web/-/pipelines/${x.id}`, created_at: iso(x.at), updated_at: iso(x.at - (x.dur || 0)) })
@@ -323,7 +324,7 @@ try {
     }
   })
   const REPO = repo.replace(/\\/g, '/')
-  await page.evaluateOnNewDocument((repoPath, theme) => {
+  await page.evaluateOnNewDocument((repoPath, theme, loc) => {
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.classList.add('dark')
       // a light Orca theme passes its colours as --orca-* variables
@@ -331,7 +332,7 @@ try {
     })
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
-      locale: 'en',
+      locale: loc,
       plugin: {
         request: async (name, input) => {
           const r = await window.__orcaRequest(name, input ?? null)
@@ -343,7 +344,24 @@ try {
       host: { has: () => false, call: async () => ({}) },
       on: () => ({ dispose() {} })
     })
-  }, REPO, THEME)
+  }, REPO, THEME, process.env.LOCALE || 'en')
+  // one colour parser for the measurements: rgb(), color(srgb …) and oklab(), as Chrome reports them
+  await page.evaluateOnNewDocument(() => {
+    window.__pc = (c) => {
+      let m = c.match(/^rgba?\(([^)]+)\)/)
+      if (m) { const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p[3] ?? 1] }
+      m = c.match(/^color\(srgb ([^)]+)\)/)
+      if (m) { const p = m[1].split(/[ \/]+/).filter(Boolean).map(Number); return [p[0] * 255, p[1] * 255, p[2] * 255, p[3] ?? 1] }
+      m = c.match(/^oklab\(([^)]+)\)/)
+      if (m) {
+        const [L, A, B, al] = m[1].split(/[ \/]+/).filter(Boolean).map(Number)
+        const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3, mm = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3, s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+        const lin = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s]
+        return lin.map((v) => { v = Math.min(1, Math.max(0, v)); return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055) }).concat(al ?? 1)
+      }
+      return null
+    }
+  })
   await page.setRequestInterception(true)
   const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
   page.on('request', (rq) => {
@@ -375,13 +393,7 @@ try {
   }
   // text contrast of every visible text element against the background it is drawn on (WCAG ratio)
   const contrast = () => page.evaluate(() => {
-    const parse = (c) => {
-      let m = c.match(/^rgba?\(([^)]+)\)/)
-      if (m) { const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p[3] ?? 1] }
-      m = c.match(/^color\(srgb ([^)]+)\)/)
-      if (m) { const p = m[1].split(/[ \/]+/).filter(Boolean).map(Number); return [p[0] * 255, p[1] * 255, p[2] * 255, p[3] ?? 1] }
-      return null
-    }
+    const parse = window.__pc
     const over = (top, bot) => [0, 1, 2].map((i) => top[i] * top[3] + bot[i] * (1 - top[3])).concat(1)
     const bgOf = (el) => {
       const stack = []
@@ -421,16 +433,50 @@ try {
     return out
   })
   const report = {}
+  // keyboard focus: every control in view gets focus as from the keyboard; it must show an outline or ring
+  // of at least 2px, at 3:1 or more against what is behind it
+  const focusRings = async () => {
+    await page.keyboard.press('Shift')
+    const r = await page.evaluate(async () => {
+      const still = document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '*, *::before, *::after { transition: none !important; }' }))
+      const parse = window.__pc
+      const L = (c) => { const f = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2] }
+      const bgAt = (el) => { for (let e = el.parentElement; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c && c[3] > 0.9) return c } return parse(getComputedStyle(document.body).backgroundColor) }
+      const els = [...document.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 4 && b.height > 4 && b.top >= 0 && b.bottom <= innerHeight && !e.disabled && !e.closest('[inert]') && getComputedStyle(e).visibility !== 'hidden' }).slice(0, 60)
+      let without = 0, min = 99, worst = ''
+      for (const e of els) {
+        e.focus({ focusVisible: true })
+        if (document.activeElement !== e) continue
+        const cs = getComputedStyle(e)
+        let ok = false, ratio = 0
+        if (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2) { const c = parse(cs.outlineColor); if (c) { const a = L(c), b = L(bgAt(e)); ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); ok = true } }
+        if (!ok && (e.matches('input, textarea, select') || cs.boxShadow !== 'none')) {
+          // a field: its focused edge (and ring); the stronger of the two counts
+          const cols = [cs.borderTopColor, ...(cs.boxShadow.match(/(rgba?|color)\([^)]*\)/g) || [])].map(parse).filter((c) => c && c[3] > 0.3)
+          const b = L(bgAt(e))
+          for (const c of cols) { const a = L(c); ratio = Math.max(ratio, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) }
+          ok = ratio > 0
+        }
+        if (!ok) { without++; worst = worst || [e.className || e.tagName, cs.outlineStyle, cs.outlineWidth, cs.borderTopColor, cs.boxShadow].join(' | ') }
+        else if (ratio < min) min = ratio
+      }
+      document.activeElement?.blur()
+      still.remove()
+      return { checked: els.length, without, minRatio: +min.toFixed(2), example: worst.slice(0, 200) }
+    })
+    return r
+  }
   const shot = async (name) => {
     await settle()
     const c = await contrast()
     const bad = c.filter((x) => x.ratio < x.need)
-    report[name] = { texts: c.length, failing: bad.length, min: Math.min(...c.map((x) => x.ratio)), worst: bad.sort((a, b) => a.ratio - b.ratio).slice(0, 6) }
+    const focus = await focusRings()
+    report[name] = { focus, texts: c.length, failing: bad.length, min: Math.min(...c.map((x) => x.ratio)), worst: bad.sort((a, b) => a.ratio - b.ratio).slice(0, 6) }
     await page.screenshot({ path: path.join(OUT, `${name}.png`) })
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : v !== 'features') // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -446,6 +492,7 @@ try {
   await page.evaluate(() => localStorage.clear())
   await sleep(800)
   density.graph = await capacity('.commit-row')
+  if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
   if (want('panel')) await shot('panel')
 
   if (want('graph')) {
@@ -512,12 +559,12 @@ try {
     await shot('settings')
   }
   if (want('repos-overview')) {
-    await page.click('.rov-nav-btn')
-    await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'repos overview')
+    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'repos overview', 40000)
     await until(() => page.$('.rov-row .ci').then(Boolean), 'CI on acme-web', 20000).catch(() => {})
     await sleep(600)
     await shot('repos-overview')
-    await page.click('.rov-nav-btn')
+    await page.click('.rov-nav-btn:not(.mr-create-btn)')
   }
   if (want('features') || want('rebase')) {
     // one picture of each main feature working, in this look (each step on its own: one failing does not stop the rest)
@@ -574,13 +621,38 @@ try {
       await sleep(1200)
     })
     await step('conflict-resolver', async () => {
-      await page.click('.rov-nav-btn')
+      await page.click('.rov-nav-btn:not(.mr-create-btn)')
       await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview')
       await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
       await sleep(2500)
       await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Resolve/.test(b.textContent))?.click())
       await sleep(2500)
     })
+  }
+  if (want('tag-many')) {
+    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'repos overview')
+    await sleep(2500)
+    await page.evaluate(() => { for (const r of document.querySelectorAll('.rov-row')) if (/acme-(web|api|admin)/.test(r.textContent)) r.querySelector('.rov-pick')?.click() })
+    await sleep(500)
+    await until(() => page.$('.rov-tag-btn').then(Boolean), 'tag button')
+    await until(() => page.evaluate(() => { document.querySelector('.rov-tag-btn')?.click(); return !!document.querySelector('.tag-many-dialog') }), 'tag window open')
+    await until(() => page.$$eval('.tag-many-dialog .tm-name', (i) => i.length >= 2), 'tag window', 30000)
+    await sleep(800)
+    await shot('tag-many')
+    await page.keyboard.press('Escape')
+    await sleep(300)
+    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+  }
+  if (want('focus')) {
+    // keyboard focus and hover states: a focused toolbar button, a hovered tab
+    await clickText('.tab', 'Graph')
+    await sleep(500)
+    await page.focus('#toolbar [data-op="fetch"]')
+    await page.keyboard.press('Tab')
+    await page.hover('#tabs .tab:nth-child(4)')
+    await sleep(300)
+    await page.screenshot({ path: path.join(OUT, 'focus-hover.png') })
   }
   if (want('sidebar')) {
     // the right-sidebar panel, at sidebar width (or the phone size given)
@@ -590,10 +662,22 @@ try {
     await until(() => page.$$eval('#main .item', (r) => r.length >= 2), 'sidebar changes', 20000).catch(() => {})
     await sleep(1500)
     await shot('sidebar')
+    if (want('all-repos')) {
+      // a multi-repository Orca task, as Orca's CLI would describe it, so Changes offers All repositories
+      handlers['repo.task'] = async () => ({ path: code, task: true, children: [{ name: 'acme-web', path: repo, branch: 'feature/search-filters' }, { name: 'acme-admin', path: path.join(code, 'acme-admin'), branch: 'main' }] })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await sleep(2500)
+      try {
+        await clickText('.tab', 'Commit')
+        await clickText('.changes-scope button', 'All repositories')
+        await sleep(2500)
+        await shot('all-repos')
+      } catch (e) { console.log('SKIP all-repos', e.message) }
+    }
   }
   console.log('DENSITY', JSON.stringify(density))
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ theme: THEME, size: [VW, VH], density, contrast: report }, null, 1))
-  for (const [k, v] of Object.entries(report)) console.log('CONTRAST', k, v.texts, 'texts,', v.failing, 'below,', 'min', v.min.toFixed(2))
+  for (const [k, v] of Object.entries(report)) console.log('CONTRAST', k, v.texts, 'texts,', v.failing, 'below,', 'min', v.min.toFixed(2), '| focus', JSON.stringify(v.focus))
 } catch (e) {
   console.log('FAILED', e.stack)
   process.exitCode = 1

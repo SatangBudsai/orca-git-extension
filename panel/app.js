@@ -2465,6 +2465,35 @@ function renderHeader() {
     branchMrChip(),
     ciBadge()
   ])
+  sideScroll(tb)
+}
+
+/**
+ * A row that scrolls sideways on a narrow screen (the toolbar, the tabs): .more-l / .more-r say which
+ * side has more (CSS fades that edge), a mouse wheel scrolls it, and a focused button scrolls into view.
+ */
+const sideScrolled = new WeakSet()
+function sideScroll(el) {
+  if (!el) return
+  const mark = () => {
+    const more = el.scrollWidth - el.clientWidth > 1
+    el.classList.toggle('more-l', more && el.scrollLeft > 1)
+    el.classList.toggle('more-r', more && el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  }
+  if (!sideScrolled.has(el)) {
+    sideScrolled.add(el)
+    el.addEventListener('scroll', mark, { passive: true })
+    el.addEventListener('wheel', (e) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return
+      e.preventDefault()
+      el.scrollLeft += e.deltaY
+    }, { passive: false })
+    el.addEventListener('focusin', (e) => {
+      if (el.scrollWidth > el.clientWidth && e.target !== el) e.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    })
+    if (typeof ResizeObserver === 'function') new ResizeObserver(mark).observe(el)
+  }
+  requestAnimationFrame(mark)
 }
 
 async function openTab() {
@@ -2612,6 +2641,7 @@ function renderTabs() {
   // on a narrow screen the tabs scroll: keep the chosen one in view
   const on = nav.querySelector('.tab.active')
   if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2)
+  sideScroll(nav)
 }
 function setTab(id) {
   if (DETACHED) return // the tab shows its one view; the panel's saved view stays as it is
