@@ -470,6 +470,7 @@ try {
     return r
   }
   const shot = async (name) => {
+    if (process.env.EVAL_VIEW) console.log("EVAL_VIEW", name, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
     await settle()
     // the picture first: measuring focus moves focus (and scrolls a sideways row to the focused button)
     await page.screenshot({ path: path.join(OUT, `${name}.png`) })

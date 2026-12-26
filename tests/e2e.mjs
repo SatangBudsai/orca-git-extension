@@ -720,6 +720,32 @@ await step('sets a repository-only user name in Settings', async () => {
   await shot('05-settings')
 })
 
+await step('every dropdown shows its arrow at rest, on hover, on focus and when disabled, in dark and light', async () => {
+  const bad = []
+  for (const light of [false, true]) {
+    await page.evaluate((l) => document.documentElement.classList.toggle('light', l), light)
+    const n = await page.evaluate(() => document.querySelectorAll('select').length)
+    if (!n) throw new Error('no dropdown found in Settings')
+    for (let i = 0; i < n; i++) {
+      const arrow = () => page.evaluate((k) => /svg/.test(getComputedStyle(document.querySelectorAll('select')[k]).backgroundImage), i)
+      const name = await page.evaluate((k) => document.querySelectorAll('select')[k].closest('.field')?.querySelector('label')?.textContent || 'select ' + k, i)
+      const theme = light ? 'light' : 'dark'
+      if (!(await arrow())) bad.push(`${name} (${theme}, rest)`)
+      await page.evaluate((k) => document.querySelectorAll('select')[k].scrollIntoView({ block: 'center' }), i)
+      const el = (await page.$$('select'))[i]
+      await el.hover().catch(() => {})
+      if (!(await arrow())) bad.push(`${name} (${theme}, hover)`)
+      await page.evaluate((k) => document.querySelectorAll('select')[k].focus(), i)
+      if (!(await arrow())) bad.push(`${name} (${theme}, focus)`)
+      await page.evaluate((k) => { const s = document.querySelectorAll('select')[k]; s.blur(); s.dataset.was = s.disabled ? '1' : ''; s.disabled = true }, i)
+      if (!(await arrow())) bad.push(`${name} (${theme}, disabled)`)
+      await page.evaluate((k) => { const s = document.querySelectorAll('select')[k]; s.disabled = s.dataset.was === '1' }, i)
+    }
+  }
+  await page.evaluate(() => document.documentElement.classList.remove('light'))
+  if (bad.length) throw new Error(`dropdown without its arrow: ${bad.slice(0, 8).join(', ')}${bad.length > 8 ? ` and ${bad.length - 8} more` : ''}`)
+})
+
 await step('tags a commit from its right-click menu', async () => {
   await tab('Graph')
   await until(() => page.$$eval('.commit-row', (r) => r.length > 3), 'graph back')

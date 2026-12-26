@@ -7601,10 +7601,10 @@ async function viewSettings() {
     renderView({ force: true })
   }
   root.append(
-    h('div', { style: { padding: '4px 10px 2px' } }, seg),
+    h('div', { class: 'cfg-scope', style: { padding: '4px 10px 2px' } }, seg),
     h(
       'div',
-      { class: 'dim', style: { padding: '4px 10px 0', fontSize: '11px' } },
+      { class: 'dim cfg-scope-hint', style: { padding: '4px 10px 0', fontSize: '11px' } },
       scope === 'global' ? t('Applies to every repository for your user (~/.gitconfig).') : t('Applies only to this repository (.git/config) and overrides global values.')
     )
   )
@@ -12040,7 +12040,8 @@ function openConflicts() {
   if (files.length) {
     body.append(h('div', { class: 'section-head' }, t('To resolve'), h('span', { class: 'count' }, files.length)))
     const list = h('div', { class: 'cf-files' })
-    for (const f of files)
+    // only the next sensible step is filled: Resolve on the first file still to do
+    for (const [fi, f] of files.entries())
       list.append(
         h(
           'div',
@@ -12051,7 +12052,7 @@ function openConflicts() {
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.current }), onClick: () => takeWhole([f.path], 'ours') }, t('Current')),
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.incoming }), onClick: () => takeWhole([f.path], 'theirs') }, t('Incoming')),
           h('button', { class: 'btn sm', title: t('Let AI merge this file; you review it'), onClick: () => aiFiles([f.path]) }, icon('wand', 12), 'AI'),
-          h('button', { class: 'btn sm primary', onClick: () => resolveConflict(f.path) }, icon('edit', 12), t('Resolve'))
+          h('button', { class: `btn sm${fi === 0 ? ' primary' : ''}`, onClick: () => resolveConflict(f.path) }, icon('edit', 12), t('Resolve'))
         )
       )
     body.append(list)
@@ -12083,7 +12084,7 @@ function openConflicts() {
   }
   openSheet(t('Conflicts · {incoming} → {current}', { incoming: sides.incoming, current: sides.current }), body, [
     h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: st.state }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort')),
-    h('button', { class: 'btn sm primary', disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
+    h('button', { class: `btn sm${files.length ? '' : ' primary'}`, disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
   ])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet')
