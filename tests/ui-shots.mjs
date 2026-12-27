@@ -508,7 +508,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -683,9 +683,42 @@ try {
       await snap('graph')
       await tab('Commit'); await snap('commit')
       await tab('MR / PR'); await snap('mr')
+      if (tag === 'offline' || tag === 'signedout') {
+        // round 6, items 24 and 29: a failed lookup says which server and offers Try again; never "nothing open"; no Create MR
+        const st = await page.evaluate(() => ({ text: document.querySelector('#main')?.innerText || '', retry: [...document.querySelectorAll('#main button')].some((b) => /Try again/.test(b.textContent)), create: !!document.querySelector('.mr-create-btn'), link: !!document.querySelector('#main a[href^="https://"]') }))
+        const bad = []
+        if (/No open merge requests/.test(st.text)) bad.push('says "No open merge requests"')
+        if (!/gitlab\.example\.test/.test(st.text)) bad.push('does not name the server')
+        if (!st.retry) bad.push('no Try again')
+        if (st.create) bad.push('offers Create MR')
+        if (tag === 'signedout' && !st.link) bad.push('no link to the web page')
+        if (tag === 'signedout' && !/replace the saved login/.test(st.text)) bad.push('does not say how to replace the saved login')
+        if (bad.length) (checkFails.push(`R6-24 ${tag}: ${bad.join(', ')}`), console.log('CHECK FAIL R6-24', tag, bad.join(', '))); else console.log('CHECK ok R6-24', tag)
+      }
       await tab('Pipelines'); await snap('pipelines')
       await page.click('.tab-repos'); await snap('overview')
     }
+  }
+  // ---- round 6, item 28 (ONLY=outside): a file staged outside the panel, then Commit at once: the panel reads git
+  // again and commits that file only; it never asks "Stage all & commit" (which would commit files nobody staged)
+  if (want('outside')) {
+    await clickText('#tabs .tab', 'Commit')
+    await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
+    await page.$eval('.commit-box textarea', (t) => ((t.value = 'feat(search): sort order only'), t.dispatchEvent(new Event('input', { bubbles: true }))))
+    await sleep(300)
+    const before = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim()
+    execFileSync('git', ['-C', repo, 'add', 'src/search/sort.ts'])
+    await page.evaluate(() => [...document.querySelectorAll('.commit-box button')].find((b) => /^Commit/.test(b.textContent.trim()))?.click())
+    await sleep(2500)
+    const asked = await page.evaluate(() => [...document.querySelectorAll('.overlay, .dialog')].some((d) => /Nothing staged|Stage all/.test(d.textContent)))
+    await page.keyboard.press('Escape')
+    const after = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim()
+    const files = after !== before ? execFileSync('git', ['-C', repo, 'show', '--name-only', '--format=', 'HEAD']).toString().trim().split('\n') : []
+    const bad = []
+    if (asked) bad.push('asked "Nothing staged / Stage all & commit"')
+    if (after === before) bad.push('made no commit')
+    else if (files.join(',') !== 'src/search/sort.ts') bad.push(`committed ${files.join(', ')}`)
+    if (bad.length) (checkFails.push(`R6-28: ${bad.join(', ')}`), console.log('CHECK FAIL R6-28', bad.join(', '))); else console.log('CHECK ok R6-28 commits only what was staged outside the panel')
   }
   if (want('phonefit') && VW <= 820) {
     // round 5, point 6 (run at 390x844 with the usual branch name)
@@ -734,17 +767,24 @@ try {
       })
       if (a11y.length) fail('R5-7. ' + a11y.slice(0, 8).join('; ')); else ok('R5-7. names, tab roles, pressed states, announced toasts')
       // 7. arrow keys move between the main tabs
-      const keys = await page.evaluate(async () => {
-        const sel = () => document.querySelector('#tabs .tab[aria-selected="true"]')
-        const start = sel(); if (!start) return 'no selected tab'
-        const idx = [...start.parentNode.children].indexOf(start)
-        start.focus(); start.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-        await new Promise((r) => setTimeout(r, 400))
-        const moved = sel() !== start && document.activeElement === sel()
-        sel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-        await new Promise((r) => setTimeout(r, 400))
-        return moved && sel() === document.querySelector('#tabs').children[idx] ? '' : 'arrow keys do not move the selected tab'
-      })
+      // round 6, item 25: every tab with ArrowRight, ArrowLeft, Home and End (real key presses; the tabs may be on two rows)
+      const keys = await (async () => {
+        const where = () => page.evaluate(() => { const tabs = [...document.querySelectorAll('#tabs .tab')]; return { n: tabs.length, focus: tabs.indexOf(document.activeElement), sel: tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true'), body: document.activeElement === document.body } })
+        const press = async (k) => { await page.keyboard.press(k); await sleep(450); return where() }
+        await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
+        let w = await press('Home')
+        const bad = []
+        if (w.focus !== 0 || w.sel !== 0) bad.push(`Home: focus ${w.body ? 'body' : w.focus}, selected ${w.sel}`)
+        w = await press('Home') // Home on the first tab, already chosen
+        if (w.focus !== 0) bad.push(`Home on the first tab: focus ${w.body ? 'body' : w.focus}`)
+        for (let k = 1; k < w.n; k++) { const x = await press('ArrowRight'); if (x.focus !== k || x.sel !== k) bad.push(`ArrowRight to ${k}: focus ${x.body ? 'body' : x.focus}, selected ${x.sel}`) }
+        w = await press('ArrowRight'); if (w.focus !== 0) bad.push(`ArrowRight from the last: focus ${w.focus}`)
+        w = await press('End'); if (w.focus !== w.n - 1 || w.sel !== w.n - 1) bad.push(`End: focus ${w.focus}`)
+        for (let k = w.n - 2; k >= 0; k--) { const x = await press('ArrowLeft'); if (x.focus !== k || x.sel !== k) bad.push(`ArrowLeft to ${k}: focus ${x.body ? 'body' : x.focus}, selected ${x.sel}`) }
+        await page.evaluate(() => [...document.querySelectorAll('#tabs .tab')].find((t) => /Graph/.test(t.textContent))?.click())
+        await sleep(500)
+        return bad.slice(0, 6).join('; ')
+      })()
       if (keys) fail('R5-7. ' + keys); else ok('R5-7. arrow keys on the tabs')
       await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph after the tab keys').catch(() => {})
       // 5. type, weight, radius, padding and gap of everything on screen are inside the reduced sets
@@ -932,7 +972,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

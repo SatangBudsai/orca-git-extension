@@ -843,6 +843,14 @@ function gitNextStep(msg) {
           : ''
   return next ? `${next}\n${msg.trim().split('\n').slice(-2).join('\n')}` : msg
 }
+/** For a refused login (HTTP 401): the web page of that server, and how to replace the saved login (nothing is stored here). */
+function loginHelp(msg) {
+  const host = (String(msg).match(/^(\S+) refused the saved Git login/) || [])[1]
+  if (!host) return null
+  return h('span', { class: 'login-help' },
+    h('a', { href: `https://${host}/`, class: 'linkish', onClick: (e) => (e.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })),
+    h('span', { class: 'dim' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')))
+}
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   const t0 = Date.now()
   setBusy(1)
@@ -2696,8 +2704,16 @@ function renderTabs() {
       const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1
       if (j < 0) return
       e.preventDefault()
-      tabs[j].click()
-      nav.querySelector('.tab.active')?.focus() // the row redraws: keep the keyboard on the chosen tab
+      // a tab already chosen is only focused (a click would close Repo Overview); the row may redraw, so the
+      // target is found again by its place among all the tabs (the divider is not a tab)
+      if (tabs[j].getAttribute('aria-selected') !== 'true') tabs[j].click()
+      const again = [...document.querySelectorAll('#tabs .tab')][j]
+      again?.focus()
+      // a view that draws later (Pipelines, MR) replaces the row: bring the focus back while nothing else took it
+      const seq = (nav._keySeq = (nav._keySeq || 0) + 1)
+      const back = () => { if (seq !== nav._keySeq) return; const t2 = [...document.querySelectorAll('#tabs .tab')][j]; const a2 = document.activeElement; if (t2 && a2 !== t2 && (!a2 || a2 === document.body || !a2.isConnected || a2.closest('#tabs'))) t2.focus() }
+      requestAnimationFrame(back)
+      for (let ms = 50; ms <= 1500; ms += 50) setTimeout(back, ms)
     })
   }
   sideScroll(nav)
@@ -5499,6 +5515,16 @@ async function viewChanges() {
     if (!state.commitDraft.trim()) return
     const args = { message: state.commitDraft, amend: state.amend, ...extra }
     const generation = repoGeneration
+    // read git's state again first: files may have been staged outside the panel since the list was drawn (round 6, item 28)
+    const now = !state.amend && !extra.allowEmpty ? await call('status', { fresh: true }).catch(() => null) : null
+    if (now && generation === repoGeneration && !staged.length && changeGroups(now.files || []).staged.length > 0) {
+      // something is staged after all: commit exactly that, as the button would have said with a fresh list
+      state.status = now
+      if (!(await preCommitCheck())) return
+      const out0 = await run('commit', args, { quiet: true })
+      if (out0 !== undefined) renderView({ force: true })
+      return
+    }
     if (!staged.length && !state.amend && !extra.allowEmpty) {
       if (!unstaged.length) return
       // Nothing staged: stage everything first, the usual "commit all".
@@ -9597,7 +9623,8 @@ async function viewReviews() {
       )
     )
   }
-  for (const e of data.errors || []) root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('span', null, e))))
+  const retryReviews = async (ev) => { ev.currentTarget.disabled = true; await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) }
+  for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, e), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
@@ -9626,8 +9653,8 @@ async function viewReviews() {
     )
   )
   // nothing came back because every server failed: say so, not "nothing open"
-  if (!items.length && (data.errors || []).length && !(data.items || []).length)
-    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then press Refresh.'))))
+  if (!items.length && (data.errors || []).length)
+    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')), h('button', { class: 'btn primary', onClick: retryReviews }, icon('refresh', 12), t('Try again'))))
   else if (!items.length)
     root.append(
       h(
@@ -11183,7 +11210,7 @@ async function viewPipelinesTab() {
   if (!pipesLoading && !c?.error && (!c || (!c.full && Date.now() - (c.tried || 0) > 4000) || Date.now() - c.at > 4000)) refreshPipes(repo)
   if (!c?.data) {
     if (c?.error && !pipesLoading) {
-      root.append(h('div', { class: 'empty' }, icon('pipeline', 28), h('div', null, c.error), h('div', { class: 'dim' }, t('Pipelines show for repositories on GitHub, GitLab or Bitbucket that your Git login can reach.')), h('button', { class: 'btn sm', style: { marginTop: '10px' }, onClick: () => (pipesCache.delete(repo), renderView({ force: true })) }, icon('refresh', 12), t('Try again'))))
+      root.append(h('div', { class: 'empty' }, icon('pipeline', 28), h('div', null, c.error), loginHelp(c.error), h('div', { class: 'dim' }, t('Pipelines show for repositories on GitHub, GitLab or Bitbucket that your Git login can reach.')), h('button', { class: 'btn sm', style: { marginTop: '10px' }, onClick: () => (pipesCache.delete(repo), renderView({ force: true })) }, icon('refresh', 12), t('Try again'))))
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -11696,6 +11723,8 @@ function branchMrChip() {
       ),
       h('button', { class: 'mr-pill-x', title: t('Hide {ref}', { ref: mrRef(first) }), 'aria-label': t('Hide {ref}', { ref: mrRef(first) }), onClick: () => (state.branchMr.closed.add(first.url), renderHeader(), loadBranchMr({ force: true })) }, icon('x', 11))
     )
+  // no Create while the lookup failed, was refused or still runs: one may exist already (round 6, item 24)
+  if (answer.failed || answer.noLogin || state.branchMr.pending) return null
   const noun = answer.kind === 'gitlab' ? t('merge request') : t('pull request')
   return h('button', { class: 'rov-nav-btn mr-create-btn', title: t('Create a {noun} for {branch}', { noun, branch: state.status.branch }), onClick: () => mergeRequestDialog(undefined, undefined, false, { fromButton: true }) }, icon('pr', 12), h('span', { class: 'rov-nav-t' }, answer.kind === 'gitlab' ? t('Create MR') : t('Create PR')))
 }

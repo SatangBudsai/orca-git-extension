@@ -2699,3 +2699,6 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
 /* Orca's narrow side panel keeps its approved toolbar: one row that scrolls sideways when it cannot fit */
 .side-panel #toolbar { overflow-x: auto !important; scrollbar-width: none; flex-wrap: nowrap !important; }
 .side-panel #toolbar::-webkit-scrollbar { display: none; }
+.login-help { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; flex: 1 1 100%; font-size: var(--text-sm); }
+.banner .row:has(.login-help) { flex-wrap: wrap; }
+.empty .login-help { justify-content: center; max-width: 520px; text-align: center; }
