@@ -2377,3 +2377,10 @@ nav.tabs .tab.tab-repos { background: none; border: 0; }
 body:has(.cf-hub) .op-banner .op-hint, body:has(.cf-hub) .op-banner .op-actions { display: none; }
 body:has(.cf-hub) .op-banner { padding-top: 6px; padding-bottom: 6px; }
 body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lead { display: none; }
+/* Pipelines: the GitLab badge and the stage circles say the status; no stripe, no row tint; two-line rows; sentence-case heads */
+.pipe-list .pipe-row, .pipe-list .pr-failed, .pipe-list .pr-running, .pipe-list .pr-pending, .pipe-list .pr-passed, .pipe-list .pr-canceled, .pipe-list .pr-skipped { border-left-width: 0 !important; background: transparent !important; }
+.pipe-list .pipe-row:hover { background: var(--hover) !important; }
+.pipe-list .pipe-row { padding: 8px 12px !important; }
+.pc-head { text-transform: none; letter-spacing: 0; font-size: var(--text-xs); }
+.pc-status { gap: 4px; }
+.pc-time { white-space: nowrap; }

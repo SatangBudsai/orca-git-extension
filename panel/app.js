@@ -11142,7 +11142,7 @@ async function viewPipelinesTab() {
           'button',
           { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
           // status, with how long it took and when
-          h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time' }, p.duration != null && [icon('history', 10), dur(p.duration)]), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, ago(p.finished || p.at))),
+          h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, p.duration != null && [icon('history', 10), dur(p.duration), ' · '], ago(p.finished || p.at))),
           // what it ran on: the commit's message, the pipeline number, what started it
           h('div', { class: 'pc-main' }, h('div', { class: 'ellipsis pc-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || p.name), h('div', { class: 'pc-sub' }, h('span', { class: 'pc-id' }, p.name), p.event && h('span', { class: 'pill pc-src' }, PIPE_SRC[p.event] || String(p.event).replace(/_/g, ' ')))),
           // branch, tag or merge request, and the commit
