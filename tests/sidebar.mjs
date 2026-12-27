@@ -2756,11 +2756,12 @@ try {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'back to app', 15000)
     if (drawnOver) throw new Error("the left project's Reflog drew over the empty page")
   })
-  await step('Review & MR fits the sidebar: one row per request, no sideways scroll', async () => {
+  await step('Review & MR fits the sidebar: the phone layout (title first, actions below), no sideways scroll', async () => {
     await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
     await until(() => page.$$eval('.review-row', (r) => r.length === 2), 'two requests listed')
-    const rows = await page.$$eval('.review-row', (rs) => rs.map((r) => { const a = r.querySelector('.review-actions').getBoundingClientRect(); const t = r.querySelector('.review-title').getBoundingClientRect(); return { sameLine: a.top < t.bottom + 30, h: r.getBoundingClientRect().height } }))
-    if (rows.some((x) => !x.sameLine)) throw new Error('row actions dropped to their own line: ' + JSON.stringify(rows))
+    // round 6, item 31: the side panel uses the phone's MR row: the title gets the width, the actions a row of their own, all inside the panel
+    const rows = await page.$$eval('.review-row', (rs) => rs.map((r) => { const a = r.querySelector('.review-actions').getBoundingClientRect(); const t = r.querySelector('.review-title').getBoundingClientRect(); return { below: a.top >= t.bottom - 1, inside: a.right <= innerWidth + 1 && t.right <= innerWidth + 1 } }))
+    if (rows.some((x) => !x.below || !x.inside)) throw new Error('not the phone row: ' + JSON.stringify(rows))
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('scrolls sideways')
     await page.screenshot({ path: path.join(SHOTS, 'side-reviews.png') })
   })
