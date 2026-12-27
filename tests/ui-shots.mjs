@@ -701,17 +701,17 @@ try {
     await shot('pipelines')
   }
   if (want('settings')) {
-    await page.click('[title^="Git settings"]')
+    await page.click('#tabs .tab:last-child')
     await sleep(1500)
     await shot('settings')
   }
   if (want('repos-overview')) {
-    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await page.click('.tab-repos')
     await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'repos overview', 40000)
     await until(() => page.$('.rov-row .ci').then(Boolean), 'CI on acme-web', 20000).catch(() => {})
     await sleep(600)
     await shot('repos-overview')
-    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await page.click('.tab-repos')
   }
   if (want('features') || want('rebase')) {
     // one picture of each main feature working, in this look (each step on its own: one failing does not stop the rest)
@@ -768,7 +768,7 @@ try {
       await sleep(1200)
     })
     await step('conflict-resolver', async () => {
-      await page.click('.rov-nav-btn:not(.mr-create-btn)')
+      await page.click('.tab-repos')
       await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview')
       await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
       await sleep(2500)
@@ -777,7 +777,7 @@ try {
     })
   }
   if (want('tag-many')) {
-    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await page.click('.tab-repos')
     await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'repos overview')
     await sleep(2500)
     await page.evaluate(() => { for (const r of document.querySelectorAll('.rov-row')) if (/acme-(web|api|admin)/.test(r.textContent)) r.querySelector('.rov-pick')?.click() })
@@ -789,7 +789,7 @@ try {
     await shot('tag-many')
     await page.keyboard.press('Escape')
     await sleep(300)
-    await page.click('.rov-nav-btn:not(.mr-create-btn)')
+    await page.click('.tab-repos')
   }
   if (want('focus')) {
     // keyboard focus and hover states: a focused toolbar button, a hovered tab

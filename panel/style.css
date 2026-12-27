@@ -2364,3 +2364,16 @@ html.light .btn.danger.solid:hover:not(:disabled) { background: color-mix(in srg
 /* branch labels: a stronger frame in the lane colour, so it reads (the icon stays an outline) */
 .ref { border-color: color-mix(in srgb, var(--lane) 55%, var(--surface)); }
 html.light .ref:not(.current) { border-color: color-mix(in srgb, var(--lane) 60%, var(--surface)); }
+
+/* =====================================================================
+   Round 5
+   ===================================================================== */
+/* Repo Overview is the first tab, set apart from this repository's tabs by a thin divider */
+nav.tabs .tab-div { flex: none; width: 1px; align-self: center; height: 18px; margin: 0 6px; background: var(--border-strong); }
+nav.tabs .tab.tab-repos .rov-nav-t { display: inline; }
+nav.tabs .tab.tab-repos { background: none; border: 0; }
+/* conflicts panel open: the banner is one line without buttons (Abort and Commit merge are in the panel head),
+   and the route INCOMING → CURRENT is shown once, in that line */
+body:has(.cf-hub) .op-banner .op-hint, body:has(.cf-hub) .op-banner .op-actions { display: none; }
+body:has(.cf-hub) .op-banner { padding-top: 6px; padding-bottom: 6px; }
+body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lead { display: none; }

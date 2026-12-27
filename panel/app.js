@@ -2436,12 +2436,11 @@ function renderHeader() {
     counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
     counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
-    IN_TAB && lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || !st0.files?.length }), t('Stash')),
+    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || !st0.files?.length }), t('Stash')),
     sep(),
     phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview }), t('Refresh')),
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis }), t('Undo')),
     IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis }), t('Actions')),
-    phoneLbl(iconBtn('settings', t('Git settings (identity, HTTPS, remotes)'), () => setTab('settings'), { disabled: !state.repo }), t('Settings')),
     !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
     langPicker()
   ])
@@ -2459,8 +2458,6 @@ function renderHeader() {
       h('span', { class: 'ellipsis' }, st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })),
       icon('down', 11)
     ),
-    // every repository at once: its own page (the button shows it is open; pressed again, back)
-    h('button', { class: `rov-nav-btn ${state.tab === 'repos' ? 'on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), 'aria-label': t('Repo Overview'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 12), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
     branchMrChip(),
@@ -2619,19 +2616,19 @@ function renderBanner() {
   b.append(
     h(
       'div',
-      { class: 'banner' },
+      { class: 'banner op-banner' },
       h('div', { class: 'row' }, icon('alert'), h('strong', null, t('{op} in progress', { op: labels[st.state] })), st.sides && h('span', { class: 'cf-route sm' }, sideChip('incoming', st.sides.incoming), icon('right', 12), sideChip('current', st.sides.current))),
       h(
         'div',
-        { class: 'dim', style: { fontSize: '11.5px' } },
+        { class: 'dim op-hint', style: { fontSize: '11.5px' } },
         conflicts ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve them, then continue.', { n: conflicts })) : t('No conflicts left. Continue to finish.')
       ),
+      // panel closed: the next step and Abort (AI and the rest live in the conflicts panel); panel open: no buttons here
       h(
         'div',
-        { class: 'row' },
+        { class: 'row op-actions' },
         conflicts > 0 && h('button', { class: 'btn sm primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
-        conflicts > 0 && h('button', { class: 'btn sm', onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
-        h('button', { class: `btn sm ${conflicts ? '' : 'primary'}`, disabled: conflicts > 0, onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
+        !conflicts && h('button', { class: 'btn sm primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
         st.state !== 'merge' && h('button', { class: 'btn sm', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
         h(
           'button',
@@ -2671,6 +2668,11 @@ function renderTabs() {
     )
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
+  // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
+  nav.prepend(
+    h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
+    h('span', { class: 'tab-div', 'aria-hidden': 'true' })
+  )
   // only when the chosen tab changes: a row scrolled by hand stays put when a count changes
   const on = nav.querySelector('.tab.active')
   if (on && nav.dataset.centred !== state.tab) (nav.dataset.centred = state.tab), nav.scrollWidth > nav.clientWidth && (nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2))
@@ -2680,7 +2682,7 @@ function renderTabs() {
 function setTab(id) {
   if (DETACHED) return // the tab shows its one view; the panel's saved view stays as it is
   state.tab = id
-  document.querySelector('.rov-nav-btn')?.classList.toggle('on', id === 'repos')
+  document.querySelector('.tab-repos')?.classList.toggle('on', id === 'repos'), document.querySelector('.tab-repos')?.classList.toggle('active', id === 'repos')
   clearSheets()
   if (id !== 'history') state.history.open = null
   store.set('tab', id)

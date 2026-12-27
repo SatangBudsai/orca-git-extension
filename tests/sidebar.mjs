@@ -2404,7 +2404,7 @@ try {
   const openSettingsDraft = async () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await until(() => page.$('#main textarea'), 'live app')
-    await clickCurrent('#toolbar [aria-label^="Git settings"]')
+    await clickCurrent('#tabs .tab:last-child')
     await until(() => page.$('#main .cfg-save'), 'Settings loaded')
     await page.evaluate(() => {
       const field = document.querySelector('#main .form .field input')
@@ -2849,9 +2849,9 @@ try {
   const row = () =>
     page.evaluate(() => ({
       chip: !!document.querySelector('#branchLine .branch-chip'),
-      overview: !!document.querySelector('#branchLine .rov-nav-btn'),
+      overview: !!document.querySelector('#tabs .tab-repos'),
       button: document.querySelector('#branchLine .mr-create-btn')?.textContent.trim() ?? null,
-      afterOverview: document.querySelector('#branchLine .rov-nav-btn')?.nextElementSibling?.classList.contains('mr-create-btn') || false,
+      afterOverview: document.querySelector('#branchLine .branch-chip')?.nextElementSibling?.classList.contains('mr-create-btn') || false,
       pill: document.querySelector('#branchLine .mr-pill')?.textContent.replace(/\s+/g, ' ').trim() ?? null,
       branch: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent ?? null,
       toast: [...document.querySelectorAll('#toasts .toast')].filter((e) => !/^Refreshed/.test(e.textContent)).length // the Refresh button's own tick does not count
@@ -2872,7 +2872,7 @@ try {
   await step('branch row: create button', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [] })
     await rowIs((r) => r.branch === 'feature-x' && r.button === 'Create MR', 'Create MR on GitLab')
-    if (!(await row()).afterOverview) throw new Error('the button is not right after Repo Overview')
+    if (!(await row()).afterOverview) throw new Error('the button is not right after the branch')
     await ask({ eligible: true, kind: 'github', items: [] })
     await rowIs((r) => r.button === 'Create PR', 'Create PR on GitHub')
     await ask({ eligible: true, kind: 'gitlab', defaultBranch: null, items: [] })
@@ -3477,7 +3477,7 @@ try {
   })
   await step('row: lookup after a push from the overview', async () => {
     g('commit', '--allow-empty', '-qm', 'Ahead of the remote')
-    await page.evaluate(() => document.querySelector('#branchLine .rov-nav-btn').click())
+    await page.evaluate(() => document.querySelector('#tabs .tab-repos').click())
     // tick every repository once the overview has loaded them (the Push command shows with a selection)
     await until(async () => {
       if (await page.$('.rov-push-all')) return page.$eval('.rov-push-all', (b) => !b.disabled)
@@ -3488,7 +3488,7 @@ try {
       await page.evaluate(() => document.querySelector('.rov-push-all').click())
       await confirmPress('Push')
     }, 'the overview push')
-    await page.evaluate(() => document.querySelector('#branchLine .rov-nav-btn').click())
+    await page.evaluate(() => document.querySelector('#tabs .tab-repos').click())
   })
   await step('row: lookup after refresh', async () => {
     await oneLookup(refresh, 'Refresh')

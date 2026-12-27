@@ -1037,7 +1037,7 @@ fakes['reviews.act'] = async (i) => (mrxCalls.act.push(i), (mrx.answer = NONE), 
 const branchRow = () =>
   page.evaluate(() => ({
     chip: !!document.querySelector('#branchLine .branch-chip'),
-    overview: !!document.querySelector('#branchLine .rov-nav-btn'),
+    overview: !!document.querySelector('#tabs .tab-repos'),
     button: document.querySelector('#branchLine .mr-create-btn')?.textContent.trim() ?? null,
     pill: document.querySelector('#branchLine .mr-pill')?.textContent.replace(/\s+/g, ' ').trim() ?? null,
     branch: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent ?? null,
@@ -1876,11 +1876,11 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   process.env.GITX_GROUPS_JSON = groupsFile
 
   // the Repo Overview button beside the branch opens it as a page (not a pop-up); pressed again, back
-  await clickSel('.rov-nav-btn')
-  await until(() => exists('.rov-page') && exists('.rov-nav-btn.on'), 'Repo Overview opens as a page, its button marked')
+  await clickSel('.tab-repos')
+  await until(() => exists('.rov-page') && exists('.tab-repos.on'), 'Repo Overview opens as a page, its button marked')
   if (await exists('.sheet .rov')) throw new Error('Repos overview opened in a sheet')
-  await clickSel('.rov-nav-btn')
-  await until(() => page.evaluate(() => !document.querySelector('.rov-page') && !document.querySelector('.rov-nav-btn.on')), 'pressed again: back where it was')
+  await clickSel('.tab-repos')
+  await until(() => page.evaluate(() => !document.querySelector('.rov-page') && !document.querySelector('.tab-repos.on')), 'pressed again: back where it was')
   // the repository menu opens it too
   await clickSel('#repoBtn')
   await page.evaluate(() => [...document.querySelectorAll('.menu .menu-item, .menu button, .menu [role=menuitem]')].find((x) => x.textContent.includes('Repo Overview')).click())

@@ -275,7 +275,7 @@ try {
   await shot('ssh-server-graph')
 
   // 6. Repo Overview: every repo, the servers' under each server
-  await page.click('.rov-nav-btn')
+  await page.click('.tab-repos')
   await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview rows', 30000)
   const groups = await texts('.rov-grp .rov-grp-name')
   ok(groups.includes('office-server') && groups.includes('build-box') && groups.includes('On this computer'), 'overview: grouped by server, local ones apart', groups.join(' | '))
