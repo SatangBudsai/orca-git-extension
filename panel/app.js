@@ -7749,7 +7749,7 @@ async function viewSettings() {
   if (scope === 'local') {
     const remotes = await (remotesP || call('remotes').catch(() => []))
     root.append(h('div', { class: 'section-head' }, t('Remotes'), h('span', { class: 'count' }, remotes.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add remote'), addRemote))))
-    if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet.')))
+    if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet. Add one with + to fetch, pull and push.')))
     for (const r of remotes)
       root.append(
         h(
@@ -9589,7 +9589,7 @@ async function viewReviews() {
         { class: 'empty' },
         icon('check', 28),
         h('div', null, filter === 'todo' ? (who === 'me' ? t('Nothing waits for you') : who === 'can' ? t('Nothing open that you may merge') : who === 'mine' ? t('Nothing of yours is open') : t('No open merge requests')) : t('No merge requests')),
-        null
+        h('div', { class: 'dim' }, t('Push a branch, then create one with the button beside the branch name.'))
       )
     )
   const list = h('div', { class: 'rv-list' })
@@ -11157,7 +11157,7 @@ async function viewPipelinesTab() {
     const words = f.text.toLowerCase().split(/\s+/).filter(Boolean)
     const items = data.items.filter((p) => (f.state === 'all' || (f.state === 'running' ? p.state === 'running' || p.state === 'pending' : p.state === f.state)) && words.every((w) => `${p.branch} ${p.title} ${p.name} ${p.by} ${p.sha}`.toLowerCase().includes(w)))
     clear(list)
-    if (!items.length) return list.append(h('div', { class: 'empty' }, icon('check', 28), h('div', null, data.items.length ? t('Nothing matches') : t('No pipelines yet'))))
+    if (!items.length) return list.append(h('div', { class: 'empty' }, icon('check', 28), h('div', null, data.items.length ? t('Nothing matches') : t('No pipelines yet')), h('div', { class: 'dim' }, data.items.length ? t('Clear the filter to see every pipeline.') : t('Push a commit; its pipeline shows up here.'))))
     list.append(h('div', { class: 'pc-head' }, h('span', null, t('Status')), h('span', null, t('Pipeline')), h('span', null, t('Branch / commit')), h('span', null, t('Stages')), h('span', null, t('Started by')), h('span')))
     for (const p of items)
       list.append(
@@ -11425,7 +11425,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
           )
         )
       ),
-      !jobs.length && h('div', { class: 'empty' }, t('No jobs'))
+      !jobs.length && h('div', { class: 'empty' }, t('No jobs'), h('div', { class: 'dim' }, t('This pipeline has no jobs yet. Refresh in a moment.')))
     ])
     if (preview) lockPreview()
     else if (running) later(() => showPipeline(p, data), 10000)
