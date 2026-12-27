@@ -3038,7 +3038,7 @@ try {
   }
   await step('pill: opens the detail sheet', async () => {
     await pressPill(mrItem())
-    await until(() => page.$eval('.sheet .sheet-title', (e) => e.textContent.startsWith('!12')), 'sheet titled !12')
+    await until(() => page.$eval('.sheet .mrd-ref', (e) => e.textContent.includes('!12')), 'sheet titled !12')
     await until(() => rec.detail.length >= 1 && page.$('.sheet .mrd-head'), 'detail loaded')
     if (rec.detail[0].number !== 12) throw new Error('detail got ' + JSON.stringify(rec.detail[0]))
     await closeSheets()
@@ -3661,7 +3661,7 @@ try {
     await rowIs((r) => r.pill === '!12', 'the row knows it')
     const asked = mr.n
     await dialogPress(/Open merge request/)
-    await until(() => page.$eval('.sheet .sheet-title', (e) => e.textContent.startsWith('!12')).catch(() => false), 'its sheet, titled !12')
+    await until(() => page.$eval('.sheet .mrd-ref', (e) => e.textContent.includes('!12')).catch(() => false), 'its sheet, titled !12')
     if (await page.$('.mr-dialog')) throw new Error('the dialog stayed open')
     if (mr.n !== asked) throw new Error('asked the service again for a merge request the row already lists')
     await closeSheets()

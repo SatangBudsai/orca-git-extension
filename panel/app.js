@@ -4609,7 +4609,8 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
             h('span', { class: 'dv-range' }, hk.newCount ? (last > hk.newStart ? t('Lines {from}–{to}', { from: hk.newStart, to: last }) : t('Line {n}', { n: hk.newStart })) : t('Removed at line {n}', { n: hk.oldStart })),
             hk.context && h('span', { class: 'dv-ctx mono' }, hk.context),
             h('span', { class: 'grow' }),
-            patch && hunkActions.map((a) => h('button', { class: `hunk-btn ${a.danger ? 'danger' : ''}`, title: t('{action} this hunk', { action: a.label }), onClick: () => a.run(patch) }, icon(a.icon, 11), a.label))
+            // one file with one hunk: the header's whole-file pair does the same, so the hunk row shows none
+            patch && !(files.length === 1 && f.hunks.length === 1) && hunkActions.map((a) => h('button', { class: `hunk-btn ${a.danger ? 'danger' : ''}`, title: t('{action} this hunk', { action: a.label }), onClick: () => a.run(patch) }, icon(a.icon, 11), a.label))
           )
         )
         const lines = hk.lines.length > budget ? hk.lines.slice(0, budget) : hk.lines
@@ -10835,6 +10836,15 @@ async function reviewDetailSheet(it, tab = 'overview') {
       h('div', { class: 'mrd-desc' }, h('div', { class: 'mrd-label' }, t('Description')), d.body.trim() ? mdRender(d.body) : h('div', { class: 'dim' }, t('No description'))),
       mergeWidget()
     )
+    const w = $('.mrw', left)
+    // While the box is out of view a sticky bar repeats its state with Approve and Merge; it hides once the box shows.
+    const stick = w && h('div', { class: 'mrd-sticky', hidden: true, role: 'region', 'aria-label': t('Merge') },
+      h('span', { class: 'grow ellipsis' }, [...w.querySelectorAll('.mrw-row')].map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''),
+      [...w.querySelectorAll('.mrw-approve, .mrw-merge-btn')].filter((b) => !b.disabled).map((b) => h('button', { class: b.className, onClick: () => b.click() }, b.textContent)))
+    if (stick && stick.querySelector('button') && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver(([e]) => { stick.hidden = e.isIntersecting || !w.isConnected; if (!w.isConnected) io.disconnect() }, { threshold: 0.2 })
+      requestAnimationFrame(() => io.observe(w))
+    }
     const activity = activityBlock()
     const stateIcon = (s) => (s === 'approved' ? h('span', { class: 'mrd-rs ok', title: t('Approved') }, icon('check', 12)) : s === 'changes' ? h('span', { class: 'mrd-rs bad', title: t('Requested changes') }, icon('x', 12)) : h('span', { class: 'mrd-rs', title: t('Waiting') }, icon('minus', 12)))
     const side = h(
@@ -10852,7 +10862,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       (d.stats.add != null || d.stats.files != null) &&
         h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.files != null && (d.stats.files === 1 ? t('{n} file', { n: d.stats.files }) : t('{n} files', { n: d.stats.files })) + ' ', d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
     )
-    return h('div', { class: 'mrd-overview' }, left, side, activity)
+    return h('div', { class: 'mrd-overview' }, stick, left, side, activity)
   }
   // Like GitLab's merge widget: pipeline, then approvals (Approve / Revoke), then Merge with its options.
   function mergeWidget() {
@@ -10978,13 +10988,14 @@ async function reviewDetailSheet(it, tab = 'overview') {
 
   function drawDetail() {
     const title = $('.sheet-title', sheet.el)
-    title.textContent = title.title = `${mrRef(it)} · ${d.title}`
+    title.textContent = it.provider === 'gitlab' ? t('Merge request') : t('Pull request')
+    title.title = `${mrRef(it)} · ${d.title}`
     const scroller = $('.sheet-body', sheet.el)
     const scroll = scroller.scrollTop
     const bar = h(
       'div',
       { class: 'mrd-bar' },
-      h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : t('Approve and merge are in the box under the description')),
+      h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
       h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
       h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
       d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
