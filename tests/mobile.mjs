@@ -199,25 +199,28 @@ await step('every tab fits the phone: no sideways scroll, nothing cut off', asyn
   if (problems.length) throw new Error(problems.join('\n      '))
 })
 
-await step('toolbar and tabs: one row each, every button reached by keyboard and wheel, the chosen tab in view', async () => {
-  // the approved phone layout: the toolbar and the tabs are each one row that scrolls sideways
+await step('toolbar on one row and tabs on at most two, all in view without swiping, every button reached by keyboard', async () => {
+  // round 6: the toolbar is one row and the tabs at most two, everything in view without swiping
   await page.evaluate(() => [...document.querySelectorAll('.tab')][0].click())
   await sleep(500)
   const rows = await page.evaluate(() => {
-    const tops = (sel) => [...new Set([...document.querySelectorAll(sel)].map((b) => Math.round(b.getBoundingClientRect().top)))]
-    const small = [...document.querySelectorAll('#toolbar > button, #tabs .tab')].filter((b) => { const r = b.getBoundingClientRect(); return r.height < 40 || r.width < 40 }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
+    const vis = (b) => b.getBoundingClientRect().width > 0
+    const tops = (sel) => [...new Set([...document.querySelectorAll(sel)].filter(vis).map((b) => Math.round(b.getBoundingClientRect().top)))]
+    const outside = [...document.querySelectorAll('#toolbar > button, #tabs .tab')].filter(vis).filter((b) => { const r = b.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5 }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
+    const small = [...document.querySelectorAll('#toolbar > button, #tabs .tab')].filter(vis).filter((b) => { const r = b.getBoundingClientRect(); return r.height < 40 || r.width < 40 }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
     const tb = document.querySelector('#toolbar').getBoundingClientRect()
     const push = document.querySelector('#toolbar [data-op="push"]').getBoundingClientRect()
-    return { toolbar: tops('#toolbar > button'), tabs: tops('#tabs .tab'), small, pushShown: push.left >= tb.left - 1 && push.right <= tb.right + 1, mainTop: document.querySelector('main').getBoundingClientRect().top, h: innerHeight }
+    return { outside, toolbar: tops('#toolbar > button'), tabs: tops('#tabs .tab'), small, pushShown: push.left >= tb.left - 1 && push.right <= tb.right + 1, mainTop: document.querySelector('main').getBoundingClientRect().top, h: innerHeight }
   })
   if (rows.toolbar.length !== 1) throw new Error('toolbar is on ' + rows.toolbar.length + ' rows')
-  if (rows.tabs.length !== 1) throw new Error('tabs are on ' + rows.tabs.length + ' rows')
+  if (rows.tabs.length > 2) throw new Error('tabs are on ' + rows.tabs.length + ' rows')
+  if (rows.outside.length) throw new Error('outside the screen: ' + rows.outside.join(', '))
   if (rows.small.length) throw new Error('smaller than 40px: ' + rows.small.join(', '))
   if (!rows.pushShown) throw new Error('Push is not visible without scrolling')
   if (rows.mainTop > rows.h / 3) throw new Error('content starts at ' + Math.round(rows.mainTop) + 'px, below the top third')
   // keyboard: Tab through every toolbar button and into the tab list (one stop, as a tab list should be);
   // each one is fully in view when focused. Then the arrow keys walk every tab.
-  const want = await page.evaluate(() => document.querySelectorAll('#toolbar > button:not(:disabled)').length + 1) // a disabled button takes no focus
+  const want = await page.evaluate(() => [...document.querySelectorAll('#toolbar > button:not(:disabled)')].filter((b) => b.getBoundingClientRect().width > 0).length + 1) // a disabled button takes no focus
   await page.evaluate(() => document.querySelector('#toolbar > button').focus())
   const seen = new Set()
   const hidden = []
@@ -246,13 +249,8 @@ await step('toolbar and tabs: one row each, every button reached by keyboard and
     await sleep(150)
   }
   if (walked.size < nTabs) throw new Error('arrow keys reached ' + walked.size + ' of ' + nTabs + ' tabs')
-  // a mouse wheel scrolls the toolbar sideways
-  await page.evaluate(() => { document.querySelector('#toolbar').scrollLeft = 0 })
-  const tb = await page.$eval('#toolbar', (t) => { const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, more: t.scrollWidth > t.clientWidth } })
-  if (!tb.more) throw new Error('expected the toolbar to scroll on a phone')
-  await page.mouse.move(tb.x, tb.y)
-  await page.mouse.wheel({ deltaY: 200 })
-  await until(() => page.$eval('#toolbar', (t) => t.scrollLeft > 0), 'wheel scrolls the toolbar')
+  // nothing scrolls sideways any more: everything fits
+  if (await page.$eval('#toolbar', (t) => t.scrollWidth > t.clientWidth + 1)) throw new Error('the toolbar still scrolls sideways')
   // the chosen tab scrolls into view: the last tab, then the first again
   for (const which of ['last', 'first']) {
     await page.evaluate((w) => { const t = [...document.querySelectorAll('#tabs .tab')]; (w === 'last' ? t[t.length - 1] : t[0]).click() }, which)

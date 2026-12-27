@@ -66,16 +66,17 @@ function t(s, vars) {
 }
 // The language button at the top right: a globe and the language's code. The choice belongs to Git Control
 // (the plugin's own storage, and kept here for the next start), not to Orca's settings.
+function langItems() {
+  const pick = (v) => request('ui.language', { lang: v }, 10000).then(() => applyLang(v), () => applyLang(v))
+  const NAMES = { en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese', ko: 'Korean', es: 'Spanish', th: 'Thai' }
+  return [{ header: t('Language') }, ...LANGS.map(([v, l]) => ({ label: l, hint: v === 'en' ? '' : NAMES[v], icon: v === LANG ? 'check' : 'globe', cls: v === LANG ? 'lang-on' : '', onClick: () => v !== LANG && pick(v) }))]
+}
 function langPicker() {
   const code = LANG === 'zh-CN' ? '中' : LANG.toUpperCase()
   const pick = (v) => request('ui.language', { lang: v }, 10000).then(() => applyLang(v), () => applyLang(v))
   // the app's own menu (like every other one), the current language ticked, its English name beside it
   const NAMES = { en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese', ko: 'Korean', es: 'Spanish', th: 'Thai' }
-  const open = (e) =>
-    menu(e.currentTarget, [
-      { header: t('Language') },
-      ...LANGS.map(([v, l]) => ({ label: l, hint: v === 'en' ? '' : NAMES[v], icon: v === LANG ? 'check' : 'globe', cls: v === LANG ? 'lang-on' : '', onClick: () => v !== LANG && pick(v) }))
-    ])
+  const open = (e) => menu(e.currentTarget, langItems())
   return h('button', { class: 'icon-btn lang-pick', title: t('Language'), 'aria-label': t('Language'), 'aria-haspopup': 'menu', onClick: open }, icon('globe', 14), h('span', { class: 'lang-code' }, code), icon('down', 11))
 }
 // Applies a language picked with the globe (or in another Git Control window): strings are built once, so reload.
@@ -2417,7 +2418,9 @@ function renderHeader() {
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn }), t('Undo')),
     IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis }), t('Actions')),
     !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
-    langPicker()
+    langPicker(),
+    // phone: Commands and Language share one More (…) so the toolbar fits without swiping
+    IN_TAB && h('button', { class: 'icon-btn tb-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', disabled: dis, onClick: (e) => menu(e.currentTarget, [{ label: t('Actions'), icon: 'search', onClick: () => commandPalette() }, ...langItems()]) }, icon('more', 14))
   ])
   const ops = { [t('Fetch all (prune)')]: 'fetch', [t('Pull')]: 'pull', [t('Push')]: 'push', [t('Stash changes')]: 'stash', [t('Refresh')]: 'refresh', [t('Undo the last action (commit, reset, merge, rebase…)')]: 'undo' }
   for (const b of tb.querySelectorAll('button')) if (ops[b.title]) b.dataset.op = ops[b.title]
@@ -6306,7 +6309,11 @@ async function viewHistory() {
   const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
-  root.append(h('div', { class: 'history-bar' }, searchWrap, seg, headBtn, dense))
+  // phone: search is an icon in the filter row; one tap opens the field over that row, focused (a typed search stays open)
+  const bar = h('div', { class: `history-bar ${H.search ? 'search-open' : ''}` })
+  const searchBtn = iconBtn('search', t('Search commits'), () => { bar.classList.add('search-open'); search.focus() }, { class: 'icon-btn graph-search-btn' })
+  search.onblur = () => { if (!search.value.trim()) bar.classList.remove('search-open') }
+  root.append(append(bar, [searchWrap, seg, headBtn, dense, searchBtn]))
   if (IN_TAB) root.append(h('div', { class: 'date-float-wrap' }, h('div', { class: 'date-float', id: 'dateFloat' })))
 
   if (!H.commits.length) {

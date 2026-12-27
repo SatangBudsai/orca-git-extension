@@ -2464,3 +2464,51 @@ b, strong, th { font-weight: 600; }
 }
 /* Round 6, item 14: under 1200 px the people / labels block comes after the box, as on the phone */
 @media (max-width: 1199px) { .mrd-overview { display: flex; flex-direction: column; } .mrd-overview > .mrd-main { order: 1; } .mrd-overview > .mrd-side { order: 2; } .mrd-overview > :not(.mrd-main):not(.mrd-side) { order: 3; } }
+
+/* Round 6, items 2 and 15: every tab in view, never a sideways scroll. Icons go first (under 1280 px), then a second row */
+nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; overflow: visible !important; -webkit-mask-image: none !important; mask-image: none !important; row-gap: 0; }
+.tb-more { display: none !important; }
+@media (max-width: 1279px) { nav.tabs .tab > svg { display: none; } }
+@media (max-width: 820px) {
+  nav.tabs, .side-panel nav.tabs { padding: 0 4px !important; gap: 0 !important; }
+  nav.tabs .tab, .side-panel nav.tabs .tab { padding: 0 8px !important; min-height: 40px; }
+  nav.tabs .tab-div { margin: 0 2px; }
+  /* toolbar: Fetch, Pull, Push, Stash with words; Refresh and Undo as icons; Commands and Language in More */
+  header .toolbar { overflow: visible !important; flex-wrap: nowrap; -webkit-mask-image: none !important; mask-image: none !important; gap: 0 !important; }
+  header .toolbar [data-op="refresh"] .tb-label, header .toolbar [data-op="undo"] .tb-label { display: none !important; }
+  header .toolbar .lang-pick, header .toolbar [data-op="search"], header .toolbar > button[title^="Commands"] { display: none !important; }
+  header .toolbar .tb-more { display: inline-flex !important; }
+  header .toolbar > button { padding: 0 6px !important; }
+  header .toolbar > .tb-sep { margin: 0 2px; }
+}
+@media (max-width: 400px) { header .toolbar :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > svg { display: none; } }
+#tabs .tab > svg { display: none !important; }
+@media (min-width: 1280px) { #tabs .tab > svg { display: inline-block !important; } }
+.graph-search-btn { display: none !important; }
+@media (max-width: 820px) {
+  #toolbar [data-op="refresh"] .tb-label, #toolbar [data-op="undo"] .tb-label { display: none !important; }
+  #toolbar .lang-pick, #toolbar > button[title^="Commands"], #toolbar > button[data-tip^="Commands"] { display: none !important; }
+  #toolbar .tb-more { display: inline-flex !important; }
+  #toolbar > button { padding: 0 6px !important; min-width: 40px; }
+  .history-bar { position: relative; flex-wrap: nowrap !important; }
+  .history-bar .graph-search-btn { display: inline-flex !important; order: 9; }
+  .history-bar:not(.search-open) > .graph-search-wrap { display: none !important; }
+  .history-bar.search-open > .graph-search-wrap { position: absolute; inset: 4px 12px; z-index: 5; display: flex; align-items: center; background: var(--surface); }
+}
+@media (max-width: 400px) { #toolbar :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > svg { display: none !important; } }
+#tabs .tab > span[style]:has(> svg), #tabs .tab > svg { display: none !important; }
+@media (min-width: 1280px) { #tabs .tab > span[style]:has(> svg) { display: inline-flex !important; } }
+@media (max-width: 820px) { nav#tabs { padding-top: 0 !important; margin-top: 0 !important; } .history-bar .segmented { padding: 0; } }
+@media (max-width: 820px) { header { padding-bottom: 0 !important; margin-bottom: 0 !important; } }
+@media (max-width: 400px) { #toolbar :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > span[style]:has(> svg) { display: none !important; } }
+/* Round 6, item 21: at 320 the repository and the branch share one row and shorten */
+@media (max-width: 359px) {
+  header #repoBtn { flex: 0 1 auto !important; min-width: 0; max-width: 36vw; }
+  header #repoBtn .ellipsis, header #repoBtn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header .branch-chip { flex: 0 1 auto !important; min-width: 0 !important; max-width: calc(100vw - 36vw - 64px) !important; }
+}
+@media (max-width: 359px) {
+  .history-bar { gap: 4px !important; padding-left: 8px !important; padding-right: 8px !important; }
+  .history-bar .segmented > button { padding: 0 8px !important; }
+  .history-bar .btn.sm { padding: 0 6px !important; }
+}
