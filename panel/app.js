@@ -52,7 +52,9 @@ const LANGS = [
   ['th', 'ไทย']
 ]
 const LANG_KEY = 'gitx.lang'
-const pickLang = (v) => (LOCALES[v] || v === 'en' ? v : 'en')
+// qps: a made-up language for checks (pseudo-localisation): every translated text is English between ⟦ and ⟧,
+// so text shown without the marks was never translated
+const pickLang = (v) => (LOCALES[v] || v === 'en' || v === 'qps' ? v : 'en')
 // The worker keeps the choice; the last value is kept here so the first paint is already in that language.
 let LANG = 'en'
 try {
@@ -60,7 +62,9 @@ try {
 } catch {}
 const DICT = LOCALES[LANG] || {}
 function t(s, vars) {
-  let out = DICT[s] || s
+  // a key with a context ("Open|state") reads as the part before the bar in English
+  let out = DICT[s] || s.replace(/\|[a-z-]+$/, '')
+  if (LANG === 'qps') out = `⟦${out}⟧`
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
   return out
 }
@@ -2655,7 +2659,7 @@ function renderBanner() {
 const TABS = [
   ['history', IN_TAB ? t('Graph') : t('History'), 'layers'],
   ['changes', IN_TAB ? t('Commit') : t('Changes'), 'commit'],
-  ['reviews', 'MR / PR', 'pr'],
+  ['reviews', t('MR / PR'), 'pr'],
   ['pipelines', t('Pipelines'), 'pipeline'],
   ['branches', t('Branches'), 'branch'],
   ['worktrees', t('Worktrees'), 'worktree'],
@@ -6360,7 +6364,7 @@ async function viewHistory() {
     resetHistory()
     renderView()
   }
-  const headBtn = h('button', { class: 'btn sm', title: t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), 'HEAD')
+  const headBtn = h('button', { class: 'btn sm', title: t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), t('HEAD'))
   const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
@@ -9413,7 +9417,7 @@ const forMe = (it) => isOpenMr(it) && (it.roles.includes('review') || it.roles.i
  * running, queued). All: every merge request of this repository, open and merged.
  */
 const RV_TABS = [
-  ['todo', t('Open'), (it) => (isOpenMr(it) && (forMe(it) || isMine(it) || it.roles.includes('repo'))) || mergedStillRunning(it)],
+  ['todo', t('Open|state'), (it) => (isOpenMr(it) && (forMe(it) || isMine(it) || it.roles.includes('repo'))) || mergedStillRunning(it)],
   ['all', t('All'), () => true]
 ]
 const ciBusy = (it) => it.ci === 'running' || it.ci === 'pending'
@@ -9670,7 +9674,7 @@ async function viewReviews() {
   const mergedItems = items.filter((it) => !isOpenMr(it)).sort((a, b) => (b.mergedAt || b.updated) - (a.mergedAt || a.updated))
   if (filter === 'all' && mergedItems.length) {
     // two groups: still open, then merged by day
-    list.append(h('div', { class: 'rv-group' }, icon('merge', 12), t('Open'), h('span', { class: 'rv-group-n' }, String(openItems.length))))
+    list.append(h('div', { class: 'rv-group' }, icon('merge', 12), t('Open|state'), h('span', { class: 'rv-group-n' }, String(openItems.length))))
     if (!openItems.length) list.append(h('div', { class: 'rv-group-empty dim' }, t('Nothing open')))
     for (const it of openItems) list.append(reviewRow(it, { onSelect, filter }))
     list.append(h('div', { class: 'rv-group rv-group-merged' }, icon('check', 12), t('Merged'), h('span', { class: 'rv-group-n' }, String(mergedItems.length)), h('span', { class: 'rv-group-hint' }, t('latest first'))))
@@ -9699,12 +9703,12 @@ async function viewReviews() {
       list.append(
         h(
           'button',
-          { class: `rv-repo-head ${shut ? 'shut' : ''}`, title: `${g.repo}${shut ? ' (show)' : ' (hide)'}`, onClick: () => (shut ? collapsed.delete(g.key) : collapsed.add(g.key), store.set('rvCollapsed', [...collapsed].slice(-200)), renderView({ force: true })) },
+          { class: `rv-repo-head ${shut ? 'shut' : ''}`, title: shut ? t('{repo}: show its merge requests', { repo: g.repo }) : t('{repo}: hide its merge requests', { repo: g.repo }), onClick: () => (shut ? collapsed.delete(g.key) : collapsed.add(g.key), store.set('rvCollapsed', [...collapsed].slice(-200)), renderView({ force: true })) },
           icon(shut ? 'right' : 'down', 11),
           g.group?.name ? h('span', { class: 'rv-repo-grp' }, g.group.name, ' ›') : null,
           h('span', { class: 'rv-repo-name' }, g.repo.split('/').pop()),
-          h('span', { class: 'rv-group-n' }, `${g.items.length} open`),
-          forYou ? h('span', { class: 'rv-repo-you' }, `${forYou} for you`) : null
+          h('span', { class: 'rv-group-n' }, t('{n} open', { n: g.items.length })),
+          forYou ? h('span', { class: 'rv-repo-you' }, t('{n} for you', { n: forYou })) : null
         )
       )
       if (!shut) for (const it of g.items) list.append(reviewRow(it, { onSelect, filter }))
@@ -10056,7 +10060,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
     'div',
     { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
     done ? h('span', { class: 'rv-check-gap' }) : check,
-    h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open') }, icon('merge', done ? 13 : 15)),
+    h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open|state') }, icon('merge', done ? 13 : 15)),
     h(
       'div',
       { class: 'grow rv-main', style: { minWidth: 0 } },
@@ -10078,7 +10082,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
         isOpenMr(it) && it.noAssignee && (it.noReviewer || it.provider === 'github') && !isMine(it) && !it.roles.includes('review') && h('span', { class: 'pill rv-noreviewer', title: it.provider === 'github' ? t('Nobody is assigned') : t('Nobody is assigned and nobody was asked to review it') }, t('Unassigned')),
         isOpenMr(it) && it.noReviewer && !it.noAssignee && !isMine(it) && !it.roles.includes('review') && h('span', { class: 'pill rv-noreviewer', title: t('Nobody was asked to review it') }, t('No reviewer')),
         isOpenMr(it) && it.canMerge === true && !forMe(it) && !isMine(it) && h('span', { class: 'pill rv-canmerge', title: t('You may merge it (your role in the project allows it)') }, icon('merge', 10), t('You can merge')),
-        it.ci && !ciBusy(it) && h('span', { class: `ci ci-${it.ci}`, title: t('CI: {state}', { state: it.ci }) }, ciIcon(it.ci), it.ci), // a running one: the pill below says it
+        it.ci && !ciBusy(it) && h('span', { class: `ci ci-${it.ci}`, title: t('CI: {state}', { state: it.ci }) }, ciIcon(it.ci), { passed: t('passed'), failed: t('failed'), running: t('running'), canceled: t('canceled') }[it.ci] || it.ci), // a running one: the pill below says it
         approvals,
         it.myApproved && h('span', { class: 'pill rv-waiting', title: t('You approved it; it is not merged yet') }, icon('check', 10), t('Approved · waiting merge')),
         it.conflicts && h('span', { class: 'pill rv-conflict', title: t('Merge conflicts: resolve them before merging') }, icon('alert', 10), t('Conflicts')),
@@ -10685,7 +10689,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
   let localRepo = !!(state.status && (it.inOpenRepo || (state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))))
   let checkout = null
   function heading() {
-    const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open')
+    const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open|state')
     const ci = d.merge?.ci || it.ci
     return h(
       'div',
@@ -10697,7 +10701,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
         h('span', { class: `mrd-state s-${d.draft && d.state === 'open' ? 'draft' : d.state}` }, stateLabel),
         d.source && h('span', { class: 'mrd-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.source)), icon('right', 12), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.target))),
         h('span', { class: 'dim' }, t('{author} · opened {ago} · {repo}', { author: d.author, ago: ago(d.created), repo: it.repo })),
-        ci && h('button', { class: `ci ci-${ci}`, title: t('See the pipeline'), onClick: () => go('pipeline') }, ciBusy({ ci }) ? h('span', { class: 'spinner sm' }) : ciIcon(ci), `CI ${ci}`),
+        ci && h('button', { class: `ci ci-${ci}`, title: t('See the pipeline'), onClick: () => go('pipeline') }, ciBusy({ ci }) ? h('span', { class: 'spinner sm' }) : ciIcon(ci), { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci] || t('CI {state}', { state: ci })),
         d.state === 'open' && d.myApproved && h('span', { class: 'pill rv-waiting' }, icon('check', 10), t('Approved · waiting merge'))
       )
     )
@@ -11237,7 +11241,7 @@ async function viewPipelinesTab() {
   )
   const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
   root.append(
-    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), updating ? t('Updating') : t('Refresh'))),
+    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), updating ? t('Updating') : t('Refresh'))),
     h('div', { class: 'rv-filters' }, h('div', { class: 'rv-search-wrap' }, icon('search', 12), search))
   )
   const list = h('div', { class: 'pipe-list' })

@@ -2,7 +2,7 @@
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
 import { SETS, scanValues } from './ui-values.mjs'
-import { r6Scan, r6Scrollers, r6ScrollTo } from './ui-r6.mjs'
+import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -581,14 +581,15 @@ try {
       }
       await page.evaluate(r6ScrollTo, 0)
       const c = (await contrast()).filter((x) => x.ratio < x.need)
-      const say = (id, what, set) => set.size && fail(`${id} ${sizeTag} · ${view}: ${what}: ${[...set].slice(0, 6).join('; ')}${set.size > 6 ? ` (+${set.size - 6})` : ''}`)
+      if (process.env.LOCALE === 'qps') { const raw = await page.evaluate(r6Untranslated); if (raw.length) fail(`R6-words ${sizeTag} · ${view}: not translated: ${raw.slice(0, 10).map((x) => `"${x}"`).join(', ')}${raw.length > 10 ? ` (+${raw.length - 10})` : ''}`) }
+      const say = (id, what, set) => process.env.LOCALE !== 'qps' && set.size && fail(`${id} ${sizeTag} · ${view}: ${what}: ${[...set].slice(0, 6).join('; ')}${set.size > 6 ? ` (+${set.size - 6})` : ''}`)
       say('R6-covered', 'centre covered', found.covered)
       say('R6-40px', 'targets under 40 px', found.small)
       say('R6-inscreen', 'outside the screen', found.outside)
       say('R6-cut', 'text cut without …', found.cut)
       say('R6-20ch', 'fewer than 20 characters shown', found.short)
       say('R6-edge', 'field edge under 3:1', found.edge)
-      if (c.length) fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
+      if (c.length && process.env.LOCALE !== 'qps') fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
     }
     const phone = VW <= 820
@@ -663,7 +664,7 @@ try {
     // item 19: the same kind looks the same in every view
     for (const [k, m] of Object.entries(kinds)) {
       const looks = Object.keys(m)
-      if (looks.length > 1) fail(`R6-samekind ${sizeTag} · ${k}: ${looks.length} looks: ${looks.map((v) => `${v} (${[...m[v]].slice(0, 2).join('; ')})`).join(' | ')}`)
+      if (looks.length > 1 && process.env.LOCALE !== 'qps') fail(`R6-samekind ${sizeTag} · ${k}: ${looks.length} looks: ${looks.map((v) => `${v} (${[...m[v]].slice(0, 2).join('; ')})`).join(' | ')}`)
       else console.log('CHECK ok R6-samekind', k, looks[0])
     }
   }

@@ -159,3 +159,37 @@ export function r6Scrollers() {
 export function r6ScrollTo(p) {
   for (const e of window.__r6s || []) e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) * p)
 }
+
+// Item 30: with the made-up language qps every translated text shows between ⟦ and ⟧. Visible text without the marks
+// that is not data from git or the server (names, messages, paths, numbers, dates, hashes) was never translated.
+export function r6Untranslated() {
+  const DATA = [
+    '.commit-row', '.ref', '.mono', 'code', 'pre', '.dv', '.md', '.md-body', '.mrd-desc', '.mrd-thread', '.mrd-body',
+    '.file-name', '.file-dir', '.rv-t', '.review-meta', '.mrd-title', '.mrd-h1', '.pc-title', '.pc-line', '.pc-id',
+    '.pipe-job-name', '.rov-title > .ellipsis', '.rov-path', '.rov-branch', '.stash-branch', '#repoName', '.branch-chip',
+    '.side-n', '#side .item', '.rv-label', '.mrd-avatar', '.mrd-person', '.pc-by', '.author', '.cf-name', '.item[data-path]',
+    '.sheet-title .mono', '.rv-repo-head > b', '.rv-repo-name', '.rv-repo-chip', '.mr-pill', '.stash-row .ellipsis', '.wt-path', '.wt-branch',
+    '.rl-msg', '.rl-ref', '.pipe-log', '.cfg-field input', '.side-chip', '.mrd-ref', '.cmp-file', '.date-float', '.col-date',
+    '[data-hash]', '[data-ref]', '.pipes-src', '.rk', '.idp-title', '.pipe-failed .dim', '.item > .grow.ellipsis', '.item:has(.stash-actions) .ellipsis', '.pipe-stage', '.pipe-job', '.pipe-head', '.rov-group', '.rov-group-head', '.mrd-labels', '.mrd-side .pill', '.sheet.dock .sheet-body', '.reflog', '.rl-row', '.stash-row', '.cfg-identity', '.pp-name', '[data-path]', '.tip', 'option', '.lang-pick', '.menu .hint', '.rov-group-name', '.rv-repo-head', '.commit-inline .inline-head .grow', '.commit-detail .kv > :not(.k):not(.kk)', '.sheet-sub', '.sheet-title .dim'
+  ].join(', ')
+  const out = new Set()
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  for (let n; (n = walker.nextNode());) {
+    const text = n.textContent.replace(/\s+/g, ' ').trim()
+    if (!text || /⟦|⟧/.test(text)) continue
+    if (!/[A-Za-z]{2,}/.test(text)) continue
+    if (/^[0-9a-f]{7,40} · [\dhms ]+$/.test(text)) continue // hash · duration // numbers, symbols, counts, times
+    const el = n.parentElement
+    if (el && el.closest('[class*="msg"], [class*="subject"], [class*="author"], [class*="date"], [class*="hash"], [class*="-name"], [class*="path"], [class*="branch"], [class*="person"], [class*="user"]')) continue
+    if (!el || el.closest(DATA) || el.closest('script, style, svg, .sr-only, [aria-hidden="true"]')) continue
+    // text inside a marked string's element (a translated sentence split by a value) counts as marked
+    if (/⟦|⟧/.test(el.textContent)) continue
+    const r = el.getBoundingClientRect()
+    if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue
+    const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || +cs.opacity < 0.05) continue
+    // data that looks like data: hashes, versions, refs, paths, emails, URLs, ages like 2d
+    if (/^(?:[0-9a-f]{7,40}|v?\d+(?:\.\d+)+|[!#]\d+|[\w.-]+\/[\w./-]+|\S+@\S+|https?:\/\/\S+|\d+[smhdwy])$/.test(text)) continue
+    out.add(text.slice(0, 40))
+  }
+  return [...out]
+}
