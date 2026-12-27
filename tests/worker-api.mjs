@@ -442,7 +442,7 @@ try {
   // denied
   deny = true
   const err = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' }).then(() => null, (e) => e)
-  ok(err && /saved Git login .* not allowed/.test(err.message) && err.data?.kind === 'git-login-denied', '401 → clear error', err?.message)
+  ok(err && /refused the saved Git login .*not signed in/.test(err.message) && err.data?.kind === 'git-login-denied', '401 → clear error', err?.message)
   deny = false
   ok(!JSON.stringify(err?.message || '').includes('TESTTOKEN'), 'token not leaked')
   // inbox

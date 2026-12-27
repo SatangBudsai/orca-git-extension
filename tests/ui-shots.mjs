@@ -508,7 +508,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -719,6 +719,85 @@ try {
     if (after === before) bad.push('made no commit')
     else if (files.join(',') !== 'src/search/sort.ts') bad.push(`committed ${files.join(', ')}`)
     if (bad.length) (checkFails.push(`R6-28: ${bad.join(', ')}`), console.log('CHECK FAIL R6-28', bad.join(', '))); else console.log('CHECK ok R6-28 commits only what was staged outside the panel')
+  }
+  // ---- round 6, item 26 (ONLY=focus): after every dialog (Escape, Cancel or confirm) and after "Save & mark resolved",
+  // the focus is back on the control that opened it, or on a sensible next one; never on the page body
+  if (want('focus')) {
+    const bad = []
+    const active = () => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body ? 'BODY' : ((a.getAttribute('aria-label') || a.textContent || a.title || a.className) + '').trim().slice(0, 30) })
+    const trial = async (label, open, close, expect) => {
+      try {
+        await open()
+        await until(() => page.$('.overlay').then(Boolean), label + ' opens', 6000)
+        await sleep(300)
+        await close()
+        await until(() => page.$('.overlay').then((o) => !o), label + ' closes', 8000)
+        await sleep(1000)
+        const a = await active()
+        if (a === 'BODY' || (expect && !expect.test(a))) bad.push(`${label}: focus on ${a}`)
+        else console.log('FOCUS ok', label, '→', a)
+      } catch (e) { bad.push(`${label}: ${e.message.split('\n')[0]}`) }
+    }
+    const focusClick = (sel, text) => page.evaluate((s, tx) => { const b = [...document.querySelectorAll(s)].find((x) => !tx || x.textContent.trim().startsWith(tx) || x.getAttribute('aria-label')?.startsWith(tx)); b?.focus(); b?.click(); return !!b }, sel, text)
+    const pressIn = (text) => page.evaluate((tx) => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim().startsWith(tx))?.click(), text)
+    const esc = () => page.keyboard.press('Escape')
+    await trial('Commands (Escape)', () => focusClick('#toolbar button', 'Commands'), esc, /Commands/)
+    await trial('New branch (Escape)', () => focusClick('#side button', 'New branch'), esc, /New branch/)
+    await trial('New branch (Cancel)', () => focusClick('#side button', 'New branch'), () => pressIn('Cancel'), /New branch/)
+    // the commit details: Branch and Checkout
+    await clickText('.commit-row', 'Merge branch')
+    await until(() => page.$('.sheet.dock').then(Boolean), 'details')
+    await sleep(600)
+    await trial('Branch from a commit (Cancel)', () => focusClick('.sheet.dock button', 'Branch'), () => pressIn('Cancel'), /Branch/)
+    await trial('Checkout a commit (Cancel)', () => focusClick('.sheet.dock button', 'Checkout'), () => pressIn('Cancel'), /Checkout/)
+    await page.keyboard.press('Escape'); await sleep(400)
+    // Settings: New profile
+    await page.click('#tabs .tab:last-child'); await sleep(1200)
+    await trial('New profile (Escape)', () => focusClick('.view button', 'New profile'), esc, /New profile/)
+    // the merge request page: Comment
+    await clickText('#tabs .tab', 'MR / PR')
+    await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list')
+    await clickText('.review-row', 'price, brand and stock')
+    await until(() => page.$('.mrd-bar').then(Boolean), 'mr page'); await sleep(800)
+    await trial('Comment (Escape)', () => focusClick('.mrd-bar button', 'Comment'), esc, /Comment/)
+    await trial('Request changes (Cancel)', () => focusClick('.mrd-bar button', 'Request changes'), () => pressIn('Cancel'), /Request changes/)
+    await page.keyboard.press('Escape'); await sleep(500)
+    // a confirmed dialog: New branch with a name (the view redraws; the focus still lands on a control)
+    await clickText('#tabs .tab', 'Graph'); await sleep(800)
+    await trial('New branch (confirm)', () => focusClick('#side button', 'New branch'), async () => { await page.keyboard.type('focus-check'); await page.keyboard.press('Enter') }, null)
+    if (bad.length) (checkFails.push(`R6-26: ${bad.join('; ')}`), console.log('CHECK FAIL R6-26', bad.join('; '))); else console.log('CHECK ok R6-26 focus comes back after every dialog tried')
+  }
+  // ---- round 6, item 27 (ONLY=keys): graph rows and the branch list with the keyboard and a screen reader
+  if (want('keys')) {
+    const bad = []
+    for (const [label, sel] of [['graph', '#main .commit-row[data-hash]'], ['branches', '#side .item']]) {
+      const info = await page.evaluate((s) => { const rows = [...document.querySelectorAll(s)]; return { n: rows.length, stops: rows.filter((r) => r.tabIndex === 0).length, roles: rows.filter((r) => r.getAttribute('role')).length, names: rows.filter((r) => (r.getAttribute('aria-label') || '').trim()).length } }, sel)
+      if (!info.n) { bad.push(`${label}: no rows`); continue }
+      if (info.stops !== 1) bad.push(`${label}: ${info.stops} Tab stops (want 1)`)
+      if (info.roles < info.n) bad.push(`${label}: ${info.n - info.roles} rows without a role`)
+      if (info.names < info.n) bad.push(`${label}: ${info.n - info.names} rows without a name`)
+      await page.evaluate((s) => [...document.querySelectorAll(s)].find((r) => r.tabIndex === 0)?.focus(), sel)
+      const first = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || '')
+      await page.keyboard.press('ArrowDown'); await sleep(300)
+      const second = await page.evaluate((s) => document.activeElement?.matches?.(s) ? document.activeElement.getAttribute('aria-label') : null, sel)
+      if (!second || second === first) bad.push(`${label}: ArrowDown does not move the focus to the next row`)
+      await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift'); await sleep(400)
+      if (!(await page.$('.menu'))) bad.push(`${label}: Shift+F10 opens no menu`)
+      await page.keyboard.press('Escape'); await sleep(300)
+      if (await page.$('.menu')) await page.keyboard.press('Escape')
+      if (label === 'graph') {
+        await page.evaluate((s) => [...document.querySelectorAll(s)].find((r) => r.tabIndex === 0)?.focus(), sel)
+        await page.keyboard.press('Enter'); await sleep(900)
+        if (!(await page.$('.sheet.dock, .commit-inline'))) bad.push('graph: Enter opens no details')
+        await page.keyboard.press('Escape'); await sleep(400)
+        // Tab from the graph bar reaches the rows (it went to the page body before)
+        await page.evaluate(() => document.querySelector('.history-bar .density-btn, .history-bar button:last-of-type')?.focus())
+        await page.keyboard.press('Tab'); await sleep(200)
+        const onRow = await page.evaluate(() => !!document.activeElement?.closest?.('.commit-row, .graph-head, #main'))
+        if (!onRow) bad.push('graph: Tab after the graph bar leaves the graph')
+      }
+    }
+    if (bad.length) (checkFails.push(`R6-27: ${bad.join('; ')}`), console.log('CHECK FAIL R6-27', bad.join('; '))); else console.log('CHECK ok R6-27 graph rows and branches: one stop, arrows, Enter, Shift+F10, names and roles')
   }
   if (want('phonefit') && VW <= 820) {
     // round 5, point 6 (run at 390x844 with the usual branch name)
@@ -972,7 +1051,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

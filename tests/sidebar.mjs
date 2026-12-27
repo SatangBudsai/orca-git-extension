@@ -2901,13 +2901,16 @@ try {
     await rowIs((r) => r.pill === 'MR !12', 'the next one shows')
     await until(() => mr.n > before, 'closing asks the host again')
     await close()
-    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'Create MR is back')
+    // no Create while the lookup it started still runs (round 6, item 24); its answer brings Create back
+    await sleep(100)
+    if ((await row()).button === 'Create MR') throw new Error('Create MR offered while the lookup runs')
     await ask({ eligible: true, kind: 'gitlab', items: stale }) // the host still lists them
+    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'Create MR is back')
     await sleep(200)
     const r = await row()
     if (r.pill !== null || r.button !== 'Create MR') throw new Error('a closed pill came back: ' + JSON.stringify(r))
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 16, title: 'c', url: 'https://gitlab.example.test/a/b/-/merge_requests/916' }, ...stale] })
-    await rowIs((r) => r.pill === '!16' && r.button === null, 'a new merge request shows its pill')
+    await rowIs((r) => r.pill === 'MR !16' && r.button === null, 'a new merge request shows its pill')
   })
   await step('branch row: nothing while pending', async () => {
     g('switch', '-qc', 'feature-y')
