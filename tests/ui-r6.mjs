@@ -7,7 +7,7 @@
 //   short    at 390 px or less: an MR title or repository name that shows fewer than 20 characters and not all of it
 export function r6Scan(opts) {
   const { phone, narrow } = opts
-  const out = { covered: [], small: [], outside: [], cut: [], short: [], edge: [] }
+  const out = { covered: [], small: [], outside: [], cut: [], short: [], edge: [], kinds: {} }
   const name = (e) => ((e.getAttribute('aria-label') || '').trim() || (e.textContent || '').replace(/\s+/g, ' ').trim() || (e.title || e.placeholder || '').trim() || e.tagName.toLowerCase() + '.' + [...e.classList].slice(0, 2).join('.')).slice(0, 32)
   const shown = (e) => {
     for (let x = e; x && x !== document.body; x = x.parentElement) {
@@ -130,7 +130,18 @@ export function r6Scan(opts) {
       if (Math.max(edge, edge2) < 3 && ratio(fill, behind) < 3) out.edge.push(`${name(e)} ${Math.max(edge, edge2).toFixed(2)}`)
     }
   }
-  for (const k of Object.keys(out)) out[k] = [...new Set(out[k])]
+  // the look of each kind, to compare across views (item 19)
+  const kind = (k, e, v) => { const m = (out.kinds[k] ||= {}); (m[v] ||= []).length < 2 && m[v].push(name(e)) }
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && shown(e) }
+  const ROWS = '.review-row, .item, .rov-row, .pipe-row, .commit-row, .cf-file'
+  // a wide transparent edge is only a larger target (phone chips): it is not part of the look
+  const tb = (c, w) => (c === 'rgba(0, 0, 0, 0)' && parseFloat(w) > 2 ? parseFloat(w) : 0)
+  const hOf = (e, cs) => Math.round(e.offsetHeight - tb(cs.borderTopColor, cs.borderTopWidth) - tb(cs.borderBottomColor, cs.borderBottomWidth))
+  if (!phone) for (const e of document.querySelectorAll('.btn.primary:not(.rov-open)')) { if (!vis(e)) continue; const cs = getComputedStyle(e); kind(e.closest(ROWS) ? 'primary button in a row' : 'primary button', e, `${hOf(e, cs)}px ${cs.fontSize}`) }
+  for (const e of document.querySelectorAll('.ref')) { if (!vis(e)) continue; kind('git ref radius', e, getComputedStyle(e).borderTopLeftRadius) }
+  for (const e of document.querySelectorAll('.pill, .count, .rv-n, .rk, .ci:not(.pipe-dot):not(.pc-dot)')) { if (!vis(e)) continue; const cs = getComputedStyle(e); kind('badge', e, `${hOf(e, cs)}px r${parseFloat(cs.borderTopLeftRadius) >= hOf(e, cs) / 2 ? 'full' : cs.borderTopLeftRadius} ${cs.fontSize} ${cs.fontWeight}`) }
+  for (const e of document.querySelectorAll('.section-head')) { if (!vis(e)) continue; const cs = getComputedStyle(e); kind('section heading', e, `${Math.round(e.getBoundingClientRect().height)}px ${cs.padding}`) }
+  for (const k of Object.keys(out).filter((k) => k !== 'kinds')) out[k] = [...new Set(out[k])]
   return out
 }
 // The scroll areas of the screen (more than a few pixels to scroll, taller than 100 px).

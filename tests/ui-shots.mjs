@@ -534,6 +534,7 @@ try {
     const fcKey = []
     const sizeTag = `${VW}x${VH} ${THEME}`
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const kinds = {} // kind → look → [views]
     const stop = async (view) => {
       await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
       await page.mouse.move(VW - 2, VH - 2)
@@ -565,6 +566,7 @@ try {
         await sleep(350)
         const r = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
         for (const k of Object.keys(found)) for (const x of r[k]) found[k].add(`${x} [${pos}]`)
+        for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
       await page.evaluate(r6ScrollTo, 0)
       const c = (await contrast()).filter((x) => x.ratio < x.need)
@@ -647,6 +649,12 @@ try {
     await until(() => page.$('.cf-hub').then(Boolean), 'conflict panel')
     await sleep(1500)
     await stop('Merge stopped with conflicts, panel open')
+    // item 19: the same kind looks the same in every view
+    for (const [k, m] of Object.entries(kinds)) {
+      const looks = Object.keys(m)
+      if (looks.length > 1) fail(`R6-samekind ${sizeTag} · ${k}: ${looks.length} looks: ${looks.map((v) => `${v} (${[...m[v]].slice(0, 2).join('; ')})`).join(' | ')}`)
+      else console.log('CHECK ok R6-samekind', k, looks[0])
+    }
   }
   if (want('phonefit') && VW <= 820) {
     // round 5, point 6 (run at 390x844 with the usual branch name)
