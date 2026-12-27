@@ -115,6 +115,13 @@ try {
   g('switch', '-q', 'feature/search-filters')
   if (process.env.LONG_BRANCH) g('switch', '-qc', 'feature/JIRA-12345-' + 'make-the-checkout-page-remember-the-chosen-shipping-option-'.repeat(2).slice(0, 81))
   if (process.env.MANY_REFS) for (let i = 1; i <= 13; i++) g('branch', 'release/2026-' + String(i).padStart(2, '0'))
+  // round 6, item 23: the big state (a 120-character branch, 60 branches, 120 changed files, a very long path)
+  const STATE = process.env.STATE || ''
+  if (STATE === 'bulk') {
+    for (let i = 1; i <= 60; i++) g('branch', `topic/${String(i).padStart(2, '0')}-` + 'a-rather-long-topic-name'.slice(0, 6 + (i % 18)))
+    g('switch', '-qc', ('feature/PROJ-98765-' + 'make-the-order-summary-show-every-discount-line-and-the-shipping-estimate-'.repeat(2)).slice(0, 120))
+    for (let i = 1; i <= 120; i++) write(`src/generated/locales/region-${String(i).padStart(3, '0')}/very/deep/folder/structure/messages-and-labels.json`, '{}\n')
+  }
   write('src/search/filters.ts', 'export const filters = {\n  price: [0, 100],\n  brand: [] as string[],\n  inStock: true\n}\n')
   write('src/search/facets.ts', 'export const facets = []\n\nexport function count(name: string) {\n  return facets.filter((f) => f === name).length\n}\n')
   write('src/search/sort.ts', 'export type Sort = "relevance" | "price-asc" | "price-desc" | "newest"\n')
@@ -131,11 +138,15 @@ try {
     { iid: 41, title: 'fix(cart): round the total to two decimals', author: 'kit', source: 'fix/cart-rounding', role: 'mine', ago: 5400 },
     { iid: 39, title: 'feat(account): order history with reorder button', author: 'mali', source: 'feature/order-history', role: 'assigned', ago: 3 * 86400 }
   ]
+  if (STATE === 'bulk') mrs[0].title = 'feat(search): ' + 'price, brand, stock, colour, size and rating filters that remember the last choice; '.repeat(2)
   const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (c) => (body += c))
     req.on('end', () => {
+      if (STATE === 'offline') return req.socket.destroy() // the server cannot be reached
+      if (STATE === 'signedout') return (res.writeHead(401, { 'Content-Type': 'application/json' }), res.end(JSON.stringify({ message: '401 Unauthorized' })))
+      if (STATE === 'loading') return // never answers: the views stay loading
       const u = new URL(req.url, 'http://x')
       const p = u.pathname.replace(/^\/api\/v4/, '')
       const send = (o, code = 200) => (res.writeHead(code, { 'Content-Type': 'application/json' }), res.end(JSON.stringify(o)))
@@ -497,7 +508,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -654,6 +665,26 @@ try {
       const looks = Object.keys(m)
       if (looks.length > 1) fail(`R6-samekind ${sizeTag} · ${k}: ${looks.length} looks: ${looks.map((v) => `${v} (${[...m[v]].slice(0, 2).join('; ')})`).join(' | ')}`)
       else console.log('CHECK ok R6-samekind', k, looks[0])
+    }
+  }
+  // ---- round 6, item 23: states (STATE=loading|offline|signedout|bulk|gitfail, ONLY=states). One picture per view,
+  // and the words each view shows, to read what is going on and what to do next.
+  if (want('states')) {
+    const tag = process.env.STATE || 'normal'
+    const words = () => page.evaluate(() => [...document.querySelectorAll('.empty, [role=status], [role=alert], .toast, .banner, .rv-error, .err, .error, .rov-err, .note, .dim.pp-note')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top < innerHeight }).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 6).join(' | '))
+    const snap = async (view) => { await sleep(2500); await page.screenshot({ path: path.join(OUT, `state-${tag}-${view}.png`) }); console.log('STATE', tag, view, '::', await words()) }
+    const tab = (t) => clickText('#tabs .tab', t)
+    if (tag === 'gitfail') {
+      execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', 'https://nowhere.invalid/acme/web.git'])
+      await page.evaluate(() => [...document.querySelectorAll('#toolbar button')].find((b) => b.dataset.op === 'fetch')?.click())
+      await sleep(4000)
+      await snap('fetch')
+    } else {
+      await snap('graph')
+      await tab('Commit'); await snap('commit')
+      await tab('MR / PR'); await snap('mr')
+      await tab('Pipelines'); await snap('pipelines')
+      await page.click('.tab-repos'); await snap('overview')
     }
   }
   if (want('phonefit') && VW <= 820) {
@@ -856,6 +887,13 @@ try {
         const chip = document.querySelector('#branchLine .branch-chip')
         const name = chip?.querySelector('.ellipsis') || chip
         if (!chip || !vis(chip) || name.getBoundingClientRect().width < 40) out.push('branch name hidden')
+        // round 6, item 15: all nine tabs in view, on at most two rows, none cut, the row never scrolls sideways
+        const tabs = [...document.querySelectorAll('#tabs .tab')].filter(vis)
+        if (tabs.length < 9) out.push(`only ${tabs.length} tabs shown`)
+        for (const e of tabs) { const b = e.getBoundingClientRect(); if (b.right > innerWidth + 0.5 || b.left < -0.5) out.push(`tab ${e.textContent.trim().slice(0, 14)} outside`); if (e.scrollWidth > e.clientWidth + 1) out.push(`tab ${e.textContent.trim().slice(0, 14)} cut`) }
+        const rows = new Set(tabs.map((e) => Math.round(e.getBoundingClientRect().top / 8)))
+        if (rows.size > 2) out.push(`tabs on ${rows.size} rows`)
+        const nav = document.querySelector('#tabs'); if (nav && nav.scrollWidth > nav.clientWidth + 1) out.push('tab row scrolls sideways')
         for (const e of items) if (e.getBoundingClientRect().right > innerWidth + 1 && !['auto', 'scroll'].includes(getComputedStyle(e.parentElement).overflowX)) out.push(`${(e.textContent || '').trim().slice(0, 14)} past the edge`)
         return out
       })
@@ -894,7 +932,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

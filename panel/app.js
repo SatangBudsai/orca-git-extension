@@ -64,6 +64,8 @@ function t(s, vars) {
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
   return out
 }
+// every loading placeholder says so in words (item 23 of round 6): the CSS shows this text above the grey bars
+document.documentElement.style.setProperty('--loading-text', JSON.stringify(t('Loading…')))
 // The language button at the top right: a globe and the language's code. The choice belongs to Git Control
 // (the plugin's own storage, and kept here for the next start), not to Orca's settings.
 function langItems() {
@@ -827,6 +829,20 @@ async function openLink(url) {
   }
 }
 /** Run an op with a spinner and error toast, then refresh. Returns the result, or undefined on failure. */
+/** Git's error text, with what to do next for the failures people meet most (round 6, item 23). */
+function gitNextStep(msg) {
+  const host = (msg.match(/(?:resolve host|unable to access 'https?:\/\/)([^/':]+)/) || [])[1]
+  const next = /Could not resolve host|unable to access|Connection (?:refused|timed out)|Failed to connect|Network is unreachable/i.test(msg)
+    ? t("Git could not reach {host}. Check the network or VPN, and the remote's address in Settings, Remotes; then try again.", { host: host || t('the server') })
+    : /Authentication failed|could not read Username|terminal prompts disabled|HTTP Basic: Access denied|403/i.test(msg)
+      ? t('The server refused your Git login. Sign in again (Settings, Servers), then try again.')
+      : /\[rejected\]|non-fast-forward|fetch first/i.test(msg)
+        ? t('The remote has commits you do not have. Pull first, then push again.')
+        : /Your local changes .* would be overwritten|commit your changes or stash them/i.test(msg)
+          ? t('Your uncommitted changes are in the way. Commit or stash them, then try again.')
+          : ''
+  return next ? `${next}\n${msg.trim().split('\n').slice(-2).join('\n')}` : msg
+}
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   const t0 = Date.now()
   setBusy(1)
@@ -846,7 +862,7 @@ const run = repoAction(async (op, args, { success, refresh = true, quiet = false
     const files = [...msg.matchAll(/CONFLICT \([^)]*\): (?:Merge conflict in )?(\S+)/g)].map((m) => m[1])
     if (!e?.refusal && (files.length || /fix conflicts and then commit|could not apply|after resolving the conflicts/i.test(msg)))
       toast(files.length > 1 ? t('{n} files changed on both sides. Pick what to keep in each, then commit.', { n: files.length }) : files.length ? t('{n} file changed on both sides. Pick what to keep in each, then commit.', { n: files.length }) : t('Some files changed on both sides. Pick what to keep in each, then commit.'), 'ok', 7000)
-    else toast(msg, 'error')
+    else toast(gitNextStep(msg), 'error')
     return undefined
   } finally {
     setBusy(-1)
@@ -4416,7 +4432,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
       const applyWholeResult = (settled) => {
         if (!settled.ok) {
           const reason = settled.val?.message || String(settled.val)
-          const transient = settled.val?.code === 'timeout' || /timed? ?out|network|could not be reached|temporar|ECONNRESET|HTTP (?:429|5\d\d)\b/i.test(reason)
+          const transient = settled.val?.code === 'timeout' || /timed? ?out|network|could not be reached|could not reach|temporar|ECONNRESET|HTTP (?:429|5\d\d)\b/i.test(reason)
           return whole.preview && transient ? retry(noteErr(reason)) : drawHunks(f, noteErr(reason))
         }
         const ans = settled.val
@@ -9609,7 +9625,10 @@ async function viewReviews() {
       h('span', { class: 'count' }, items.length)
     )
   )
-  if (!items.length)
+  // nothing came back because every server failed: say so, not "nothing open"
+  if (!items.length && (data.errors || []).length && !(data.items || []).length)
+    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then press Refresh.'))))
+  else if (!items.length)
     root.append(
       h(
         'div',
