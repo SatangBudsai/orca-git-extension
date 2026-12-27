@@ -2774,8 +2774,8 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
   .pd-bar > .pd-facts { min-height: 40px; }
   .rov-actions { margin-top: 12px; }
 }
-.rov-rv .pill { overflow: visible !important; min-width: 0; }
 .rov-rv .pill > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) { .rov-rv .pill { overflow: visible !important; min-width: 0; } }
 @media (max-width: 400px) {
   .mrd-tabs { gap: 0 !important; }
   .mrd-tabs .mrd-tab { padding: 0 8px !important; flex: 0 1 auto; min-width: 0; }

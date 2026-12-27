@@ -2782,8 +2782,8 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
   .pd-bar > .pd-facts { min-height: 40px; }
   .rov-actions { margin-top: 12px; }
 }
-.rov-rv .pill { overflow: visible !important; min-width: 0; }
 .rov-rv .pill > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) { .rov-rv .pill { overflow: visible !important; min-width: 0; } }
 @media (max-width: 400px) {
   .mrd-tabs { gap: 0 !important; }
   .mrd-tabs .mrd-tab { padding: 0 8px !important; flex: 0 1 auto; min-width: 0; }
@@ -6036,8 +6036,8 @@ function syncDock() {
   host.classList.toggle('docked', !!d)
   // a page open over a list (merge request, pipeline): the list lays out for the width still in view
   const top = state.sheets[state.sheets.length - 1]
-  // round 7, item 7: a list squeezed under 320 px is no use: the page then takes the whole width
-  if (top && !top.dock && !top.base && top.el.isConnected) { top.el.classList.remove('fill'); if (host.clientWidth - top.el.offsetWidth < 320) top.el.classList.add('fill') }
+  // round 7, item 7: a list squeezed under 220 px is no use: the page then takes the whole width
+  if (top && !top.dock && !top.base && top.el.isConnected) { top.el.classList.remove('fill'); if (host.clientWidth - top.el.offsetWidth < 220) top.el.classList.add('fill') }
   const cw = top && !top.dock && !top.base && top.el.isConnected ? top.el.offsetWidth : 0
   const cover = !DETACHED && cw > 0 && cw < host.clientWidth - 40
   host.classList.toggle('covered', cover)
@@ -15847,7 +15847,8 @@ document.addEventListener(
     if (t === tip.target) return
     hideTip()
     // round 7, item 12: none on touch, and none after a press until the pointer has left what it pressed
-    if (!t || matchMedia('(hover: none)').matches || tip.touch || tip.pressed) return
+    // ...and none for a pointer that did not move: a redraw under a resting pointer is not someone pointing at a control
+    if (!t || matchMedia('(hover: none)').matches || tip.touch || tip.pressed || Date.now() - (tip.lastMove || 0) > 600) return
     const text = auto ? t.textContent.trim() : t.getAttribute('title') ?? t.dataset.tip
     if (!text || !text.trim()) return
     t.dataset.tip = text
@@ -15873,6 +15874,7 @@ window.addEventListener('pointerdown', (e) => {
   tip.pressed = r ? { l: r.left - 2, t: r.top - 2, r: r.right + 2, b: r.bottom + 2 } : { l: e.clientX - 4, t: e.clientY - 4, r: e.clientX + 4, b: e.clientY + 4 }
 }, true)
 window.addEventListener('pointermove', (e) => {
+  tip.lastMove = Date.now()
   if (e.pointerType === 'mouse') tip.touch = false
   const p = tip.pressed
   if (p && (e.clientX < p.l || e.clientX > p.r || e.clientY < p.t || e.clientY > p.b)) tip.pressed = null

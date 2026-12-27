@@ -420,7 +420,11 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
-  const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`)
+  // on a time-out it says what the page showed instead (an intermittent "click Pipelines" on the runners)
+  const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`).catch(async (err) => {
+    const seen = await page.evaluate((s) => ({ url: location.href, n: document.querySelectorAll(s).length, texts: [...document.querySelectorAll(s)].map((x) => x.textContent.trim().slice(0, 20)).slice(0, 12), overlay: document.querySelector('.overlay')?.innerText.slice(0, 120) || '' }), sel).catch((e) => ({ error: e.message }))
+    throw new Error(`${err.message} :: ${JSON.stringify(seen)}`)
+  })
   const settle = async () => {
     await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
     await page.mouse.move(VW - 10, VH - 10)
