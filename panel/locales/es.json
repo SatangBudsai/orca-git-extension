@@ -550,6 +550,7 @@
   "Remote branch {branch}, not on this computer": "Rama remota {branch}, no está en este equipo",
   "Branch {branch}": "Rama {branch}",
   "Detached HEAD (checked out)": "HEAD desacoplado (actual)",
+  "{n} more labels": "{n} etiquetas más",
   "The checked-out commit is not in the loaded history (try All branches).": "El commit actual no está en el historial cargado (prueba con Todas las ramas).",
   "Load more": "Cargar más",
   "Stop": "Detener",

@@ -1,6 +1,7 @@
 // UI review pictures: the same made-up project as screenshots.mjs (fake GitLab, fake Orca), one PNG per view.
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
+import { SETS, scanValues } from './ui-values.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -112,6 +113,7 @@ try {
   // the checked-out branch: search filters, with changes still being made
   g('switch', '-q', 'feature/search-filters')
   if (process.env.LONG_BRANCH) g('switch', '-qc', 'feature/JIRA-12345-' + 'make-the-checkout-page-remember-the-chosen-shipping-option-'.repeat(2).slice(0, 81))
+  if (process.env.MANY_REFS) for (let i = 1; i <= 13; i++) g('branch', 'release/2026-' + String(i).padStart(2, '0'))
   write('src/search/filters.ts', 'export const filters = {\n  price: [0, 100],\n  brand: [] as string[],\n  inStock: true\n}\n')
   write('src/search/facets.ts', 'export const facets = []\n\nexport function count(name: string) {\n  return facets.filter((f) => f === name).length\n}\n')
   write('src/search/sort.ts', 'export type Sort = "relevance" | "price-asc" | "price-desc" | "newest"\n')
@@ -325,7 +327,10 @@ try {
       return { error: e.message }
     }
   })
-  const REPO = repo.replace(/\\/g, '/')
+  // EMPTY_REPO=1: a fresh repository with no commits, for the empty-repository picture
+  const emptyRepo = process.env.EMPTY_REPO && path.join(code, 'new-app')
+  if (emptyRepo) (mkdirSync(emptyRepo, { recursive: true }), execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: emptyRepo }), writeFileSync(path.join(emptyRepo, 'README.md'), '# new-app\n'))
+  const REPO = (emptyRepo || repo).replace(/\\/g, '/')
   await page.evaluateOnNewDocument((repoPath, theme, loc) => {
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.classList.add('dark')
@@ -473,6 +478,7 @@ try {
   }
   const shot = async (name) => {
     if (process.env.EVAL_VIEW) console.log("EVAL_VIEW", name, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
+    if (process.env.SCAN_VIEW) console.log('SCAN_VIEW', name, JSON.stringify(await page.evaluate(scanValues, SETS)))
     await settle()
     // the picture first: measuring focus moves focus (and scrolls a sideways row to the focused button)
     await page.screenshot({ path: path.join(OUT, `${name}.png`) })
@@ -497,11 +503,23 @@ try {
   const density = {}
 
   await page.goto('http://gitx.test/tab.html', { waitUntil: 'domcontentloaded' })
-  await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
+  if (emptyRepo) {
+    await until(() => page.$('.empty').then(Boolean), 'empty repository view')
+    await sleep(1200)
+    await shot('empty-repo')
+    if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 })
+    await sleep(800)
+    await shot('empty-repo-phone')
+    throw Object.assign(new Error('done'), { emptyDone: true })
+  }
+  await until(() => page.$eval('.commit-row', (r) => r.length > 8), 'graph')
   await page.evaluate(() => localStorage.clear())
   await sleep(800)
   density.graph = await capacity('.commit-row')
   if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
+  if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
+  if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
   if (want('checks')) {
     // round 4 checks: each pushes a failure; the run exits 1 if any failed
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
@@ -827,8 +845,7 @@ try {
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ theme: THEME, size: [VW, VH], density, contrast: report }, null, 1))
   for (const [k, v] of Object.entries(report)) console.log('CONTRAST', k, v.texts, 'texts,', v.failing, 'below,', 'min', v.min.toFixed(2), '| focus', JSON.stringify(v.focus))
 } catch (e) {
-  console.log('FAILED', e.stack)
-  process.exitCode = 1
+  if (!e.emptyDone) (console.log('FAILED', e.stack), (process.exitCode = 1))
 } finally {
   await browser?.close()
   try { rmSync(root, { recursive: true, force: true }); rmSync(aiDir, { recursive: true, force: true }) } catch {}

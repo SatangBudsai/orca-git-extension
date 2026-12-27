@@ -550,6 +550,7 @@
   "Remote branch {branch}, not on this computer": "원격 브랜치 {branch}, 이 컴퓨터에는 없음",
   "Branch {branch}": "브랜치 {branch}",
   "Detached HEAD (checked out)": "분리된 HEAD (체크아웃됨)",
+  "{n} more labels": "라벨 {n}개 더",
   "The checked-out commit is not in the loaded history (try All branches).": "체크아웃된 커밋이 불러온 기록에 없습니다 (모든 브랜치로 시도해 보세요).",
   "Load more": "더 불러오기",
   "Stop": "중지",

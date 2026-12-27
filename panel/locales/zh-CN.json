@@ -550,6 +550,7 @@
   "Remote branch {branch}, not on this computer": "远程分支 {branch}，不在此计算机上",
   "Branch {branch}": "分支 {branch}",
   "Detached HEAD (checked out)": "分离 HEAD（已签出）",
+  "{n} more labels": "另外 {n} 个标签",
   "The checked-out commit is not in the loaded history (try All branches).": "已签出的提交不在已加载的历史记录中（请尝试“所有分支”）。",
   "Load more": "加载更多",
   "Stop": "停止",

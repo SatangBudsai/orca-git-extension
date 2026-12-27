@@ -550,6 +550,7 @@
   "Remote branch {branch}, not on this computer": "Remote branch {branch} ไม่มีในเครื่องนี้",
   "Branch {branch}": "Branch {branch}",
   "Detached HEAD (checked out)": "Detached HEAD (checkout อยู่)",
+  "{n} more labels": "อีก {n} ป้าย",
   "The checked-out commit is not in the loaded history (try All branches).": "Commit ที่ checkout อยู่ไม่อยู่ในประวัติที่โหลด (ลอง ทุก branch)",
   "Load more": "โหลดเพิ่ม",
   "Stop": "หยุด",

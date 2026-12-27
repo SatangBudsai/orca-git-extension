@@ -1588,7 +1588,7 @@ try {
     const staged = '#main [data-path="f1.txt"][data-staged="1"]'
     try {
       await page.click('#main [data-path="f1.txt"]')
-      await until(() => page.$('.sheet .hunk-btn'), 'hunk actions')
+      await until(() => page.$('.sheet .hunk-btn, .sheet [aria-label="Stage file"]'), 'stage actions')
       handlers.git = async (input) => {
         const answer = await git(input)
         if (input.op === 'status' && !waiting) {
@@ -1600,7 +1600,7 @@ try {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await until(() => waiting, 'old status held')
       // A hovered button temporarily moves its title to data-tip.
-      await page.$$eval('.sheet .hunk-btn', (buttons) => buttons.find((b) => b.textContent.trim() === 'Stage').click())
+      await page.$$eval('.sheet .hunk-btn, .sheet [aria-label="Stage file"]', (buttons) => (buttons.find((b) => b.textContent.trim() === 'Stage') || buttons[0]).click())
       await until(() => page.$(staged), 'staged file drawn before old status returns', 2000)
       release()
       await new Promise((r) => setTimeout(r, 150))
@@ -1724,7 +1724,7 @@ try {
       handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : counted(input))
       await visitTab('History')
       await until(() => page.$('#main .commit-row [data-ref="heads/side"]'), 'label of the other branch')
-      await until(async () => (await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // again when the rows were drawn anew under it
+      await until(async () => (await page.evaluate(() => { const p = document.querySelector('#main .commit-row [data-ref="heads/side"]')?.closest('.ref-more-pop'); if (p?.hidden) p.previousSibling.click() }), await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // three or more labels: open "+N" first // again when the rows were drawn anew under it
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /side.*→ main/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
       await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
       await until(() => merges.length, 'merge asked for')

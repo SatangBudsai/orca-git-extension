@@ -2387,6 +2387,9 @@ function renderHeader() {
   const tbKeep = $('#toolbar')?.scrollLeft || 0 // a toolbar scrolled by hand stays where it was
   const tb = clear($('#toolbar'))
   const dis = !state.repo || !st
+  // An empty repository (no commit yet): only what can work is offered; Pull, Push, Stash and Undo need a commit.
+  const unborn = !!st && !st.oid && !!st.branch
+  document.body.classList.toggle('unborn', unborn)
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
   const phoneLbl = (b, text) => (b.append(h('span', { class: 'tb-label tb-phone' }, text)), b) // only phones show it
   const lbl = (b, text) => (b.append(h('span', { class: 'tb-label' }, text)), b) // narrow screens hide it, except on a button with work waiting
@@ -2405,13 +2408,13 @@ function renderHeader() {
   const sep = () => IN_TAB && h('span', { class: 'tb-sep' })
   append(tb, [
     lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis }), t('Fetch')),
-    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
-    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis || unborn }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
-    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || !st0.files?.length }), t('Stash')),
+    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length }), t('Stash')),
     sep(),
     phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview }), t('Refresh')),
-    phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis }), t('Undo')),
+    phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn }), t('Undo')),
     IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis }), t('Actions')),
     !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
     langPicker()
@@ -5955,7 +5958,7 @@ function graphHead(hasGraph) {
 }
 
 /** Ref labels. With a lane, branch labels take that lane's colour, as in VS Code's Git Graph. */
-function refPills(refs, lane) {
+function refPills(refs, lane, { collapse = false } = {}) {
   const out = []
   const style = lane == null ? null : { '--lane': laneColor(lane) }
   const lanePill = (el) => {
@@ -6020,8 +6023,24 @@ function refPills(refs, lane) {
     } else out.push(withRemotes(pill('', 'branch', r, t('Branch {branch}', { branch: r })), r))
   }
   if (detached && !marked) out.push(pill('head current', 'current', 'HEAD', t('Detached HEAD (checked out)')))
+  // In a list row, three or more labels are the first one and "+N"; the button opens the rest, each still a working label.
+  if (collapse && out.length > 2) {
+    const rest = out.splice(1)
+    const pop = h('span', { class: 'ref-more-pop', hidden: true, role: 'group', 'aria-label': t('{n} more labels', { n: rest.length }) }, rest)
+    const b = h('button', { type: 'button', class: 'ref ref-more', title: rest.map((x) => x.textContent).join('\n'), 'aria-label': t('{n} more labels', { n: rest.length }), 'aria-expanded': 'false', onClick: (e) => {
+      e.stopPropagation()
+      const open = pop.hidden
+      document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') })
+      pop.hidden = !open
+      b.setAttribute('aria-expanded', String(open))
+      if (open) { const rc = b.getBoundingClientRect(); pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)) + 'px'; pop.style.top = (rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4) + 'px' }
+    } }, `+${rest.length}`)
+    out.push(h('span', { class: 'ref-more-wrap' }, b, pop))
+  }
   return out
 }
+document.addEventListener('click', (e) => { if (!e.target.closest?.('.ref-more-wrap')) document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') }) })
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') }) })
 
 /**
  * Every reset of the list (repo, Branch/All, search, mode, an operation that rewrote history) bumps
@@ -6355,7 +6374,7 @@ async function viewHistory() {
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
-              h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
+              h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null, { collapse: true }), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
               h('div', { class: 'col-author ellipsis', title: c.email }, marked(c.author, H.search)),
               h('div', { class: 'col-date', title: fullDate(c.time) }, new Date(c.time * 1000).toLocaleString(LANG, { dateStyle: 'medium', timeStyle: 'short' })),
               h('div', { class: 'col-hash mono' }, H.search && c.hash.toLowerCase().startsWith(H.search.toLowerCase()) ? marked(c.hash.slice(0, Math.max(7, H.search.length)), H.search) : c.hash.slice(0, 7)),
@@ -6364,7 +6383,7 @@ async function viewHistory() {
           : h(
               'div',
               { class: 'commit-text' },
-              h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c)),
+              h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null, { collapse: true }), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c)),
               h('div', { class: 'commit-meta', title: fullDate(c.time) }, marked(c.author, H.search), ` · ${ago(c.time)} · `, h('span', { class: 'mono' }, c.hash.slice(0, 7)))
             )
       )
@@ -7146,7 +7165,7 @@ async function showBranchLog(ref) {
         h(
           'div',
           { class: 'commit-text' },
-          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's' }, c.subject)),
+          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null, { collapse: true }), h('span', { class: 's' }, c.subject)),
           h('div', { class: 'commit-meta' }, `${c.author} · ${ago(c.time)} · ${c.hash.slice(0, 7)}`)
         )
       )
@@ -7855,7 +7874,7 @@ function commitList(commits, { graph = true } = {}) {
         h(
           'div',
           { class: 'commit-text' },
-          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null), h('span', { class: 's', title: c.subject }, c.subject)),
+          h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null, { collapse: true }), h('span', { class: 's', title: c.subject }, c.subject)),
           h('div', { class: 'commit-meta' }, `${c.author} · ${ago(c.time)} · `, h('span', { class: 'mono' }, c.hash.slice(0, 7)))
         )
       )
@@ -10840,7 +10859,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     // While the box is out of view a sticky bar repeats its state with Approve and Merge; it hides once the box shows.
     const stick = w && h('div', { class: 'mrd-sticky', hidden: true, role: 'region', 'aria-label': t('Merge') },
       h('span', { class: 'grow ellipsis' }, [...w.querySelectorAll('.mrw-row')].map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''),
-      [...w.querySelectorAll('.mrw-approve, .mrw-merge-btn')].filter((b) => !b.disabled).map((b) => h('button', { class: b.className, onClick: () => b.click() }, b.textContent)))
+      [...w.querySelectorAll('.mrw-approve, .mrw-merge-btn')].filter((b) => !b.disabled).map((b) => h('button', { class: 'btn sm mrd-sticky-btn' + (b.classList.contains('primary') ? ' primary' : ''), onClick: () => b.click() }, b.textContent)))
     if (stick && stick.querySelector('button') && 'IntersectionObserver' in window) {
       const io = new IntersectionObserver(([e]) => { stick.hidden = e.isIntersecting || !w.isConnected; if (!w.isConnected) io.disconnect() }, { threshold: 0.2 })
       requestAnimationFrame(() => io.observe(w))

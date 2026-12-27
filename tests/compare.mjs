@@ -393,11 +393,10 @@ try {
   await until(() => page.$('.dv .dv-hunk'), 'work.txt diff rendered')
   // a status refresh can load the diff again, showing placeholders for a moment: read the buttons once they are there
   const readHunkButtons = () => page.$$eval('.dv .dv-hunk .hunk-btn', (bs) => bs.map((b) => b.textContent.trim()))
-  const hunkButtons = await until(async () => {
-    const bs = await readHunkButtons()
-    return bs.length ? bs : null
-  }, 'work.txt hunk buttons').catch(() => readHunkButtons())
-  check(eq(hunkButtons, ['Discard', 'Stage']), 'baseline: unstaged file in Changes tab has per-hunk buttons', JSON.stringify(hunkButtons))
+  // one file with one hunk: the header's whole-file pair is the only Discard / Stage (round 5, decision 7)
+  await until(() => page.$('[aria-label="Stage file"], [title="Stage file"], [data-tip="Stage file"]'), 'work.txt whole-file Stage')
+  const hunkButtons = await readHunkButtons()
+  check(eq(hunkButtons, []), 'baseline: unstaged one-hunk file shows no hunk-row buttons beside the whole-file pair', JSON.stringify(hunkButtons))
 
   // ---- Task 2.1: Compare button, remembered mode, narrow fallback ----
   await openTab('Stash')
@@ -877,8 +876,8 @@ try {
 
     // Switch to Unified, click Stage (reload with keep2.txt still present), switch back to Compare
     await clickText('.dv-bar .segmented button', 'Unified')
-    await until(() => page.$('.dv .hunk-btn'), 'hunk buttons visible in Unified')
-    await clickText('.dv .hunk-btn', 'Stage')
+    await until(() => page.$('.dv .hunk-btn, [aria-label="Stage file"]'), 'hunk buttons visible in Unified')
+    await page.$$eval('.dv .hunk-btn, [aria-label="Stage file"]', (bs) => (bs.find((b) => b.textContent.trim() === 'Stage') || bs[0]).click())
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #1')
@@ -889,8 +888,8 @@ try {
     // Switch to Unified, change reload patch so keep2.txt is gone, click Stage, switch back to Compare
     activePatch = twoFilePatchB
     await clickText('.dv-bar .segmented button', 'Unified')
-    await until(() => page.$('.dv .hunk-btn'), 'hunk buttons visible before reload #2')
-    await clickText('.dv .hunk-btn', 'Stage')
+    await until(() => page.$('.dv .hunk-btn, [aria-label="Stage file"]'), 'hunk buttons visible before reload #2')
+    await page.$$eval('.dv .hunk-btn, [aria-label="Stage file"]', (bs) => (bs.find((b) => b.textContent.trim() === 'Stage') || bs[0]).click())
     await sleep(150)
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.cmp-list'), 'returned to Compare after Stage reload #2')
@@ -905,13 +904,13 @@ try {
     await until(() => page.$('.dv.cmp .cmp-panes'), 'work.txt opened in Compare for 2.3')
     const cmpHunkBtns = await page.$$eval('.dv .hunk-btn', (bs) => bs.length)
     await clickText('.dv-bar .segmented button', 'Unified')
-    await until(() => page.$('.dv .hunk-btn'), 'hunk buttons back in Unified')
+    await until(() => page.$('.dv:not(.cmp) .dv-hunk'), 'Unified back')
     const uniHunkBtns = await page.$$eval('.dv .hunk-btn', (bs) => bs.map((b) => b.textContent.trim()))
     await clickText('.dv-bar .segmented button', 'Compare')
     await until(() => page.$('.dv.cmp'), 'back to Compare')
     check(
-      cmpHunkBtns === 0 && eq(uniHunkBtns, ['Discard', 'Stage']),
-      '2.3: no per-hunk buttons in Compare, restored in Unified',
+      cmpHunkBtns === 0 && eq(uniHunkBtns, []),
+      '2.3: no per-hunk buttons in Compare, nor in Unified for a one-hunk file (the header pair does it)',
       JSON.stringify({ cmpHunkBtns, uniHunkBtns })
     )
 

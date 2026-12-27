@@ -550,6 +550,7 @@
   "Remote branch {branch}, not on this computer": "リモートブランチ {branch} (このコンピューターにはありません)",
   "Branch {branch}": "ブランチ {branch}",
   "Detached HEAD (checked out)": "デタッチ HEAD (チェックアウト中)",
+  "{n} more labels": "他 {n} 個のラベル",
   "The checked-out commit is not in the loaded history (try All branches).": "チェックアウト中のコミットは読み込まれた履歴にありません (「すべてのブランチ」を試してください)。",
   "Load more": "さらに読み込む",
   "Stop": "停止",
