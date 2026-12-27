@@ -1724,7 +1724,7 @@ try {
       handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : counted(input))
       await visitTab('History')
       await until(() => page.$('#main .commit-row [data-ref="heads/side"]'), 'label of the other branch')
-      await until(async () => (await page.evaluate(() => { const p = document.querySelector('#main .commit-row [data-ref="heads/side"]')?.closest('.ref-more-pop'); if (p?.hidden) p.previousSibling.click() }), await page.click('#main .commit-row [data-ref="heads/side"]', { button: 'right' }), page.$('.menu button')), 'menu of the label') // three or more labels: open "+N" first // again when the rows were drawn anew under it
+      await until(async () => (await page.evaluate(() => { const p = document.querySelector('#main .commit-row [data-ref="heads/side"]')?.closest('.ref-more-pop'); if (p?.hidden) p.previousSibling.click() }), await page.evaluate(() => { const l = document.querySelector('#main .commit-row [data-ref="heads/side"]'); const r = l.getBoundingClientRect(); l.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })) }), page.$('.menu button')), 'menu of the label') // three or more labels: open "+N" first, then right-click the label in its list // again when the rows were drawn anew under it
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /side.*→ main/.test(x.textContent)); b?.click(); return !!b }), 'merge from the label')
       await until(() => page.evaluate(() => { const b = document.querySelector('form.dialog .btn.primary'); b?.click(); return !!b }), 'merge dialog')
       await until(() => merges.length, 'merge asked for')

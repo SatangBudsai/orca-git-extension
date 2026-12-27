@@ -6034,7 +6034,7 @@ function refPills(refs, lane, { collapse = false } = {}) {
       pop.hidden = !open
       b.setAttribute('aria-expanded', String(open))
       // the row drops its paint containment first (content-visibility clips fixed children), then the list is placed
-      if (open) { const row = b.closest('.commit-row'); if (row) (row.style.contentVisibility = 'visible'), (row.style.contain = 'none'); const rc = b.getBoundingClientRect(); pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)) + 'px'; pop.style.top = (rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4) + 'px' }
+      if (open) { const row = b.closest('.commit-row'); if (row) (row.style.contentVisibility = 'visible'), (row.style.contain = 'none'); const rc = b.getBoundingClientRect(); const x = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)), y = rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4; pop.style.left = x + 'px'; pop.style.top = y + 'px'; const pr = pop.getBoundingClientRect(); if (Math.abs(pr.left - x) > 0.5 || Math.abs(pr.top - y) > 0.5) (pop.style.left = 2 * x - pr.left + 'px'), (pop.style.top = 2 * y - pr.top + 'px') /* an ancestor with a transform holds fixed children: correct by what it moved */ }
     } }, `+${rest.length}`)
     out.push(h('span', { class: 'ref-more-wrap' }, b, pop))
   }
