@@ -2,6 +2,7 @@
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
 import { SETS, scanValues } from './ui-values.mjs'
+import { r6Scan, r6Scrollers, r6ScrollTo } from './ui-r6.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -172,7 +173,12 @@ try {
             { system: true, body: 'added 3 commits', author: { username: 'mali' } },
             { body: 'Nice. The counts make the filters much easier to trust.', author: { username: 'niran' }, created_at: iso(86400) },
             { body: 'Could the brand list be sorted by result count instead of A–Z?', author: { username: 'niran' }, created_at: iso(20000), position: { new_path: 'src/search/facets.ts', new_line: 4 } },
-            { body: 'Good idea, done in the latest commit.', author: { username: 'mali' }, created_at: iso(7200) }
+            { body: 'Good idea, done in the latest commit.', author: { username: 'mali' }, created_at: iso(7200) },
+            { body: 'Checked on a small screen too: the filter chips wrap nicely.', author: { username: 'kit' }, created_at: iso(6000) },
+            { body: 'Should the price slider remember the last range?', author: { username: 'mali' }, created_at: iso(5100) },
+            { body: 'Yes, it is in the URL with the rest.', author: { username: 'kit' }, created_at: iso(4200) },
+            { body: 'Tests pass locally; waiting for the pipeline.', author: { username: 'mali' }, created_at: iso(3300) },
+            { body: 'Looks good to me after the last change.', author: { username: 'kit' }, created_at: iso(2400) }
           ])
         if (sub === '/commits')
           return send([
@@ -491,7 +497,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -520,6 +526,128 @@ try {
   if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
   if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
   if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
+  // ---- round 6: the tour of every screen (ONLY=tour). Each stop is checked at the top, middle and end of its scroll
+  // areas (ui-r6.mjs) and for contrast; with FC_PREFIX=d|p it also saves neutral pictures and their key (first-click tests).
+  if (want('tour')) {
+    const FCP = process.env.FC_PREFIX
+    let fcN = +(process.env.FC_START || 1)
+    const fcKey = []
+    const sizeTag = `${VW}x${VH} ${THEME}`
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const stop = async (view) => {
+      await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
+      await page.mouse.move(VW - 2, VH - 2)
+      await sleep(900)
+      if (FCP) {
+        const file = `${FCP}${String(fcN++).padStart(2, '0')}.png`
+        await page.screenshot({ path: path.join(OUT, file) })
+        const controls = await page.evaluate(() => {
+          const out = []
+          for (const e of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=option], [role=button], .ref[data-ref], .commit-row, .review-row, .pipe-row, .rov-row, .item[data-path]')) {
+            const r = e.getBoundingClientRect()
+            if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue
+            const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity === 0) continue
+            const cx = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
+            const t = document.elementFromPoint(cx, cy); if (!t || !(t === e || e.contains(t) || t.contains(e))) continue
+            const name = ((e.getAttribute('aria-label') || '').trim() || (e.textContent || '').replace(/\s+/g, ' ').trim() || (e.title || e.dataset.tip || e.placeholder || e.value || '').trim()).slice(0, 80)
+            out.push([name || '(' + e.tagName.toLowerCase() + ')', Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)])
+          }
+          return out
+        })
+        fcKey.push({ file, view, controls })
+        writeFileSync(path.join(OUT, `key-${FCP}.json`), JSON.stringify(fcKey, null, 1))
+      }
+      const n = await page.evaluate(r6Scrollers)
+      const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set() }
+      for (const [pos, p] of [['top', 0], ['middle', 0.5], ['end', 1]]) {
+        if (pos !== 'top' && !n) break
+        await page.evaluate(r6ScrollTo, p)
+        await sleep(350)
+        const r = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
+        for (const k of Object.keys(found)) for (const x of r[k]) found[k].add(`${x} [${pos}]`)
+      }
+      await page.evaluate(r6ScrollTo, 0)
+      const c = (await contrast()).filter((x) => x.ratio < x.need)
+      const say = (id, what, set) => set.size && fail(`${id} ${sizeTag} · ${view}: ${what}: ${[...set].slice(0, 6).join('; ')}${set.size > 6 ? ` (+${set.size - 6})` : ''}`)
+      say('R6-covered', 'centre covered', found.covered)
+      say('R6-40px', 'targets under 40 px', found.small)
+      say('R6-inscreen', 'outside the screen', found.outside)
+      say('R6-cut', 'text cut without …', found.cut)
+      say('R6-20ch', 'fewer than 20 characters shown', found.short)
+      say('R6-edge', 'field edge under 3:1', found.edge)
+      if (c.length) fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
+      console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
+    }
+    const phone = VW <= 820
+    const tab = (t) => clickText('#tabs .tab', t)
+    await stop('Graph, no commit selected')
+    await clickText('.commit-row', 'Merge branch')
+    await until(() => phone ? page.evaluate(() => document.body.innerText.includes('payment.ts')) : page.$eval('.sheet.dock', (e) => e.textContent.includes('payment')).catch(() => false), 'details')
+    await sleep(800)
+    await stop('Graph, a commit selected')
+    await page.keyboard.press('Escape'); await sleep(400)
+    await tab('Commit')
+    await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
+    await sleep(800)
+    await stop('Commit tab, 3 changed files, none staged')
+    await page.evaluate(() => [...document.querySelectorAll('.changes-list .item')].find((x) => x.textContent.includes('sort.ts'))?.querySelector('button[title^="Stage"], button[aria-label^="Stage"]')?.click())
+    await until(() => page.$('.changes-list .item[data-staged="1"]').then(Boolean), 'staged', 8000).catch(() => console.log('TOUR note: staged marker not found'))
+    await sleep(800)
+    await stop('Commit tab, one file staged')
+    await tab('MR / PR')
+    await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list')
+    await sleep(800)
+    await stop('MR / PR list')
+    await clickText('.review-row', 'price, brand and stock')
+    await until(() => page.$eval('.mr-detail .mrd-thread', (t) => t.textContent.includes('sorted by result count')).catch(() => false), 'mr detail')
+    await sleep(1000)
+    await stop('Merge request that may be approved')
+    await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
+    await sleep(600)
+    if (FCP) await stop('Merge request scrolled, box out of view')
+    await page.keyboard.press('Escape'); await sleep(500)
+    await tab('Pipelines')
+    await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines')
+    await sleep(800)
+    await stop('Pipelines list with a failed pipeline')
+    await page.evaluate(() => [...document.querySelectorAll('.pipe-list .pipe-row')].find((r) => /fail/i.test(r.className + r.textContent))?.click())
+    await until(() => page.$('.pipe-failed').then(Boolean), 'failed pipeline')
+    await sleep(1000)
+    await stop('An opened failed pipeline')
+    await page.keyboard.press('Escape'); await sleep(500)
+    await page.click('.tab-repos')
+    await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview')
+    await sleep(2000)
+    await stop('Repo Overview')
+    await page.click('#tabs .tab:last-child')
+    await until(() => page.$('.cfg-field').then(Boolean), 'settings')
+    await sleep(800)
+    await stop('Settings')
+    await tab('Commit'); await sleep(800)
+    await page.evaluate(() => [...document.querySelectorAll('#toolbar button')].find((b) => b.dataset.op === 'stash')?.click())
+    await sleep(700)
+    await page.evaluate(() => [...document.querySelectorAll('.overlay button, .dialog button')].find((b) => /^Stash/.test(b.textContent.trim()))?.click())
+    await sleep(1500)
+    await tab('Stash')
+    await until(() => page.$$eval('.changes-list .item, .stash-row, .item:has(.stash-actions)', (r) => r.length >= 1), 'stash', 8000).catch(() => console.log('TOUR note: stash list empty'))
+    await sleep(800)
+    await stop('Stash tab with one stash')
+    await tab('Worktrees'); await sleep(1500)
+    await stop('Worktrees')
+    await tab('Reflog'); await sleep(1500)
+    if (!FCP) await stop('Reflog')
+    await page.click('.tab-repos')
+    await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview again')
+    await sleep(1500)
+    await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+    await until(() => page.$('.op-banner').then(Boolean), 'conflict banner')
+    await sleep(1500)
+    await stop('Merge stopped with conflicts, panel closed')
+    await page.evaluate(() => [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent))?.click())
+    await until(() => page.$('.cf-hub').then(Boolean), 'conflict panel')
+    await sleep(1500)
+    await stop('Merge stopped with conflicts, panel open')
+  }
   if (want('phonefit') && VW <= 820) {
     // round 5, point 6 (run at 390x844 with the usual branch name)
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
@@ -758,7 +886,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
