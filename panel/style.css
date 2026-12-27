@@ -2384,3 +2384,8 @@ body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lea
 .pc-head { text-transform: none; letter-spacing: 0; font-size: var(--text-xs); }
 .pc-status { gap: 4px; }
 .pc-time { white-space: nowrap; }
+/* Settings: one-line labels (full text in the tooltip), the Git key as a small hint under the field */
+.idp-now:empty { display: none; }
+.cfg-field > label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cfg-field .cfg-key { font-size: var(--text-2xs); color: var(--text-subtle); }
+.form > .field.cfg-field::before { content: none; }

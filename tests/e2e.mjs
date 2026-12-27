@@ -700,15 +700,15 @@ await step('sets a repository-only user name in Settings', async () => {
   await tab('Settings')
   await clickText('.segmented button', 'This repository')
   await until(() => page.evaluate(() => document.querySelector('.segmented button.on')?.textContent === 'This repository' && !document.querySelector('.view.pending') && document.body.textContent.includes('overrides global')), 'repository scope loaded')
-  await until(() => page.evaluate(() => [...document.querySelectorAll('.field label')].some((l) => l.textContent.includes('user.name'))), 'identity fields')
+  await until(() => page.evaluate(() => [...document.querySelectorAll('.field .cfg-key')].some((l) => l.textContent === 'user.name')), 'identity fields')
   await page.evaluate(() => {
-    const f = [...document.querySelectorAll('.field')].find((x) => x.querySelector('label')?.textContent.includes('user.name'))
+    const f = [...document.querySelectorAll('.field')].find((x) => x.querySelector('.cfg-key')?.textContent === 'user.name')
     const i = f.querySelector('input')
     i.value = 'E2E Person'
     i.dispatchEvent(new Event('input', { bubbles: true }))
   })
   const before = await page.evaluate(() => {
-    const f = [...document.querySelectorAll('.field')].find((x) => x.querySelector('label')?.textContent.includes('user.name'))
+    const f = [...document.querySelectorAll('.field')].find((x) => x.querySelector('.cfg-key')?.textContent === 'user.name')
     const b = [...document.querySelectorAll('.form .btn.primary')].map((x) => x.textContent + (x.disabled ? '(disabled)' : ''))
     return { value: f?.querySelector('input')?.value, buttons: b, editing: !!document.querySelector('.view[data-editing]') }
   })

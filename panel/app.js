@@ -7609,7 +7609,7 @@ async function identityProfiles(globalP, localP) {
       state.repo
         ? cur.local.name || cur.local.email
           ? [t('This repository commits as '), h('b', null, `${cur.local.name} <${cur.local.email}>`), t(' (its own setting). '), h('button', { class: 'link-btn', onClick: useGlobalHere }, t('Use the global identity instead'))] // i18n: sentence split around the identity
-          : [t('This repository uses the global identity '), h('b', null, cur.global.name ? `${cur.global.name} <${cur.global.email}>` : t('(not set)')), t('.')]
+          : null // the global identity: the card below already says Global and that commits use it
         : [t('Global identity: '), h('b', null, cur.global.name ? `${cur.global.name} <${cur.global.email}>` : t('(not set)'))]
     ),
     list.length ? h('div', { class: 'idp-list' }, list.map(card)) : h('div', { class: 'dim idp-empty' }, t('No profiles yet. Add one with +, then switch with one click.'))
@@ -7696,7 +7696,9 @@ async function viewSettings() {
       })
     el.value = cur
     inputs[f.key] = { el, cur }
-    form.append(h('div', { class: 'field' }, h('label', null, f.label, h('span', { class: 'dim mono', style: { marginLeft: '6px', fontSize: '10px' } }, f.key)), el))
+    // one-line label (full text in its tooltip), the field, and the Git key as a small hint under it
+    el.id ||= 'cfg-' + f.key.replace(/\W+/g, '-')
+    form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'ellipsis', title: f.label, for: el.id }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
   }
   form.append(
     h(
