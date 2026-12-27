@@ -5407,7 +5407,10 @@ const TABS = [
 ].filter(([id]) => !(IN_TAB && id === 'branches')) // the tab shows branches in its sidebar
 function renderTabs() {
   const keep = $('#tabs')?.scrollLeft || 0 // emptying the row resets its scroll
-  const nav = clear($('#tabs'))
+  // a tab that has the focus keeps it through the redraw (its button is replaced): by its place in the row
+  const old = $('#tabs')
+  const hadFocus = old ? [...old.querySelectorAll('.tab')].indexOf(document.activeElement) : -1
+  const nav = clear(old)
   const st = state.status
   for (const [id, label, ic] of TABS) {
     const count = id === 'changes' ? st?.files.length : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
@@ -5437,6 +5440,7 @@ function renderTabs() {
   nav.setAttribute('aria-label', t('Views'))
   for (const b of nav.querySelectorAll('.tab')) { const on = b.classList.contains('active'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1 }
   if (!nav.querySelector('.tab[tabindex="0"]')) nav.querySelector('.tab')?.setAttribute('tabindex', '0')
+  if (hadFocus >= 0) nav.querySelectorAll('.tab')[hadFocus]?.focus({ preventScroll: true })
   if (!nav.dataset.keys) {
     nav.dataset.keys = '1'
     nav.addEventListener('keydown', (e) => {

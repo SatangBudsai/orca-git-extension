@@ -526,6 +526,7 @@ try {
   })
   const density = {}
 
+  if (process.env.CPU_SLOW) await page.emulateCPUThrottling(+process.env.CPU_SLOW) // like a slow CI runner
   await page.goto(process.env.SIDE ? 'http://gitx.test/index.html' : 'http://gitx.test/tab.html', { waitUntil: 'domcontentloaded' })
   if (emptyRepo) {
     await until(() => page.$('.empty').then(Boolean), 'empty repository view')
