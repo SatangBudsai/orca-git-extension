@@ -175,6 +175,17 @@ jobs:
               # centres, 40 px phone targets, toolbar and tabs in the screen, cut text, 20 characters at 390, contrast, field edges)
               for th in dark light; do for sz in 1500x900 1024x700 390x844 320x700; do THEME=$th SIZE=$sz ONLY=tour run "ui-tour-$th-$sz" node ui-shots.mjs .. "$shots/ui-tour-$th-$sz"; done; done
               SIZE=360x780 ONLY=tour run ui-tour-360 node ui-shots.mjs .. "$shots/ui-tour-360"
+              # round 6, items 24 and 29: the server cannot be reached, or refuses the login
+              for st in offline signedout; do STATE=$st ONLY=states run "ui-state-$st" node ui-shots.mjs .. "$shots/ui-state-$st"; done
+              # items 26, 27 and 28: focus after dialogs, graph rows and branches with the keyboard, a commit after staging elsewhere
+              for v in focus keys outside; do ONLY=$v run "ui-$v" node ui-shots.mjs .. "$shots/ui-$v"; done
+              # item 30: a pseudo language finds visible text that is not translated
+              for sz in 1500x900 390x844; do LOCALE=qps SIZE=$sz ONLY=tour run "ui-words-$sz" node ui-shots.mjs .. "$shots/ui-words-$sz"; done
+              # item 31: the side panel at 360, looked at and driven with the keyboard
+              SIDE=1 SIZE=360x780 ONLY=tour run ui-side-360 node ui-shots.mjs .. "$shots/ui-side-360"
+              SIDE=1 SIZE=360x780 ONLY=sidekeys run ui-side-keys node ui-shots.mjs .. "$shots/ui-side-keys"
+              # item 32: GitHub and Bitbucket as the server
+              for f in github bitbucket; do for sz in 1500x900 390x844; do FORGE=$f SIZE=$sz ONLY=tour run "ui-tour-$f-$sz" node ui-shots.mjs .. "$shots/ui-tour-$f-$sz"; done; done
               ;;
             *)
               echo "::error::unknown suite"; exit 1 ;;
