@@ -668,6 +668,22 @@ try {
     await until(() => page.$('.cf-hub').then(Boolean), 'conflict panel')
     await sleep(1500)
     await stop('Merge stopped with conflicts, panel open')
+    // item 26: after "Save & mark resolved" (or "Save & next file") the focus is on a control, not the page body
+    if (!FCP && process.env.LOCALE !== 'qps') {
+      await page.evaluate(() => { const b = document.querySelector('.cf-file .btn.primary'); b?.focus(); b?.click() })
+      await until(() => page.$$eval('.res-block, .resolver', (x) => x.length > 0), 'the resolver', 8000).catch(() => {})
+      await sleep(800)
+      await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /^Accept all current/.test(b.textContent.trim()))?.click())
+      await sleep(400)
+      const saved = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => /^Save & (mark resolved|next file)/.test(x.textContent.trim()) && !x.disabled); if (!b) return false; b.focus(); b.click(); return true })
+      if (!saved) fail(`R6-26 ${sizeTag} · Save & mark resolved: no enabled save button after Accept all current`)
+      else {
+        await sleep(2500)
+        const a = await page.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? 'BODY' : (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 40) })
+        if (a === 'BODY') fail(`R6-26 ${sizeTag} · Save & mark resolved: the focus is lost (on the page body)`)
+        else console.log('CHECK ok R6-26 after Save & mark resolved the focus is on', a)
+      }
+    }
     // item 19: the same kind looks the same in every view
     for (const [k, m] of Object.entries(kinds)) {
       const looks = Object.keys(m)
