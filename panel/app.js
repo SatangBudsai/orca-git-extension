@@ -1872,7 +1872,8 @@ async function viewRepos() {
             cmd('plus', t('New branch…'), t('Create the same branch in the selected'), () => newBranchMany(), 'rov-new-branch'),
             h('button', { class: 'btn sm ghost', title: t('Clear the selection'), onClick: () => (rovState.sel.clear(), redrawPage()) }, t('Clear'))
           ]
-        : [h('span', { class: 'dim rov-sel-hint' }, t('Tick repositories to fetch, pull, push, tag or switch them together')), cmd('fetch', t('Fetch all'), t('Fetch every repository shown (4 at a time)'), () => fetchAll(), 'rov-fetch-all')],
+        : [h('span', { class: 'rov-sel-hint', title: t('Tick repositories to fetch, pull, push, tag or switch them together'), onClick: () => pick.click() }, t('Select all')), h('span', { class: 'grow' }), cmd('fetch', t('Fetch all'), t('Fetch every repository shown (4 at a time)'), () => fetchAll(), 'rov-fetch-all'),
+          ],
       failed ? h('button', { class: `btn sm rov-failed ${filter === 'failed' ? 'on' : ''}`, title: t('Show only the repositories whose last command failed'), onClick: () => ((filter = rovState.filter = filter === 'failed' ? '' : 'failed'), draw()) }, icon('alert', 12), t('{n} failed', { n: failed })) : null
     ].flat().filter(Boolean))
   }
@@ -1898,7 +1899,11 @@ async function viewRepos() {
       h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }),
       ...mrCounts(),
       // Refresh sits on the row of counts once there is one
-      refreshBtn
+      refreshBtn,
+      // round 7, item 8: on the phone Fetch all and Refresh end the row of counts (the filter row then holds Select all and the search)
+      h('span', { class: 'rov-phone-acts' },
+        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')),
+        h('button', { class: 'btn sm rov-refresh-ph', title: t('Read every repository again'), 'aria-label': t('Refresh'), onClick: () => load() }, rovState.loading ? h('span', { class: 'spinner sm' }) : icon('refresh', 12)))
     )
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
@@ -2015,7 +2020,7 @@ async function viewRepos() {
               { class: 'rov-rv' },
               // its open merge requests, and how many wait for me; a click shows them
               reviews.length
-                ? h('button', { class: `pill ${reviews.some(needsMe) ? 'rv-new' : 'rov-mr-open'}`, title: reviews.map((it) => `${mrRef(it)} ${it.title}`).join('\n'), onClick: () => openRepo(r, 'reviews') }, icon('pr', 10), `${t('{n} open', { n: reviews.length })}${reviews.some(needsMe) ? ` · ${t('{n} to review', { n: reviews.filter(needsMe).length })}` : ''}`)
+                ? h('button', { class: `pill ${reviews.some(needsMe) ? 'rv-new' : 'rov-mr-open'}`, title: reviews.map((it) => `${mrRef(it)} ${it.title}`).join('\n'), onClick: () => openRepo(r, 'reviews') }, icon('pr', 10), h('span', { class: 'ellipsis' }, `${t('{n} open', { n: reviews.length })}${reviews.some(needsMe) ? ` · ${t('{n} to review', { n: reviews.filter(needsMe).length })}` : ''}`))
                 : null
             )
           ),
@@ -3205,6 +3210,8 @@ function syncDock() {
   host.classList.toggle('docked', !!d)
   // a page open over a list (merge request, pipeline): the list lays out for the width still in view
   const top = state.sheets[state.sheets.length - 1]
+  // round 7, item 7: a list squeezed under 320 px is no use: the page then takes the whole width
+  if (top && !top.dock && !top.base && top.el.isConnected) { top.el.classList.remove('fill'); if (host.clientWidth - top.el.offsetWidth < 320) top.el.classList.add('fill') }
   const cw = top && !top.dock && !top.base && top.el.isConnected ? top.el.offsetWidth : 0
   const cover = !DETACHED && cw > 0 && cw < host.clientWidth - 40
   host.classList.toggle('covered', cover)
@@ -5831,6 +5838,7 @@ document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
 const syncCompact = () => document.body.classList.toggle('compact', IN_TAB && innerWidth <= 820)
 syncCompact()
 addEventListener('resize', syncCompact)
+addEventListener('resize', () => syncDock())
 function setDensity(v) {
   store.set('density', v)
   ROW_H = v === 'comfortable' ? 34 : 28
@@ -6013,6 +6021,28 @@ function mergeReason(reason) {
     'GitLab is still checking whether it can be merged': t('GitLab is still checking whether it can be merged')
   }
   return words[reason] || reason
+}
+/** Round 7, item 6: the reason in a few words, for the bottom bar (the whole reason is its tooltip and accessible name). */
+function mergeShort(m) {
+  if (m.autoSet) return t('Merges when the pipeline passes')
+  if (m.ready) return t('Ready to merge')
+  const more = /^Needs approval \((\d+) more\)$/.exec(m.reason || '')
+  if (more) return +more[1] === 1 ? t('Needs 1 more approval') : t('Needs {n} more approvals', { n: more[1] })
+  const words = {
+    'Mark it as ready first: it is a draft': t('Still a draft'),
+    'Needs approval': t('Needs approval'),
+    'Merge conflicts must be resolved first': t('Has conflicts'),
+    'The source branch must be rebased onto the target first': t('Needs a rebase'),
+    'All threads must be resolved first': t('Open threads'),
+    'The pipeline must pass first': t('Pipeline must pass'),
+    'The pipeline is still running': t('Pipeline running'),
+    'Blocked by another merge request': t('Blocked by another MR'),
+    'It is not open': t('Not open'),
+    'A reviewer requested changes': t('Changes requested'),
+    'A Jira issue must be linked first': t('Needs a Jira issue'),
+    'GitLab is still checking whether it can be merged': t('Still checking')
+  }
+  return words[m.reason] || t('Merge blocked')
 }
 /** A merge request's pipeline ref as people know it: refs/merge-requests/142/head is !142, refs/pull/7/head is #7. */
 const refLabel = (ref) => String(ref || '').replace(/^refs\/merge-requests\/(\d+)\/(head|merge)$/, '!$1').replace(/^refs\/pull\/(\d+)\/(head|merge)$/, '#$1') || ref
@@ -6368,7 +6398,7 @@ async function viewHistory() {
     resetHistory()
     renderView()
   }
-  const headBtn = h('button', { class: 'btn sm', title: t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), t('HEAD'))
+  const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
   const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
@@ -9565,17 +9595,18 @@ async function viewReviews() {
         h(
           'div',
           { class: 'segmented rv-who' },
-          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('Opened by me'), t('Opened by you, until merged')]].map(([k, l, tip]) => h('button', { class: who === k ? 'on' : '', title: tip, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
+          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
       h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
-      h('button', { class: 'btn sm', onClick: async (e) => ((e.currentTarget.disabled = true), await loadReviews(true, true).catch((err) => toast(err.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), t('Refresh'))
+      h('button', { class: 'btn sm rv-refresh', title: `${t('Refresh')} · ${t('Updated {when}', { when: ago(data.at / 1000) })}`, 'aria-label': t('Refresh'), onClick: async (e) => ((e.currentTarget.disabled = true), await loadReviews(true, true).catch((err) => toast(err.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), h('span', { class: 'btn-words' }, t('Refresh')))
     )
   )
 
   // search, project and label
   const repos = [...new Set(inScope.map((it) => it.repo).filter(Boolean))].sort()
   const labels = [...new Set(inScope.flatMap((it) => it.labels || []))].sort()
+  let rvSelSlot = null
   const rvSearch = (rvSearchBox ||= h('input', {
     type: 'text',
     class: 'rv-search',
@@ -9597,6 +9628,7 @@ async function viewReviews() {
     h(
       'div',
       { class: 'rv-filters' },
+      (rvSelSlot = h('span', { class: 'rv-sel-slot' })),
       h('div', { class: 'rv-search-wrap' }, icon('search', 12), liveSlot(rvSearch)),
       pickSel('repo', t('All projects'), allRepos ? repos : []),
       pickSel('label', t('All labels'), labels),
@@ -9651,11 +9683,12 @@ async function viewReviews() {
     root.querySelectorAll('.review-row .rv-check').forEach((c) => (c.checked = state.rvSel.has(c.closest('.review-row').dataset.url)))
     drawBulk()
   })
+  // round 7: the select-all box sits in the row of the search field
+  if (openItems.length > 0) rvSelSlot?.append(selAll)
   root.append(
     h(
       'div',
       { class: 'section-head rv-head' },
-      openItems.length > 0 && selAll,
       { todo: { me: t('Asked of you, until merged'), can: t('You may merge these'), mine: t('Opened by you, until merged'), all: t('All open') }[who], all: t('Every merge request, open and merged') }[filter],
       h('span', { class: 'count' }, items.length)
     )
@@ -10967,6 +11000,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const target = d.target ? ' ' + t('into {branch}', { branch: d.target }) : ''
     const open = d.state === 'open'
     const rowEl = (cls, ic, ...kids) => h('div', { class: `mrw-row ${cls}` }, h('span', { class: 'mrw-ic' }, ic), ...kids)
+    const rowElShort = (short, ...a) => { const r = rowEl(...a); r.dataset.short = short; return r }
     const busy = (b, text) => ((b.disabled = true), clear(b).append(h('span', { class: 'spinner' }), text))
     async function act(b, action, options, text) {
       const keep = [...b.childNodes]
@@ -11034,7 +11068,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const opts = () => ({ squash: squash.checked, removeSource: remove.checked })
       const can = m.ready || m.canAuto
       rows.push(
-        rowEl(
+        rowElShort(
+          mergeShort(m),
           `mrw-merge ${m.ready ? 'ok' : m.autoSet ? 'auto' : 'blocked'}`,
           icon('merge', 13),
           h(
@@ -11112,8 +11147,11 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
       const show = btns.length > 0 && !inView
       if (show && !state.childNodes.length) {
-        const text = rows.map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''
-        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+        const full = (row) => [...row.querySelectorAll('.mrw-merge-body > div:first-child, .grow')].slice(0, 1).map((n) => n.textContent.replace(/\s+/g, ' ').trim())[0] || [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')
+        const last = rows.filter((row) => full(row)).slice(-1)[0]
+        const text = last ? full(last) : ''
+        const short = last?.dataset.short || text
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, short), h('span', { class: 'sr-only' }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
       }
       if (!show) clear(state)
       state.hidden = !show
@@ -11218,7 +11256,14 @@ async function viewPipelinesTab() {
   if (!pipesLoading && !c?.error && (!c || (!c.full && Date.now() - (c.tried || 0) > 4000) || Date.now() - c.at > 4000)) refreshPipes(repo)
   if (!c?.data) {
     if (c?.error && !pipesLoading) {
-      root.append(h('div', { class: 'empty' }, icon('pipeline', 28), h('div', null, c.error), loginHelp(c.error), h('div', { class: 'dim' }, t('Pipelines show for repositories on GitHub, GitLab or Bitbucket that your Git login can reach.')), h('button', { class: 'btn sm', style: { marginTop: '10px' }, onClick: () => (pipesCache.delete(repo), renderView({ force: true })) }, icon('refresh', 12), t('Try again'))))
+      {
+        // round 7, item 5: the same banner and card as the MR list
+        const again = () => (pipesCache.delete(repo), renderView({ force: true }))
+        root.append(
+          h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, c.error), h('button', { class: 'btn sm', onClick: again }, t('Try again')), loginHelp(c.error))),
+          h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')), h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again')))
+        )
+      }
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -11243,9 +11288,9 @@ async function viewPipelinesTab() {
       ['passed', t('Passed')]
     ].map(([k, l]) => h('button', { class: f.state === k ? 'on' : '', onClick: () => ((f.state = k), renderView({ force: true })) }, l, h('span', { class: `rv-n ${k === 'failed' && counts.failed ? 'hot-bad' : k === 'running' && counts.running ? 'hot' : ''}` }, String(counts[k]))))
   )
-  const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
+  const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter pipelines…'), title: t('Filter by branch, title or who started it…'), 'aria-label': t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
   root.append(
-    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), updating ? t('Updating') : t('Refresh'))),
+    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm pipes-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(data.web) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), 'aria-label': updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), h('span', { class: 'btn-words' }, updating ? t('Updating') : t('Refresh')))),
     h('div', { class: 'rv-filters' }, h('div', { class: 'rv-search-wrap' }, icon('search', 12), search))
   )
   const list = h('div', { class: 'pipe-list' })
@@ -11481,17 +11526,18 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     append(clear(body), [
       h(
         'div',
-        { class: 'history-bar' },
-        h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
-        icon('right', 12),
-        pipeBadge(p.state),
-        h('b', null, p.name),
-        h('span', { class: 'dim' }, [p.sha?.slice(0, 7), dur(p.duration)].filter(Boolean).join(' · ')),
-        h('span', { class: 'grow' }),
+        { class: 'history-bar pd-bar' },
+        h('span', { class: 'pd-facts' },
+          h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
+          icon('right', 12),
+          pipeBadge(p.state),
+          h('b', null, p.name),
+          h('span', { class: 'dim' }, [p.sha?.slice(0, 7), dur(p.duration)].filter(Boolean).join(' · '))),
+        h('span', { class: 'pd-acts' },
         failed.length > 0 && data.caps?.retryFailed !== false && h('button', { class: 'btn sm', onClick: (e) => act('retryFailed', t('Retrying the failed jobs'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry failed')),
         !running && h('button', { class: 'btn sm', onClick: (e) => act('retry', t('Pipeline restarted'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry all')),
         running && h('button', { class: 'btn sm danger', onClick: async (e) => (await confirmBox(t('Cancel pipeline {name}?', { name: p.name }), t('Running jobs are stopped.'), t('Cancel pipeline'), true)) && act('cancel', t('Pipeline canceled'), {}, e.currentTarget) }, icon('x', 12), t('Cancel')),
-        h('button', { class: 'btn sm', onClick: () => openLink(p.url) }, icon('open', 12), t('Open'))
+        h('button', { class: 'btn sm', onClick: () => openLink(p.url) }, icon('open', 12), t('Open')))
       ),
       failed.length > 0 &&
         h(
@@ -12974,7 +13020,8 @@ document.addEventListener(
     }
     if (t === tip.target) return
     hideTip()
-    if (!t || matchMedia('(hover: none)').matches) return
+    // round 7, item 12: none on touch, and none after a press until the pointer has left what it pressed
+    if (!t || matchMedia('(hover: none)').matches || tip.touch || tip.pressed) return
     const text = auto ? t.textContent.trim() : t.getAttribute('title') ?? t.dataset.tip
     if (!text || !text.trim()) return
     t.dataset.tip = text
@@ -12993,6 +13040,17 @@ document.addEventListener(
 document.addEventListener('mouseout', (e) => tip.target && !tip.target.contains(e.relatedTarget) && hideTip(), true)
 // a press, a key, a scroll or the window losing focus: the tooltip gets out of the way
 for (const ev of ['mousedown', 'keydown', 'wheel', 'blur']) window.addEventListener(ev, () => hideTip(), true)
+window.addEventListener('pointerdown', (e) => {
+  tip.touch = e.pointerType === 'touch' || e.pointerType === 'pen'
+  // the place pressed: a redraw may put another control with a tooltip under the pointer, which has not moved
+  const r = e.target.closest?.('button, a, [role=tab], [role=button], [title], [data-tip]')?.getBoundingClientRect()
+  tip.pressed = r ? { l: r.left - 2, t: r.top - 2, r: r.right + 2, b: r.bottom + 2 } : { l: e.clientX - 4, t: e.clientY - 4, r: e.clientX + 4, b: e.clientY + 4 }
+}, true)
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') tip.touch = false
+  const p = tip.pressed
+  if (p && (e.clientX < p.l || e.clientX > p.r || e.clientY < p.t || e.clientY > p.b)) tip.pressed = null
+}, true)
 document.addEventListener('scroll', () => tip.el?.classList.contains('on') && hideTip(), true)
 
 /* =========================================================================

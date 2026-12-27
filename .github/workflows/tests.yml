@@ -174,7 +174,11 @@ jobs:
               # round 6: every screen at four sizes in both themes, at the top, middle and end of its scroll areas (covered
               # centres, 40 px phone targets, toolbar and tabs in the screen, cut text, 20 characters at 390, contrast, field edges)
               for th in dark light; do for sz in 1500x900 1024x700 390x844 320x700; do THEME=$th SIZE=$sz ONLY=tour run "ui-tour-$th-$sz" node ui-shots.mjs .. "$shots/ui-tour-$th-$sz"; done; done
-              SIZE=360x780 ONLY=tour run ui-tour-360 node ui-shots.mjs .. "$shots/ui-tour-360"
+              for th in dark light; do THEME=$th SIZE=360x780 ONLY=tour run "ui-tour-$th-360" node ui-shots.mjs .. "$shots/ui-tour-$th-360"; done
+              # round 7: the same tour in Thai at every size; overlaps, drawing, counts, message column and first rows in every state
+              for sz in 1500x900 1024x700 390x844 360x780 320x700; do LOCALE=th SIZE=$sz ONLY=tour run "ui-tour-th-$sz" node ui-shots.mjs .. "$shots/ui-tour-th-$sz"; done
+              for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
+              ONLY=tips run ui-tips node ui-shots.mjs .. "$shots/ui-tips"
               # round 6, items 24 and 29: the server cannot be reached, or refuses the login
               for st in offline signedout; do STATE=$st ONLY=states run "ui-state-$st" node ui-shots.mjs .. "$shots/ui-state-$st"; done
               # items 26, 27 and 28: focus after dialogs, graph rows and branches with the keyboard, a commit after staging elsewhere

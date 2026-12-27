@@ -62,7 +62,8 @@ export function r6Scan(opts) {
     if (!hits(e, t) && !(t && (layerOver(t, e) || stickyEdge(t, e)))) out.covered.push(`${name(e)} under ${t ? name(t) : 'nothing'}`)
     if (phone) {
       const ex = Math.min(Math.max(cx, 1), innerWidth - 1)
-      const ok = r.height >= 39.5 || (hits(e, document.elementFromPoint(ex, cy - 19.5)) && hits(e, document.elementFromPoint(ex, cy + 19.5)))
+      const near = (y) => { const q = document.elementFromPoint(ex, y); return hits(e, q) || (q && stickyEdge(q, e)) }
+      const ok = r.height >= 39.5 || (near(cy - 19.5) && near(cy + 19.5))
       if (!ok && hits(e, t)) out.small.push(`${name(e)} ${Math.round(r.height)}px`)
     }
   }

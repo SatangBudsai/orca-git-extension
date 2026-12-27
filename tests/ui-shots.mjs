@@ -4,6 +4,7 @@
 import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
+import { r7Scan } from './ui-r7.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -515,7 +516,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -556,7 +557,13 @@ try {
     const kinds = {} // kind → look → [views]
     const stop = async (view) => {
       await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
+      // round 7, item 12: the pointer still rests where it clicked: no tooltip may come up over what the click opened
+      await sleep(700)
+      const tipLeft = await page.evaluate(() => { const t = document.querySelector('.tip.on'); return t ? t.textContent : '' })
+      if (tipLeft) fail(`R7-tip ${sizeTag} · ${view}: a tooltip comes up after the click: "${tipLeft.slice(0, 40)}"`)
+      // then the pointer leaves the page (a tooltip is for the pointer that rests on a control, not for a picture)
       await page.mouse.move(VW - 2, VH - 2)
+      await page.evaluate(() => document.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: null })))
       await sleep(900)
       if (FCP) {
         const file = `${FCP}${String(fcN++).padStart(2, '0')}.png`
@@ -579,12 +586,17 @@ try {
       }
       const n = await page.evaluate(r6Scrollers)
       const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set() }
+      const f7 = { overlap: new Set(), past: new Set(), drawing: new Set(), count: new Set(), msg: new Set() }
+      let first7 = null
       for (const [pos, p] of [['top', 0], ['middle', 0.5], ['end', 1]]) {
         if (pos !== 'top' && !n) break
         await page.evaluate(r6ScrollTo, p)
         await sleep(350)
         const r = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
         for (const k of Object.keys(found)) for (const x of r[k]) found[k].add(`${x} [${pos}]`)
+        const r7 = await page.evaluate(r7Scan)
+        for (const k of Object.keys(f7)) for (const x of r7[k]) f7[k].add(`${x} [${pos}]`)
+        if (pos === 'top') first7 = r7.first
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
       await page.evaluate(r6ScrollTo, 0)
@@ -597,6 +609,13 @@ try {
       say('R6-cut', 'text cut without …', found.cut)
       say('R6-20ch', 'fewer than 20 characters shown', found.short)
       say('R6-edge', 'field edge under 3:1', found.edge)
+      // round 7
+      say('R7-overlap', 'overlapping', f7.overlap)
+      say('R7-past', 'reaching past', f7.past)
+      say('R7-drawing', 'drawn wrong', f7.drawing)
+      say('R7-count', 'count off its text line', f7.count)
+      say('R7-msg', 'no message column', f7.msg)
+      if (VW === 390 && VH === 844 && first7) for (const [k, y] of Object.entries(first7)) if (y > 420 && /MR \/ PR list|Pipelines list|Repo Overview/.test(view)) fail(`R7-first ${sizeTag} · ${view}: the first ${k} row starts at ${y} px (want 420 or less)`)
       if (c.length && process.env.LOCALE !== 'qps') fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
     }
@@ -626,7 +645,15 @@ try {
     await stop('Merge request that may be approved')
     await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
     await sleep(600)
-    if (FCP) await stop('Merge request scrolled, box out of view')
+    await stop('Merge request scrolled, box out of view')
+    // round 7, item 6: the bar's reason is whole (no "…"), and its full words are the tooltip and the screen reader's
+    {
+      const bar = await page.evaluate(() => { const e = document.querySelector('.mrd-bar-t'); if (!e) { const row = document.querySelector('.mrw-merge'); const r = row?.getBoundingClientRect(); return r && r.bottom <= innerHeight && r.top >= 0 ? { inView: true } : null } return { cut: e.scrollWidth > e.clientWidth + 1, text: e.textContent, title: e.title, sr: e.parentElement.querySelector('.sr-only')?.textContent || '' } })
+      if (!bar) fail(`R7-bar ${sizeTag}: the bar shows no state when the box is out of view`)
+      else if (bar.inView) console.log('CHECK ok R7-bar the box is still in view at this size')
+      else if (bar.cut || !bar.title || !bar.sr) fail(`R7-bar ${sizeTag}: the bar's reason ${bar.cut ? 'is cut' : 'has no full words'}: "${bar.text}"`)
+      else console.log('CHECK ok R7-bar', bar.text)
+    }
     await page.keyboard.press('Escape'); await sleep(500)
     await tab('Pipelines')
     await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines')
@@ -697,12 +724,27 @@ try {
   if (want('states')) {
     const tag = process.env.STATE || 'normal'
     const words = () => page.evaluate(() => [...document.querySelectorAll('.empty, [role=status], [role=alert], .toast, .banner, .rv-error, .err, .error, .rov-err, .note, .dim.pp-note')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top < innerHeight }).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 6).join(' | '))
-    const snap = async (view) => { await sleep(2500); await page.screenshot({ path: path.join(OUT, `state-${tag}-${view}.png`) }); console.log('STATE', tag, view, '::', await words()) }
+    const sfail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const snap = async (view) => {
+      await sleep(2500)
+      await page.screenshot({ path: path.join(OUT, `state-${tag}-${view}.png`) })
+      console.log('STATE', tag, view, '::', await words())
+      // round 7: the same drawing checks as the tour, in every state
+      const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
+      const r7 = await page.evaluate(r7Scan)
+      const at = `${VW}x${VH} ${THEME} · state ${tag} ${view}`
+      for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
+        if (list.length) sfail(`${id} ${at}: ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6})` : ''}`)
+    }
     const tab = (t) => clickText('#tabs .tab', t)
     if (tag === 'gitfail') {
       execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', 'https://nowhere.invalid/acme/web.git'])
       await page.evaluate(() => [...document.querySelectorAll('#toolbar button')].find((b) => b.dataset.op === 'fetch')?.click())
       await sleep(4000)
+      // round 7, item 13: what to do next comes before git's own words
+      const msg = await page.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map((t) => t.innerText.trim()).join(' | '))
+      if (!msg || /^(fatal|error)/i.test(msg)) sfail(`R7-gitfail: the fetch failure starts with git's raw words: "${msg.slice(0, 80)}"`)
+      else console.log('CHECK ok R7-gitfail', msg.slice(0, 80))
       await snap('fetch')
     } else {
       await snap('graph')
@@ -832,6 +874,34 @@ try {
     const back = await act()
     if (!back) bad.push('the focus is lost after closing the Commands dialog')
     if (bad.length) (checkFails.push(`R6-31: ${bad.join('; ')}`), console.log('CHECK FAIL R6-31', bad.join('; '))); else console.log('CHECK ok R6-31 side panel driven with the keyboard; focus back on', back.name)
+  }
+  // ---- round 7, item 12 (ONLY=tips): a real pointer clicks; the tooltip stays away until it has left; none on touch
+  if (want('tips')) {
+    const bad = []
+    const tipOn = () => page.evaluate(() => document.querySelector('.tip.on')?.textContent || '')
+    const centre = (sel, text) => page.evaluate((s, tx) => { const e = [...document.querySelectorAll(s)].find((x) => !tx || x.textContent.includes(tx)); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] }, sel, text)
+    // 1. click Repo Overview, then rest: the redraw must not bring a tooltip over the counts
+    let p = await centre('.tab-repos')
+    await page.mouse.move(p[0], p[1]); await sleep(700)
+    const before = await tipOn()
+    await page.mouse.click(p[0], p[1]); await sleep(1500)
+    if (await tipOn()) bad.push(`after a click on Repo Overview: "${await tipOn()}"`)
+    // moving inside the pressed control: still none; leaving it and coming back: the tooltip may show again
+    await page.mouse.move(p[0] + 2, p[1]); await sleep(700)
+    if (await tipOn()) bad.push('a tooltip while the pointer is still on the control it pressed')
+    // 2. a tab whose words say the same as its title: none
+    p = await centre('#tabs .tab', 'Graph'); await page.mouse.move(p[0], p[1]); await sleep(800)
+    const g = await tipOn(); if (g && /^Graph$/.test(g.trim())) bad.push('the Graph tab repeats its own words in a tooltip')
+    // 3. touch: a tap never brings a tooltip
+    await page.mouse.move(5, 5); await sleep(300)
+    const q = await centre('#toolbar button[title]')
+    if (q) {
+      await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: x, clientY: y })); e.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: x, clientY: y })) }, q)
+      await sleep(800)
+      if (await tipOn()) bad.push(`a tooltip after a touch: "${await tipOn()}"`)
+    }
+    console.log('TIPS before the click:', JSON.stringify(before))
+    if (bad.length) (checkFails.push(`R7-tip: ${bad.join('; ')}`), console.log('CHECK FAIL R7-tip', bad.join('; '))); else console.log('CHECK ok R7-tip tooltips stay away after a click and on touch')
   }
   // ---- round 6, item 27 (ONLY=keys): graph rows and the branch list with the keyboard and a screen reader
   if (want('keys')) {
@@ -1117,7 +1187,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

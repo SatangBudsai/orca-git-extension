@@ -2630,14 +2630,9 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   .view .icon-btn, .sheet .icon-btn { min-width: 40px; }
   .view button:not(.btn):not(.icon-btn):not(.review-row):not([role=tab]), .sheet button:not(.btn):not(.icon-btn):not([role=tab]), .view a[href], .sheet a[href], .banner button:not(.btn) { position: relative; }
   .view button:not(.btn):not(.icon-btn):not(.review-row):not([role=tab])::after, .sheet button:not(.btn):not(.icon-btn):not([role=tab])::after, .view a[href]::after, .sheet a[href]::after, .banner button:not(.btn)::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 40px; min-height: 100%; transform: translateY(-50%); }
-  input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 40px; height: 40px; margin: -12px; flex: none; cursor: pointer; border: 0; border-radius: 0; background:
-      linear-gradient(var(--surface), var(--surface)) center / 13px 13px no-repeat,
-      linear-gradient(var(--border-strong), var(--border-strong)) center / 16px 16px no-repeat; }
-  input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background:
-      linear-gradient(var(--accent), var(--accent)) center / 16px 16px no-repeat; }
-  input[type=checkbox]:checked::after { content: ''; display: block; width: 5px; height: 9px; margin: 13px auto 0; border: solid var(--accent-fg, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-  input[type=checkbox]:indeterminate::after { content: ''; display: block; width: 8px; height: 2px; margin: 19px auto 0; background: var(--accent-fg, #fff); }
-  input[type=checkbox]:focus-visible { outline: 2px solid var(--focus-color, var(--accent)); outline-offset: -10px; }
+  /* round 7: the box looks as on the desktop; a transparent ::after makes the 40 px target (the ::before is the tick) */
+  input[type=checkbox] { position: relative; }
+  input[type=checkbox]::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
   input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 }
 @media (max-width: 820px) {
@@ -2651,13 +2646,11 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   /* conflicted file: the name gets its own line, as a 40 px target; the choices follow */
   .cf-file { flex-wrap: wrap; row-gap: 4px; }
   .cf-file > .cf-name { flex: 1 1 calc(100% - 40px); min-height: 40px; }
-  /* Repo Overview chips keep their look; a transparent edge makes each a 40 px target (the lines are 16 px apart) */
-  .rov-cells { row-gap: 16px !important; overflow: visible; }
+  /* Repo Overview chips keep their look (round 7: never their own border); a transparent ::before makes each a 40 px target */
+  .rov-cells { row-gap: 22px !important; overflow: visible; }
   .rov-rv { overflow: visible; }
-  .rov-cells .rov-branch { border-color: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .rov-cells :is(.rov-branch, .pill, .ref, .ci, button) { border-top: 9px solid transparent !important; border-bottom: 9px solid transparent !important; margin-top: -9px; margin-bottom: -9px; background-clip: padding-box; box-sizing: content-box; }
-  .rov-cells :is(.pill, .ci, .ref) { border-top-width: 13px !important; border-bottom-width: 13px !important; margin-top: -13px; margin-bottom: -13px; }
-  .rov-cells .rov-branch { height: 24px; }
+  .rov-cells :is(.rov-branch, .pill, .ref, .ci, button) { position: relative; }
+  .rov-cells :is(.rov-branch, .pill, .ref, .ci, button)::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 40px; transform: translateY(-50%); }
 }
 /* Round 6, item 17: light theme, tinted words reach 4.5:1 (the colour darkened toward black on its pale tint) */
 html.light .rk-commit { color: color-mix(in srgb, var(--success) 72%, #000); }
@@ -2702,9 +2695,104 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
 .banner .row:has(.login-help) { flex-wrap: wrap; }
 .empty .login-help { justify-content: center; max-width: 520px; text-align: center; }
 @media (max-width: 820px) {
-  .rov-cells :is(.rov-branch, .pill, .ref, .ci, button) { box-sizing: content-box !important; }
-  .rov-cells :is(.pill, .ci) { height: 18px !important; min-height: 18px !important; }
   .section-head { height: 40px !important; min-height: 40px !important; padding: 0 16px !important; }
 }
 .commit-row:focus-visible, #side .item:focus-visible { outline: 2px solid var(--focus-color, var(--accent)); outline-offset: -2px; }
 @media (max-width: 820px) { .mrd-activity .mrd-sec, .mrd-sec { padding: 0 16px !important; } }
+/* round 7: an opened pipeline: facts on one row, actions on the next when they do not fit */
+.pd-bar { flex-wrap: wrap; row-gap: 8px; }
+.pd-facts, .pd-acts { display: flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0; }
+.pd-acts { margin-left: auto; flex-wrap: wrap; }
+.pd-acts .btn { white-space: nowrap; }
+/* round 7, item 8: the MR list header on the phone: Open / All with Refresh as an icon; whose on one row; select-all beside the search */
+.rv-sel-slot { display: inline-flex; align-items: center; flex: none; }
+.rv-sel-slot:empty { display: none; }
+@media (max-width: 820px) {
+  .reviews .history-bar .rv-updated { display: none; }
+  .reviews .history-bar .rv-refresh { width: 40px; padding: 0 !important; justify-content: center; }
+  .reviews .history-bar .rv-refresh .btn-words { display: none; }
+  .reviews .history-bar .rv-who { order: 5; flex: 1 1 100%; flex-wrap: nowrap !important; }
+  .reviews .history-bar .rv-who > button { flex: 1 1 0 !important; min-width: 0; padding: 0 4px !important; white-space: nowrap; }
+  .reviews .rv-filters { flex-wrap: nowrap; align-items: center; gap: 12px; }
+  .reviews .rv-filters .rv-search-wrap { flex: 1 1 auto; min-width: 0; }
+  .reviews .rv-head { display: none !important; }
+}
+@media (max-width: 820px) {
+  .reviews .history-bar .rv-tabs { flex: 0 1 auto !important; }
+  .reviews .history-bar > .grow { flex: 1 1 0; min-width: 0; }
+}
+/* round 7, item 8: Pipelines on the phone: Open in browser and Refresh as icons at the right of one row; the four filters never cut */
+@media (max-width: 820px) {
+  .pipes-tab .history-bar :is(.pipes-open, .pipes-refresh) { width: 40px; padding: 0 !important; justify-content: center; }
+  .pipes-tab .history-bar :is(.pipes-open, .pipes-refresh) .btn-words { display: none; }
+  .pipes-tab .history-bar .pipes-src { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pipes-tab .history-bar .segmented { flex-wrap: nowrap !important; }
+  .pipes-tab .history-bar .segmented > button { flex: 1 1 auto !important; min-width: 0; padding: 0 6px !important; gap: 4px; white-space: nowrap; }
+  .pipes-tab .pc-head { display: none !important; }
+}
+/* round 7, item 8: Repo Overview: "Select all" (the long sentence is its tooltip); on the phone Fetch all and Refresh end the
+   row of counts, and Select all shares the row of the search field */
+.rov-sel-hint { cursor: pointer; color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; }
+.rov-selbar > .rov-sel-hint { flex: 0 1 auto !important; }
+.rov-selbar > .grow { display: block !important; flex: 1 1 0; }
+.rov-phone-acts { display: none; }
+@media (max-width: 820px) {
+  .rov-counts .rov-refresh { display: none !important; }
+  .rov-phone-acts { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; }
+  .rov-refresh-ph { width: 40px; padding: 0 !important; justify-content: center; }
+  .rov-selbar .rov-fetch-all, .rov-selbar > .grow { display: none !important; }
+  .rov-filterbar { flex-wrap: nowrap !important; gap: 8px; }
+  .rov-filterbar > .rov-selbar { flex: none; flex-wrap: nowrap; gap: 8px; }
+  .rov-filterbar > .rov-search { flex: 1 1 auto; min-width: 0; width: auto; }
+  .rov-selbar > .rov-pick-all { margin-left: 12px; }
+  .rov-sel-hint { min-height: 40px; display: inline-flex; align-items: center; margin-right: 0; }
+  .rov-filterbar-wrap { padding: 4px 16px; }
+}
+@media (max-width: 820px) {
+  .rov-summary { padding-top: 4px !important; gap: 0 !important; }
+  .rov-counts { row-gap: 0 !important; padding: 0 0 4px !important; }
+}
+/* round 7, item 2: in a narrow graph the message is the last column to go: date first, then author and hash */
+#main { container: gmain / inline-size; }
+@container gmain (max-width: 820px) { .commit-row > .col-date, .graph-head > .col-date { display: none !important; } }
+@container gmain (max-width: 640px) { .commit-row > :is(.col-author, .col-hash), .graph-head > :is(.col-author, .col-hash) { display: none !important; } }
+.commit-row > .commit-text, .graph-head > .commit-text { min-width: 120px; }
+/* round 7, item 4: every count sits on the middle of its text line: the label's own font (tabular digits), its line height */
+.tab .badge, .section-head .count, .side-head .count, .rv-n, .tb-count, .count { font-family: inherit !important; line-height: normal !important; font-variant-numeric: tabular-nums; align-self: center; vertical-align: middle; }
+/* round 7, items 2 and 11: a narrow graph bar: HEAD becomes an icon, nothing touches or passes the edge */
+@container gmain (max-width: 600px) {
+  .history-bar .head-btn { width: 32px; padding: 0 !important; justify-content: center; flex: none; }
+  .history-bar .head-btn .btn-words { display: none; }
+}
+@media (max-width: 400px) { .history-bar .head-btn .btn-words { display: none; } .history-bar .head-btn { min-width: 40px; padding: 0 !important; justify-content: center; } }
+.history-bar.pd-bar { flex-wrap: wrap !important; }
+@media (max-width: 820px) {
+  .pd-bar > .pd-facts, .pd-bar > .pd-acts { flex: 1 1 100%; }
+  .pd-bar > .pd-acts { margin-left: 0; flex-wrap: nowrap; justify-content: flex-start; }
+}
+@media (max-width: 820px) {
+  .pd-bar > .pd-facts { min-height: 40px; }
+  .rov-actions { margin-top: 12px; }
+}
+.rov-rv .pill { overflow: visible !important; min-width: 0; }
+.rov-rv .pill > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 400px) {
+  .mrd-tabs { gap: 0 !important; }
+  .mrd-tabs .mrd-tab { padding: 0 8px !important; flex: 0 1 auto; min-width: 0; }
+}
+/* round 7, item 7: a list beside an open page keeps its own padding: filters wrap, nothing reaches the page */
+.sheet-host.covered .pipes-tab .history-bar { flex-wrap: wrap !important; row-gap: 8px; }
+.sheet-host.covered .pipes-tab .history-bar .segmented { flex-wrap: wrap; max-width: 100%; overflow: visible !important; row-gap: 4px; }
+.sheet-host.covered .history-bar { padding-right: 16px !important; flex-wrap: wrap !important; row-gap: 8px; }
+.sheet-host.covered .reviews .history-bar .rv-who { flex-wrap: wrap; max-width: 100%; }
+.sheet.fill { width: 100% !important; max-width: none !important; left: 0 !important; }
+/* round 7, item 6: the bar's short reason is never cut; the other actions wrap under it when the bar is too narrow */
+.mrd-bar .mrd-bar-t { flex: none !important; max-width: none !important; overflow: visible !important; }
+.mrd-bar.with-state { flex-wrap: wrap; row-gap: 8px; }
+/* round 7, item 10: a page title that takes its own row keeps the close cross at its top right; the actions go to the next row */
+@media (max-width: 820px) {
+  .cf-sheet .sheet-head > .sheet-title { flex: 1 1 0 !important; order: -2; min-width: 0; }
+  .cf-sheet .sheet-head > .sheet-close { order: -1; margin-left: auto; }
+  .cf-sheet .sheet-head > .sheet-sep { display: none; }
+  .cf-sheet .sheet-head::after { content: ''; order: -1; flex: 0 0 100%; height: 0; }
+}
