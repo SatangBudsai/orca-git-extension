@@ -1647,5 +1647,6 @@
   "↑↓ choose · Enter run · Esc close": "↑↓ เลือก · Enter รัน · Esc ปิด",
   "Commands": "คำสั่ง",
   "Move through the graph": "เลื่อนในกราฟ",
-  "Open the commit": "เปิด Commit"
+  "Open the commit": "เปิด Commit",
+  "Filter merge requests…": "กรอง MR…"
 }

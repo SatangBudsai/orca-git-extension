@@ -1647,5 +1647,6 @@
   "↑↓ choose · Enter run · Esc close": "↑↓ 选择 · Enter 运行 · Esc 关闭",
   "Commands": "命令",
   "Move through the graph": "在图中移动",
-  "Open the commit": "打开提交"
+  "Open the commit": "打开提交",
+  "Filter merge requests…": "筛选合并请求…"
 }

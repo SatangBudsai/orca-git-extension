@@ -1647,5 +1647,6 @@
   "↑↓ choose · Enter run · Esc close": "↑↓ 선택 · Enter 실행 · Esc 닫기",
   "Commands": "명령",
   "Move through the graph": "그래프에서 이동",
-  "Open the commit": "커밋 열기"
+  "Open the commit": "커밋 열기",
+  "Filter merge requests…": "MR 필터…"
 }

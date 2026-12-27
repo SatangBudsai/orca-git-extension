@@ -2453,7 +2453,7 @@ function renderHeader() {
     sep(),
     phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview }), t('Refresh')),
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn }), t('Undo')),
-    IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis }), t('Actions')),
+    IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis, class: 'icon-btn tb-cmds' }), t('Actions')),
     !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
     langPicker(),
     // phone: Commands and Language share one More (…) so the toolbar fits without swiping
@@ -2682,7 +2682,7 @@ function renderTabs() {
   for (const [id, label, ic] of TABS) {
     const count = id === 'changes' ? st?.files.length : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
     nav.append(
-      h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null }, count) : null)
+      h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, 'data-tab': id, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null }, count) : null)
     )
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
@@ -9610,7 +9610,9 @@ async function viewReviews() {
   const rvSearch = (rvSearchBox ||= h('input', {
     type: 'text',
     class: 'rv-search',
-    placeholder: t('Filter by title, author, branch, number…'),
+    placeholder: t('Filter merge requests…'),
+    title: t('Filter by title, author, branch, number…'),
+    'aria-label': t('Filter by title, author, branch, number…'),
     onInput: (e) => {
       // kept at once (a redraw in between must not drop what was typed); only the redraw waits
       state.rvQ.text = e.target.value

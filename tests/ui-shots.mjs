@@ -420,6 +420,9 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
+  // a tab by its place, in any language (the Thai Pipelines tab reads "Pipeline")
+  const TAB_ID = { Graph: 'history', Commit: 'changes', 'MR / PR': 'reviews', Pipelines: 'pipelines', Worktrees: 'worktrees', Stash: 'stash', Reflog: 'reflog', Settings: 'settings' }
+  const clickTab = (name) => until(() => page.evaluate((id, nm) => { const e = document.querySelector(`#tabs .tab[data-tab="${id}"]`) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.includes(nm)); if (e) e.click(); return !!e }, TAB_ID[name] || '', name), `tab ${name}`)
   // on a time-out it says what the page showed instead (an intermittent "click Pipelines" on the runners)
   const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`).catch(async (err) => {
     const seen = await page.evaluate((s) => ({ url: location.href, n: document.querySelectorAll(s).length, texts: [...document.querySelectorAll(s)].map((x) => x.textContent.trim().slice(0, 20)).slice(0, 12), overlay: document.querySelector('.overlay')?.innerText.slice(0, 120) || '' }), sel).catch((e) => ({ error: e.message }))
@@ -624,7 +627,7 @@ try {
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
     }
     const phone = VW <= 820
-    const tab = (t) => clickText('#tabs .tab', t)
+    const tab = (t) => clickTab(t)
     await stop('Graph, no commit selected')
     await clickText('.commit-row', 'Merge branch')
     await until(() => phone ? page.evaluate(() => document.body.innerText.includes('payment.ts')) : page.$eval('.sheet.dock', (e) => e.textContent.includes('payment')).catch(() => false), 'details')
@@ -696,12 +699,12 @@ try {
     await until(() => page.$('.op-banner').then(Boolean), 'conflict banner')
     await sleep(1500)
     await stop('Merge stopped with conflicts, panel closed')
-    await page.evaluate(() => [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent))?.click())
+    await page.evaluate(() => (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click())
     await until(() => page.$('.cf-hub').then(Boolean), 'conflict panel')
     await sleep(1500)
     await stop('Merge stopped with conflicts, panel open')
     // item 26: after "Save & mark resolved" (or "Save & next file") the focus is on a control, not the page body
-    if (!FCP && process.env.LOCALE !== 'qps') {
+    if (!FCP && !process.env.LOCALE) { // the buttons are found by their English words
       await page.evaluate(() => { const b = document.querySelector('.cf-file .btn.primary'); b?.focus(); b?.click() })
       await until(() => page.$$eval('.res-block, .resolver', (x) => x.length > 0), 'the resolver', 8000).catch(() => {})
       await sleep(800)
@@ -740,7 +743,7 @@ try {
       for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
         if (list.length) sfail(`${id} ${at}: ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6})` : ''}`)
     }
-    const tab = (t) => clickText('#tabs .tab', t)
+    const tab = (t) => clickTab(t)
     if (tag === 'gitfail') {
       execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', 'https://nowhere.invalid/acme/web.git'])
       await page.evaluate(() => [...document.querySelectorAll('#toolbar button')].find((b) => b.dataset.op === 'fetch')?.click())
@@ -773,7 +776,7 @@ try {
   // ---- round 6, item 28 (ONLY=outside): a file staged outside the panel, then Commit at once: the panel reads git
   // again and commits that file only; it never asks "Stage all & commit" (which would commit files nobody staged)
   if (want('outside')) {
-    await clickText('#tabs .tab', 'Commit')
+    await clickTab('Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
     await page.$eval('.commit-box textarea', (t) => ((t.value = 'feat(search): sort order only'), t.dispatchEvent(new Event('input', { bubbles: true }))))
     await sleep(300)
@@ -826,7 +829,7 @@ try {
     await page.click('#tabs .tab:last-child'); await sleep(1200)
     await trial('New profile (Escape)', () => focusClick('.view button', 'New profile'), esc, /New profile/)
     // the merge request page: Comment
-    await clickText('#tabs .tab', 'MR / PR')
+    await clickTab('MR / PR')
     await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list')
     await clickText('.review-row', 'price, brand and stock')
     await until(() => page.$('.mrd-bar').then(Boolean), 'mr page'); await sleep(800)
@@ -834,7 +837,7 @@ try {
     await trial('Request changes (Cancel)', () => focusClick('.mrd-bar button', 'Request changes'), () => pressIn('Cancel'), /Request changes/)
     await page.keyboard.press('Escape'); await sleep(500)
     // a confirmed dialog: New branch with a name (the view redraws; the focus still lands on a control)
-    await clickText('#tabs .tab', 'Graph'); await sleep(800)
+    await clickTab('Graph'); await sleep(800)
     await trial('New branch (confirm)', () => focusClick('#side button', 'New branch'), async () => { await page.keyboard.type('focus-check'); await page.keyboard.press('Enter') }, null)
     if (bad.length) (checkFails.push(`R6-26: ${bad.join('; ')}`), console.log('CHECK FAIL R6-26', bad.join('; '))); else console.log('CHECK ok R6-26 focus comes back after every dialog tried')
   }
