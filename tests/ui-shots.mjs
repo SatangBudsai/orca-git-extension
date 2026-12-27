@@ -563,6 +563,7 @@ try {
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const kinds = {} // kind → look → [views]
     const stop = async (view) => {
+      if (process.env.EVAL_VIEW) console.log("EVAL_STOP", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
       await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
       // round 7, item 12: the pointer still rests where it clicked: no tooltip may come up over what the click opened
       await sleep(700)
@@ -739,6 +740,7 @@ try {
       // round 7: the same drawing checks as the tour, in every state
       const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
       const r7 = await page.evaluate(r7Scan)
+      if (process.env.EVAL_VIEW) console.log("EVAL_VIEW", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
       const at = `${VW}x${VH} ${THEME} · state ${tag} ${view}`
       for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
         if (list.length) sfail(`${id} ${at}: ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6})` : ''}`)

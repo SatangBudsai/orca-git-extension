@@ -1855,7 +1855,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .rov-name { min-width: 0; }
 .rov-title { display: flex; align-items: center; gap: 4px; font-weight: 600; min-width: 0; }
 .rov-path { font-size: var(--text-xs); margin-top: 2px; }
-.rov-cells { display: grid; grid-template-columns: var(--rov-bw, 220px) 70px 120px 130px 80px 150px; align-items: center; gap: 8px; min-width: 0; }
+.rov-cells { display: grid; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 70px 120px 130px 80px minmax(0, 150px); align-items: center; gap: 8px; min-width: 0; }
 .rov-branch { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--fg); font: inherit; font-size: var(--text-sm); font-family: var(--mono); cursor: pointer; min-width: 0; justify-self: start; }
 .rov-branch:hover { border-color: var(--accent); }
 .rov-sync { display: inline-flex; gap: 8px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -2130,7 +2130,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .rov-list { container-type: inline-size; }
 @container (max-width: 1180px) {
   .rov-row { grid-template-columns: 16px 10px minmax(0, 1fr) auto; row-gap: 4px; }
-  .rov-cells { grid-column: 3 / 5; grid-row: 2; grid-template-columns: var(--rov-bw, 220px) 70px 110px 130px auto minmax(0, 1fr); }
+  .rov-cells { grid-column: 3 / 5; grid-row: 2; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 70px 110px 130px auto minmax(0, 1fr); }
   .rov-actions { grid-row: 1; grid-column: 4; width: auto; }
   .rov-err { grid-column: 3 / 5; grid-row: 2; }
 }
@@ -2798,3 +2798,6 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
 }
 /* Round 7: the merge/pull reflog chip reads at 4.5:1 or more on its tint in dark mode too */
 html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merged) 88%, #fff); }
+/* Round 7: merge options on the phone (Bitbucket shows two, one above the other): each label is a 40 px row, so the boxes' targets never overlap */
+@media (max-width: 820px) { .mrw-opts { row-gap: 4px !important; } .mrw-opts > label.check { min-height: 40px; display: inline-flex; align-items: center; } }
+@media (max-width: 820px) { .mrw-opts > label.check input[type=checkbox]::after { content: none; } }
