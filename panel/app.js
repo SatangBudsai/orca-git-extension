@@ -2650,7 +2650,14 @@ function renderTabs() {
   )
   // only when the chosen tab changes: a row scrolled by hand stays put when a count changes
   const on = nav.querySelector('.tab.active')
-  if (on && nav.dataset.centred !== state.tab) (nav.dataset.centred = state.tab), nav.scrollWidth > nav.clientWidth && (nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2))
+  // round 5: scroll only as far as needed (a tab already in view leaves the row where it is, so Repo Overview stays readable at the start)
+  if (on && nav.dataset.centred !== state.tab) {
+    nav.dataset.centred = state.tab
+    nav.scrollLeft = keep
+    const l = on.offsetLeft, r = l + on.offsetWidth
+    if (l < nav.scrollLeft) nav.scrollLeft = Math.max(0, l - 24)
+    else if (r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = r - nav.clientWidth + 24
+  }
   else nav.scrollLeft = keep
   // a tab list for screen readers and the keyboard: the chosen tab is selected and the one stop; arrows, Home and End move
   nav.setAttribute('role', 'tablist')
