@@ -1,6 +1,7 @@
 // UI review pictures: the same made-up project as screenshots.mjs (fake GitLab, fake Orca), one PNG per view.
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
+import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { execFileSync } from 'node:child_process'
@@ -126,7 +127,8 @@ try {
   write('src/search/facets.ts', 'export const facets = []\n\nexport function count(name: string) {\n  return facets.filter((f) => f === name).length\n}\n')
   write('src/search/sort.ts', 'export type Sort = "relevance" | "price-asc" | "price-desc" | "newest"\n')
   // looks like a GitLab project; pushes still go to the local test remote
-  g('remote', 'set-url', 'origin', 'https://gitlab.example.test/acme/web.git')
+  g('remote', 'set-url', 'origin', `https://${process.env.FORGE || 'gitlab'}.example.test/acme/web.git`)
+  if (process.env.FORGE) g('config', 'gitcontrol.provider', process.env.FORGE)
   g('remote', 'set-url', '--push', 'origin', origin.replace(/\\/g, '/'))
   g('config', 'credential.helper', '!f() { echo username=kit; echo password=TESTTOKEN; }; f')
   const head = g('rev-parse', 'HEAD')
@@ -140,6 +142,20 @@ try {
   ]
   if (STATE === 'bulk') mrs[0].title = 'feat(search): ' + 'price, brand, stock, colour, size and rating filters that remember the last choice; '.repeat(2)
   const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
+  // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
+  const PIPES = [
+    { id: 324, status: 'running', ref: 'refs/merge-requests/142/head', sha: 'c52c11e9a8', source: 'merge_request_event', at: 240, who: ['mali', 'Mali K.'], title: 'feat(search): keep the chosen filters in the URL' },
+    { id: 321, status: 'success', ref: 'v1.4.0', tag: true, sha: '024b47e1a2', source: 'push', at: 1500, dur: 346, who: ['kit', 'Kit T.'], title: 'chore(release): 1.4.0' },
+    { id: 318, status: 'failed', ref: 'feature/search-filters', sha: head, source: 'push', at: 5000, dur: 412, who: ['kit', 'Kit T.'], title: 'feat(search): price and brand filters' },
+    { id: 316, status: 'success', ref: 'main', sha: 'fcfb7493b1', source: 'push', at: 9000, dur: 362, who: ['niran', 'Niran P.'], title: 'fix(cart): round the total once, at the end' },
+    { id: 314, status: 'success', ref: 'refs/merge-requests/139/head', sha: '4251660c0d', source: 'merge_request_event', at: 15000, dur: 331, who: ['ploy', 'Ploy S.'], title: 'feat(account): order history page' },
+    { id: 311, status: 'success', ref: 'feature/search-filters', sha: head, source: 'push', at: 90000, dur: 388, who: ['kit', 'Kit T.'], title: 'feat(search): show result counts beside each filter' },
+    { id: 305, status: 'canceled', ref: 'feature/checkout-flow', sha: '2f1080d7e4', source: 'web', at: 170000, dur: 95, who: ['mali', 'Mali K.'], title: 'feat(checkout): card payment with 3-D Secure' }
+  ]
+  // round 6, item 32: FORGE=github|bitbucket serves the same data as GitHub or Bitbucket would
+  const FORGE = process.env.FORGE || 'gitlab'
+  const FORGE_HOST = `${FORGE}.example.test`
+  const forgeFake = FORGE === 'github' ? githubFake({ mrs, pipes: PIPES, head, iso, host: FORGE_HOST }) : FORGE === 'bitbucket' ? bitbucketFake({ mrs, pipes: PIPES, head, iso, host: FORGE_HOST }) : null
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (c) => (body += c))
@@ -150,6 +166,7 @@ try {
       const u = new URL(req.url, 'http://x')
       const p = u.pathname.replace(/^\/api\/v4/, '')
       const send = (o, code = 200) => (res.writeHead(code, { 'Content-Type': 'application/json' }), res.end(JSON.stringify(o)))
+      if (forgeFake) return forgeFake(req, u, send, (t) => (res.writeHead(200, { 'Content-Type': 'text/plain' }), res.end(t)))
       if (p === '/user') return send({ id: 1, username: 'kit', login: 'kit', name: 'Kit T.' })
       if (p === '/projects/acme%2Fweb') return send({ id: 7, remove_source_branch_after_merge: true, squash_option: 'default_off' })
       if (p.endsWith('/members/all')) return send([{ id: 1, username: 'kit', name: 'Kit T.' }, { id: 2, username: 'mali', name: 'Mali K.' }, { id: 3, username: 'niran', name: 'Niran P.' }, { id: 4, username: 'ploy', name: 'Ploy S.' }])
@@ -198,16 +215,6 @@ try {
             { id: head.slice(0, 12) + 'b'.repeat(28), title: 'feat(search): price and brand filters', author_name: 'Kit T.', created_at: iso(2 * 86400) }
           ])
       }
-      // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
-      const PIPES = [
-        { id: 324, status: 'running', ref: 'refs/merge-requests/142/head', sha: 'c52c11e9a8', source: 'merge_request_event', at: 240, who: ['mali', 'Mali K.'], title: 'feat(search): keep the chosen filters in the URL' },
-        { id: 321, status: 'success', ref: 'v1.4.0', tag: true, sha: '024b47e1a2', source: 'push', at: 1500, dur: 346, who: ['kit', 'Kit T.'], title: 'chore(release): 1.4.0' },
-        { id: 318, status: 'failed', ref: 'feature/search-filters', sha: head, source: 'push', at: 5000, dur: 412, who: ['kit', 'Kit T.'], title: 'feat(search): price and brand filters' },
-        { id: 316, status: 'success', ref: 'main', sha: 'fcfb7493b1', source: 'push', at: 9000, dur: 362, who: ['niran', 'Niran P.'], title: 'fix(cart): round the total once, at the end' },
-        { id: 314, status: 'success', ref: 'refs/merge-requests/139/head', sha: '4251660c0d', source: 'merge_request_event', at: 15000, dur: 331, who: ['ploy', 'Ploy S.'], title: 'feat(account): order history page' },
-        { id: 311, status: 'success', ref: 'feature/search-filters', sha: head, source: 'push', at: 90000, dur: 388, who: ['kit', 'Kit T.'], title: 'feat(search): show result counts beside each filter' },
-        { id: 305, status: 'canceled', ref: 'feature/checkout-flow', sha: '2f1080d7e4', source: 'web', at: 170000, dur: 95, who: ['mali', 'Mali K.'], title: 'feat(checkout): card payment with 3-D Secure' }
-      ]
       const pjson = (x) => ({ id: x.id, status: x.status, ref: x.ref, sha: x.sha, source: x.source, web_url: `https://gitlab.example.test/acme/web/-/pipelines/${x.id}`, created_at: iso(x.at), updated_at: iso(x.at - (x.dur || 0)) })
       const pc = p.match(/\/repository\/commits\/([0-9a-f]+)$/)
       if (pc && pc[1] !== head && PIPES.some((x) => x.sha === pc[1])) return send({ title: PIPES.find((x) => x.sha === pc[1]).title })
@@ -235,7 +242,7 @@ try {
     })
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  process.env.GITX_API_BASE = `http://127.0.0.1:${server.address().port}/api/v4`
+  process.env.GITX_API_BASE = `http://127.0.0.1:${server.address().port}${({ gitlab: '/api/v4', github: '', bitbucket: '/2.0' })[FORGE]}`
 
   // ---------- more repositories beside it (Repos overview) ----------
   const sib = (name, branch = 'main') => {
