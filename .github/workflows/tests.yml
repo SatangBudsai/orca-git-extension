@@ -171,6 +171,10 @@ jobs:
               LONG_BRANCH=1 SIZE=390x844 ONLY=checks run ui-checks node ui-shots.mjs .. "$shots/ui-checks"
               SIZE=390x844 ONLY=phonefit run ui-phone node ui-shots.mjs .. "$shots/ui-phone"
               for loc in en es ja ko th zh-CN; do LOCALE=$loc ONLY=headerfit run "ui-header-$loc" node ui-shots.mjs .. "$shots/ui-header-$loc"; done
+              # round 6: every screen at four sizes in both themes, at the top, middle and end of its scroll areas (covered
+              # centres, 40 px phone targets, toolbar and tabs in the screen, cut text, 20 characters at 390, contrast, field edges)
+              for th in dark light; do for sz in 1500x900 1024x700 390x844 320x700; do THEME=$th SIZE=$sz ONLY=tour run "ui-tour-$th-$sz" node ui-shots.mjs .. "$shots/ui-tour-$th-$sz"; done; done
+              SIZE=360x780 ONLY=tour run ui-tour-360 node ui-shots.mjs .. "$shots/ui-tour-360"
               ;;
             *)
               echo "::error::unknown suite"; exit 1 ;;
