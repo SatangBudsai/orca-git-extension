@@ -1894,10 +1894,10 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   if (!web) throw new Error('no rows')
   const dash = await page.$eval('.rov-summary', (s) => s.textContent)
   if (!/With changes\s*1/i.test(dash) || !/Health/.test(dash) || !/Clean/.test(dash)) throw new Error('dashboard: ' + dash)
-  await page.evaluate(() => document.querySelector('.rov-tile[data-k="changes"]').click())
+  await page.evaluate(() => document.querySelector('.rov-count[data-k="changes"]').click())
   const only = await page.$$eval('.rov-row .rov-title', (r) => r.map((x) => x.textContent))
   if (!only.every((x) => !x.startsWith('docs')) || !only.some((x) => x.startsWith('web'))) throw new Error('filter: ' + only)
-  await page.evaluate(() => document.querySelector('.rov-tile[data-k="all"]').click())
+  await page.evaluate(() => document.querySelector('.rov-count[data-k="all"]').click())
   // Fetch all finds that api is behind
   await clickSel('.rov-fetch-all')
   await until(() => page.$$eval('.rov-row', (rs) => rs.some((r) => r.textContent.includes('api') && r.querySelector('.rov-sync .down')?.textContent === '↓1')), 'api shows ↓1 after Fetch all', 30000)

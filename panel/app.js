@@ -1790,31 +1790,24 @@ async function viewRepos() {
     if (n) Object.assign(r, n, { ci: r.ci, ciUrl: r.ciUrl })
   }
 
-  // open merge / pull requests across every repo, from the Review & MR list (no extra requests)
-  function mrCard() {
+  // open merge / pull requests across every repo, from the Review & MR list (no extra requests): counts in the one row,
+  // zeros hidden, each opens the MR / PR list
+  function mrCounts() {
     const d = state.reviews
     if (!d) {
       loadReviews().then(() => state.tab === 'repos' && document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary')), () => {})
-      return h('div', { class: 'rov-health rov-mr' }, h('div', { class: 'rov-health-head' }, h('span', { class: 'rov-tile-label' }, t('Merge requests')), h('span', { class: 'dim' }, h('span', { class: 'spinner sm' }), ' ', t('loading'))))
+      return [h('span', { class: 'rov-count dim' }, h('span', { class: 'spinner sm' }), ' ', t('Merge requests loading'))]
     }
     const open = (d.items || []).filter(isOpenMr)
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
-    // each kind its own colour (a dot, the count and the frame), dimmed when there are none
-    const row = (label, n, tone, title) => h('button', { class: `rov-mr-i t-${tone} ${n ? '' : 'zero'}`, title, onClick: go('todo') }, h('span', { class: 'rov-mr-dot' }), h('b', null, String(n)), h('span', null, label))
-    return h(
-      'div',
-      { class: 'rov-health rov-mr' },
-      h('div', { class: 'rov-health-head' }, h('span', { class: 'rov-tile-label' }, t('Merge requests')), h('button', { class: 'linkish', onClick: go('todo') }, t('{n} for you →', { n: open.filter((it) => forMe(it) || isMine(it)).length }))),
-      h(
-        'div',
-        { class: 'rov-mr-grid' },
-        row(t('to review'), open.filter(needsMe).length, 'review', t('Waiting for your approval')),
-        row(t('opened by you'), open.filter(isMine).length, 'mine', t('Your open merge requests')),
-        row(t('approved, not merged'), open.filter((it) => it.myApproved && !isMine(it)).length, 'approved', t('You approved them; waiting to be merged')),
-        row(t('pipeline running'), open.filter(ciBusy).length, 'running', t('Their pipeline is still running')),
-        row(t('with conflicts'), open.filter((it) => it.conflicts).length, 'conflict', t('Need their conflicts resolved'))
-      )
-    )
+    const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
+    return [
+      item(t('to review'), open.filter(needsMe).length, 'warn', t('Waiting for your approval')),
+      item(t('opened by you'), open.filter(isMine).length, '', t('Your open merge requests')),
+      item(t('approved, not merged'), open.filter((it) => it.myApproved && !isMine(it)).length, '', t('You approved them; waiting to be merged')),
+      item(t('pipeline running'), open.filter(ciBusy).length, '', t('Their pipeline is still running')),
+      item(t('with conflicts'), open.filter((it) => it.conflicts).length, 'bad', t('Need their conflicts resolved'))
+    ]
   }
   // selected repos: what can be done to all of them at once
   const selBarEl = h('div', { class: 'rov-selbar' })
@@ -1853,52 +1846,31 @@ async function viewRepos() {
       failed ? h('button', { class: `btn sm rov-failed ${filter === 'failed' ? 'on' : ''}`, title: t('Show only the repositories whose last command failed'), onClick: () => ((filter = rovState.filter = filter === 'failed' ? '' : 'failed'), draw()) }, icon('alert', 12), t('{n} failed', { n: failed })) : null
     ].flat().filter(Boolean))
   }
-  // the dashboard: tiles that filter the list, and one bar of how healthy the repos are
+  // the summary: one row of counts that filter the list
   function drawSummary() {
     const rs = data.repos
     const branches = new Set(rs.filter((r) => r.branch).map((r) => r.branch))
     const setFilter = (k) => ((filter = filter === k ? '' : k), (rovState.filter = filter), draw())
     const sum = (f) => rs.reduce((n, r) => n + (r[f] || 0), 0)
     const count = (k) => rs.filter(ROV_FILTERS.find(([x]) => x === k)[2]).length
-    const tile = (k, label, value, sub, tone) =>
-      h(
-        'button',
-        { class: `rov-tile ${tone || ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', title: k ? t('Show only these: {label}', { label: label.toLowerCase() }) : t('Show every repository'), onClick: () => setFilter(k) },
-        h('span', { class: 'rov-tile-label' }, label),
-        h('span', { class: 'rov-tile-value' }, String(value)),
-        h('span', { class: 'rov-tile-sub dim' }, sub)
-      )
-    const tiles = h(
+    // one row of counts instead of tiles, a health bar and a merge request box: each count filters the list
+    // (pressed again: every repository), zeros are hidden, colour only where something needs action
+    const cnt = (k, n, label, tone, title) => (k && !n) ? null : h('button', { class: `rov-count ${tone ? 'tone-' + tone : ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', 'aria-pressed': String(filter === k), title, onClick: () => setFilter(k) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label)
+    const counts = h(
       'div',
-      { class: 'rov-tiles' },
-      tile('', t('Repositories'), rs.length, branches.size > 1 ? t('on {n} branches', { n: branches.size }) : branches.size ? t('all on {branch}', { branch: [...branches][0] }) : '-'),
-      tile('attention', t('Need attention'), count('attention'), t('conflicts or failed CI'), count('attention') ? 'bad' : ''),
-      tile('changes', t('With changes'), count('changes'), t('{n} files changed', { n: sum('changes') }), count('changes') ? 'warn' : ''),
-      tile('behind', t('To pull'), count('behind'), t('{n} commits behind', { n: sum('behind') }), count('behind') ? 'warn' : ''),
-      tile('ahead', t('To push'), count('ahead'), t('{n} commits ahead', { n: sum('ahead') }), count('ahead') ? 'good' : '')
-    )
-    // health: each repo is clean, has something to do, or needs fixing (named, never colour alone)
-    const tone = (r) => (r.error || r.conflicts || r.state || r.ci === 'failed' ? 'bad' : r.behind || r.changes || r.ahead ? 'warn' : 'ok')
-    const parts = [
-      ['ok', t('Clean'), rs.filter((r) => tone(r) === 'ok')],
-      ['warn', t('Something to do'), rs.filter((r) => tone(r) === 'warn')],
-      ['bad', t('Needs fixing'), rs.filter((r) => tone(r) === 'bad')]
-    ]
-    const health = h(
-      'div',
-      { class: 'rov-health' },
-      h('div', { class: 'rov-health-head' }, h('span', { class: 'rov-tile-label' }, t('Health')), h('span', { class: 'dim' }, t('{n} of {total} clean and up to date', { n: parts[0][2].length, total: rs.length }))),
-      h(
-        'div',
-        { class: 'rov-health-bar', role: 'img', 'aria-label': parts.map(([, l, x]) => `${l}: ${x.length}`).join(', ') },
-        ...parts.filter(([, , x]) => x.length).map(([k, l, x]) => h('span', { class: `rov-seg ${k}`, style: { flexGrow: String(x.length) }, title: `${l}: ${x.length}\n${x.map((r) => r.name).join('\n')}` }))
-      ),
-      h('div', { class: 'rov-legend' }, ...parts.map(([k, l, x]) => h('span', { class: 'rov-legend-i' }, h('span', { class: `rov-key ${k}` }), `${l} `, h('b', null, String(x.length)))))
+      { class: 'rov-counts', role: 'toolbar', 'aria-label': t('Repo Overview') },
+      cnt('', rs.length, rs.length === 1 ? t('repository') : t('repositories'), '', branches.size > 1 ? t('on {n} branches', { n: branches.size }) : t('Show every repository')),
+      cnt('attention', count('attention'), t('need attention'), 'bad', t('Show only these: {label}', { label: t('conflicts or failed CI') })),
+      cnt('changes', count('changes'), t('with changes'), '', t('{n} files changed', { n: sum('changes') })),
+      cnt('behind', count('behind'), t('to pull'), '', t('{n} commits behind', { n: sum('behind') })),
+      cnt('ahead', count('ahead'), t('to push'), '', t('{n} commits ahead', { n: sum('ahead') })),
+      h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }),
+      ...mrCounts()
     )
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
     const label = ROV_FILTERS.find(([x]) => x === filter)?.[1]
-    append(clear(summary), [h('div', { class: 'rov-dash' }, tiles, h('div', { class: 'rov-side' }, health, mrCard()))])
+    append(clear(summary), [counts])
     append(clear(fbar), [
       h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), search)
     ])
@@ -2677,6 +2649,24 @@ function renderTabs() {
   const on = nav.querySelector('.tab.active')
   if (on && nav.dataset.centred !== state.tab) (nav.dataset.centred = state.tab), nav.scrollWidth > nav.clientWidth && (nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2))
   else nav.scrollLeft = keep
+  // a tab list for screen readers and the keyboard: the chosen tab is selected and the one stop; arrows, Home and End move
+  nav.setAttribute('role', 'tablist')
+  nav.setAttribute('aria-label', t('Views'))
+  for (const b of nav.querySelectorAll('.tab')) { const on = b.classList.contains('active'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1 }
+  if (!nav.querySelector('.tab[tabindex="0"]')) nav.querySelector('.tab')?.setAttribute('tabindex', '0')
+  if (!nav.dataset.keys) {
+    nav.dataset.keys = '1'
+    nav.addEventListener('keydown', (e) => {
+      const tabs = [...nav.querySelectorAll('.tab')]
+      const i = tabs.indexOf(document.activeElement)
+      if (i < 0) return
+      const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1
+      if (j < 0) return
+      e.preventDefault()
+      tabs[j].click()
+      nav.querySelector('.tab.active')?.focus() // the row redraws: keep the keyboard on the chosen tab
+    })
+  }
   sideScroll(nav)
 }
 function setTab(id) {
@@ -13129,3 +13119,22 @@ async function startup(seq) {
     if (pending?.tab || pending?.overview) viewMem.set({ tab: state.tab, scroll: 0, scrollTab: state.tab, open: null })
   } else if (pending) queuedUi ??= pending
 }
+
+/* Accessibility for every view, kept true as views redraw:
+   - an icon-only button takes its tooltip as its name; a field without a label takes its placeholder;
+   - a segmented control's parts say which one is pressed. */
+function a11yFix(root) {
+  if (!root?.querySelectorAll) return
+  for (const b of root.querySelectorAll('button:not([aria-label]), [role="button"]:not([aria-label])'))
+    if (!b.textContent.trim() && b.title) b.setAttribute('aria-label', b.title)
+  for (const i of root.querySelectorAll('input:not([type="hidden"]):not([aria-label]), textarea:not([aria-label]), select:not([aria-label])'))
+    if (!i.labels?.length && !i.getAttribute('aria-labelledby')) { const n = i.placeholder || i.title || i.closest('.field')?.querySelector('label')?.textContent; if (n) i.setAttribute('aria-label', n.trim()) }
+  for (const b of root.querySelectorAll('.segmented > button')) b.setAttribute('aria-pressed', String(b.classList.contains('on')))
+}
+new MutationObserver((list) => {
+  for (const m of list) {
+    if (m.type === 'attributes') { const b = m.target; if (b.parentElement?.classList.contains('segmented')) b.setAttribute('aria-pressed', String(b.classList.contains('on'))) }
+    else for (const n of m.addedNodes) if (n.nodeType === 1) a11yFix(n.parentElement || n)
+  }
+}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+a11yFix(document.body)

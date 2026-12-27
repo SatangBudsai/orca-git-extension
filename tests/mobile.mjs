@@ -215,8 +215,9 @@ await step('toolbar and tabs: one row each, every button reached by keyboard and
   if (rows.small.length) throw new Error('smaller than 40px: ' + rows.small.join(', '))
   if (!rows.pushShown) throw new Error('Push is not visible without scrolling')
   if (rows.mainTop > rows.h / 3) throw new Error('content starts at ' + Math.round(rows.mainTop) + 'px, below the top third')
-  // keyboard: Tab through every toolbar button and every tab; each one is fully in view when focused
-  const want = await page.evaluate(() => document.querySelectorAll('#toolbar > button:not(:disabled), #tabs .tab:not(:disabled)').length) // a disabled button takes no focus
+  // keyboard: Tab through every toolbar button and into the tab list (one stop, as a tab list should be);
+  // each one is fully in view when focused. Then the arrow keys walk every tab.
+  const want = await page.evaluate(() => document.querySelectorAll('#toolbar > button:not(:disabled)').length + 1) // a disabled button takes no focus
   await page.evaluate(() => document.querySelector('#toolbar > button').focus())
   const seen = new Set()
   const hidden = []
@@ -234,6 +235,17 @@ await step('toolbar and tabs: one row each, every button reached by keyboard and
   }
   if (seen.size < want) throw new Error('keyboard reached ' + seen.size + ' of ' + want + ' toolbar buttons and tabs')
   if (hidden.length) throw new Error('focused but out of view: ' + hidden.join(', '))
+  const nTabs = await page.evaluate(() => (document.querySelector('#tabs .tab.active').focus(), document.querySelectorAll('#tabs .tab').length))
+  const walked = new Set()
+  for (let i = 0; i < nTabs; i++) {
+    const r = await page.evaluate(async () => { await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); const e = document.activeElement, b = document.querySelector('#tabs').getBoundingClientRect(), a = e.getBoundingClientRect(); return { label: e.textContent.trim(), tab: e.getAttribute('role') === 'tab' && e.getAttribute('aria-selected') === 'true', inView: a.left >= b.left - 1 && a.right <= b.right + 1 } })
+    if (!r.tab) throw new Error('arrow keys left the tab list or the focused tab is not selected: ' + r.label)
+    if (!r.inView) throw new Error('tab focused by arrow key but out of view: ' + r.label)
+    walked.add(r.label)
+    await page.keyboard.press('ArrowRight')
+    await sleep(150)
+  }
+  if (walked.size < nTabs) throw new Error('arrow keys reached ' + walked.size + ' of ' + nTabs + ' tabs')
   // a mouse wheel scrolls the toolbar sideways
   await page.evaluate(() => { document.querySelector('#toolbar').scrollLeft = 0 })
   const tb = await page.$eval('#toolbar', (t) => { const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, more: t.scrollWidth > t.clientWidth } })
