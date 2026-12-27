@@ -2522,16 +2522,16 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
 .review-badges:empty { display: none; }
 .rv-main > .review-meta { flex: 1 1 100%; margin-top: 0; }
 @container (max-width: 620px) {
-  body:not(.side-panel) .review-row { flex-wrap: wrap !important; align-items: flex-start !important; row-gap: 8px; }
-  body:not(.side-panel) .rv-main { flex: 1 1 0; }
-  body:not(.side-panel) .rv-main > .review-title { flex: 1 1 100%; order: 1; }
-  body:not(.side-panel) .rv-main > .review-title > .rv-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; flex: 1 1 auto; }
-  body:not(.side-panel) .rv-main > .review-meta { order: 2; }
-  body:not(.side-panel) .rv-main > .review-badges { order: 3; flex: 1 1 100%; }
-  body:not(.side-panel) .review-actions { flex: 1 1 100%; justify-content: flex-end; padding-left: 40px; }
-  body:not(.side-panel) .review-actions .btn.sm { font-size: var(--text-sm); gap: 4px; min-height: 40px; }
-  body:not(.side-panel) .review-actions .icon-btn { min-width: 40px; min-height: 40px; }
-  body:not(.side-panel) .review-chev { display: none; }
+  body:not(.gx-none) .review-row { flex-wrap: wrap !important; align-items: flex-start !important; row-gap: 8px; }
+  body:not(.gx-none) .rv-main { flex: 1 1 0; }
+  body:not(.gx-none) .rv-main > .review-title { flex: 1 1 100%; order: 1; }
+  body:not(.gx-none) .rv-main > .review-title > .rv-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; flex: 1 1 auto; }
+  body:not(.gx-none) .rv-main > .review-meta { order: 2; }
+  body:not(.gx-none) .rv-main > .review-badges { order: 3; flex: 1 1 100%; }
+  body:not(.gx-none) .review-actions { flex: 1 1 100%; justify-content: flex-end; padding-left: 40px; }
+  body:not(.gx-none) .review-actions .btn.sm { font-size: var(--text-sm); gap: 4px; min-height: 40px; }
+  body:not(.gx-none) .review-actions .icon-btn { min-width: 40px; min-height: 40px; }
+  body:not(.gx-none) .review-chev { display: none; }
 }
 /* beside an open page the row's Approve and Merge are on that page: leave them out */
 .sheet-host.covered .review-actions { display: none !important; }
@@ -2697,8 +2697,7 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
 /* Round 6, item 23: a loading placeholder says "Loading…" in words above its grey bars */
 .inline-skeleton::before, .skeleton-list::before { content: var(--loading-text, "Loading…"); display: block; margin-bottom: 8px; font-size: var(--text-sm); color: var(--text-muted); background: none !important; height: auto !important; animation: none !important; }
 /* Orca's narrow side panel keeps its approved toolbar: one row that scrolls sideways when it cannot fit */
-.side-panel #toolbar { overflow-x: auto !important; scrollbar-width: none; flex-wrap: nowrap !important; }
-.side-panel #toolbar::-webkit-scrollbar { display: none; }
+.side-panel #toolbar { overflow: visible !important; flex-wrap: wrap !important; row-gap: 4px; }
 .login-help { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; flex: 1 1 100%; font-size: var(--text-sm); }
 .banner .row:has(.login-help) { flex-wrap: wrap; }
 .empty .login-help { justify-content: center; max-width: 520px; text-align: center; }

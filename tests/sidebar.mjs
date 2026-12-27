@@ -361,22 +361,11 @@ try {
     const fit = await page.evaluate(() => { const b = document.querySelector('#toolbar [data-op="push"]'); const r = b.getBoundingClientRect(); const c = b.querySelector('.tb-count').getBoundingClientRect(); return c.right <= r.right - 2 && b.scrollWidth <= b.clientWidth + 1 })
     if (!fit) throw new Error('the push count runs outside its button')
     // every toolbar button inside the panel, at a few sidebar widths
-    for (const w of [300, 340, 353, 400]) {
+    for (const w of [300, 340, 353, 360, 400]) {
       await page.setViewport({ width: w, height: 820 })
       await new Promise((r) => setTimeout(r, 150))
-      // the toolbar is one row that scrolls sideways (the approved narrow layout): a button past the edge
-      // must come fully into view when its row scrolls to it, and the row itself stays inside the panel
-      const out = await page.$$eval('#toolbar > button', (bs) => bs.filter((b) => {
-        const off = (r) => r.right > innerWidth - 1 || r.left < 0
-        if (!off(b.getBoundingClientRect())) return false
-        const row = b.parentElement
-        if (!/(auto|scroll)/.test(getComputedStyle(row).overflowX)) return true
-        const was = row.scrollLeft
-        b.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        const still = off(b.getBoundingClientRect())
-        row.scrollLeft = was
-        return still
-      }).length)
+      // every toolbar button is fully in view without scrolling (round 6, item 31: nothing hidden past the edge)
+      const out = await page.$$eval('#toolbar > button', (bs) => bs.filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth - 1 || r.left < 0) }).length)
       if (out) throw new Error(`${out} toolbar button(s) cut off at ${w}px`)
       const row = await page.$eval('#toolbar', (t) => t.getBoundingClientRect().right <= innerWidth + 1)
       if (!row) throw new Error(`the toolbar row runs past the panel at ${w}px`)
@@ -2900,10 +2889,12 @@ try {
     await close()
     await rowIs((r) => r.pill === 'MR !12', 'the next one shows')
     await until(() => mr.n > before, 'closing asks the host again')
+    mr.delay = 1500
     await close()
     // no Create while the lookup it started still runs (round 6, item 24); its answer brings Create back
     await sleep(100)
     if ((await row()).button === 'Create MR') throw new Error('Create MR offered while the lookup runs')
+    mr.delay = 0
     await ask({ eligible: true, kind: 'gitlab', items: stale }) // the host still lists them
     await rowIs((r) => r.pill === null && r.button === 'Create MR', 'Create MR is back')
     await sleep(200)
@@ -2923,10 +2914,11 @@ try {
     await refresh()
     await rowIs((x) => x.branch === 'feature-x', 'back on feature-x')
   })
-  await step('branch row: button when the lookup fails', async () => {
-    g('switch', '-qc', 'feature-f1') // no earlier answer for it: a failed one is drawn
+  await step('branch row: no Create button when the lookup fails', async () => {
+    g('switch', '-qc', 'feature-f1') // round 6, item 24: a failed lookup does not say there is nothing open
     await ask({ eligible: true, kind: 'gitlab', items: [], failed: true })
-    await rowIs((r) => r.button === 'Create MR', 'the button after failed: true')
+    await sleep(400)
+    if ((await row()).button) throw new Error('Create MR offered after a failed lookup')
     if ((await row()).toast) throw new Error('a toast was shown')
     g('switch', '-qc', 'feature-f2')
     await ask({ eligible: false, kind: 'gitlab', items: [], failed: true })
@@ -2960,13 +2952,13 @@ try {
     await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/a/b', items: [item] })
     await rowIs((r) => r.pill === 'MR !12', 'pill !12')
     await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/other/c', items: [], failed: true })
-    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button, not the old project\'s pill')
+    await rowIs((r) => r.pill === null && r.button === null, 'neither the old project\'s pill nor Create')
   })
   await step('branch row: not signed in drops the pill and is not asked again soon', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
     await rowIs((r) => r.pill === 'MR !12', 'pill !12')
     await ask({ eligible: true, kind: 'gitlab', items: [], failed: true, noLogin: true })
-    await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button after signing out')
+    await rowIs((r) => r.pill === null && r.button === null, 'no pill and no Create after signing out')
     const before = mr.n
     await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 31 * 1000 })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))

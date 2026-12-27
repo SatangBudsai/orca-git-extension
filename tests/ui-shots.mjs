@@ -508,7 +508,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -519,7 +519,7 @@ try {
   })
   const density = {}
 
-  await page.goto('http://gitx.test/tab.html', { waitUntil: 'domcontentloaded' })
+  await page.goto(process.env.SIDE ? 'http://gitx.test/index.html' : 'http://gitx.test/tab.html', { waitUntil: 'domcontentloaded' })
   if (emptyRepo) {
     await until(() => page.$('.empty').then(Boolean), 'empty repository view')
     await sleep(1200)
@@ -767,6 +767,47 @@ try {
     await clickText('#tabs .tab', 'Graph'); await sleep(800)
     await trial('New branch (confirm)', () => focusClick('#side button', 'New branch'), async () => { await page.keyboard.type('focus-check'); await page.keyboard.press('Enter') }, null)
     if (bad.length) (checkFails.push(`R6-26: ${bad.join('; ')}`), console.log('CHECK FAIL R6-26', bad.join('; '))); else console.log('CHECK ok R6-26 focus comes back after every dialog tried')
+  }
+  // ---- round 6, item 31 (SIDE=1 SIZE=360x780 ONLY=sidekeys): the side panel driven with the keyboard once
+  if (want('sidekeys')) {
+    const bad = []
+    const act = () => page.evaluate(() => { const a = document.activeElement; if (!a || a === document.body) return null; const r = a.getBoundingClientRect(); return { name: (a.getAttribute('aria-label') || a.title || a.textContent || a.tagName).trim().replace(/\s+/g, ' ').slice(0, 30), l: r.left, r: r.right, t: r.top, b: r.bottom } })
+    // 1. Tab through the page from the top: every stop is fully in view (the page scrolls to it) and none is lost
+    await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0) })
+    const seen = []
+    for (let i = 0; i < 45; i++) {
+      await page.keyboard.press('Tab'); await sleep(60)
+      const a = await act()
+      if (!a) { if (i < 10) bad.push(`Tab ${i + 1} lands on the page body`); break } // past the last control the browser leaves the page
+      seen.push(a.name)
+      if (a.l < -1 || a.r > innerW() + 1) bad.push(`"${a.name}" is outside the panel (${Math.round(a.l)}..${Math.round(a.r)})`)
+    }
+    function innerW() { return VW }
+    console.log('SIDEKEYS tab stops:', seen.join(' | '))
+    // 2. the tabs: the arrow keys move between them and open the view
+    await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"], #tabs .tab.active')?.focus())
+    const t0 = await page.evaluate(() => document.activeElement?.textContent.trim())
+    await page.keyboard.press('ArrowRight'); await sleep(700)
+    const t1 = await page.evaluate(() => document.activeElement?.closest?.('#tabs') ? document.activeElement.textContent.trim() : null)
+    if (!t1 || t1 === t0) bad.push('ArrowRight on the tabs does not move')
+    await page.keyboard.press('ArrowLeft'); await sleep(700)
+    // 3. a graph row: Enter opens its details inline, Shift+F10 opens its menu
+    await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')].find((r) => r.tabIndex === 0)?.focus())
+    await page.keyboard.press('ArrowDown'); await sleep(200)
+    await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift'); await sleep(400)
+    if (!(await page.$('.menu'))) bad.push('Shift+F10 on a graph row opens no menu')
+    await page.keyboard.press('Escape'); await sleep(300)
+    await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')].find((r) => r.tabIndex === 0)?.focus())
+    await page.keyboard.press('Enter'); await sleep(900)
+    if (!(await page.$('.commit-inline, .sheet.dock'))) bad.push('Enter on a graph row opens no details')
+    await page.keyboard.press('Escape'); await sleep(400)
+    // 4. a dialog from the toolbar: Escape brings the focus back to its button
+    await page.evaluate(() => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => /Commands|More/.test(x.title + x.getAttribute('aria-label') + x.textContent)); b?.focus(); b?.click() })
+    await sleep(700)
+    await page.keyboard.press('Escape'); await sleep(900)
+    const back = await act()
+    if (!back) bad.push('the focus is lost after closing the Commands dialog')
+    if (bad.length) (checkFails.push(`R6-31: ${bad.join('; ')}`), console.log('CHECK FAIL R6-31', bad.join('; '))); else console.log('CHECK ok R6-31 side panel driven with the keyboard; focus back on', back.name)
   }
   // ---- round 6, item 27 (ONLY=keys): graph rows and the branch list with the keyboard and a screen reader
   if (want('keys')) {
@@ -1052,7 +1093,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

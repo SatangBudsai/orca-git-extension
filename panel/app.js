@@ -11725,7 +11725,7 @@ function branchMrChip() {
         first.draft && h('span', null, ' ' + t('Draft')),
         items.length > 1 && h('span', { class: 'dim' }, ` +${items.length - 1}`)
       ),
-      h('button', { class: 'mr-pill-x', title: t('Hide {ref}', { ref: mrRef(first) }), 'aria-label': t('Hide {ref}', { ref: mrRef(first) }), onClick: () => (state.branchMr.closed.add(first.url), renderHeader(), loadBranchMr({ force: true })) }, icon('x', 11))
+      h('button', { class: 'mr-pill-x', title: t('Hide {ref}', { ref: mrRef(first) }), 'aria-label': t('Hide {ref}', { ref: mrRef(first) }), onClick: () => (state.branchMr.closed.add(first.url), loadBranchMr({ force: true }), renderHeader()) }, icon('x', 11))
     )
   // no Create while the lookup failed, was refused or still runs: one may exist already (round 6, item 24)
   if (answer.failed || answer.noLogin || state.branchMr.pending) return null
