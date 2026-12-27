@@ -169,6 +169,7 @@ jobs:
               # the look: red hover, disabled buttons, phone diff bar, commit box with a long branch, tab scroll kept;
               # then the wide header at every width from 760 to 1500 in all six languages
               LONG_BRANCH=1 SIZE=390x844 ONLY=checks run ui-checks node ui-shots.mjs .. "$shots/ui-checks"
+              SIZE=390x844 ONLY=phonefit run ui-phone node ui-shots.mjs .. "$shots/ui-phone"
               for loc in en es ja ko th zh-CN; do LOCALE=$loc ONLY=headerfit run "ui-header-$loc" node ui-shots.mjs .. "$shots/ui-header-$loc"; done
               ;;
             *)

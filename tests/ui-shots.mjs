@@ -513,17 +513,96 @@ try {
     await shot('empty-repo-phone')
     throw Object.assign(new Error('done'), { emptyDone: true })
   }
-  await until(() => page.$eval('.commit-row', (r) => r.length > 8), 'graph')
+  await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
   await page.evaluate(() => localStorage.clear())
   await sleep(800)
   density.graph = await capacity('.commit-row')
   if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
   if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
   if (process.env.SCAN) console.log('SCAN', JSON.stringify(await page.evaluate(scanValues, SETS)))
+  if (want('phonefit')) {
+    // round 5, point 6 (run at 390x844 with the usual branch name)
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    // 6. phone: the graph starts no lower than 276 px, and every control in the header, toolbar, tabs and graph bar is a 40 px target
+    const phone = await page.evaluate(() => {
+      const first = document.querySelector('.commit-row')?.getBoundingClientRect().top ?? 9999
+      const small = []
+      for (const e of document.querySelectorAll('header button, header select, #toolbar button, #tabs [role=tab], #tabs button, .history-bar button, .history-bar input')) {
+        const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1 || r.right < 0 || r.left > innerWidth) continue
+        // the target may be larger than the look (a transparent ::before): what a finger hits counts
+        const hit = (x, y) => { const t = document.elementFromPoint(x, y); return t && (t === e || e.contains(t)) }
+        const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), cy = r.top + r.height / 2
+        if (r.height < 39.5 && !(hit(cx, cy - 19.5) && hit(cx, cy + 19.5))) small.push(`${(e.getAttribute('aria-label') || e.title || e.textContent || e.className).trim().slice(0, 20)} ${Math.round(r.height)}px`)
+      }
+      return { first: Math.round(first), small }
+    })
+    {
+      if (phone.first > 276) fail(`R5-6. phone: the graph starts at ${phone.first} px (no lower than 276)`); else ok(`R5-6. graph starts at ${phone.first} px`)
+      if (phone.small.length) fail('R5-6. phone targets under 40 px: ' + phone.small.slice(0, 8).join(', ')); else ok('R5-6. 40 px targets')
+    }
+  }
   if (want('checks')) {
     // round 4 checks: each pushes a failure; the run exits 1 if any failed
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const ok = (m) => console.log('CHECK ok', m)
+    // ---- round 5 checks (points 3, 5, 6, 7, 10 of the scoring) ----
+    {
+      // 7. names, roles and states: every visible control has a name; the main tabs are a tab list with one selected tab; segmented parts say pressed
+      const a11y = await page.evaluate(() => {
+        const out = []
+        const named = (e) => (e.getAttribute('aria-label') || '').trim() || (e.getAttribute('aria-labelledby') && document.getElementById(e.getAttribute('aria-labelledby'))?.textContent.trim()) || (e.id && document.querySelector(`label[for="${CSS.escape(e.id)}"]`)?.textContent.trim()) || e.closest('label')?.textContent.trim() || (e.title || '').trim() || (e.dataset.tip || '').trim() || (e.matches('button, [role=tab]') && e.textContent.trim())
+        for (const e of document.querySelectorAll('button, input:not([type=hidden]), select, textarea, [role=tab]')) {
+          const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue
+          if (!named(e)) out.push('no name: ' + e.tagName.toLowerCase() + '.' + [...e.classList].slice(0, 2).join('.'))
+        }
+        const list = document.querySelector('#tabs')
+        if (list?.getAttribute('role') !== 'tablist') out.push('main tabs are not a tablist')
+        const tabs = [...(list?.querySelectorAll('.tab') || [])]
+        if (!tabs.length || tabs.some((t) => t.getAttribute('role') !== 'tab')) out.push('a main tab has no tab role')
+        if (tabs.filter((t) => t.getAttribute('aria-selected') === 'true').length !== 1) out.push('not exactly one selected tab')
+        for (const b of document.querySelectorAll('.segmented > button')) if (!b.hasAttribute('aria-pressed')) { out.push('segmented part without aria-pressed: ' + b.textContent.trim()); break }
+        if (!document.querySelector('#toasts[aria-live], #toasts[role=status]')) out.push('toasts are not announced')
+        return out
+      })
+      if (a11y.length) fail('R5-7. ' + a11y.slice(0, 8).join('; ')); else ok('R5-7. names, tab roles, pressed states, announced toasts')
+      // 7. arrow keys move between the main tabs
+      const keys = await page.evaluate(async () => {
+        const sel = () => document.querySelector('#tabs .tab[aria-selected="true"]')
+        const start = sel(); if (!start) return 'no selected tab'
+        const idx = [...start.parentNode.children].indexOf(start)
+        start.focus(); start.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+        await new Promise((r) => setTimeout(r, 400))
+        const moved = sel() !== start && document.activeElement === sel()
+        sel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+        await new Promise((r) => setTimeout(r, 400))
+        return moved && sel() === document.querySelector('#tabs').children[idx] ? '' : 'arrow keys do not move the selected tab'
+      })
+      if (keys) fail('R5-7. ' + keys); else ok('R5-7. arrow keys on the tabs')
+      await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph after the tab keys').catch(() => {})
+      // 5. type, weight, radius, padding and gap of everything on screen are inside the reduced sets
+      const values = await page.evaluate(scanValues, SETS)
+      if (values.length) fail('R5-5. values outside the sets: ' + values.slice(0, 8).map((v) => `${v.what} ${v.value} (${v.sel[0]})`).join(', ')); else ok('R5-5. values inside the reduced sets')
+      // 3. one door: no settings button in the header or toolbar beside the Settings tab
+      const doors = await page.evaluate(() => [...document.querySelectorAll('header button, #toolbar button, #branchLine button')].filter((b) => /settings/i.test((b.title || '') + ' ' + (b.getAttribute('aria-label') || '') + ' ' + (b.dataset.tip || ''))).map((b) => b.title || b.getAttribute('aria-label')))
+      if (doors.length) fail('R5-3. Settings has a second door: ' + doors.join(', ')); else ok('R5-3. one door to Settings')
+      // 10. nothing lost: every command of main's palette, every main tab and every toolbar action is on the branch
+      const MAIN_TABS = ['Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings', 'Repo Overview']
+      const MAIN_OPS = ['fetch', 'pull', 'push', 'stash', 'refresh', 'undo']
+      const MAIN_COMMANDS = ['Fetch all', 'Repo Overview', 'Pull with rebase', 'Stash changes', 'Switch branch…', 'New branch…', 'Merge request…', 'Go to the checked-out commit', 'Search commits', 'Undo the last action', 'Undo history: go back to any earlier point', 'Refresh', 'Keyboard shortcuts', 'Show git commands']
+      const have = await page.evaluate(async () => {
+        const tabs = [...document.querySelectorAll('#tabs .tab')].map((t) => (t.querySelector('.tab-t, .rov-nav-t, span:not(.badge):not(.tb-changes)')?.textContent || t.textContent).replace(/\s*\d+\s*$/, '').trim())
+        const ops = [...document.querySelectorAll('#toolbar [data-op]')].map((b) => b.dataset.op)
+        const pal = [...document.querySelectorAll('#toolbar button')].find((b) => /^Commands/.test(b.title || b.dataset.tip || b.getAttribute('aria-label') || ''))
+        pal?.click(); await new Promise((r) => setTimeout(r, 400))
+        const cmds = [...document.querySelectorAll('.pal-item')].map((i) => i.textContent.trim())
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        document.querySelector('.overlay')?.remove()
+        return { tabs, ops, cmds }
+      })
+      const lost = [...MAIN_TABS.filter((t) => !have.tabs.some((x) => x.startsWith(t))).map((t) => 'tab ' + t), ...MAIN_OPS.filter((o) => !have.ops.includes(o)).map((o) => 'toolbar ' + o), ...MAIN_COMMANDS.filter((c) => !have.cmds.some((x) => x.includes(c))).map((c) => 'command ' + c)]
+      if (lost.length) fail('R5-10. lost from main: ' + lost.join(', ')); else ok(`R5-10. all ${MAIN_TABS.length} tabs, ${MAIN_OPS.length} toolbar actions and ${MAIN_COMMANDS.length} commands of main are here`)
+    }
     const contrastOf = () => page.evaluate(() => {
       const e = document.querySelector('#__probe'); const cs = getComputedStyle(e); const p = window.__pc
       const L = (c) => { const f = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2] }
@@ -679,7 +758,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

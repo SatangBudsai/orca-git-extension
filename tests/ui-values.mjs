@@ -13,7 +13,7 @@ export function scanValues(sets) {
   const name = (e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.classList.length ? '.' + [...e.classList].slice(0, 2).join('.') : '')
   const add = (what, v, e) => { const k = what + ' ' + v; const r = out.get(k) || { what, value: v, n: 0, sel: [] }; r.n++; if (r.sel.length < 3) r.sel.push(name(e)); out.set(k, r) }
   const px = (s) => parseFloat(s) || 0
-  const near = (v, list) => list.some((x) => Math.abs(v - x) < 0.6)
+  const near = (v, list) => list.some((x) => Math.abs(v - x) < 0.05)
   for (const e of document.querySelectorAll('body *')) {
     if (e.closest('svg') || e.closest('.dv .l, .dv .ds, .pipe-log, pre, code, .md-body, .mrd-desc .md, #__probe')) continue
     const r = e.getBoundingClientRect()
@@ -22,7 +22,7 @@ export function scanValues(sets) {
     if (cs.visibility === 'hidden' || +cs.opacity === 0) continue
     const hasText = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
     if (hasText) {
-      if (!near(px(cs.fontSize), sets.font)) add('font-size', px(cs.fontSize), e)
+      if (px(cs.fontSize) > 0 && !near(px(cs.fontSize), sets.font)) add('font-size', px(cs.fontSize), e)
       if (!sets.weight.includes(+cs.fontWeight)) add('font-weight', +cs.fontWeight, e)
     }
     for (const c of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']) {

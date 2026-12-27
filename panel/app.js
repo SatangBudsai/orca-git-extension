@@ -2595,7 +2595,7 @@ function renderBanner() {
       h('div', { class: 'row' }, icon('alert'), h('strong', null, t('{op} in progress', { op: labels[st.state] })), st.sides && h('span', { class: 'cf-route sm' }, sideChip('incoming', st.sides.incoming), icon('right', 12), sideChip('current', st.sides.current))),
       h(
         'div',
-        { class: 'dim op-hint', style: { fontSize: '11.5px' } },
+        { class: 'dim op-hint', style: { fontSize: '11px' } },
         conflicts ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve them, then continue.', { n: conflicts })) : t('No conflicts left. Continue to finish.')
       ),
       // panel closed: the next step and Abort (AI and the rest live in the conflicts panel); panel open: no buttons here
@@ -5404,7 +5404,7 @@ async function viewChanges() {
     return view
   }
   if (st.filesTotal > st.files.length)
-    root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: '11.5px' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
+    root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: '11px' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
 
   // commit box
   const ta = h('textarea', {
@@ -6394,7 +6394,7 @@ async function viewHistory() {
     root.append(
       h(
         'div',
-        { style: { padding: '10px', textAlign: 'center' } },
+        { style: { padding: '8px', textAlign: 'center' } },
         loadMoreSentinel()
       )
     )
@@ -6537,7 +6537,7 @@ function commitBody(c, { inline = false } = {}) {
       )
     )
   }
-  if (!c.files.length) filesBox.append(h('div', { class: 'dim', style: { padding: '4px 10px' } }, t('No file changes')))
+  if (!c.files.length) filesBox.append(h('div', { class: 'dim', style: { padding: '4px 8px' } }, t('No file changes')))
   return body
 }
 
@@ -7669,10 +7669,10 @@ async function viewSettings() {
     renderView({ force: true })
   }
   root.append(
-    h('div', { class: 'cfg-scope', style: { padding: '4px 10px 2px' } }, seg),
+    h('div', { class: 'cfg-scope', style: { padding: '4px 8px 2px' } }, seg),
     h(
       'div',
-      { class: 'dim cfg-scope-hint', style: { padding: '4px 10px 0', fontSize: '11px' } },
+      { class: 'dim cfg-scope-hint', style: { padding: '4px 8px 0', fontSize: '11px' } },
       scope === 'global' ? t('Applies to every repository for your user (~/.gitconfig).') : t('Applies only to this repository (.git/config) and overrides global values.')
     )
   )
@@ -7680,7 +7680,7 @@ async function viewSettings() {
   root.append(await profilesP)
 
   // identity + common options
-  if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '6px 16px 0', fontSize: '11.5px' } }, t('Empty fields use the global value shown in grey.')))
+  if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '4px 16px 0', fontSize: '11px' } }, t('Empty fields use the global value shown in grey.')))
   const inputs = {}
   const form = h('div', { class: 'form' })
   for (const f of COMMON) {
@@ -7748,7 +7748,7 @@ async function viewSettings() {
   if (scope === 'local') {
     const remotes = await (remotesP || call('remotes').catch(() => []))
     root.append(h('div', { class: 'section-head' }, t('Remotes'), h('span', { class: 'count' }, remotes.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add remote'), addRemote))))
-    if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 10px 8px', fontSize: '11.5px' } }, t('No remotes yet.')))
+    if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet.')))
     for (const r of remotes)
       root.append(
         h(
@@ -8186,7 +8186,7 @@ async function viewReflog() {
   const root = h('div', { class: 'view' })
   root.append(
     h('div', { class: 'section-head' }, t('Reflog'), h('span', { class: 'count' }, list.length)),
-    h('div', { class: 'dim', style: { padding: '0 16px 8px', fontSize: '11.5px' } }, t('Everywhere HEAD has been. Use it to recover commits after a reset, rebase or deleted branch.'))
+    h('div', { class: 'dim', style: { padding: '0 16px 8px', fontSize: '11px' } }, t('Everywhere HEAD has been. Use it to recover commits after a reset, rebase or deleted branch.'))
   )
   for (const e of list)
     root.append(
@@ -8213,7 +8213,7 @@ function bisectBanner(st) {
     'div',
     { class: 'banner info' },
     h('div', { class: 'row' }, icon('search'), h('strong', null, t('Bisecting')), h('span', { class: 'dim mono' }, (st.oid || '').slice(0, 7))),
-    h('div', { class: 'dim', style: { fontSize: '11.5px' } }, t('Test this commit, then mark it. Git checks out the next one to test.')),
+    h('div', { class: 'dim', style: { fontSize: '11px' } }, t('Test this commit, then mark it. Git checks out the next one to test.')),
     h(
       'div',
       { class: 'row' },
@@ -9490,7 +9490,7 @@ async function viewReviews() {
           [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('Mine'), t('Opened by me')]].map(([k, l, tip]) => h('button', { class: who === k ? 'on' : '', title: tip, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
-      h('span', { class: 'dim rv-updated', style: { fontSize: '11.5px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
+      h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
       h('button', { class: 'btn sm', onClick: async (e) => ((e.currentTarget.disabled = true), await loadReviews(true, true).catch((err) => toast(err.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), t('Refresh'))
     )
   )
@@ -11147,7 +11147,7 @@ async function viewPipelinesTab() {
   )
   const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
   root.append(
-    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim', style: { fontSize: '11.5px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), updating ? t('Updating') : t('Refresh'))),
+    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), updating ? t('Updating') : t('Refresh'))),
     h('div', { class: 'rv-filters' }, h('div', { class: 'rv-search-wrap' }, icon('search', 12), search))
   )
   const list = h('div', { class: 'pipe-list' })
