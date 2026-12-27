@@ -1474,7 +1474,8 @@ const ROV_FILTERS = [
   ['attention', t('need attention'), (r) => rovScore(r) >= 3],
   ['changes', t('with changes'), (r) => r.changes > 0],
   ['behind', t('behind'), (r) => r.behind > 0],
-  ['ahead', t('to push'), (r) => r.ahead > 0]
+  ['ahead', t('to push'), (r) => r.ahead > 0],
+  ['clean', t('up to date'), (r) => !r.error && !rovState.errors.has(r.path) && rovScore(r) === 0]
 ]
 /** Higher first: something to fix, then something to do, then clean ones. */
 function rovScore(r) {
@@ -1735,7 +1736,7 @@ async function viewRepos() {
   let text = rovState.text
   const refreshBtn = h('button', { class: 'btn sm rov-refresh', title: t('Read every repository again'), onClick: () => load() }, rovState.loading ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), t('Refresh'))
   root.append(
-    h('div', { class: 'rov-top' }, h('div', { class: 'rov-heading' }, h('h2', null, t('Repo Overview')), h('span', { class: 'dim' }, t('Every repository at once'))), h('span', { class: 'grow' }), refreshBtn),
+    h('div', { class: 'rov-top' }, h('div', { class: 'rov-heading sr-only' }, h('h2', null, t('Repo Overview')), h('span', { class: 'dim' }, t('Every repository at once'))), h('span', { class: 'grow' }), refreshBtn),
     body
   )
   // what a command acts on: the ticked repos, or every one shown when none is ticked
@@ -1865,8 +1866,11 @@ async function viewRepos() {
       cnt('changes', count('changes'), t('with changes'), '', t('{n} files changed', { n: sum('changes') })),
       cnt('behind', count('behind'), t('to pull'), '', t('{n} commits behind', { n: sum('behind') })),
       cnt('ahead', count('ahead'), t('to push'), '', t('{n} commits ahead', { n: sum('ahead') })),
+      cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
       h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }),
-      ...mrCounts()
+      ...mrCounts(),
+      // Refresh sits on the row of counts once there is one
+      refreshBtn
     )
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
@@ -2599,7 +2603,7 @@ function renderBanner() {
       h(
         'div',
         { class: 'dim op-hint', style: { fontSize: '11px' } },
-        conflicts ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve them, then continue.', { n: conflicts })) : t('No conflicts left. Continue to finish.')
+        conflicts ? (st.state === 'merge' ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then commit the merge.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then commit the merge.', { n: conflicts })) : conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then continue.', { n: conflicts })) : t('No conflicts left. Continue to finish.')
       ),
       // panel closed: the next step and Abort (AI and the rest live in the conflicts panel); panel open: no buttons here
       h(
@@ -3113,6 +3117,7 @@ function openSheet(title, body, actions = []) {
   document.querySelectorAll('.sheet').forEach((x) => x.remove())
   state.sheets.push(base ? { el, base } : { el })
   placeSheet(el)
+  syncDock()
 }
 function closeSheet() {
   if (state.sheets[state.sheets.length - 1]?.base) return
@@ -3158,6 +3163,12 @@ function syncDock() {
   if (!host) return
   const d = state.sheets.find((s) => s.dock)
   host.classList.toggle('docked', !!d)
+  // a page open over a list (merge request, pipeline): the list lays out for the width still in view
+  const top = state.sheets[state.sheets.length - 1]
+  const cw = top && !top.dock && !top.base && top.el.isConnected ? top.el.offsetWidth : 0
+  const cover = !DETACHED && cw > 0 && cw < host.clientWidth - 40
+  host.classList.toggle('covered', cover)
+  if (cover) host.style.setProperty('--cover-w', `${cw}px`)
   if (d) host.style.setProperty('--dock-w', `${(d.el.isConnected ? d.el.offsetWidth : 0) || store.get('sheetWidth', 0) || Math.min(560, host.clientWidth * 0.45)}px`)
 }
 /** Show a commit in the docked pane (opening it if needed); the list keeps its place. */
@@ -3177,7 +3188,7 @@ async function openDock(c) {
     top.el.classList.add('dock')
   }
   const title = top.el.querySelector('.sheet-title')
-  title.textContent = `${c.hash.slice(0, 7)} · ${c.subject || ''}`
+  title.textContent = t('Commit {hash}', { hash: c.hash.slice(0, 7) })
   title.title = c.subject || ''
   top.el.querySelector('.sheet-head > .detach-btn')?.remove()
   const detach = detachBtn(() => commitDesc(c.hash), () => H.open === c.hash && state.sheets[state.sheets.length - 1] === top && closeSheet())
@@ -5079,6 +5090,8 @@ fullTab(() => {
 const changesDiffsOpening = new Set() // repository, kind and file of each tab being opened: a double click opens one
 
 function fileRow(f, { staged, onClick, actions, depth }) {
+  // Stage (+) and Unstage (−) stay on every row, muted; the rest wait for hover, focus or selection (always there with touch)
+  for (const b of actions || []) if (b?.title === t('Stage') || b?.title === t('Unstage')) b.classList.add('fa-stage')
   const letter = f.conflict ? 'U' : f.untracked ? '?' : staged ? f.x : f.y === '.' ? f.x : f.y
   const name = basename(f.path)
   const inTree = depth != null
@@ -6560,7 +6573,7 @@ const commitDesc = (hash) => ({ sheet: { kind: 'commit', hash }, label: `Commit 
 async function openCommit(hash) {
   let sheet
   const detach = detachBtn(() => commitDesc(hash), () => state.sheets[state.sheets.length - 1] === sheet && closeSheet())
-  openSheet(hash.slice(0, 7), h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), detach ? [detach] : [])
+  openSheet(t('Commit {hash}', { hash: hash.slice(0, 7) }), h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), detach ? [detach] : [])
   sheet = state.sheets[state.sheets.length - 1]
   let c
   try {
@@ -6573,7 +6586,7 @@ async function openCommit(hash) {
     return toast(e.message, 'error')
   }
   if (!sheet.el.isConnected) return
-  sheet.el.querySelector('.sheet-title').textContent = sheet.el.querySelector('.sheet-title').title = `${hash.slice(0, 7)} · ${c.message.split('\n')[0]}`
+  sheet.el.querySelector('.sheet-title').textContent = sheet.el.querySelector('.sheet-title').title = t('Commit {hash}', { hash: hash.slice(0, 7) })
   clear(sheet.el.querySelector('.sheet-body')).append(commitBody(c))
 }
 
@@ -7429,7 +7442,7 @@ async function viewStash() {
           'div',
           { class: 'grow', style: { minWidth: 0 } },
           h('div', { class: 'ellipsis', style: { color: 'var(--text)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref),
-          h('div', { class: 'stash-meta' }, icon('branch', 10), (s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?', ` · ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref))
+          h('div', { class: 'stash-meta' }, icon('branch', 10), h('span', { class: 'ellipsis stash-branch' }, (s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?'), h('span', { class: 'stash-when' }, `· ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref)))
         ),
         h(
           'div',
@@ -7464,7 +7477,7 @@ const COMMON = [
   },
   {
     key: 'core.autocrlf',
-    label: t('Line endings (core.autocrlf)'),
+    label: t('Line endings'),
     options: [
       ['', t('Not set')],
       ['true', t('true (Windows: CRLF ↔ LF)')],
@@ -9502,7 +9515,7 @@ async function viewReviews() {
         h(
           'div',
           { class: 'segmented rv-who' },
-          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('Mine'), t('Opened by me')]].map(([k, l, tip]) => h('button', { class: who === k ? 'on' : '', title: tip, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
+          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('Opened by me'), t('Opened by you, until merged')]].map(([k, l, tip]) => h('button', { class: who === k ? 'on' : '', title: tip, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
       h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
@@ -9592,7 +9605,7 @@ async function viewReviews() {
       'div',
       { class: 'section-head rv-head' },
       openItems.length > 0 && selAll,
-      { todo: { me: t('Asked of you, until merged'), can: t('You may merge these'), mine: t('Opened by you, until merged'), all: t('Open, whoever opened them, until merged') }[who], all: t('Every merge request, open and merged') }[filter],
+      { todo: { me: t('Asked of you, until merged'), can: t('You may merge these'), mine: t('Opened by you, until merged'), all: t('All open') }[who], all: t('Every merge request, open and merged') }[filter],
       h('span', { class: 'count' }, items.length)
     )
   )
@@ -10000,12 +10013,16 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
     h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open') }, icon('merge', done ? 13 : 15)),
     h(
       'div',
-      { class: 'grow', style: { minWidth: 0 } },
+      { class: 'grow rv-main', style: { minWidth: 0 } },
       h(
         'div',
         { class: 'review-title' },
         showRepo ? h('span', { class: 'pill rv-repo-chip', title: it.repo }, it.repo.split('/').pop()) : null,
-        h('span', { class: 'ellipsis', title: it.title }, it.title),
+        h('span', { class: 'ellipsis rv-t', title: it.title }, it.title)
+      ),
+      h(
+        'div',
+        { class: 'review-badges' },
         it.state === 'closed' && h('span', { class: 'pill rv-closed' }, t('Closed')),
         mergedStillRunning(it) && h('span', { class: 'pill rv-merged-run', title: t('Merged; its pipeline is still running') }, icon('merge', 10), t('Merged · pipeline running')),
         !done && it.draft && h('span', { class: 'pill' }, t('Draft')),
@@ -11198,6 +11215,8 @@ async function viewPipelinesTab() {
           h('div', { class: 'pc-ref' }, refChip(p), h('span', { class: 'mono dim pc-sha' }, icon('commit', 10), (p.sha || '').slice(0, 8))),
           // the stages, like GitLab's dots
           h('div', { class: 'pc-stages' }, (p.stages || []).map((s) => h('span', { class: `pc-dot st-${s.state}`, title: s.jobs > 1 ? t('{name}: {state} ({n} jobs)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) : t('{name}: {state} ({n} job)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) }, s.state === 'passed' ? icon('check', 9) : s.state === 'failed' ? icon('x', 9) : s.state === 'running' ? h('span', { class: 'spinner sm' }) : null))),
+          // narrow: number, branch, duration and age on one line (the cells above are hidden there)
+          h('div', { class: 'pc-line' }, h('span', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'pc-line-t' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · '))),
           // who started it
           h('div', { class: 'pc-by', title: p.byName || p.by || '' }, (p.by || p.byName) ? [h('span', { class: 'mrd-avatar' }, initials(p.byName || p.by)), h('span', { class: 'ellipsis' }, p.by || p.byName)] : null),
           icon('right', 14)
@@ -11651,8 +11670,8 @@ function branchMrChip() {
       { class: 'mr-pill-wrap' },
       h(
         'button',
-        { class: 'pill mr-pill', title: t('Open {ref}: {title}', { ref: mrRef(first), title: first.title || '' }), onClick: () => openBranchMr(first) },
-        mrRef(first),
+        { class: 'pill mr-pill', title: t('Open {ref}: {title}', { ref: mrRef(first), title: first.title || '' }) + (items.length > 1 ? '\n' + t('+{n}: also open for this branch: {refs}', { n: items.length - 1, refs: items.slice(1).map(mrRef).join(', ') }) : ''), onClick: () => openBranchMr(first) },
+        `${first.provider === 'gitlab' ? 'MR' : 'PR'} ${mrRef(first)}`,
         first.draft && h('span', null, ' ' + t('Draft')),
         items.length > 1 && h('span', { class: 'dim' }, ` +${items.length - 1}`)
       ),
@@ -11783,7 +11802,9 @@ function conflictSides(block) {
   const inc = s.incoming || block?.theirsLabel || 'incoming'
   return { current: cur, incoming: inc, op: { merge: t('Merging'), rebase: t('Rebasing'), 'cherry-pick': t('Cherry-picking'), revert: t('Reverting') }[st.state] || t('Merging') }
 }
-const sideChip = (kind, name) => h('span', { class: `side-chip ${kind}` }, h('span', { class: 'side-k' }, kind === 'current' ? t('Current') : t('Incoming')), h('span', { class: 'side-n mono', title: name }, name))
+/** A long branch name shortened in the middle, so its start and its end both stay readable. */
+const midName = (name, max = 18) => (name && name.length > max ? `${name.slice(0, Math.ceil((max - 1) * 0.6))}…${name.slice(-Math.floor((max - 1) * 0.4))}` : name || '')
+const sideChip = (kind, name, max = 24) => h('span', { class: `side-chip ${kind}`, title: `${kind === 'current' ? t('Current') : t('Incoming')}: ${name}` }, h('span', { class: 'side-k' }, kind === 'current' ? t('Current') : t('Incoming')), h('span', { class: 'side-n mono' }, midName(name, max)))
 
 /* ---------- conflicts: the parts that need no choice ---------- */
 /** A file with conflict markers → plain text runs and blocks { ours, base, theirs, labels }. */
@@ -12189,12 +12210,13 @@ function openConflicts() {
     cfLog.clear()
     run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') })
   }
-  openSheet(t('Conflicts · {incoming} → {current}', { incoming: sides.incoming, current: sides.current }), body, [
+  openSheet(t('Conflicts · {incoming} → {current}', { incoming: midName(sides.incoming, 16), current: midName(sides.current, 16) }), body, [
     h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: st.state }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort')),
     h('button', { class: `btn sm${files.length ? '' : ' primary'}`, disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
   ])
   const sheet = state.sheets[state.sheets.length - 1]
-  sheet.el.classList.add('wide-sheet')
+  sheet.el.classList.add('wide-sheet', 'cf-sheet')
+  sheet.el.querySelector('.sheet-title').title = t('Conflicts · {incoming} → {current}', { incoming: sides.incoming, current: sides.current })
   placeSheet(sheet.el)
 }
 

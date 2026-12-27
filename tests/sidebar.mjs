@@ -2880,25 +2880,25 @@ try {
   })
   await step('branch row: pill', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
-    await rowIs((r) => r.pill === '!12' && r.button === null, 'pill !12 and no button')
+    await rowIs((r) => r.pill === 'MR !12' && r.button === null, 'pill !12 and no button')
   })
   await step('branch row: draft pill', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: true, title: 'Feature x' }] })
-    await rowIs((r) => r.pill === '!12 Draft', 'pill with Draft')
+    await rowIs((r) => r.pill === 'MR !12 Draft', 'pill with Draft')
   })
   await step('branch row: +N', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 15, title: 'b' }, { provider: 'gitlab', number: 12, title: 'a' }] })
-    await rowIs((r) => r.pill === '!15 +1', 'pill !15 +1')
+    await rowIs((r) => r.pill === 'MR !15 +1', 'pill MR !15 +1')
   })
   await step('branch row: a pill closed by hand gives the Create button back, and stays closed', async () => {
     // urls of their own: what is closed here must not hide the pills of the steps below
     const stale = [{ provider: 'gitlab', number: 15, title: 'b', url: 'https://gitlab.example.test/a/b/-/merge_requests/915' }, { provider: 'gitlab', number: 12, title: 'a', url: 'https://gitlab.example.test/a/b/-/merge_requests/912' }]
     const close = () => page.evaluate(() => document.querySelector('#branchLine .mr-pill-x').click())
     await ask({ eligible: true, kind: 'gitlab', items: stale })
-    await rowIs((r) => r.pill === '!15 +1', 'pill !15 +1')
+    await rowIs((r) => r.pill === 'MR !15 +1', 'pill MR !15 +1')
     const before = mr.n
     await close()
-    await rowIs((r) => r.pill === '!12', 'the next one shows')
+    await rowIs((r) => r.pill === 'MR !12', 'the next one shows')
     await until(() => mr.n > before, 'closing asks the host again')
     await close()
     await rowIs((r) => r.pill === null && r.button === 'Create MR', 'Create MR is back')
@@ -2938,11 +2938,11 @@ try {
   })
   await step('branch row: a failed lookup keeps the pill', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
-    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await rowIs((r) => r.pill === 'MR !12', 'pill !12')
     await ask({ eligible: true, kind: 'gitlab', items: [], failed: true })
     await sleep(500)
     const r = await row()
-    if (r.pill !== '!12' || r.button) throw new Error('the failed answer replaced the pill: ' + JSON.stringify(r))
+    if (r.pill !== 'MR !12' || r.button) throw new Error('the failed answer replaced the pill: ' + JSON.stringify(r))
     let before = mr.n
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await sleep(800)
@@ -2955,13 +2955,13 @@ try {
   await step('branch row: a failed lookup for another project drops the pill', async () => {
     const item = { provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }
     await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/a/b', items: [item] })
-    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await rowIs((r) => r.pill === 'MR !12', 'pill !12')
     await ask({ eligible: true, kind: 'gitlab', project: 'gitlab.example.test/other/c', items: [], failed: true })
     await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button, not the old project\'s pill')
   })
   await step('branch row: not signed in drops the pill and is not asked again soon', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, draft: false, title: 'Feature x' }] })
-    await rowIs((r) => r.pill === '!12', 'pill !12')
+    await rowIs((r) => r.pill === 'MR !12', 'pill !12')
     await ask({ eligible: true, kind: 'gitlab', items: [], failed: true, noLogin: true })
     await rowIs((r) => r.pill === null && r.button === 'Create MR', 'the button after signing out')
     const before = mr.n
@@ -2978,7 +2978,7 @@ try {
   })
   await step('branch row: follows a switch made outside', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, title: 'a' }] })
-    await rowIs((r) => r.pill === '!12', 'pill for feature-x')
+    await rowIs((r) => r.pill === 'MR !12', 'pill for feature-x')
     Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false })
     g('switch', '-qc', 'other')
     await rowIs((r) => r.branch === 'other' && r.button === 'Create MR' && r.pill === null, 'other with the button, after the poll')
@@ -3008,7 +3008,7 @@ try {
   })
   await step('branch row: asks again after a detached HEAD', async () => {
     await ask({ eligible: true, kind: 'gitlab', items: [{ provider: 'gitlab', number: 12, title: 'a' }] })
-    await rowIs((r) => r.pill === '!12', 'pill')
+    await rowIs((r) => r.pill === 'MR !12', 'pill')
     g('switch', '-q', '--detach')
     await rowIs((r) => r.button === null && r.pill === null, 'nothing on a detached HEAD')
     Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [] }, delay: 0, fail: false })
@@ -3032,7 +3032,7 @@ try {
   const pressPill = async (item) => {
     Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [item] }, delay: 0, fail: false })
     await ask(mr.answer)
-    await rowIs((r) => r.pill === '!12', 'the pill')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill')
     reset()
     await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
   }
@@ -3077,7 +3077,7 @@ try {
   await step('pill: approve works without the list', async () => {
     await page.evaluate(() => localStorage.clear())
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await rowIs((r) => r.pill === '!12', 'the pill after a fresh page')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill after a fresh page')
     const errs = errors.length
     reset()
     await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
@@ -3120,7 +3120,7 @@ try {
     await until(() => page.$eval('#repoName', (e) => e.textContent === 'app'), 'the server repository is shown')
     Object.assign(mr, { answer: { eligible: true, kind: 'gitlab', items: [mrItem()] }, delay: 0, fail: false })
     await ask(mr.answer)
-    await rowIs((r) => r.pill === '!12', 'the pill on the server repository')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill on the server repository')
     reset()
     await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
     await until(() => page.$('.sheet .mrw-approve') && page.$('.sheet .mrw-merge-btn'), 'sheet buttons')
@@ -3441,7 +3441,7 @@ try {
     created.length = 0
     await dialogPress(/Create now/)
     await until(() => created.length === 1, 'created')
-    await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill after the create')
+    await rowIs((r) => r.pill === 'MR !12' && r.button === null, 'the pill after the create')
     await closeDialog()
   })
   await step('row: button after a merge from the sheet', async () => {
@@ -3449,7 +3449,7 @@ try {
     handlers['reviews.act'] = async (i) => (rec.act.push(i), (mr.answer = NONE), { state: 'merged' })
     Object.assign(mr, { answer: PILL })
     await ask(PILL)
-    await rowIs((r) => r.pill === '!12', 'the pill')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill')
     reset()
     await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
     await until(() => page.$('.sheet .mrw-merge-btn'), 'merge button')
@@ -3463,11 +3463,11 @@ try {
     mr.hold = new Promise((res) => (mr.release = res))
     await ask(NONE) // the first lookup: its answer ("none") is held
     await ask(PILL) // the second: answers first
-    await rowIs((r) => r.pill === '!12', 'the pill from the newer answer')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill from the newer answer')
     mr.release()
     await sleep(600)
     const r = await row()
-    if (r.pill !== '!12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
+    if (r.pill !== 'MR !12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
   })
   await step('row: lookup after push', async () => {
     await oneLookup(async () => {
@@ -3658,7 +3658,7 @@ try {
     await until(async () => !(await dlg()).create, 'create enabled')
     await dialogPress(/Create now/)
     await until(() => page.evaluate(() => document.querySelector('.mr-dialog')?.textContent.includes('Merge request created')), 'finished')
-    await rowIs((r) => r.pill === '!12', 'the row knows it')
+    await rowIs((r) => r.pill === 'MR !12', 'the row knows it')
     const asked = mr.n
     await dialogPress(/Open merge request/)
     await until(() => page.$eval('.sheet .mrd-ref', (e) => e.textContent.includes('!12')).catch(() => false), 'its sheet, titled !12')
@@ -3763,7 +3763,7 @@ try {
     handlers['reviews.detail'] = async (i) => (rec.detail.push(i), detailOf({ merge: { ready: true } }))
     handlers['reviews.act'] = async (i) => (rec.act.push(i), (mr.answer = { eligible: true, kind: 'gitlab', items: [] }), { state: 'merged' })
     await ask({ eligible: true, kind: 'gitlab', items: [mrItem()] })
-    await rowIs((r) => r.pill === '!12', 'the pill')
+    await rowIs((r) => r.pill === 'MR !12', 'the pill')
     await page.evaluate(() => document.querySelector('#branchLine .mr-pill').click())
     await until(() => page.$('.sheet .mrw-merge-btn'), 'merge button')
     await page.evaluate(() => document.querySelector('.sheet .mrw-merge-btn').click())

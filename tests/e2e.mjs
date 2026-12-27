@@ -1062,7 +1062,7 @@ await step('full tab: create button', async () => {
 })
 await step('full tab: pill', async () => {
   await askAgain(PILL)
-  await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill')
+  await rowIs((r) => r.pill === 'MR !12' && r.button === null, 'the pill')
   await shot('09-branch-row-pill')
 })
 await step('full tab: nothing while pending', async () => {
@@ -1096,7 +1096,7 @@ await step('full tab: empty pair opens disabled', async () => {
 })
 await step('full tab: pill opens the sheet', async () => {
   await askAgain(PILL)
-  await rowIs((r) => r.pill === '!12', 'the pill')
+  await rowIs((r) => r.pill === 'MR !12', 'the pill')
   await page.$eval('#branchLine .mr-pill', (b) => b.click())
   await until(() => page.evaluate(() => document.querySelector('.sheet .mrd-ref')?.textContent.includes('!12') && !!document.querySelector('.sheet .mrd-head')), 'the sheet of !12')
   await closeAll()
@@ -1108,7 +1108,7 @@ await step('full tab: pill after create', async () => {
   await until(() => exists('.mr-dialog'), 'the dialog')
   await until(() => page.$$eval('.mr-dialog .btn', (b) => b.some((x) => x.textContent.includes('Create now') && !x.disabled)), 'create enabled')
   await clickText('.mr-dialog .btn', 'Create now')
-  await rowIs((r) => r.pill === '!12' && r.button === null, 'the pill after the create')
+  await rowIs((r) => r.pill === 'MR !12' && r.button === null, 'the pill after the create')
   await closeAll()
 })
 await step('full tab: button after a merge from the sheet', async () => {
@@ -1125,11 +1125,11 @@ await step('full tab: late answer ignored', async () => {
   mrx.hold = new Promise((res) => (mrx.release = res))
   await askAgain(NONE) // its answer ("none") is held
   await askAgain(PILL)
-  await rowIs((r) => r.pill === '!12', 'the pill from the newer answer')
+  await rowIs((r) => r.pill === 'MR !12', 'the pill from the newer answer')
   mrx.release()
   await sleep(600)
   const r = await branchRow()
-  if (r.pill !== '!12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
+  if (r.pill !== 'MR !12' || r.button) throw new Error('the older answer changed the row: ' + JSON.stringify(r))
   await shot('10-branch-row')
 })
 await step('full tab: back on main for the steps after', async () => {
