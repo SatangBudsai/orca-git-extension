@@ -2411,8 +2411,6 @@ body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lea
 @media (max-width: 820px) { .rov-count { min-height: 40px; } }
 
 /* Round 5, decision 2: MR page — sticky state bar while the merge box is out of view; phone order box first; list keeps 360px from 1200px */
-.mrd-sticky { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; grid-column: 1 / -1; }
-.mrd-sticky[hidden] { display: none; }
 @media (min-width: 1200px) { .sheet.mr-detail { width: calc(100% - 360px); } }
 @media (max-width: 1199px) { .sheet.mr-detail { width: 100%; } }
 @media (max-width: 820px) { .mrd-overview { display: flex; flex-direction: column; } .mrd-overview > .mrd-main { order: 1; } .mrd-overview > .mrd-side { order: 2; } .mrd-overview > :not(.mrd-main):not(.mrd-side):not(.mrd-sticky) { order: 3; } }
@@ -2447,3 +2445,22 @@ b, strong, th { font-weight: 600; }
   .graph-search-wrap > :not(.graph-search):not(.live-slot) { z-index: 2; }
 }
 .commit-row:has(.ref-more-pop:not([hidden])) { content-visibility: visible; contain: none; }
+
+/* Round 6, item 1: one bar. The box's state and Approve / Merge join the bottom bar (first) while the box's buttons are not wholly in view */
+.mrd-bar-state { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; margin-right: auto; }
+.mrd-bar-state[hidden] { display: none; }
+.mrd-bar-t { min-width: 0; color: var(--text-muted); }
+.mrd-bar.with-state > .grow { display: none; }
+@media (max-width: 820px) {
+  .mrd-bar { flex-wrap: wrap; row-gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+  .mrd-bar-state { flex-basis: 100%; }
+  .mrd-bar > .btn svg { display: none; }
+  .mrd-bar > .btn { padding: 0 8px; min-height: 40px; }
+  .mrd-bar-state .btn { min-height: 40px; }
+}
+@media (max-width: 820px) {
+  .mrd-bar { column-gap: 4px; padding-left: 12px; padding-right: 12px; }
+  .mrd-bar > .btn { flex: 1 1 auto; padding: 0 4px; font-size: var(--text-sm); justify-content: center; }
+}
+/* Round 6, item 14: under 1200 px the people / labels block comes after the box, as on the phone */
+@media (max-width: 1199px) { .mrd-overview { display: flex; flex-direction: column; } .mrd-overview > .mrd-main { order: 1; } .mrd-overview > .mrd-side { order: 2; } .mrd-overview > :not(.mrd-main):not(.mrd-side) { order: 3; } }

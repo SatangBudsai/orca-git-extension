@@ -10863,15 +10863,6 @@ async function reviewDetailSheet(it, tab = 'overview') {
       h('div', { class: 'mrd-desc' }, h('div', { class: 'mrd-label' }, t('Description')), d.body.trim() ? mdRender(d.body) : h('div', { class: 'dim' }, t('No description'))),
       mergeWidget()
     )
-    const w = $('.mrw', left)
-    // While the box is out of view a sticky bar repeats its state with Approve and Merge; it hides once the box shows.
-    const stick = w && h('div', { class: 'mrd-sticky', hidden: true, role: 'region', 'aria-label': t('Merge') },
-      h('span', { class: 'grow ellipsis' }, [...w.querySelectorAll('.mrw-row')].map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''),
-      [...w.querySelectorAll('.mrw-approve, .mrw-merge-btn')].filter((b) => !b.disabled).map((b) => h('button', { class: 'btn sm mrd-sticky-btn' + (b.classList.contains('primary') ? ' primary' : ''), onClick: () => b.click() }, b.textContent)))
-    if (stick && stick.querySelector('button') && 'IntersectionObserver' in window) {
-      const io = new IntersectionObserver(([e]) => { stick.hidden = e.isIntersecting || !w.isConnected; if (!w.isConnected) io.disconnect() }, { threshold: 0.2 })
-      requestAnimationFrame(() => io.observe(w))
-    }
     const activity = activityBlock()
     const stateIcon = (s) => (s === 'approved' ? h('span', { class: 'mrd-rs ok', title: t('Approved') }, icon('check', 12)) : s === 'changes' ? h('span', { class: 'mrd-rs bad', title: t('Requested changes') }, icon('x', 12)) : h('span', { class: 'mrd-rs', title: t('Waiting') }, icon('minus', 12)))
     const side = h(
@@ -10889,7 +10880,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       (d.stats.add != null || d.stats.files != null) &&
         h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.files != null && (d.stats.files === 1 ? t('{n} file', { n: d.stats.files }) : t('{n} files', { n: d.stats.files })) + ' ', d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
     )
-    return h('div', { class: 'mrd-overview' }, stick, left, side, activity)
+    return h('div', { class: 'mrd-overview' }, left, side, activity)
   }
   // Like GitLab's merge widget: pipeline, then approvals (Approve / Revoke), then Merge with its options.
   function mergeWidget() {
@@ -11028,10 +11019,31 @@ async function reviewDetailSheet(it, tab = 'overview') {
       d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
       d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
     )
+    // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
+    const state = h('div', { class: 'mrd-bar-state', hidden: true, role: 'group', 'aria-label': t('Merge') })
+    bar.prepend(state)
     append(clear(body), [heading(), tabs, pane, bar])
     lock()
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
+    const sync = () => {
+      if (!bar.isConnected) return
+      const rows = [...body.querySelectorAll('.mrw .mrw-row')].filter((row) => row.querySelector('.mrw-approve, .mrw-merge-btn'))
+      const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
+      const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
+      const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
+      const show = btns.length > 0 && !inView
+      if (show && !state.childNodes.length) {
+        const text = rows.map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+      }
+      if (!show) clear(state)
+      state.hidden = !show
+      bar.classList.toggle('with-state', show)
+    }
+    if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
+    scroller._mrdSyncFn = sync
+    requestAnimationFrame(sync)
   }
   function previewDetail(value) {
     d = value

@@ -2419,8 +2419,6 @@ body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lea
 @media (max-width: 820px) { .rov-count { min-height: 40px; } }
 
 /* Round 5, decision 2: MR page — sticky state bar while the merge box is out of view; phone order box first; list keeps 360px from 1200px */
-.mrd-sticky { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; grid-column: 1 / -1; }
-.mrd-sticky[hidden] { display: none; }
 @media (min-width: 1200px) { .sheet.mr-detail { width: calc(100% - 360px); } }
 @media (max-width: 1199px) { .sheet.mr-detail { width: 100%; } }
 @media (max-width: 820px) { .mrd-overview { display: flex; flex-direction: column; } .mrd-overview > .mrd-main { order: 1; } .mrd-overview > .mrd-side { order: 2; } .mrd-overview > :not(.mrd-main):not(.mrd-side):not(.mrd-sticky) { order: 3; } }
@@ -2455,6 +2453,25 @@ b, strong, th { font-weight: 600; }
   .graph-search-wrap > :not(.graph-search):not(.live-slot) { z-index: 2; }
 }
 .commit-row:has(.ref-more-pop:not([hidden])) { content-visibility: visible; contain: none; }
+
+/* Round 6, item 1: one bar. The box's state and Approve / Merge join the bottom bar (first) while the box's buttons are not wholly in view */
+.mrd-bar-state { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; margin-right: auto; }
+.mrd-bar-state[hidden] { display: none; }
+.mrd-bar-t { min-width: 0; color: var(--text-muted); }
+.mrd-bar.with-state > .grow { display: none; }
+@media (max-width: 820px) {
+  .mrd-bar { flex-wrap: wrap; row-gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+  .mrd-bar-state { flex-basis: 100%; }
+  .mrd-bar > .btn svg { display: none; }
+  .mrd-bar > .btn { padding: 0 8px; min-height: 40px; }
+  .mrd-bar-state .btn { min-height: 40px; }
+}
+@media (max-width: 820px) {
+  .mrd-bar { column-gap: 4px; padding-left: 12px; padding-right: 12px; }
+  .mrd-bar > .btn { flex: 1 1 auto; padding: 0 4px; font-size: var(--text-sm); justify-content: center; }
+}
+/* Round 6, item 14: under 1200 px the people / labels block comes after the box, as on the phone */
+@media (max-width: 1199px) { .mrd-overview { display: flex; flex-direction: column; } .mrd-overview > .mrd-main { order: 1; } .mrd-overview > .mrd-side { order: 2; } .mrd-overview > :not(.mrd-main):not(.mrd-side) { order: 3; } }
 
 </style>
   </head>
@@ -13340,15 +13357,6 @@ async function reviewDetailSheet(it, tab = 'overview') {
       h('div', { class: 'mrd-desc' }, h('div', { class: 'mrd-label' }, t('Description')), d.body.trim() ? mdRender(d.body) : h('div', { class: 'dim' }, t('No description'))),
       mergeWidget()
     )
-    const w = $('.mrw', left)
-    // While the box is out of view a sticky bar repeats its state with Approve and Merge; it hides once the box shows.
-    const stick = w && h('div', { class: 'mrd-sticky', hidden: true, role: 'region', 'aria-label': t('Merge') },
-      h('span', { class: 'grow ellipsis' }, [...w.querySelectorAll('.mrw-row')].map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''),
-      [...w.querySelectorAll('.mrw-approve, .mrw-merge-btn')].filter((b) => !b.disabled).map((b) => h('button', { class: 'btn sm mrd-sticky-btn' + (b.classList.contains('primary') ? ' primary' : ''), onClick: () => b.click() }, b.textContent)))
-    if (stick && stick.querySelector('button') && 'IntersectionObserver' in window) {
-      const io = new IntersectionObserver(([e]) => { stick.hidden = e.isIntersecting || !w.isConnected; if (!w.isConnected) io.disconnect() }, { threshold: 0.2 })
-      requestAnimationFrame(() => io.observe(w))
-    }
     const activity = activityBlock()
     const stateIcon = (s) => (s === 'approved' ? h('span', { class: 'mrd-rs ok', title: t('Approved') }, icon('check', 12)) : s === 'changes' ? h('span', { class: 'mrd-rs bad', title: t('Requested changes') }, icon('x', 12)) : h('span', { class: 'mrd-rs', title: t('Waiting') }, icon('minus', 12)))
     const side = h(
@@ -13366,7 +13374,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       (d.stats.add != null || d.stats.files != null) &&
         h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.files != null && (d.stats.files === 1 ? t('{n} file', { n: d.stats.files }) : t('{n} files', { n: d.stats.files })) + ' ', d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
     )
-    return h('div', { class: 'mrd-overview' }, stick, left, side, activity)
+    return h('div', { class: 'mrd-overview' }, left, side, activity)
   }
   // Like GitLab's merge widget: pipeline, then approvals (Approve / Revoke), then Merge with its options.
   function mergeWidget() {
@@ -13505,10 +13513,31 @@ async function reviewDetailSheet(it, tab = 'overview') {
       d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
       d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
     )
+    // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
+    const state = h('div', { class: 'mrd-bar-state', hidden: true, role: 'group', 'aria-label': t('Merge') })
+    bar.prepend(state)
     append(clear(body), [heading(), tabs, pane, bar])
     lock()
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
+    const sync = () => {
+      if (!bar.isConnected) return
+      const rows = [...body.querySelectorAll('.mrw .mrw-row')].filter((row) => row.querySelector('.mrw-approve, .mrw-merge-btn'))
+      const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
+      const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
+      const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
+      const show = btns.length > 0 && !inView
+      if (show && !state.childNodes.length) {
+        const text = rows.map((row) => [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')).filter(Boolean).slice(-1)[0] || ''
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+      }
+      if (!show) clear(state)
+      state.hidden = !show
+      bar.classList.toggle('with-state', show)
+    }
+    if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
+    scroller._mrdSyncFn = sync
+    requestAnimationFrame(sync)
   }
   function previewDetail(value) {
     d = value
