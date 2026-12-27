@@ -2454,6 +2454,7 @@ b, strong, th { font-weight: 600; }
   .graph-search-wrap:focus-within::before { border-color: var(--focus-color); box-shadow: var(--focus); }
   .graph-search-wrap > :not(.graph-search):not(.live-slot) { z-index: 2; }
 }
+.commit-row:has(.ref-more-pop:not([hidden])) { content-visibility: visible; contain: none; }
 
 </style>
   </head>
@@ -8516,7 +8517,8 @@ function refPills(refs, lane, { collapse = false } = {}) {
       document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') })
       pop.hidden = !open
       b.setAttribute('aria-expanded', String(open))
-      if (open) { const rc = b.getBoundingClientRect(); pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)) + 'px'; pop.style.top = (rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4) + 'px' }
+      // the row drops its paint containment while open (CSS :has), so place the list a frame later
+      if (open) requestAnimationFrame(() => { const rc = b.getBoundingClientRect(); pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)) + 'px'; pop.style.top = (rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4) + 'px' })
     } }, `+${rest.length}`)
     out.push(h('span', { class: 'ref-more-wrap' }, b, pop))
   }

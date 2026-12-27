@@ -2446,3 +2446,4 @@ b, strong, th { font-weight: 600; }
   .graph-search-wrap:focus-within::before { border-color: var(--focus-color); box-shadow: var(--focus); }
   .graph-search-wrap > :not(.graph-search):not(.live-slot) { z-index: 2; }
 }
+.commit-row:has(.ref-more-pop:not([hidden])) { content-visibility: visible; contain: none; }
