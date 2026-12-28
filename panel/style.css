@@ -2832,3 +2832,6 @@ html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merg
 @media (max-width: 1199px) { .mrd-overview { align-items: stretch; } .mrd-overview > * { align-self: stretch; } }
 /* round 8, item 3: the bottom bar drops its icons before an action falls to a second row */
 @media (min-width: 821px) and (max-width: 1199px) { .mrd-bar > .btn svg { display: none; } .mrd-bar > .btn { padding-left: 8px; padding-right: 8px; } .mrd-bar { column-gap: 4px; } }
+/* round 8: a longer word for the operation in progress (Thai, …) goes under the conflict count rather than over the next column */
+.rov-changes { flex-wrap: wrap; row-gap: 2px; min-width: 0; max-width: 100%; }
+.rov-changes > * { white-space: nowrap; }
