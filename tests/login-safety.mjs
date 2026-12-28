@@ -261,6 +261,37 @@ try {
       ['https://h/@scope/pkg', 'https://h/@scope/pkg']
     ]
     for (const [i, o] of cases) ok(mod.maskLogin(i) === o, `masked: ${i}`, mod.maskLogin(i))
+    // long odd texts (a diff) take linear time: 0.28.2 took seconds on 200,000 characters
+    for (const [name, text] of [['a.', 'a.'.repeat(100_000)], ['x://a:', 'x://a:'.repeat(34_000)], ['x://', 'x://'.repeat(50_000)]]) {
+      const t0 = performance.now()
+      mod.maskLogin(text)
+      const ms = performance.now() - t0
+      ok(ms < 1000, `masking ${text.length} characters of "${name}" repeated is fast`, `${ms.toFixed(0)} ms`)
+    }
+    // long logins (a token): hidden up to 4,096 characters (0.28.2 stopped at 256), and still fast
+    for (const n of [300, 4096]) {
+      const tok = 'k'.repeat(n)
+      ok(mod.maskLogin(`see https://aws:${tok}@host/x`) === 'see https://•••@host/x', `a login of ${n} characters is hidden`)
+      ok(mod.maskLogin(`https://${tok}@host/x`) === 'https://•••@host/x', `a token alone of ${n} characters is hidden`)
+      const hid = mod.hideLogins(`url = https://aws:${tok}@host/x\n`)
+      ok(!hid.hidden.includes(tok) && hid.restore(hid.hidden) === `url = https://aws:${tok}@host/x\n`, `hideLogins: a login of ${n} characters hidden and put back`)
+    }
+    ok(mod.maskLogin(`https://aws:${'k'.repeat(4097)}@host`).includes('k'.repeat(4097)), 'past 4,096 characters it is no address login (as the expression bounds it)')
+    for (const [name, text] of [['x://a:', 'x://a:'.repeat(34_000)], ['a.', 'a.'.repeat(100_000)], ['x://a:k…', ('x://a:' + 'k'.repeat(4000)).repeat(50)], ['x://', 'x://'.repeat(50_000)]]) {
+      let ms = Infinity
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now()
+        mod.maskLogin(text)
+        mod.hideLogins(text)
+        ms = Math.min(ms, performance.now() - t0)
+      }
+      console.log(`MEASURE maskLogin + hideLogins, ${text.length} characters of "${name}": ${ms.toFixed(1)} ms`)
+      ok(ms < 300, `masking and hiding ${text.length} characters of "${name}" take under 300 ms`, `${ms.toFixed(0)} ms`)
+    }
+    // the panel's copy is the worker's scan, character for character
+    const fnText = (src) => src.replace(/\r\n/g, '\n').match(/const LOGIN_MAX = [^]*?\nfunction replaceLogins[^]*?\n}\n/)?.[0]
+    const w = fnText(fs.readFileSync(new URL('../worker/main.mjs', import.meta.url), 'utf8').replace(/export (const|function)/g, '$1'))
+    ok(w && w === fnText(fs.readFileSync(new URL('../panel/app.js', import.meta.url), 'utf8')), "the panel's login scan is the worker's")
     const repo = makeRepo('mask')
     const dest = path.join(W, 'clone-target')
     const url = `http://user:se/cret@127.0.0.1:${portB}/nothing.git`

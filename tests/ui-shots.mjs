@@ -930,13 +930,14 @@ try {
       // with the keyboard: the row has the focus, Shift+F10 opens its menu
       // the list's one Tab stop, then the arrows to the row
       const at = await page.evaluate(() => { const rows = [...document.querySelectorAll('.commit-row[data-hash]')]; const stop = rows.find((r) => r.tabIndex === 0) || rows[0]; stop.focus(); return rows.indexOf(stop) })
-      for (let k = at; k < i; k++) { await page.keyboard.press('ArrowDown'); await sleep(60) }
-      for (let k = at; k > i; k--) { await page.keyboard.press('ArrowUp'); await sleep(60) }
+      for (let k = at; k < i; k++) { await page.keyboard.press('ArrowDown'); await sleep(120) }
+      for (let k = at; k > i; k--) { await page.keyboard.press('ArrowUp'); await sleep(120) }
+      await until(() => page.evaluate((i) => document.activeElement === document.querySelectorAll('.commit-row[data-hash]')[i], i), 'row focused', 3000).catch(() => {})
       await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift')
       await until(() => page.$('.menu'), 'menu', 4000)
       const name = await page.evaluate((i) => (document.querySelectorAll('.commit-row[data-hash]')[i].getAttribute('aria-label') || '').trim(), i)
       const pick = (re) => page.evaluate((re) => { const b = [...document.querySelectorAll('.menu button, .menu [role=menuitem]')].reverse().find((x) => new RegExp(re).test(x.textContent.trim())); b?.click(); return !!b }, re)
-      if (!(await pick(re))) { await pick('^More'); await sleep(400); await pick(re) }
+      if (!(await pick(re))) { await pick('^More'); for (let k = 0; k < 20 && !(await pick(re)); k++) await sleep(150) }
       return name
     }
     const onTab = (name) => async () => { await clickTab(name); await sleep(900) }
@@ -963,9 +964,11 @@ try {
     for (const [name, open, before] of DIALOGS) {
       await page.keyboard.press('Escape'); await sleep(200)
       if (before) await before().catch((e) => console.log('DIALOG note', name, e.message))
-      const openerName = await open().catch((e) => (console.log('DIALOG note', name, e.message), null))
-      const opened = await until(() => page.$('.overlay'), name, 12000).then(() => true, () => false)
-      if (!opened) { fail(`R9-dialog ${name}: did not open (${await page.evaluate(() => [...document.querySelectorAll('#toasts .toast, .menu')].map((x) => x.innerText.replace(/\s+/g, ' ').slice(0, 80)).join(' | '))})`); continue }
+      let openerName = await open().catch((e) => (console.log('DIALOG note', name, e.message), null))
+      let opened = await until(() => page.$('.overlay'), name, 12000).then(() => true, () => false)
+      // a row menu opened while the list was still settling: once more, the same way (the second miss is a fault)
+      if (!opened) { console.log('DIALOG note', name, 'opened again'); await page.keyboard.press('Escape'); await sleep(400); if (before) await before().catch(() => {}); await open().catch(() => null); opened = await until(() => page.$('.overlay'), name, 12000).then(() => true, () => false) }
+      if (!opened) { fail(`R9-dialog ${name}: did not open (${await page.evaluate(() => [...document.querySelectorAll('#toasts .toast, .menu')].map((x) => x.matches('.menu') ? [...x.querySelectorAll('button')].map((b) => b.textContent.trim().slice(0, 24)).join(', ') : x.innerText.replace(/\s+/g, ' ').slice(0, 80)).join(' | '))})`); continue }
       await sleep(500)
       const info = await page.evaluate(() => {
         const ov = [...document.querySelectorAll('.overlay')].at(-1), box = ov.querySelector('[role=dialog]')
@@ -996,6 +999,30 @@ try {
       if (bad.length) fail(`R9-dialog ${name}: ${bad.join('; ')}`); else { ok++; console.log('CHECK ok R9-dialog', name) }
     }
     console.log('DIALOGS', ok, 'of', DIALOGS.length)
+    // main 0.29.0: New branch's Start from list. Escape closes the list first, the dialog second; Tab stays in the dialog
+    {
+      await page.keyboard.press('Escape'); await sleep(200)
+      await viaPalette('New branch')
+      await until(() => page.$('.overlay .combo input'), 'Start from', 8000).catch(() => {})
+      const bad = []
+      const openList = await page.evaluate(() => { const i = [...document.querySelectorAll('.overlay .combo input')].at(-1); if (!i) return false; i.focus(); return true })
+      if (!openList) bad.push('no Start from list')
+      else {
+        await page.keyboard.press('ArrowDown')
+        await until(() => page.$('.combo-list:not([hidden]) .combo-item'), 'Start from items', 5000).catch(() => {})
+        const st = () => page.evaluate(() => ({ list: !!document.querySelector('.combo-list:not([hidden])'), dialog: !!document.querySelector('.overlay'), rows: [...document.querySelectorAll('.combo-list:not([hidden]) .combo-item')].slice(0, 3).map((r) => Math.round(r.getBoundingClientRect().height)) }))
+        const a = await st()
+        if (!a.list) bad.push('the list does not open')
+        if (VW <= 820 && a.rows.some((h) => h < 40)) bad.push('rows under 40 px: ' + a.rows.join(', '))
+        await page.keyboard.press('Escape'); await sleep(300)
+        const b = await st()
+        if (b.list || !b.dialog) bad.push(`first Escape: list ${b.list ? 'still open' : 'closed'}, dialog ${b.dialog ? 'open' : 'closed'}`)
+        await page.keyboard.press('Escape'); await sleep(500)
+        const c = await st()
+        if (c.dialog) bad.push('second Escape leaves the dialog open')
+      }
+      if (bad.length) fail(`R9-dialog Start from list: ${bad.join('; ')}`); else console.log('CHECK ok R9-dialog Start from list (Escape: list, then dialog)')
+    }
   }
   // ---- round 7 (ONLY=langlate): Git Control's stored language differs and its answer comes late, after the person
   // started typing: the panel keeps what was typed (no reload) and offers Reload in a toast instead

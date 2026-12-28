@@ -70,6 +70,17 @@ process.stdin.on('end', () => {
     process.stderr.write('\x1b[91m\x1b[1mError: \x1b[0mNot signed in to ' + agent + '.\n\nTo sign in:\n  • run the login command\n  • set a token\n  • ask your admin\n')
     process.exit(1)
   }
+  // a file "resolve" beside FAKE_AGENT_FAIL, holding take, drop or change: answer a Resolve with AI prompt with the file it holds (after the first blank line),
+  // each conflict resolved to its incoming side; "drop" leaves out the lines with an address placeholder,
+  // "change" turns the first placeholder's number into 99
+  const mode = process.env.FAKE_AGENT_FAIL && fs.existsSync(path.join(path.dirname(process.env.FAKE_AGENT_FAIL), 'resolve')) ? fs.readFileSync(path.join(path.dirname(process.env.FAKE_AGENT_FAIL), 'resolve'), 'utf8').trim() : ''
+  if (mode) {
+    let out = input.slice(input.indexOf('\n\n') + 2).replace(/^<<<<<<< .*\r?\n[^]*?^=======\r?\n([^]*?)^>>>>>>> .*\r?\n/gm, '$1')
+    if (mode === 'drop') out = out.replace(/^.*LOGIN_\d+_.*\r?\n/gm, '')
+    if (mode === 'change') out = out.replace(/LOGIN_\d+_/, 'LOGIN_99_')
+    process.stdout.write(out)
+    process.exit(0)
+  }
   // colour codes and Windows line ends, as a terminal-minded CLI may print them
   process.stdout.write(`\x1b[0mAnswer from ${agent}\x1b[0m\r\n\r\nSecond line\r\n`)
 })

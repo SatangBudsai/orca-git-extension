@@ -531,8 +531,55 @@ window.addEventListener(
 /* =========================================================================
    feedback: toasts, dialogs, menus
    ========================================================================= */
-/** Any address in a text with its login hidden, as the worker does (maskLogin in worker/main.mjs). */
-const maskLogin = (text) => String(text).replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@:]*:(?!\d*(?:[/?#\s]|$))[^\s@]*|[^\s/@]+)@/gi, '$1•••@')
+/** Any address in a text with its login hidden, as the worker does (maskLogin in worker/main.mjs; this is its copy). */
+const maskLogin = (text) => replaceLogins(text, () => '•••')
+const LOGIN_MAX = 4096
+/**
+ * Each login inside an address, as [start, after "scheme://", after "@"]: what the expression
+ * \b(scheme://)(?:user:(?!port followed by a path)password|login)@ finds, each part up to LOGIN_MAX
+ * characters, found by hand: a run of characters is read once and its end reused by the next address in
+ * it, so a long odd text (a diff) takes linear time.
+ */
+function loginSpans(text) {
+  const spans = []
+  const ends = {} // class -> [start, end] of the last run read
+  const run = (cls, re, i) => {
+    const c = ends[cls]
+    if (c && i >= c[0] && i <= c[1]) return c[1]
+    let j = i
+    while (j < text.length && re.test(text[j])) j++
+    ends[cls] = [i, j]
+    return j
+  }
+  const user = /[^\s/@:]/, pass = /[^\s@]/, login = /[^\s/@]/, digit = /\d/
+  const scheme = /\b[a-z][a-z0-9+.-]{0,31}:\/\//gi
+  for (let m; (m = scheme.exec(text)); ) {
+    const q = m.index + m[0].length
+    let end = -1
+    const u = run('u', user, q)
+    if (u - q <= LOGIN_MAX && text[u] === ':') {
+      const d = run('d', digit, u + 1)
+      const port = d - u - 1 <= 5 && (d === text.length || /[/?#\s]/.test(text[d]))
+      const p = run('p', pass, u + 1)
+      if (!port && p - u - 1 <= LOGIN_MAX && text[p] === '@') end = p + 1
+    }
+    if (end < 0) {
+      const l = run('l', login, q)
+      if (l > q && l - q <= LOGIN_MAX && text[l] === '@') end = l + 1
+    }
+    if (end < 0) scheme.lastIndex = m.index + 1
+    else spans.push([m.index, q, end]), (scheme.lastIndex = end)
+  }
+  return spans
+}
+/** The text with each login of an address replaced by what `as(login, scheme)` gives. */
+function replaceLogins(text, as) {
+  text = String(text)
+  let out = ''
+  let at = 0
+  for (const [s, q, e] of loginSpans(text)) out += text.slice(at, q) + as(text.slice(q, e - 1), text.slice(s, q)) + '@', (at = e)
+  return out + text.slice(at)
+}
 function toast(msg, kind = 'ok', ms, action) {
   if (typeof msg === 'string') msg = maskLogin(msg)
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
@@ -598,7 +645,7 @@ function dialog({ title, message, content, fields = [], ok = t('OK'), danger = f
         else if (f.type === 'textarea') el = h('textarea', { placeholder: f.placeholder || '' }, f.value || '')
         else el = h('input', { type: 'text', value: f.value || '', placeholder: f.placeholder || '', spellcheck: 'false', autocomplete: 'off' })
         // suggestions: a list under the field, filtered as the person types
-        const box = f.suggestions?.length ? combo(el, f.suggestions) : el
+        const box = f.suggestions?.length ? combo(el, f.suggestions, f.combo) : el
         form.append(h('div', { class: 'field' }, h('label', null, f.label), box, f.hint && h('div', { class: 'hint' }, f.hint)))
       }
       inputs[f.key] = el
@@ -625,8 +672,10 @@ function dialog({ title, message, content, fields = [], ok = t('OK'), danger = f
  * A pick sets the value and sends a synthetic (untrusted) `input` event; typing sends trusted ones.
  * `allOnFocus`: focusing lists every item, even when the field already holds one of them.
  * `showEmpty`: typing something that matches nothing shows the `empty` text instead of closing the list.
+ * `limit`: draw at most this many, then a line saying how many more there are (typing narrows them).
+ * Items may arrive later: push them into `items` and call `items.refresh()`; an open list redraws.
  */
-function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false, showEmpty = false } = {}) {
+function combo(input, items, { empty = t('No match: type the host or user@host'), allOnFocus = false, showEmpty = false, limit = Infinity } = {}) {
   const list = h('div', { class: 'combo-list', role: 'listbox' })
   const caret = h('button', { type: 'button', class: 'combo-caret', tabindex: '-1', 'aria-label': t('Show suggestions'), onMousedown: (e) => (e.preventDefault(), input.disabled || (list.hidden ? (input.focus(), show(true)) : hide())) }, icon('down', 12))
   const wrap = h('div', { class: 'combo' }, input, caret, list)
@@ -634,7 +683,11 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
   input.setAttribute('aria-autocomplete', 'list')
   list.hidden = true
   let shown = []
+  let more = 0
+  let all0 = false
   let active = -1
+  let dismissed = false // Esc closed it: items that arrive later do not open it again
+  items.refresh = () => (!list.hidden || (document.activeElement === input && !dismissed)) && show(all0)
   const pick = (it) => {
     input.value = it.value
     hide()
@@ -654,18 +707,22 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
         )
       )
     )
+    if (more) list.append(h('div', { class: 'combo-empty' }, t('{count} more: type to narrow the list', { count: more })))
     list.children[active]?.scrollIntoView({ block: 'nearest' })
   }
   const show = (all = false) => {
     const q = all ? '' : input.value.trim().toLowerCase()
+    all0 = all
     shown = items.filter((it) => !q || it.value.toLowerCase().includes(q) || (it.detail || '').toLowerCase().includes(q))
+    more = Math.max(0, shown.length - limit)
+    if (more) shown = shown.slice(0, limit)
     // what was typed exactly: nothing left to suggest
     const exact = !all && shown.length === 1 && shown[0].value === input.value.trim()
     if (exact) shown = []
     if (!shown.length && q && !all && (exact || !showEmpty)) return hide()
     // the exact name wins over a longer match that comes first
     const typed = input.value.trim()
-    active = all ? -1 : shown.findIndex((it) => !it.disabled && it.value === typed)
+    active = shown.findIndex((it) => !it.disabled && it.value === typed)
     if (active < 0) active = shown.findIndex((it) => !it.disabled)
     list.hidden = false
     wrap.classList.add('open')
@@ -699,14 +756,14 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     active = i
     draw()
   }
-  input.addEventListener('input', (e) => e.isTrusted && show())
-  input.addEventListener('focus', () => show(allOnFocus || !input.value.trim()))
+  input.addEventListener('input', (e) => e.isTrusted && ((dismissed = false), show()))
+  input.addEventListener('focus', () => ((dismissed = false), show(allOnFocus || !input.value.trim())))
   input.addEventListener('blur', hide)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') (e.preventDefault(), list.hidden ? show(true) : move(1))
     else if (e.key === 'ArrowUp') (e.preventDefault(), !list.hidden && move(-1))
     else if (e.key === 'Enter' && !list.hidden && shown[active] && !shown[active].disabled) (e.preventDefault(), pick(shown[active]))
-    else if (e.key === 'Escape' && !list.hidden) (e.preventDefault(), e.stopPropagation(), hide())
+    else if (e.key === 'Escape' && !list.hidden) (e.preventDefault(), e.stopPropagation(), (dismissed = true), hide())
     else if (e.key === 'Tab') hide()
   })
   return wrap
@@ -3170,7 +3227,9 @@ async function renderView({ force = false } = {}) {
     field.value = typing.value
     field.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  if (field && field.isConnected && document.activeElement !== field) {
+  // only when the focus was lost with the old view: not when the person moved on to another field meanwhile (a dialog's next one)
+  const now = document.activeElement
+  if (field && field.isConnected && now !== field && (!now || now === document.body || !now.isConnected)) {
     field.focus({ preventScroll: true })
     try {
       if (caret) field.setSelectionRange(caret[0], caret[1])
@@ -7121,11 +7180,29 @@ async function checkoutCommit(hash) {
   checkout(hash, { detach: true })
 }
 async function newBranch(start) {
+  // Start from a branch, remote branch, tag or commit: pick one from the list or type any ref.
+  // The dialog opens at once; the list fills in when the refs are read (and stays HEAD only if that fails).
+  // Names are Git's short names: heads/x and tags/x when a branch and a tag share x, so each reads its own commit.
+  const starts = [{ value: 'HEAD', detail: t('Current commit') }]
+  const fill = (refs) => {
+    if (!refs || starts.length > 1) return
+    const cur = state.status?.branch
+    for (const b of refs.local || []) starts.push({ value: b.name, detail: b.current || b.branch === cur ? t('Current branch') : t('Branch') })
+    for (const b of refs.remote || []) starts.push({ value: b.name, detail: t('Remote branch') })
+    for (const x of refs.tags || []) starts.push({ value: x.name, detail: t('Tag') })
+    starts.refresh?.()
+  }
+  if (refsReady) fill(state.refs)
+  else {
+    // the refresh under way, or a read of its own when that one takes long: the first answer fills the list
+    Promise.resolve(refsForView()).then(fill, () => {})
+    call('refs').then(fill, () => {})
+  }
   const r = await dialog({
     title: t('New branch'),
     fields: [
       { key: 'name', label: t('Branch name'), placeholder: 'feature/my-change' },
-      { key: 'start', label: t('Start from'), value: start || '', placeholder: 'HEAD' },
+      { key: 'start', label: t('Start from'), value: start || '', placeholder: 'HEAD', suggestions: starts, combo: { allOnFocus: true, empty: t('No match'), limit: 200 } },
       { key: 'checkout', label: t('Switch to it'), type: 'check', value: true }
     ],
     ok: t('Create')

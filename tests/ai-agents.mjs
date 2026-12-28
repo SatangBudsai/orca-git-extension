@@ -438,6 +438,48 @@ try {
     ok(/Unknown agent/.test((await said(handlers['ai.models']({ agent: 'x' }))).error || ''), 'models: an unknown agent refused')
   }
 
+  // Resolve with AI keeps the logins in the file's addresses, and the agent sees none of them
+  {
+    process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
+    const cr = path.join(W, 'conflict')
+    fs.mkdirSync(cr)
+    g(cr, 'init', '-q', '-b', 'main')
+    const setup = (name, eol) => {
+      const w = (lines) => fs.writeFileSync(path.join(cr, name), lines.join(eol) + eol)
+      w(['services:', '  DATABASE_URL: postgres://app:s3cret@db:5432/app', '  CACHE: redis://cache:6379', 'end'])
+      g(cr, 'add', '.')
+      g(cr, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base ' + name)
+      g(cr, 'checkout', '-qb', 'other-' + name)
+      w(['services:', '  DATABASE_URL: postgres://app:s3cret@db:5432/app', '  CACHE: redis://:theirPass@cache:6379', 'end'])
+      g(cr, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'theirs')
+      g(cr, 'checkout', '-q', 'main')
+      w(['services:', '  DATABASE_URL: postgres://app:s3cret@db:5432/app', '  CACHE: redis://:ourPass@cache:6380', 'end'])
+      g(cr, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'ours')
+      try { g(cr, 'merge', '-q', 'other-' + name) } catch {}
+      return fs.readFileSync(path.join(cr, name), 'utf8')
+    }
+    const conflicted = setup('compose.yml', '\n')
+    ok(/^<<<<<<< /m.test(conflicted), 'resolve file: the file is in conflict', conflicted)
+    const LOGINS = /s3cret|ourPass|theirPass|app:|•••/
+    fs.writeFileSync(path.join(W, 'resolve'), 'take')
+    fresh()
+    let r = await said(handlers['ai.resolveFile']({ repo: cr, file: 'compose.yml', agent: 'claude' }))
+    ok(r.text === 'services:\n  DATABASE_URL: postgres://app:s3cret@db:5432/app\n  CACHE: redis://:theirPass@cache:6379\nend\n', 'resolve file: the answer has the file\'s own logins in its addresses', r.error || JSON.stringify(r.text))
+    ok(runs().length === 1 && !LOGINS.test(runs()[0].input) && /postgres:\/\/LOGIN_1_[0-9a-f]{8}@db/.test(runs()[0].input), 'resolve file: the agent got placeholders and no login', runs()[0]?.input)
+    for (const mode of ['drop', 'change']) {
+      fs.writeFileSync(path.join(W, 'resolve'), mode)
+      r = await said(handlers['ai.resolveFile']({ repo: cr, file: 'compose.yml', agent: 'claude' }))
+      ok(/placeholder/.test(r.error || '') && !r.text && fs.readFileSync(path.join(cr, 'compose.yml'), 'utf8') === conflicted, `resolve file: an answer that ${mode}s a placeholder is refused, nothing written`, r.error || JSON.stringify(r.text))
+    }
+    g(cr, 'merge', '--abort')
+    const crlf = setup('ci.env', '\r\n')
+    fs.writeFileSync(path.join(W, 'resolve'), 'take')
+    r = await said(handlers['ai.resolveFile']({ repo: cr, file: 'ci.env', agent: 'claude' }))
+    ok(/\r\n/.test(crlf) && r.text === 'services:\r\n  DATABASE_URL: postgres://app:s3cret@db:5432/app\r\n  CACHE: redis://:theirPass@cache:6379\r\nend\r\n', 'resolve file: CRLF file, logins and line ends kept', r.error || JSON.stringify(r.text))
+    fs.rmSync(path.join(W, 'resolve'))
+    delete process.env.GIT_CONTROL_AI_BIN_DIR
+  }
+
   // the terminal that resolves conflicts: each agent's own way to start a session with a prompt
   const prompt =
     'A git merge is in progress in this repository and some files have conflicts (run git status to list them). ' +

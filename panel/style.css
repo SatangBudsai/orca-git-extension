@@ -2927,3 +2927,9 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 @media (max-width: 400px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
 .rov-pick-hit { display: contents; }
 @media (max-width: 820px), (pointer: coarse) { .rov-pick-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: -12px -12px -12px -12px; cursor: pointer; } }
+/* main 0.29.0's Start from list (New branch): the menu's look, 40 px rows and a 40 px caret on touch */
+@media (max-width: 820px), (pointer: coarse) {
+  .combo-item { min-height: 40px; padding: 0 12px; }
+  .combo-caret { width: 40px; }
+  .combo > input { padding-right: 40px; }
+}
