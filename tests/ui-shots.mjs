@@ -1056,6 +1056,11 @@ try {
       if (!(await page.evaluate(() => !!document.activeElement?.closest('.menu')))) bad.push('row menu: the focus is not in it')
       await page.keyboard.press('Escape'); await sleep(300)
       if (!(await page.evaluate(() => !!document.activeElement?.matches('.commit-row')))) bad.push('row menu: Escape does not give the focus back to the row')
+      // a short confirmation toast lets a press through to the button under it (report A: it hid Merge now after Approve)
+      await page.keyboard.press('Escape'); await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click())
+      await until(() => page.$('#toasts .toast.ok'), 'Refreshed toast', 6000).catch(() => {})
+      const pe = await page.evaluate(() => { const t = document.querySelector('#toasts .toast.ok'); if (!t) return 'none'; const r = t.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t.contains(at) ? 'catches' : 'through' })
+      if (pe !== 'through') bad.push(`a confirmation toast ${pe === 'none' ? 'did not show' : 'catches presses meant for what is under it'}`)
       if (bad.length) fail(`R9-menu ${bad.join('; ')}`); else console.log('CHECK ok R9-menu keyboard menus take and give back the focus')
     }
     // main 0.29.0: New branch's Start from list. Escape closes the list first, the dialog second; Tab stays in the dialog
