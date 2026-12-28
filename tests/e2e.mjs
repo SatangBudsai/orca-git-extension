@@ -1144,7 +1144,7 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   g('remote', 'set-url', 'origin', 'https://gitlab2.example.test/team/app.git')
   process.env.GITX_API_BASE = API + '/api/v4'
   await tab('MR / PR')
-  await clickText('.reviews .btn', 'Refresh').catch(() => {})
+  await clickSel('#toolbar [data-op="refresh"]')
   const seg = async (label, want, not) => {
     await page.evaluate((l) => [...document.querySelectorAll('.reviews .segmented button')].find((b) => b.textContent.trim() === l).click(), label)
     await until(() => page.$eval('.reviews', (r, w) => r.textContent.includes(w), want), `${label} lists ${want}`, 20000)
@@ -1180,7 +1180,9 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   await until(() => page.$eval('.mr-detail .mrd-desc', (d) => d.textContent.includes('Keeps reviews in the app')).catch(() => false), 'description rendered', 20000)
   if (!(await page.$eval('.mr-detail .mrd-desc strong', (b) => b.textContent === 'reviews'))) throw new Error('markdown bold not rendered')
   const side = await page.$eval('.mr-detail .mrd-side', (x) => x.textContent)
-  if (!side.includes('1 of 2') || !side.includes('dev1') || !side.includes('backend') || !side.includes('Opened by')) throw new Error('side: ' + side)
+  // author and approvals show once, on the title line and in the merge box; the side keeps people and labels
+  const whole = await page.$eval('.mr-detail', (x) => x.textContent)
+  if (!whole.includes('1 of 2') || !side.includes('dev1') || !side.includes('backend') || side.includes('1 of 2')) throw new Error('side: ' + side)
   const thread = await page.$eval('.mr-detail .mrd-thread', (x) => x.textContent)
   if (!thread.includes('Looks good to me') || !thread.includes('src/a.js:3') || thread.includes('added 1 commit')) throw new Error('activity: ' + thread)
   // a comment that lands while the detail is open shows by itself (here: when the panel comes back into view),
@@ -1203,9 +1205,9 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   api.publish = true
   api.pipeline = 'running'
   api.detailTitle = 'Refreshed MR'
-  await clickSel('.mr-detail .mrd-refresh')
+  await clickSel('#toolbar [data-op="refresh"]')
   await until(() => page.$eval('.mrd-title', (x) => x.textContent.includes('Refreshed MR')), 'refresh MR metadata')
-  if (!(await exists('.mrd-meta .ci .spinner'))) throw new Error('running pipeline lacks spinner')
+  if (!(await exists('.mr-detail .spinner')) || (await exists('.mrd-meta .ci'))) throw new Error('running pipeline lacks spinner (merge box) or shows twice')
   api.pipeline = 'success'
   if ((await page.$$('.mrd-comment')).length !== 4 || !(await firstNote()).includes('Looks good to me')) throw new Error('sort changed or comment duplicated')
   await clickSel('.mrd-edit-reviewers')
@@ -1272,9 +1274,9 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   api.detailTitle = 'Changed during confirmation'
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await sleep(350)
-  if (!await page.$eval('.mrd-refresh', (b) => b.disabled) || await page.$eval('.mrd-title', (x) => x.textContent.includes('Changed during'))) throw new Error('refreshed behind a merge confirmation')
+  if (await page.$eval('.mrd-title', (x) => x.textContent.includes('Changed during'))) throw new Error('refreshed behind a merge confirmation')
   await page.keyboard.press('Escape')
-  await until(() => page.$eval('.mrd-refresh', (b) => !b.disabled), 'refresh resumes after merge confirmation')
+  await until(() => page.evaluate(() => !document.querySelector('.overlay')), 'merge confirmation closed')
   api.detailTitle = 'MR review'
   // AI review waits for Start review, so the agent and instructions can be chosen first
   await clickText('.mrd-bar .btn', 'AI review')
@@ -1975,7 +1977,7 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   writeFileSync(path.join(multi, 'api', 'mine.txt'), 'mine\n')
   run(path.join(multi, 'api'), 'add', '.')
   run(path.join(multi, 'api'), 'commit', '-qm', 'Mine')
-  await page.evaluate(() => document.querySelector('.rov-refresh')?.click())
+  await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click())
   await until(() => page.evaluate(`${rowOf('api')}?.querySelector('.rov-sync .up')?.textContent === '↑1'`), 'api shows ↑1', 20000)
   await clickSel('.rov-push-all')
   await until(() => page.$eval('.overlay .dialog', (d) => d.textContent.includes('api') && !d.textContent.includes('docs')).catch(() => false), 'push all lists only api')
@@ -2013,7 +2015,7 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   run(api, 'switch', '-q', 'main')
   for (const b of ['twin', 'origin/twin']) run(api, 'branch', '-q', '-D', b)
   run(api, 'push', '-q', 'origin', '--delete', 'refs/heads/twin')
-  await page.evaluate(() => document.querySelector('.rov-refresh')?.click())
+  await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click())
   // grouped like Orca's sidebar
   await until(() => page.$$eval('.rov-grp-name', (g) => g.map((x) => x.textContent).join('|')).then((t) => t === 'Shop|Not in a project group').catch(() => false), 'grouped: Shop, then the rest', 20000)
   // narrow (Orca's side panels open): nothing in a row overlaps its buttons

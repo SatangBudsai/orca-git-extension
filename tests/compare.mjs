@@ -1470,7 +1470,7 @@ try {
     }
     const refreshUI = async () => {
       const reqBefore = requests.length
-      await page.$eval('header button[title="Refresh"]', (b) => b.click())
+      await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
       await until(() => requests.slice(reqBefore).some((r) => r.name === 'git' && r.input?.op === 'status'), 'refresh status sent')
       await until(
         () =>
@@ -2798,7 +2798,7 @@ try {
     await openTab('MR / PR')
     await until(() => page.$('.reviews .history-bar button'), 'MR / PR view rendered')
     const alreadyListed = await page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Large GitHub PR')))
-    if (!alreadyListed) await clickText('.reviews .history-bar button', 'Refresh')
+    if (!alreadyListed) await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Large GitHub PR'))), 'mock MRs listed')
 
     const openMrDiff = async (titleSnippet) => {
@@ -4118,7 +4118,7 @@ try {
 
     await openTab('MR / PR')
     await until(() => page.$('.reviews .history-bar button'), 'MR / PR view rendered for 5.1')
-    await clickText('.reviews .history-bar button', 'Refresh')
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Phase 5 Wrap & Open PR'))), 'Phase 5 PR listed')
     await openMrDiff('Phase 5 Wrap & Open PR')
     await until(() => page.$('.sheet .dv.cmp .cmp-fold'), 'Phase 5 PR mr_wrap.txt loaded whole in Compare')
@@ -4347,11 +4347,11 @@ try {
       await closeSheets()
       await resetSheetWidths()
       await openTab('MR / PR')
-      await until(() => page.$('.reviews .history-bar > button.btn.sm'), 'MR / PR view rendered in Spanish')
+      await until(() => page.$('.reviews .history-bar'), 'MR / PR view rendered in Spanish')
       const esListed = await page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Spanish i18n Fallback PR')))
       if (!esListed) {
-        await until(() => page.$eval('.reviews .history-bar > button.btn.sm', (b) => !b.disabled), 'MR / PR refresh button ready in Spanish')
-        await page.$eval('.reviews .history-bar > button.btn.sm', (b) => b.click())
+        await until(() => page.$eval('header button[data-op="refresh"], header .icon-btn[aria-label]', (b) => !b.disabled), 'refresh ready in Spanish')
+        await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
       }
       await until(() => page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Spanish i18n Fallback PR'))), 'Spanish fallback PR listed')
       await clickText('.review-row', 'Spanish i18n Fallback PR')
@@ -4607,7 +4607,7 @@ try {
     firstFull.release()
     await sleep(150)
     check(!!await page.$(`.rv-partial ${row(603)}`) && !await page.$(row(601)), 'late full list cannot replace another repository’s partial list')
-    await clickText('.reviews .history-bar button', 'Refresh')
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => page.$(`.reviews:not(.rv-partial) ${row(604)}`), 'Refresh bypasses pending list')
     secondFull.release()
     await sleep(150)
@@ -4658,7 +4658,7 @@ try {
     await press(run)
     await until(() => pipes.pipelineJobs.length === 3, 'jobs ahead for first project')
     current = project('group/two')
-    await click('.pipes-refresh')
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => shows(run, current.path), 'same run id in second project')
     await click(run)
     await until(() => shows(job, 'Job 4'), 'second project reads its own jobs')
@@ -4675,7 +4675,7 @@ try {
     await closeSheetsAll()
 
     // Going back during the preview cancels the original run, even if the new project has the same run id.
-    await click('.pipes-refresh')
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => shows(run, current.path), 'refresh the tab before going back')
     gates.pipelines = hold()
     const startPreview = async () => {
@@ -4702,7 +4702,7 @@ try {
     await closeSheetsAll()
 
     // The run disappeared from the list and by id. Its outstanding jobs preview must not replace the live list.
-    await click('.pipes-refresh')
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => shows(run, current.path), 'refresh the tab for the missing run')
     aheadJobs = hold()
     missing = true

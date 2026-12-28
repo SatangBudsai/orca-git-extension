@@ -2416,7 +2416,8 @@ try {
         document.querySelector('#main .view[data-editing] .field input')?.value === 'unfinished name' &&
         !!document.querySelector('.sheet .cmd-log') &&
         document.querySelector('#toolbar [data-op="push"]')?.disabled === locked &&
-        !!document.querySelector('#main .cfg-save').closest('[inert]') === locked &&
+        // a sheet that covers the whole list makes the list inert on its own (round 9): that is not the lock
+        !!document.querySelector('#main .cfg-save').closest('[inert]:not([data-covered])') === locked &&
         !!document.querySelector('.sheet .sheet-close').closest('[inert]') === locked &&
         !!document.querySelector('.sheet .cmd-log').closest('[inert]') === locked, locked)
       if (!await kept(true)) throw new Error('draft or sheet lost, or actions still enabled')

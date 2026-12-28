@@ -58,8 +58,9 @@ export function r6Scan(opts) {
     const r = e.getBoundingClientRect()
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2
     if (cx < c.l || cx > c.r || cy < c.t || cy > c.b) continue // its centre is scrolled out of its own area
+    if (cx < 0 || cy < 0 || cx > innerWidth - 1 || cy > innerHeight - 1) continue // cut by the screen edge: scrolling brings it up, nothing covers it
     const t = document.elementFromPoint(cx, cy)
-    if (!hits(e, t) && !(t && (layerOver(t, e) || stickyEdge(t, e)))) out.covered.push(`${name(e)} under ${t ? name(t) : 'nothing'}`)
+    if (!hits(e, t) && !(t && (layerOver(t, e) || stickyEdge(t, e)))) out.covered.push(`${name(e)} under ${t ? name(t) : 'nothing'}${t ? '' : ` (${Math.round(cx)},${Math.round(cy)} of ${innerWidth}x${innerHeight} ${e.className})`}`)
     if (phone) {
       const ex = Math.min(Math.max(cx, 1), innerWidth - 1)
       const near = (y) => { const q = document.elementFromPoint(ex, y); return hits(e, q) || (q && stickyEdge(q, e)) }

@@ -331,6 +331,7 @@ try {
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
   page.on('pageerror', (e) => console.log('PAGEERROR', String(e.message).slice(0, 300)))
+  if (process.env.DEBUG_CONSOLE) page.on('console', (m) => console.log('CONSOLE', m.text().slice(0, 300)))
   // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
   const cdp = await page.createCDPSession()
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -527,7 +528,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -905,6 +906,94 @@ try {
     const back = await act()
     if (!back) bad.push('the focus is lost after closing the Commands dialog')
     if (bad.length) (checkFails.push(`R6-31: ${bad.join('; ')}`), console.log('CHECK FAIL R6-31', bad.join('; '))); else console.log('CHECK ok R6-31 side panel driven with the keyboard; focus back on', back.name)
+  }
+  // ---- round 9, item 4 (ONLY=dialogs): every dialog the panel has, opened one after the other. Each must be a modal
+  // dialog with a name, keep Tab and Shift+Tab inside, close on Escape, leave the page behind inert while open, and
+  // give the focus back to the control that opened it.
+  if (want('dialogs')) {
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const shotsD = process.env.DIALOG_SHOTS
+    // each one is opened the way a person does: from the palette, a row's menu or its button; the opener has the focus
+    const focusClick = (sel, re) => page.evaluate((sel, re) => { const b = [...document.querySelectorAll(sel)].find((x) => !re || new RegExp(re).test(x.getAttribute('aria-label') || x.title || x.textContent)); if (!b) return null; b.focus(); b.click(); return (b.getAttribute('aria-label') || b.title || b.textContent).trim() }, sel, re || null)
+    const viaPalette = async (words) => {
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
+      await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control')
+      await until(() => page.$('.palette input'), 'palette', 4000)
+      await page.keyboard.type(words); await sleep(300); await page.keyboard.press('Enter')
+      return null
+    }
+    const rowMenu = async (i, re) => {
+      // i counts from the checked-out commit (HEAD)
+      i += await page.evaluate(() => [...document.querySelectorAll('.commit-row[data-hash]')].findIndex((r) => r.querySelector('.ref.head')))
+      // with the keyboard: the row has the focus, Shift+F10 opens its menu
+      // the list's one Tab stop, then the arrows to the row
+      const at = await page.evaluate(() => { const rows = [...document.querySelectorAll('.commit-row[data-hash]')]; const stop = rows.find((r) => r.tabIndex === 0) || rows[0]; stop.focus(); return rows.indexOf(stop) })
+      for (let k = at; k < i; k++) { await page.keyboard.press('ArrowDown'); await sleep(60) }
+      for (let k = at; k > i; k--) { await page.keyboard.press('ArrowUp'); await sleep(60) }
+      await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift')
+      await until(() => page.$('.menu'), 'menu', 4000)
+      const name = await page.evaluate((i) => (document.querySelectorAll('.commit-row[data-hash]')[i].getAttribute('aria-label') || '').trim(), i)
+      const pick = (re) => page.evaluate((re) => { const b = [...document.querySelectorAll('.menu button, .menu [role=menuitem]')].reverse().find((x) => new RegExp(re).test(x.textContent.trim())); b?.click(); return !!b }, re)
+      if (!(await pick(re))) { await pick('^More'); await sleep(400); await pick(re) }
+      return name
+    }
+    const onTab = (name) => async () => { await clickTab(name); await sleep(900) }
+    const DIALOGS = [
+      ['New branch (a prompt)', () => viaPalette('New branch')],
+      ['Merge request', async () => { await clickTab('Graph'); await sleep(600); await page.evaluate(() => { const b = [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('fix/cart-rounding')); b.focus(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 160 })) }); await until(() => page.$('.menu'), 'menu', 4000); await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((x) => /^Merge request/.test(x.textContent.trim()))?.click()); await sleep(500); await page.evaluate(() => [...document.querySelectorAll('.menu button')].reverse().find((x) => /→/.test(x.textContent))?.click()); return null }],
+      ['Undo the last action', () => viaPalette('Undo the last')],
+      ['Keyboard shortcuts', () => viaPalette('Keyboard shortcuts')],
+      ['Commands (palette)', async () => { await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); return null }],
+      ['Reword last commit', () => rowMenu(0, '^Reword'), onTab('Graph')],
+      ['Squash later commits', () => rowMenu(2, '^Squash'), onTab('Graph')],
+      ['Interactive rebase', () => rowMenu(2, '^Interactive rebase'), onTab('Graph')],
+      ['Reset to a commit', () => rowMenu(1, '^Reset'), onTab('Graph')],
+      ['Clean up branches', () => focusClick('#side button', 'Clean up merged')],
+      ['Confirm (Discard all changes)', () => focusClick('button', '^Discard all changes'), onTab('Commit')],
+      ['AI commit message', () => focusClick('button', 'Generate a commit message'), onTab('Commit')],
+      ['AI review of local changes', () => focusClick('.ai-review-btn'), onTab('Commit')],
+      ['Checkout with changes', async () => { await viaPalette('Switch branch'); await sleep(600); await page.evaluate(() => [...document.querySelectorAll('.combo-list [role=option], .combo-list button, .menu button')].find((x) => x.textContent.trim().replace(/^Switch to /, '') === 'main')?.click()); return null }, onTab('Commit')],
+      ['Tag several repositories', () => focusClick('.rov-row button', '^Tag '), async () => { await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 2), 'overview') }],
+      ['AI review of a merge request', () => focusClick('.mr-detail button', 'AI review'), async () => { await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list'); await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail .mrd-thread'), 'mr page'); await sleep(800) }],
+      ['Commit checks (a secret in a staged file)', async () => { writeFileSync(path.join(repo, '.env'), 'API_TOKEN=fake-test-value\n'); execFileSync('git', ['-C', repo, 'add', '.env']); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(2500); await page.click('.commit-box textarea'); await page.keyboard.type('add the deploy settings'); await sleep(300); return focusClick('.commit-box .btn.primary, #main .btn.primary', '^Commit') }, onTab('Commit')]
+    ]
+    let ok = 0
+    for (const [name, open, before] of DIALOGS) {
+      await page.keyboard.press('Escape'); await sleep(200)
+      if (before) await before().catch((e) => console.log('DIALOG note', name, e.message))
+      const openerName = await open().catch((e) => (console.log('DIALOG note', name, e.message), null))
+      const opened = await until(() => page.$('.overlay'), name, 12000).then(() => true, () => false)
+      if (!opened) { fail(`R9-dialog ${name}: did not open (${await page.evaluate(() => [...document.querySelectorAll('#toasts .toast, .menu')].map((x) => x.innerText.replace(/\s+/g, ' ').slice(0, 80)).join(' | '))})`); continue }
+      await sleep(500)
+      const info = await page.evaluate(() => {
+        const ov = [...document.querySelectorAll('.overlay')].at(-1), box = ov.querySelector('[role=dialog]')
+        const name = box && (box.getAttribute('aria-label') || document.getElementById(box.getAttribute('aria-labelledby') || '')?.textContent || '').trim()
+        const behind = [...document.body.children].filter((e) => e !== ov && !e.matches('#toasts, .tip, script, style') && !e.inert && e.getClientRects().length).map((e) => e.id || e.className || e.tagName)
+        return { dialog: !!box, modal: box?.getAttribute('aria-modal') === 'true', name, behind }
+      })
+      const bad = []
+      if (!info.dialog) bad.push('no role="dialog"')
+      if (!info.modal) bad.push('no aria-modal')
+      if (!info.name) bad.push('no name')
+      if (info.behind.length) bad.push(`not inert behind: ${info.behind.join(', ')}`)
+      const inside = () => page.evaluate(() => { const ov = [...document.querySelectorAll('.overlay')].at(-1); return !!ov && ov.contains(document.activeElement) })
+      for (const [key, n] of [['Tab', 14], ['Shift+Tab', 14]]) {
+        for (let i = 0; i < n; i++) {
+          if (key === 'Tab') await page.keyboard.press('Tab'); else { await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift') }
+          if (!(await inside())) { bad.push(`${key} ×${i + 1} leaves the dialog`); break }
+        }
+      }
+      if (shotsD) await page.screenshot({ path: path.join(OUT, `dialog-${String(ok + 1).padStart(2, '0')}.png`) })
+      await page.keyboard.press('Escape')
+      const closed = await until(() => page.$('.overlay').then((o) => !o), `${name} closes`, 4000).then(() => true, () => false)
+      if (!closed) { bad.push('Escape does not close it'); await page.evaluate(() => document.querySelectorAll('.overlay').forEach((o) => o.remove())) }
+      await sleep(1000)
+      const back = await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? (a.getAttribute('aria-label') || a.title || a.textContent).trim().slice(0, 40) : null })
+      if (!back) bad.push('the focus is lost when it closes')
+      else if (openerName && !back.includes(openerName.slice(0, 8))) bad.push(`the focus goes to "${back}", not to "${openerName}"`)
+      if (bad.length) fail(`R9-dialog ${name}: ${bad.join('; ')}`); else { ok++; console.log('CHECK ok R9-dialog', name) }
+    }
+    console.log('DIALOGS', ok, 'of', DIALOGS.length)
   }
   // ---- round 7 (ONLY=langlate): Git Control's stored language differs and its answer comes late, after the person
   // started typing: the panel keeps what was typed (no reload) and offers Reload in a toast instead

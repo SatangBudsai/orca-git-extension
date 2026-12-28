@@ -61,9 +61,17 @@ try {
   LANG = pickLang(localStorage.getItem(LANG_KEY) || 'en')
 } catch {}
 const DICT = LOCALES[LANG] || {}
+/** Keys for the singular form of counts whose English word has no plural (never called: lists the keys for tools/i18n.mjs). */
+// eslint-disable-next-line no-unused-vars
+const ONE_FORMS = () => [
+  t('{n} selected|one'), t('{n} changed|one'), t('{n} open|one'), t('{n} unreachable|one'), t('{n} joined|one'), t('{n} dropped|one'),
+  t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} automatic|one')
+]
 function t(s, vars) {
   // a key with a context ("Open|state") reads as the part before the bar in English
   let out = DICT[s] || s.replace(/\|[a-z-]+$/, '')
+  // round 9, item 7: a count of one reads the key's singular form where a language has one ('{n} selected|one')
+  if (vars && vars.n === 1 && DICT[s + '|one']) out = DICT[s + '|one']
   if (LANG === 'qps') out = `⟦${out}⟧`
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
   return out
@@ -1947,10 +1955,10 @@ async function viewRepos() {
       'div',
       { class: 'rov-counts', role: 'toolbar', 'aria-label': t('Repo Overview') },
       cnt('', rs.length, rs.length === 1 ? t('repository') : t('repositories'), '', branches.size > 1 ? t('on {n} branches', { n: branches.size }) : t('Show every repository')),
-      cnt('attention', count('attention'), t('need attention'), 'bad', t('Show only these: {label}', { label: t('conflicts or failed CI') })),
-      cnt('changes', count('changes'), t('with changes'), '', t('{n} files changed', { n: sum('changes') })),
-      cnt('behind', count('behind'), t('to pull'), '', t('{n} commits behind', { n: sum('behind') })),
-      cnt('ahead', count('ahead'), t('to push'), '', t('{n} commits ahead', { n: sum('ahead') })),
+      cnt('attention', count('attention'), count('attention') === 1 ? t('needs attention') : t('need attention'), 'bad', t('Show only these: {label}', { label: t('conflicts or failed CI') })),
+      cnt('changes', count('changes'), t('with changes'), '', (sum('changes') === 1 ? t('{n} file changed', { n: 1 }) : t('{n} files changed', { n: sum('changes') }))),
+      cnt('behind', count('behind'), t('to pull'), '', (sum('behind') === 1 ? t('{n} commit behind', { n: 1 }) : t('{n} commits behind', { n: sum('behind') }))),
+      cnt('ahead', count('ahead'), t('to push'), '', (sum('ahead') === 1 ? t('{n} commit ahead', { n: 1 }) : t('{n} commits ahead', { n: sum('ahead') }))),
       cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
       // round 8: the separator only stands between two groups (none when the merge request counts are missing)
       ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrCounts()),
@@ -2010,7 +2018,7 @@ async function viewRepos() {
         // inside a group: Orca's own order, as its sidebar lists them
         g.rows.sort((a, b) => (a.group?.repoOrder ?? 1e9) - (b.group?.repoOrder ?? 1e9) || a.name.localeCompare(b.name))
         const need = g.rows.filter((r) => rovScore(r) >= 2).length
-        list.append(h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), need ? h('span', { class: 'rov-grp-need' }, t('{n} need you', { n: need })) : null))
+        list.append(h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), need ? h('span', { class: 'rov-grp-need' }, (need === 1 ? t('{n} needs you', { n: need }) : t('{n} need you', { n: need }))) : null))
         g.rows.forEach(put)
       }
     } else rows.forEach(put)
@@ -2526,14 +2534,14 @@ function renderHeader() {
       h('span', { class: 'ellipsis' }, st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })),
       icon('down', 11)
     ),
-    // round 9, item 3: on a phone the branch stays on the repository row (shortened) and the pills start the next row
-    h('span', { class: 'hdr-br', 'aria-hidden': 'true' }),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
     branchMrChip(),
     ciBadge(),
     // round 9, item 2: where the toolbar has no room for it (320 px), Language sits at the end of this row
-    Object.assign(langPicker(), { className: 'icon-btn lang-pick lang-pick-alt' })
+    Object.assign(langPicker(), { className: 'icon-btn lang-pick lang-pick-alt' }),
+    // round 9, item 3: on a phone the branch stays on the repository row (shortened) and the pills start the next row
+    h('span', { class: 'hdr-br', 'aria-hidden': 'true' })
   ])
   tb.scrollLeft = tbKeep
   sideScroll(tb)
@@ -2626,7 +2634,7 @@ async function manualRefresh() {
   const views = viewReloadAll()
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
   repoAhead = null
-  const refresh = state.repo || state.followPreview ? chooseRepo({ full: true }) : Promise.resolve(true)
+  const refresh = chooseRepo({ full: true })
   const seq = lastCommand
   setWorking('refresh', true)
   const ok = await refresh
@@ -3291,6 +3299,11 @@ function syncDock() {
   const cw = top && !top.dock && !top.base && top.el.isConnected ? top.el.offsetWidth : 0
   const cover = !DETACHED && cw > 0 && cw < host.clientWidth - 40
   host.classList.toggle('covered', cover)
+  // round 9, item 4: a page that covers the whole list makes the list inert (no Tab, no screen reader, no click)
+  const full = !!top && !top.dock && !top.base && top.el.isConnected && !cover
+  const main = $('#main'); if (main) { main.inert = full; main.toggleAttribute('data-covered', full) }
+  for (const s of state.sheets) if (s !== top && !s.dock && s.el.isConnected) s.el.inert = full
+  if (top?.el) top.el.inert = false
   if (cover) host.style.setProperty('--cover-w', `${cw}px`)
   if (d) host.style.setProperty('--dock-w', `${(d.el.isConnected ? d.el.offsetWidth : 0) || store.get('sheetWidth', 0) || Math.min(560, host.clientWidth * 0.45)}px`)
 }
@@ -4219,7 +4232,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
         } else if (part.hidden) {
           hasBlocksOrFolds = true
           const hiddenLines = part.hidden
-          const btn = h('button', { type: 'button', class: 'cmp-fold' }, t('{n} hidden lines', { n: hiddenLines.length }))
+          const btn = h('button', { type: 'button', class: 'cmp-fold' }, (hiddenLines.length === 1 ? t('{n} hidden line', { n: 1 }) : t('{n} hidden lines', { n: hiddenLines.length })))
           btn.addEventListener('click', () => {
             if (panesRaf) {
               cancelAnimationFrame(panesRaf)
@@ -6209,8 +6222,8 @@ function refPills(refs, lane, { collapse = false } = {}) {
   // In a list row, three or more labels are the first one and "+N"; the button opens the rest, each still a working label.
   if (collapse && out.length > 2) {
     const rest = out.splice(1)
-    const pop = h('span', { class: 'ref-more-pop', hidden: true, role: 'group', 'aria-label': t('{n} more labels', { n: rest.length }) }, rest)
-    const b = h('button', { type: 'button', class: 'ref ref-more', title: rest.map((x) => x.textContent).join('\n'), 'aria-label': t('{n} more labels', { n: rest.length }), 'aria-expanded': 'false', onClick: (e) => {
+    const pop = h('span', { class: 'ref-more-pop', hidden: true, role: 'group', 'aria-label': (rest.length === 1 ? t('1 more label') : t('{n} more labels', { n: rest.length })) }, rest)
+    const b = h('button', { type: 'button', class: 'ref ref-more', title: rest.map((x) => x.textContent).join('\n'), 'aria-label': (rest.length === 1 ? t('1 more label') : t('{n} more labels', { n: rest.length })), 'aria-expanded': 'false', onClick: (e) => {
       e.stopPropagation()
       const open = pop.hidden
       document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') })
@@ -9099,7 +9112,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     overlay.remove()
     document.removeEventListener('keydown', onKey)
   }
-  const onKey = (e) => e.key === 'Escape' && !busy && isTopOverlay(overlay) && close()
+  const onKey = (e) => e.key === 'Escape' && isTopOverlay(overlay) && close() // round 9: also while it runs (its answer is then dropped)
   const box = h(
     'div',
     { class: 'dialog ai-dialog local-review-dialog', role: 'dialog' },
@@ -9108,9 +9121,9 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), out),
     status,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Close')), h('span', { class: 'grow dim local-review-note', title: t('Runs on this machine with your AI CLI. Nothing is posted to GitHub or GitLab.') }, t('Nothing is posted')), nextBtn)
+    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => close() }, t('Close')), h('span', { class: 'grow dim local-review-note', title: t('Runs on this machine with your AI CLI. Nothing is posted to GitHub or GitLab.') }, t('Nothing is posted')), nextBtn)
   )
-  const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && !busy && close() }, box)
+  const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
   mountOverlay(overlay, close)
   document.addEventListener('keydown', onKey)
   sync(false, '')
@@ -10314,7 +10327,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
     'div',
     { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
     done ? h('span', { class: 'rv-check-gap' }) : check,
-    h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open|state') }, icon('merge', done ? 13 : 15)),
+    h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open|one') }, icon('merge', done ? 13 : 15)),
     h(
       'div',
       { class: 'grow rv-main', style: { minWidth: 0 } },
@@ -10951,7 +10964,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
   let localRepo = !!(state.status && (it.inOpenRepo || (state.reviews?.repo === state.repo && inThisRepo(it, state.reviews))))
   let checkout = null
   function heading() {
-    const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open|state')
+    const stateLabel = d.state === 'merged' ? t('Merged') : d.state === 'closed' ? t('Closed') : d.draft ? t('Draft') : t('Open|one')
     const ci = d.merge?.ci || it.ci
     return h(
       'div',
@@ -12847,7 +12860,12 @@ if (hasOrca) fullTab(() => {
    Phones and tablets (Orca's web client in a mobile browser)
    ========================================================================= */
 // The branch sidebar becomes a drawer behind the ☰ button on narrow screens.
-const setSide = (open) => document.body.classList.toggle('side-open', open)
+// round 9, item 4: the drawer over the page (phone) makes what is behind it inert
+const setSide = (open) => {
+  document.body.classList.toggle('side-open', open)
+  const over = open && innerWidth <= 820
+  for (const el of [document.querySelector('header'), $('#tabs'), $('#main')?.parentElement]) if (el && !el.contains($('#side'))) el.inert = over
+}
 $('#sideToggle')?.addEventListener('click', () => setSide(!document.body.classList.contains('side-open')))
 $('#sideBackdrop')?.addEventListener('click', () => setSide(false))
 document.addEventListener('click', (e) => {
@@ -13579,17 +13597,23 @@ a11yFix(document.body)
   const LAYERS = '.overlay, .sheet:not(.dock)'
   let lastOutside = null
   const stack = []
-  const describe = (e) => e && { el: e, label: e.getAttribute?.('aria-label') || '', text: (e.textContent || '').trim().slice(0, 40), tip: e.title || '', op: e.dataset?.op || '', ref: e.dataset?.ref || '', inSheet: !!e.closest?.('.sheet:not(.dock)') }
+  const describe = (e) => e && { el: e, label: e.getAttribute?.('aria-label') || '', text: (e.textContent || '').trim().slice(0, 40), tip: e.title || '', op: e.dataset?.op || '', ref: e.dataset?.ref || '', hash: e.dataset?.hash || '', path: e.dataset?.path || '', inSheet: !!e.closest?.('.sheet:not(.dock)') }
   const visible = (e) => e && e.isConnected && !e.disabled && e.getClientRects().length > 0 && !e.closest('[inert], [hidden]')
   document.addEventListener('focusin', (e) => {
     const t = e.target
     if (t instanceof Element && !t.closest('.overlay, .menu, .combo-list, .tip, #toasts')) lastOutside = t
   }, true)
   const find = (d) => {
-    if (!d) return null
+    // round 9, item 4: nothing had the focus before (a shortcut opened it): the chosen tab gets it
+    if (!d) return document.querySelector('.sheet:not(.dock) .sheet-head button') || document.querySelector('#tabs .tab[aria-selected="true"]')
     if (visible(d.el)) return d.el
     const top = document.querySelector('.sheet:not(.dock)')
     const area = top || document.querySelector('#main') || document.body
+    // round 9, item 4: a row redrawn while the dialog was open (graph, branches) is found again by what it names
+    const row = (d.hash && document.querySelector(`.commit-row[data-hash="${d.hash}"]`)) || (d.ref && document.querySelector(`#side [data-ref="${CSS.escape(d.ref)}"]`)) || (d.path && document.querySelector(`[data-path="${CSS.escape(d.path)}"]`))
+    if (row && visible(row)) return row
+    const item = d.text && [...document.querySelectorAll('#side .item')].find((x) => visible(x) && (x.textContent || '').trim().slice(0, 40) === d.text)
+    if (item) return item
     const all = [...area.querySelectorAll('button, a[href], [role=tab], [role=button], [tabindex="0"], input, select, textarea')].filter(visible)
     const same = all.find((e) => (d.op && e.dataset.op === d.op) || (d.ref && e.dataset.ref === d.ref)) ||
       all.find((e) => d.label && e.getAttribute('aria-label') === d.label) ||
@@ -13615,6 +13639,68 @@ a11yFix(document.body)
       }
     }
   }).observe(document.body, { childList: true, subtree: true })
+})()
+
+/* Round 9, item 4: one helper for every dialog the panel opens (each one is an .overlay laid over the page):
+   role="dialog" and aria-modal on the box, a name (its heading, else its first field's label), Tab and Shift+Tab stay
+   inside, Escape closes it (the same way as a click beside it), the page behind is inert while it is open, and the
+   focus goes back to the opener when it closes (round 6's restore, above). */
+;(() => {
+  const FOCUSABLE = 'button, a[href], input:not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])'
+  const open = [] // { overlay, made: [elements set inert] }
+  let seq = 0
+  // what Tab can reach: of a radio group only the chosen one (or the first)
+  const focusables = (box) => [...box.querySelectorAll(FOCUSABLE)].filter((e) => !e.disabled && e.getClientRects().length > 0 && !e.closest('[inert]') && !(e.type === 'radio' && !e.checked && (box.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`) || box.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]`) !== e)))
+  function adopt(overlay) {
+    if (open.some((o) => o.overlay === overlay)) return
+    const box = overlay.querySelector(':scope > .dialog, :scope > .palette, :scope > form, :scope > [role=dialog]') || overlay.firstElementChild || overlay
+    box.setAttribute('role', 'dialog')
+    box.setAttribute('aria-modal', 'true')
+    if (!box.getAttribute('aria-label') && !box.getAttribute('aria-labelledby')) {
+      const head = box.querySelector('h1, h2, h3, h4, .dialog-title')
+      if (head) { head.id ||= `dlg-title-${++seq}`; box.setAttribute('aria-labelledby', head.id) }
+      else { const field = box.querySelector('input, textarea'); box.setAttribute('aria-label', field?.getAttribute('aria-label') || field?.placeholder || t('Dialog')) }
+    }
+    // the page behind: inert while the dialog is open (a menu or list opened later from the dialog stays usable)
+    const made = []
+    for (const el of document.body.children) if (el !== overlay && !el.inert && !el.matches('#toasts, .tip, script, style')) { el.inert = true; made.push(el) }
+    open.push({ overlay, box, made })
+    overlay.addEventListener('keydown', (e) => {
+      if (open.at(-1)?.overlay !== overlay) return
+      if (e.key === 'Tab') {
+        const list = focusables(box)
+        if (!list.length) return e.preventDefault()
+        const i = list.indexOf(document.activeElement)
+        if (e.shiftKey && (i <= 0)) { e.preventDefault(); list.at(-1).focus() }
+        else if (!e.shiftKey && (i === -1 || i === list.length - 1)) { e.preventDefault(); list[0].focus() }
+      } else if (e.key === 'Escape' && !document.querySelector('.menu, .combo-list:not([hidden])')) {
+        // a dialog that handles Escape itself is gone by now; the others close as on a click beside them
+        setTimeout(() => overlay.isConnected && overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })), 0)
+      }
+    })
+    // the focus moves into the dialog when nothing inside has it yet
+    setTimeout(() => { if (overlay.isConnected && !box.contains(document.activeElement)) (box.querySelector('[autofocus]') || focusables(box).find((e) => e.matches('input, textarea, select')) || focusables(box)[0])?.focus() }, 30)
+  }
+  function drop(overlay) {
+    const i = open.findIndex((o) => o.overlay === overlay)
+    if (i < 0) return
+    const [o] = open.splice(i, 1)
+    for (const el of o.made) el.inert = false
+  }
+  // whatever moved the focus out of the top dialog (a radio group, the browser), it comes back in
+  document.addEventListener('focusin', (e) => {
+    const top = open.at(-1)
+    if (!top || !top.overlay.isConnected || top.overlay.contains(e.target) || e.target.closest?.('.menu, .combo-list, #toasts')) return
+    const list = focusables(top.box)
+    ;(list[0] || top.box).focus?.()
+  })
+  for (const o of document.querySelectorAll('.overlay')) adopt(o)
+  new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) if (n instanceof Element && n.matches('.overlay')) adopt(n)
+      for (const n of m.removedNodes) if (n instanceof Element && n.matches('.overlay')) drop(n)
+    }
+  }).observe(document.body, { childList: true })
 })()
 
 /* Round 6, item 27: the graph rows and the branch list work with the keyboard and a screen reader. Each list is one
