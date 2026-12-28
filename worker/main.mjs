@@ -1738,19 +1738,28 @@ const OPENCODE_ANSWER = JSON.stringify({
   agent: { 'git-control-answer': { mode: 'primary', description: 'Answers from its input only, with no tools', permission: { '*': 'deny' } } },
   permission: { '*': 'deny' }
 })
+/** OpenCode 1.x on an argument it does not know: yargs' "Unknown argument", or the usage of `opencode run` alone. */
+function opencodeRefusedStandalone(stderr) {
+  const t = stderr.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+  if (/unknown (argument|option|flag)s?:?[^\n]*standalone/i.test(t)) return true
+  return /opencode run\b/.test(t) && /--agent\b/.test(t) && /--attach\b/.test(t) && !/standalone/i.test(t)
+}
 const COPILOT_NO_TOOLS = ['--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 const AI = {
   claude: { bin: 'claude', args: ['-p', '--output-format', 'text'], shell: false, name: 'Claude Code', session: (p) => `claude "${p}"` },
   codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], shell: process.platform === 'win32', name: 'Codex', session: (p) => `codex "${p}"` },
-  // `opencode run` reads the message from stdin; `opencode <folder>` opens that folder, so a session's prompt is --prompt
+  // `opencode run` reads the message from stdin; `opencode <folder>` opens that folder, so a session's prompt is --prompt.
+  // --standalone: a server of this very run must read the inline config — an opencode service already
+  // running keeps the agents it started with, and the custom one comes back not found
   opencode: {
     bin: 'opencode',
-    args: ['run', '--agent', 'git-control-answer'],
+    args: ['run', '--standalone', '--agent', 'git-control-answer'],
     env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ANSWER, NO_COLOR: '1' },
     ownFolder: true,
     shell: process.platform === 'win32',
     name: 'OpenCode',
-    session: (p) => `opencode --prompt "${p}"`
+    session: (p) => `opencode --prompt "${p}"`,
+    flagRefused: Object.assign((r) => r.code > 0 && !r.stdout.trim() && opencodeRefusedStandalone(r.stderr), { flag: '--standalone' })
   },
   // without -p, Copilot takes piped stdin as the prompt and answers once (-s: the answer only);
   // a session that starts with a prompt is -i
@@ -1773,7 +1782,11 @@ async function askAI(a, prompt, opts) {
   try {
     // tests only: GIT_CONTROL_AI_BIN_DIR holds stand-ins named <bin>.mjs, which run with Node
     const stand = process.env.GIT_CONTROL_AI_BIN_DIR
-    const r = await runProc(stand ? path.join(stand, a.bin + '.mjs') : a.bin, a.args, { ...opts, ...(dir ? { cwd: dir, localCwd: true } : {}), env: a.env, input: prompt, shell: a.shell })
+    const run = (args) => runProc(stand ? path.join(stand, a.bin + '.mjs') : a.bin, args, { ...opts, ...(dir ? { cwd: dir, localCwd: true } : {}), env: a.env, input: prompt, shell: a.shell })
+    let r = await run(a.args)
+    // OpenCode 1.x has no --standalone and refuses it (it prints the usage of `opencode run`): only then
+    // once more without it. 1.x has no background service, so its own server reads the inline agent.
+    if (a.flagRefused?.(r)) r = await run(a.args.filter((x) => x !== a.flagRefused.flag))
     return { ...r, stdout: r.stdout.replace(ANSI, '').replace(/\r\n/g, '\n') }
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
@@ -1785,6 +1798,8 @@ function aiFailure(a, r) {
   const lines = r.stderr.replace(ANSI, '').split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
   // cmd.exe without such a command: "'copilot' is not recognized as …" (in the system's language)
   if (r.code === -1 || (a.shell && process.platform === 'win32' && lines[0]?.startsWith(`'${a.bin}' `))) return new GitError(`${a.name} CLI (${a.bin}) was not found on PATH`)
+  if (a.bin === 'opencode' && lines.some((l) => /Agent not found/i.test(l)))
+    return new GitError('OpenCode did not load the answer-only agent of Git Control. Update OpenCode (opencode upgrade) and try again; if it still fails, stop the OpenCode background service and try again.')
   const at = lines.findIndex((l) => /^\s*Error:/.test(l))
   return new GitError((at >= 0 ? lines.slice(at, at + 3) : lines.slice(-3)).join('\n') || `${a.name} failed`)
 }

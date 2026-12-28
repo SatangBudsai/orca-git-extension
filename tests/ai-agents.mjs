@@ -106,7 +106,7 @@ const said = (p) => p.then((r) => r, (e) => ({ error: e.message }))
 const EXPECT_ARGS = {
   claude: ['-p', '--output-format', 'text'],
   codex: ['exec', '--skip-git-repo-check', '-'],
-  opencode: ['run', '--agent', 'git-control-answer'],
+  opencode: ['run', '--standalone', '--agent', 'git-control-answer'],
   copilot: ['-s', '--no-color', '--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 }
 const NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot' }
@@ -130,6 +130,7 @@ function checkRun(label, agent, r, { cwd, part = PROMPT_PART } = {}) {
     } else ok(path.resolve(run.cwd).toLowerCase() === path.resolve(repo).toLowerCase(), `${label}: ${agent} runs in the repository as before`, run.cwd)
   }
   if (agent === 'opencode') {
+    ok(run.args.includes('--standalone'), `${label}: opencode runs its own server, since a background one keeps the agents it started with and would not find the custom one`, JSON.stringify(run.args))
     let cfg = null
     try {
       cfg = JSON.parse(run.env.OPENCODE_CONFIG_CONTENT)
@@ -173,7 +174,50 @@ try {
     const r = await said(handlers['ai.explain']({ repo, hash, agent }))
     ok(r.error && r.error.startsWith(`Error: Not signed in to ${agent}.`) && !/\x1b/.test(r.error), `${agent} not signed in: its own error, readable`, JSON.stringify(r))
   }
+  // another error is never tried again without --standalone
+  fresh()
+  await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+  ok(runs().length === 1, 'opencode not signed in: started once, not again without --standalone', JSON.stringify(runs().map((x) => x.args)))
   fs.rmSync(FAIL)
+
+  // OpenCode 1.x refuses --standalone: once more without it, with every tool still denied
+  const V1 = path.join(W, 'opencode-v1')
+  fs.writeFileSync(V1, '')
+  for (const round of ['node', 'path']) {
+    if (round === 'node') process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
+    else delete process.env.GIT_CONTROL_AI_BIN_DIR
+    fresh()
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+    const all = runs()
+    ok(r.text === 'Answer from opencode\n\nSecond line', `opencode 1.x (${round}): answers`, JSON.stringify(r))
+    ok(all.length === 2 && JSON.stringify(all[0].args) === JSON.stringify(EXPECT_ARGS.opencode) && JSON.stringify(all[1].args) === JSON.stringify(['run', '--agent', 'git-control-answer']), `opencode 1.x (${round}): tried with --standalone, then once without`, JSON.stringify(all.map((x) => x.args)))
+    ok(all.length === 2 && all.every((x) => { try { const c = JSON.parse(x.env.OPENCODE_CONFIG_CONTENT); return c.permission['*'] === 'deny' && c.agent['git-control-answer'].permission['*'] === 'deny' } catch { return false } }) && all.every((x) => x.files?.length === 0 && path.resolve(x.cwd) !== path.resolve(repo)), `opencode 1.x (${round}): no tools and its own empty folder in both runs`, JSON.stringify(all.map((x) => [x.cwd, x.env])))
+    ok(all.every((x) => x.input.length > 0 && all[0].input === x.input), `opencode 1.x (${round}): the same prompt on stdin both times`)
+  }
+  delete process.env.GIT_CONTROL_AI_BIN_DIR
+  // 1.x and another error after the retry: one retry only, its own error
+  fs.writeFileSync(FAIL, '')
+  fresh()
+  {
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+    ok(runs().length === 2 && r.error?.startsWith('Error: Not signed in to opencode.'), 'opencode 1.x not signed in: one retry, then its own error', JSON.stringify([runs().length, r]))
+  }
+  fs.rmSync(FAIL)
+  fs.rmSync(V1)
+  // a current OpenCode answers at once: no second run
+  fresh()
+  await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+  ok(runs().length === 1, 'opencode 2.x: one run with --standalone', runs().length)
+
+  // the inline agent still not found: says what to do, no stack
+  const NOAGENT = path.join(W, 'opencode-no-agent')
+  fs.writeFileSync(NOAGENT, '')
+  fresh()
+  {
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+    ok(/opencode upgrade/.test(r.error || '') && /background service/.test(r.error) && !/\bat \w+ \(|bunfs/.test(r.error) && runs().length === 1, 'opencode agent not found: says what to do, without a stack, and is not retried', JSON.stringify([runs().length, r]))
+  }
+  fs.rmSync(NOAGENT)
   // not installed
   for (const agent of ['opencode', 'copilot']) {
     const file = path.join(pathDir, win ? `${agent}.cmd` : agent)

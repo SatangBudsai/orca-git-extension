@@ -4,6 +4,7 @@
 // as one JSON line, then answers like the real CLI: the answer on stdout. While the file named by
 // FAKE_AGENT_FAIL exists it fails like a CLI that is not signed in.
 import fs from 'node:fs'
+import path from 'node:path'
 
 const [agent, ...args] = process.argv.slice(2)
 let input = ''
@@ -17,6 +18,18 @@ process.stdin.on('end', () => {
     files = fs.readdirSync(process.cwd())
   } catch {}
   if (process.env.FAKE_AGENT_LOG) fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent, args, input, cwd: process.cwd(), files, env }) + '\n')
+  // beside FAKE_AGENT_FAIL: while opencode-v1 exists, OpenCode 1.x, whose yargs refuses an argument it
+  // does not know with the usage of `opencode run` on stderr; while opencode-no-agent exists, an OpenCode
+  // that did not load the inline agent
+  const has = (name) => process.env.FAKE_AGENT_FAIL && fs.existsSync(path.join(path.dirname(process.env.FAKE_AGENT_FAIL), name))
+  if (agent === 'opencode' && has('opencode-v1') && args.includes('--standalone')) {
+    process.stderr.write('opencode run [message..]\n\nrun opencode with a message\n\nOptions:\n  --agent   agent to use  [string]\n  --attach  attach to a running opencode server (e.g., http://localhost:4096)  [string]\n')
+    process.exit(1)
+  }
+  if (agent === 'opencode' && has('opencode-no-agent')) {
+    process.stderr.write('Error: Agent not found: "git-control-answer". Available agents: build, plan\n    at resolve (/$bunfs/root/src/agent.ts:12:5)\n    at run (/$bunfs/root/src/run.ts:40:9)\n')
+    process.exit(1)
+  }
   if (process.env.FAKE_AGENT_FAIL && fs.existsSync(process.env.FAKE_AGENT_FAIL)) {
     process.stderr.write('\x1b[91m\x1b[1mError: \x1b[0mNot signed in to ' + agent + '.\n\nTo sign in:\n  • run the login command\n  • set a token\n  • ask your admin\n')
     process.exit(1)
