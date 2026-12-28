@@ -678,7 +678,7 @@ try {
       })
       const wantFiles = VH >= 800 ? 3 : 1 // three files at 390x844 (the brief); a shorter phone shows at least the first
       if (!v || v.acts < 3 || v.files < wantFiles) fail(`R9-inline ${sizeTag}: commit details show ${v?.acts ?? 0} actions and ${v?.files ?? 0} files on the first screen (want the actions and ${wantFiles} files)`); else console.log('CHECK ok R9-inline', sizeTag, v.acts, 'actions', v.files, 'files')
-      const back = await page.evaluate(async () => { let m = document.querySelector('#main .commit-row')?.parentElement; while (m && !(m.scrollHeight > m.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(m).overflowY))) m = m.parentElement; m = m || document.querySelector('#main'); document.querySelector('#main .commit-inline .inline-head button[title="Close"], #main .commit-inline .inline-head button[aria-label="Close"]')?.click(); await new Promise((r) => setTimeout(r, 300)); return m.scrollTop })
+      const back = await page.evaluate(async () => { let m = document.querySelector('#main .commit-row')?.parentElement; while (m && !(m.scrollHeight > m.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(m).overflowY))) m = m.parentElement; m = m || document.querySelector('#main'); [...document.querySelectorAll('#main .commit-inline .inline-head button')].at(-1)?.click() /* the last button of the head is Close, in every language */; await new Promise((r) => setTimeout(r, 300)); return m.scrollTop })
       if (back > 2) fail(`R9-inline ${sizeTag}: after closing the details the list stays scrolled (${Math.round(back)} px)`)
       await clickText('.commit-row', 'Merge branch'); await sleep(800)
     }
