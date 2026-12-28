@@ -762,6 +762,8 @@ try {
       await sleep(2500)
       await page.screenshot({ path: path.join(OUT, `state-${tag}-${view}.png`) })
       console.log('STATE', tag, view, '::', await words())
+      // round 9, item 1: when every server failed, one message and one Try again; no time of an update that did not happen
+      if (tag === 'offline' && view === 'mr') { const o = await page.evaluate(() => ({ tries: [...document.querySelectorAll('#main button')].filter((b) => b.getClientRects().length && /Try again/.test(b.textContent)).length, updated: !!document.querySelector('#main .rv-updated'), head: !!document.querySelector('#main .rv-head') })); if (o.tries !== 1 || o.updated || o.head) sfail(`R9-offline ${VW}x${VH} ${THEME}: ${o.tries} Try again buttons${o.updated ? ', an Updated time' : ''}${o.head ? ', a list heading' : ''} (want one Try again only)`); else console.log('CHECK ok R9-offline one message, one Try again') }
       // round 7: the same drawing checks as the tour, in every state
       const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
       const r7 = await page.evaluate(r7Scan)
@@ -922,11 +924,16 @@ try {
       await page.setViewport({ width: w, height: hh, deviceScaleFactor: 1, hasTouch: w <= 820, isMobile: false }); await sleep(600)
       const panes = [
         ['commit details', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelectorAll('.commit-row[data-hash]')[2]?.click()) }],
-        ['pipeline', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelector('#branchLine .ci')?.click()); await until(() => page.$('.sheet'), 'pipeline sheet', 5000).catch(() => {}); await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-row, .sheet .item, .sheet [data-pipeline]')][0]?.click()) }],
-        ['job log', async () => { await page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => /Show the error|View log|Log/.test(b.textContent))?.click()) }]
+        ['pipeline', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelector('#branchLine .ci')?.click()); await until(() => page.$('.sheet'), 'pipeline sheet', 5000).catch(() => {}); await sleep(600); await page.evaluate(() => [...document.querySelectorAll('.sheet button, .sheet [role=button], .sheet .item')].find((b) => /^Failed/.test(b.textContent.trim()))?.click()) }],
+        ['job log', async () => { await page.evaluate(() => { const bs = [...document.querySelectorAll('.sheet button')]; (bs.find((b) => /Show the error/.test(b.textContent)) || bs.find((b) => /View log/.test(b.textContent)))?.click() }); await until(() => page.$('.pl'), 'job log', 6000).catch(() => {}); await sleep(400) }]
       ]
       for (const [pane, open] of panes) {
         await open().catch(() => {}); await sleep(900)
+        if (pane === 'job log' && w === 1500) {
+          // round 9, item 4: the line numbers of error lines reach 4.5:1 (light and dark)
+          const c = await page.evaluate(() => { const n = document.querySelector('.pl.bad .pl-n'); if (!n) return null; const p = (c) => c.match(/[\d.]+/g).slice(0, 3).map((v) => (c.startsWith('color(') ? +v * 255 : +v)); const L = (r) => { const a = r.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2] }; const a = L(p(getComputedStyle(n).color)), b = L(p(getComputedStyle(n).backgroundColor)); return +((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2) })
+          if (c == null) failP('R9-lognum: no error line in the job log'); else if (c < 4.5) failP(`R9-lognum ${THEME}: error line numbers at ${c}:1 (want 4.5)`); else console.log('CHECK ok R9-lognum', THEME, c + ':1')
+        }
         const b9 = await page.evaluate(r9Bar)
         const sheet = await page.evaluate(() => [...document.querySelectorAll('.sheet')].map((s) => s.className.split(' ').slice(0, 3).join('.')).join(','))
         if (!b9) { console.log('PANES note', w, pane, 'no graph in view', sheet); continue }

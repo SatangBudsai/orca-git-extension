@@ -200,7 +200,7 @@ jobs:
               for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
               # round 9: every dialog with the keyboard (dark and light), the long branch at the phone widths
               for th in dark light; do THEME=$th ONLY=dialogs run "ui-dialogs-$th" node ui-shots.mjs .. "$shots/ui-dialogs-$th"; done
-              ONLY=panes run ui-panes node ui-shots.mjs .. "$shots/ui-panes"
+              for th in dark light; do THEME=$th ONLY=panes run "ui-panes-$th" node ui-shots.mjs .. "$shots/ui-panes-$th"; done
               for sz in 390x844 360x780 320x700; do LONG_BRANCH=1 SIZE=$sz ONLY=tour run "ui-long-$sz" node ui-shots.mjs .. "$shots/ui-long-$sz"; done
               ;;
             *)
