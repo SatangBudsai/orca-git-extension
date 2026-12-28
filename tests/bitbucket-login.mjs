@@ -33,12 +33,20 @@ const shells = process.platform === 'win32' ? ['powershell.exe', 'cmd.exe'] : ['
 const want = 'protocol=https\nhost=bitbucket.org\nusername=u\npassword=TESTTOKEN\n'
 try {
   for (const step of ['bb-login', 'bb-relogin']) {
-    const r = await handlers['reviews.setup']({ host: 'bitbucket.org', step })
-    ok(typeof r.command === 'string' && r.command.length > 0 && r.ran === false, `${step}: a command to run`, JSON.stringify(r))
+    let folder = null
     for (const via of shells) {
+      // a new folder of its own each time, that only this user can open, gone once the script has run
+      const r = await handlers['reviews.setup']({ host: 'bitbucket.org', step })
+      ok(typeof r.command === 'string' && r.command.length > 0 && r.ran === false, `${step}: a command to run`, JSON.stringify(r))
+      const file = /"([^"]+\.ps1)"|'([^']+\.sh)'/.exec(r.command)
+      const dir = file && path.dirname(file[1] || file[2])
+      ok(dir && path.basename(dir).startsWith('git-control-login-') && path.dirname(dir) === os.tmpdir() && dir !== folder && fs.existsSync(dir), `${step}: the script is in a new folder of its own`, r.command)
+      if (process.platform !== 'win32' && dir) ok((fs.statSync(dir).mode & 0o077) === 0, `${step}: only this user can open its folder`, (fs.statSync(dir).mode & 0o777).toString(8))
+      folder = dir
       fs.rmSync(ops, { force: true })
       try { execSync("git config --global --unset-all credential.https://bitbucket.org.provider", { stdio: "ignore" }) } catch {}
       const out = execSync(r.command, { shell: via, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      ok(dir && !fs.existsSync(dir), `${step} from ${path.basename(via)}: its folder is removed when it ends`, dir)
       const got = fs.existsSync(ops) ? fs.readFileSync(ops, 'utf8').replace(/\r/g, '') : ''
       const store = got.split('== ').find((x) => x.startsWith('store'))?.slice('store\n'.length) || ''
       ok(store === want, `${step} from ${path.basename(via)}: Git stores exactly the host, user name and token`, JSON.stringify(got))

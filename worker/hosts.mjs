@@ -727,7 +727,7 @@ export async function branchesOf(dirs, budget = 10_000) {
     for (let i = 0; i < dirs.length && !stop.signal.aborted; i += 50) {
       const part = dirs.slice(i, i + 50)
       const asked = part.filter((d) => !d.includes('\n'))
-      const out = await remoteOk(sh('while IFS= read -r d; do printf "%s\\0" "$(git -C "$d" branch --show-current 2>/dev/null)"; done'), { input: asked.map((d) => d + '\n').join(''), timeout: budget, signal: stop.signal }).then((b) => b.toString('utf8').split('\0'), () => null)
+      const out = await remoteOk(sh('while IFS= read -r d; do printf "%s\\0" "$(git -c safe.bareRepository=explicit -C "$d" branch --show-current 2>/dev/null)"; done'), { input: asked.map((d) => d + '\n').join(''), timeout: budget, signal: stop.signal }).then((b) => b.toString('utf8').split('\0'), () => null)
       // a server that fails a command (or runs out of time) is not asked again: the rest get no branch, and what a
       // stopped command still printed is not taken
       if (!out || stop.signal.aborted) break

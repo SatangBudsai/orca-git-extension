@@ -261,9 +261,13 @@ the sidebar each keep their own level.
 
 AI features use the Claude Code, Codex, OpenCode or Copilot CLI you have installed (Settings → Plugins → Git Control). Reviews can use a different CLI than the rest: set **AI review agent**, or leave it empty to follow the AI agent. Each CLI uses the model it is configured with (for example OpenCode's own default model).
 The text it reads (diffs, titles, descriptions) goes to the CLI on its input, never on a command line, and only
-an answer comes back: OpenCode and Copilot start with every tool turned off, in an empty folder of their own, so a
-merge request cannot make them edit files, run commands or open web pages. Resolve with AI opens the agent in a
-terminal of its own, with its usual permissions.
+an answer comes back. Every CLI starts in an empty folder of its own with its tools turned off, so a merge request
+cannot make it edit files, run commands or open web pages, and settings, hooks, MCP servers or instructions that a
+repository carries (`.claude/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `.codex/`) are not loaded. Your own user
+settings still apply; a model or provider set only in a repository does not, so set it in your user settings or
+pick the model in the AI dialog. Codex has no switch for its shell tool: it runs in its read-only sandbox, where it
+can read files but not change them or reach the network. Resolve with AI opens the agent in a terminal of its own,
+with its usual permissions.
 
 ## Languages
 

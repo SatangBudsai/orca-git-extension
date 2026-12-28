@@ -1,6 +1,6 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { baseEnv, collect as collectProc, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
@@ -87,9 +87,14 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   }
   const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${sub}` } // keep answers well under the 1 MiB-ish budget after trimming
   // On an SSH host: the same git command line, run there in the repository's folder.
+  // A bare repository is used only when named with --git-dir: tracked files can form one in a subfolder
+  // of an ordinary clone, and git started there would read its config. Git Control does not open bare
+  // repositories itself (status needs a work tree); a worktree of one, a linked worktree and a submodule
+  // are found through their .git file and still work. An older git ignores the setting.
+  const argv = ['-c', 'safe.bareRepository=explicit', ...args]
   const run = host
-    ? remote(host, commandLine('git', args, { cwd, env: gitEnv }), opts)
-    : collectProc('git', args, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
+    ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), opts)
+    : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
   return run.then((r) => {
     // everyday reads (status, log, refs…) would bury the commands people ran; keep the ones that change things
     if (!QUIET_GIT.has(sub)) logCmd(args, r.code, Date.now() - t0, host)
@@ -1346,11 +1351,21 @@ async function configList(repo, { scope }) {
     })
 }
 
-const CONFIG_KEY = /^[a-z0-9][a-z0-9-]*(\.[^\s=]+)*\.[a-z][a-z0-9-]*$/i
+/**
+ * A key git accepts: section[.subsection].name. The section and name are letters, digits and -, the
+ * subsection anything but a line break or NUL (spaces too). Checked in linear time, at most 1000 characters.
+ */
+function configKeyOk(k) {
+  if (k.length > 1000 || /[\n\0]/.test(k)) return false
+  const first = k.indexOf('.')
+  const last = k.lastIndexOf('.')
+  if (first < 1 || last === k.length - 1) return false
+  return /^[a-z0-9][a-z0-9-]*$/i.test(k.slice(0, first)) && /^[a-z][a-z0-9-]*$/i.test(k.slice(last + 1)) && (first === last || last > first + 1)
+}
 
 async function configSet(repo, { scope, key, value }) {
   const k = req(key, 'key')
-  if (!CONFIG_KEY.test(k)) throw new GitError(`"${k}" is not a valid config key`)
+  if (!configKeyOk(k)) throw new GitError(`"${k}" is not a valid config key`)
   const s = scope === 'global' ? '--global' : '--local'
   return git(scope === 'global' ? undefined : repo, ['config', s, k, String(value ?? '')])
 }
@@ -1745,10 +1760,12 @@ async function touchTab({ repo, folder, key }) {
 // The prompt holds other people's words (diffs, titles, descriptions), so it always goes on stdin:
 // never on a command line, where cmd.exe would read its quotes and & (and cut it at 8191 characters)
 // and other users of the machine could see it. Fixed arguments only, so a shell on Windows is safe.
-// An agent that answers may not act: Claude Code -p and Codex exec ask before an edit or a command and
-// nobody is there to say yes. OpenCode allows everything by default and Copilot can still run
-// read-only commands, so those two start with every tool off, in an empty folder of their own (a
-// repository's own opencode.json, .opencode/ or Copilot instructions cannot turn tools back on).
+// An agent that answers may not act. Every agent starts in an empty folder of its own (aiFolder), so no
+// settings, hooks, instructions or MCP servers a repository carries are loaded, and with its tools off:
+// Claude Code with no built-in tools, no MCP servers and only the user's own settings; Codex in its
+// read-only sandbox without execpolicy rules (Codex has no switch for its shell tool: it can still read
+// files, never write them or reach the network); OpenCode with every permission denied; Copilot with
+// every tool off. A version that does not know one of these options is asked once more without it.
 const OPENCODE_ANSWER = JSON.stringify({
   agent: { 'git-control-answer': { mode: 'primary', description: 'Answers from its input only, with no tools', permission: { '*': 'deny' } } },
   permission: { '*': 'deny' }
@@ -1761,9 +1778,26 @@ function opencodeRefusedStandalone(stderr) {
 }
 const COPILOT_NO_TOOLS = ['--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 const AI = {
-  claude: { bin: 'claude', args: ['-p', '--output-format', 'text'], name: 'Claude Code', session: (p) => `claude "${p}"` },
-  // the model goes before "-" (the prompt on stdin), which ends the options
-  codex: { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-'], withModel: (m) => ['exec', '--skip-git-repo-check', '--model', m, '-'], name: 'Codex', session: (p) => `codex "${p}"` },
+  claude: {
+    bin: 'claude',
+    args: ['-p', '--output-format', 'text'],
+    // an older Claude Code that refuses one ("unknown option '--tools'") is asked again without that one only;
+    // never without the two that keep a folder's settings, hooks and MCP servers out: those mean "update"
+    locked: [['--tools', ''], ['--strict-mcp-config'], ['--setting-sources', 'user'], ['--disable-slash-commands']],
+    required: ['--strict-mcp-config', '--setting-sources'],
+    name: 'Claude Code',
+    session: (p) => `claude "${p}"`
+  },
+  // the model and the locked options go before "-" (the prompt on stdin), which ends the options
+  codex: {
+    bin: 'codex',
+    args: ['exec', '--skip-git-repo-check', '-'],
+    withModel: (m) => ['exec', '--skip-git-repo-check', '--model', m, '-'],
+    locked: [['--sandbox', 'read-only'], ['--ignore-rules']],
+    required: ['--sandbox'],
+    name: 'Codex',
+    session: (p) => `codex "${p}"`
+  },
   // `opencode run` reads the message from stdin; `opencode <folder>` opens that folder, so a session's prompt is --prompt.
   // --standalone: a server of this very run must read the inline config — an opencode service already
   // running keeps the agents it started with, and the custom one comes back not found
@@ -1771,7 +1805,6 @@ const AI = {
     bin: 'opencode',
     args: ['run', '--standalone', '--agent', 'git-control-answer'],
     env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ANSWER, NO_COLOR: '1' },
-    ownFolder: true,
     name: 'OpenCode',
     session: (p) => `opencode --prompt "${p}"`,
     flagRefused: Object.assign((r) => r.code > 0 && !r.stdout.trim() && opencodeRefusedStandalone(r.stderr), { flag: '--standalone' })
@@ -1782,7 +1815,6 @@ const AI = {
     bin: 'copilot',
     args: ['-s', '--no-color', ...COPILOT_NO_TOOLS],
     env: { COPILOT_ALLOW_PROCESS_SPAWN: '0', NO_COLOR: '1' },
-    ownFolder: true,
     name: 'Copilot',
     session: (p) => `copilot -i "${p}"`
   }
@@ -1916,25 +1948,55 @@ const agentOf = (pick) => {
   const id = typeof pick === 'string' ? pick : pick?.id
   return { ...(AI[id] || AI.claude), model: typeof pick === 'object' ? modelId(pick?.model) : '' }
 }
-const argsOf = (a) => (!a.model ? a.args : a.withModel ? a.withModel(a.model) : [...a.args, '--model', a.model])
+/** The agent's arguments: the model, then each locked option the program has not refused (`drop`). */
+function argsOf(a, drop = new Set()) {
+  const base = !a.model ? a.args : a.withModel ? a.withModel(a.model) : [...a.args, '--model', a.model]
+  const locked = (a.locked || []).filter((o) => !drop.has(o[0])).flat()
+  return base.at(-1) === '-' ? [...base.slice(0, -1), ...locked, '-'] : [...base, ...locked]
+}
+/** The locked option an older version refused, from its error (Claude Code: commander; Codex: clap), or null. */
+function refusedOption(a, r) {
+  if (!a.locked || r.code <= 0 || r.stdout.trim()) return null
+  const m = /(?:unknown option|unexpected argument|unrecognized option|unknown argument)[^'"\n]*['"](--[\w-]+)/i.exec(r.stderr.replace(ANSI, ''))
+  return m && a.locked.some((o) => o[0] === m[1]) ? m[1] : null
+}
+/**
+ * A new empty folder for one agent run, in a folder only this user can write to: an agent reads
+ * instructions (CLAUDE.md, AGENTS.md) from its folder's parents too, and Linux's /tmp is shared.
+ */
+function aiFolder() {
+  let base = os.tmpdir() // per user on Windows (%TEMP%) and macOS ($TMPDIR)
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    base = process.env.XDG_RUNTIME_DIR && path.isAbsolute(process.env.XDG_RUNTIME_DIR) && existsSync(process.env.XDG_RUNTIME_DIR) ? process.env.XDG_RUNTIME_DIR : path.join(os.homedir(), '.cache')
+    mkdirSync(base, { recursive: true, mode: 0o700 })
+  }
+  return mkdtempSync(path.join(base, 'orca-git-ai-'))
+}
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g // colour codes
 /** One prompt to one agent CLI: the prompt on stdin, the answer on stdout. */
 async function askAI(a, prompt, opts) {
   // the agents run on this machine, also for a repository on a remote host: the folder is local
-  const dir = a.ownFolder ? mkdtempSync(path.join(os.tmpdir(), 'orca-git-ai-')) : null
+  // never the repository's folder (opts.cwd is not used): only the prompt reaches the agent
+  const dir = aiFolder()
   try {
     const prog = await agentProgram(a)
     if (!prog) return { code: -1, stdout: '', stderr: `${a.bin} not found` }
-    const run = (args) => runProc(prog.bin, args, { ...opts, ...(dir ? { cwd: dir, localCwd: true } : {}), env: prog.env, input: prompt })
-    const args = argsOf(a)
+    const run = (args) => runProc(prog.bin, args, { ...opts, cwd: dir, localCwd: true, env: prog.env, input: prompt })
+    const drop = new Set()
+    let args = argsOf(a)
     let r = await run(args)
+    for (let f; (f = refusedOption(a, r)) && !drop.has(f) && drop.size < a.locked.length; ) {
+      if (a.required?.includes(f)) return { code: 1, stdout: '', stderr: `Error: This version of ${a.name} does not know ${f}, which Git Control needs to start it safely. Update ${a.name} and try again.` }
+      drop.add(f)
+      r = await run((args = argsOf(a, drop)))
+    }
     // OpenCode 1.x has no --standalone and refuses it (it prints the usage of `opencode run`): only then
     // once more without it. 1.x has no background service, so its own server reads the inline agent.
     if (a.flagRefused?.(r)) r = await run(args.filter((x) => x !== a.flagRefused.flag))
     return { ...r, stdout: r.stdout.replace(ANSI, '').replace(/\r\n/g, '\n') }
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 
@@ -1972,7 +2034,7 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
     recent.trim() ? `\nRecent commits:\n${recent.trim()}` : '',
     `\nDiff:\n${diff.length > 60_000 ? diff.slice(0, 60_000) + '\n… (diff truncated)' : diff}`
   ].join('\n')
-  const r = await askAI(a, prompt, { cwd: repo, timeout: 100_000 })
+  const r = await askAI(a, prompt, { timeout: 100_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   return r.stdout
     .trim()
@@ -2018,7 +2080,7 @@ const forgeName = (kind) => ({ github: 'GitHub', gitlab: 'GitLab', bitbucket: 'B
  * included), protocol for the API and the credential lookup, and which service it is. SSH remotes
  * map to the https host without the SSH port.
  */
-function parseRemote(url) {
+export function parseRemote(url) {
   const s = String(url).trim()
   let m = s.match(/^(https?):\/\/(?:[^@/]+@)?([^/:]+)(?::(\d+))?\/(.+?)(?:\.git)?\/?$/)
   let protocol = 'https'
@@ -2033,6 +2095,8 @@ function parseRemote(url) {
     hostname = hostname.replace(/^(ssh|altssh)\.(github\.com|gitlab\.com|bitbucket\.org)$/i, '$2')
   }
   p = p.replace(/^\/+/, '')
+  // the project path goes into API addresses as written: a "." or ".." part would point somewhere else
+  if (p.split('/').some((x) => x === '.' || x === '..')) return null
   const host = port ? `${hostname}:${port}` : hostname
   const forced = process.env.GITX_API_KIND // tests only
   // Bitbucket Cloud only: a self-hosted Bitbucket (Server / Data Center) has another API
@@ -3097,6 +3161,17 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
  * one-liner: the terminal may be PowerShell (whose pipe can add a BOM) or cmd (whose echo | adds
  * spaces to each line), and either would save the login under a wrong host name.
  */
+const LOGIN_PREFIX = 'git-control-login-'
+function removeOldLoginFolders() {
+  try {
+    for (const n of readdirSync(os.tmpdir())) {
+      if (!n.startsWith(LOGIN_PREFIX)) continue
+      const p = path.join(os.tmpdir(), n)
+      const st = lstatSync(p)
+      if (st.isDirectory() && st.uid === (process.getuid?.() ?? st.uid) && Date.now() - st.mtimeMs > 86_400_000) rmSync(p, { recursive: true, force: true })
+    }
+  } catch {}
+}
 /**
  * Save a Bitbucket user name and API token in Git, run in a terminal. replace: first forget the login
  * Git keeps for the host (an OAuth token from Git Credential Manager that cannot read pull requests,
@@ -3104,8 +3179,10 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
  * OAuth again (credential.https://<host>.provider = generic, set only when it is the helper).
  */
 function bitbucketLoginCommand(host, { replace = false } = {}) {
-  const dir = path.join(os.tmpdir(), 'git-control')
-  mkdirSync(dir, { recursive: true })
+  // a new folder each time that only this user can open (mkdtemp: mode 0700); the script removes it when
+  // it ends, and folders left by a terminal closed before that are removed here after a day
+  removeOldLoginFolders()
+  const dir = mkdtempSync(path.join(os.tmpdir(), LOGIN_PREFIX))
   const say = 'Git asks for your Bitbucket user name, then the password: paste the API token. Then press Check again in Git Control.'
   const name = replace ? 'bitbucket-relogin' : 'bitbucket-login'
   if (process.platform === 'win32') {
@@ -3125,7 +3202,7 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
         git('git credential reject < REQUEST'),
         `Write-Host 'The old saved login for ${host} was removed.'`
       )
-    lines.push(`Write-Host '${say}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, '')
+    lines.push(`Write-Host '${say}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, 'Remove-Item -LiteralPath $PSScriptRoot -Recurse -Force -ErrorAction SilentlyContinue', '')
     writeFileSync(file, lines.join('\r\n'))
     return `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`
   }
@@ -3138,7 +3215,7 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
       `${input} | git credential reject`,
       `echo 'The old saved login for ${host} was removed.'`
     )
-  lines.push(`echo '${say}'`, `${input} | git credential fill | git credential approve && echo 'Saved.'`, '')
+  lines.push(`echo '${say}'`, `${input} | git credential fill | git credential approve && echo 'Saved.'`, `rm -rf '${dir.replace(/'/g, `'\\''`)}'`, '')
   writeFileSync(file, lines.join('\n'))
   return `sh '${file.replace(/'/g, `'\\''`)}'`
 }
@@ -4069,6 +4146,7 @@ async function tagPatterns(repos) {
     const out = await inRepo(r, (p) => gitOnce(p, ['tag', '--list', '--sort=-creatordate'], { timeout: 15_000 })).catch(() => '')
     const seen = new Set()
     for (const t of out.split('\n').slice(0, 300)) {
+      if (t.length > 200) continue // a pattern is at most 80 characters; a longer name would only cost time below
       const m = t.trim().match(/^(.*?)\d+(?:\.\d+)*(.*)$/)
       if (!m || m[2]) continue // only names that end in a version
       const p = m[1] + '*'
@@ -4080,7 +4158,7 @@ async function tagPatterns(repos) {
 /** The next version after a tag: its last number goes up by one (dev_v1.4.2 → dev_v1.4.3). */
 function nextTag(latest, pattern) {
   if (!latest) return pattern.includes('*') ? pattern.replace('*', '1.0.0') : ''
-  const m = latest.match(/^(.*?)(\d+)(\D*)$/)
+  const m = latest.length <= 200 && latest.match(/^(.*?)(\d+)(\D*)$/)
   return m ? `${m[1]}${+m[2] + 1}${m[3]}` : ''
 }
 /**
@@ -5159,7 +5237,7 @@ async function aiResolveFile(repo, file, agent) {
     'Output ONLY the complete resolved file: no conflict markers, no code fences, no explanations.',
     `\n${text}`
   ].join('\n')
-  const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
+  const r = await askAI(a, prompt, { timeout: 110_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   let out = r.stdout.replace(/^\s*```[\w-]*\n/, '').replace(/\n```\s*$/, '')
   if (/^(<<<<<<<|>>>>>>>) /m.test(out)) throw new GitError(`${a.name} left conflict markers in ${file}`)
@@ -5237,7 +5315,7 @@ async function aiExplain(input, agent) {
     title ? `\nTitle and description:\n${title}` : '',
     `\nDiff:\n${diff.length > 80_000 ? diff.slice(0, 80_000) + '\n… (truncated)' : diff}`
   ].join('\n')
-  const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
+  const r = await askAI(a, prompt, { timeout: 110_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   return { text: r.stdout.trim(), agent: a.name }
 }
@@ -5262,7 +5340,7 @@ async function aiReview(input, agent) {
     mat.body.trim() ? `\nDescription:\n${mat.body.trim().slice(0, 4000)}` : '',
     `\nDiff:\n${diff}`
   ].join('\n')
-  const r = await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 110_000 })
+  const r = await askAI(a, prompt, { timeout: 110_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   const text = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const v = text.match(/^\s*\**verdict:?\**\s*(approve|request changes|comment)/im)?.[1]?.toLowerCase()
@@ -5338,7 +5416,7 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
   const fake = process.env.GITX_AI_SCRIPT
   const r = fake
     ? await runProc(process.execPath, [fake], { cwd: os.tmpdir(), input: prompt, timeout: 170_000 })
-    : await askAI(a, prompt, { cwd: os.tmpdir(), timeout: 170_000 })
+    : await askAI(a, prompt, { timeout: 170_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   const text = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const v = text.match(/^\s*\**verdict:?\**\s*(ready|fix first|ok with notes)/im)?.[1]?.toLowerCase()
@@ -5366,7 +5444,7 @@ async function aiMrDescription(repo, { target, source, instructions }, agent) {
     info.commits.length ? `\nCommits:\n${info.commits.map((c) => `- ${c}`).join('\n')}` : '',
     `\nDiff:\n${diff}`
   ].join('\n')
-  const r = await askAI(a, prompt, { cwd: repo, timeout: 110_000 })
+  const r = await askAI(a, prompt, { timeout: 110_000 })
   if (r.code !== 0) throw aiFailure(a, r)
   const out = r.stdout.trim().replace(/^```(?:markdown)?\n?|```$/g, '').trim()
   const [first, ...rest] = out.split(/\r?\n/)

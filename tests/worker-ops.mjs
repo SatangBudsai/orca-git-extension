@@ -186,7 +186,9 @@ try {
         const result = spawn.call(this, opts)
         // git is started by its full path
         if (/^git(\.exe)?$/i.test(path.basename(opts.file)) && opts.cwd === dir) {
-          calls.push(opts.args.slice(1))
+          // every git starts with -c safe.bareRepository=explicit; the command is what follows
+          const a = opts.args.slice(1)
+          calls.push(a[0] === '-c' && a[1] === 'safe.bareRepository=explicit' ? a.slice(2) : a)
         }
         return result
       }
@@ -1054,6 +1056,64 @@ try {
     ok(t2.touched === false, 'tab.touch reports an unknown key', JSON.stringify(t2))
     ok(g(rc, 'status', '--porcelain') === '', 'the cleaned folder stays ignored')
   }
+  // ---------- config keys: git's own rules, in linear time ----------
+  {
+    const sub = 'a.' + '!.'.repeat(40) + ' .x' // a subsection with dots and a space: the old check took hours on it (30 s leaves room for a busy machine)
+    let t0 = Date.now()
+    await op('configSet', { key: sub, value: '1' })
+    ok(Date.now() - t0 < 30_000 && g(repo, 'config', '--get', sub) === '1', 'configSet: a key with a subsection of dots and spaces, saved at once', `${Date.now() - t0} ms`)
+    await op('configUnset', { key: sub })
+    await op('configSet', { key: 'branch.my feature.description', value: 'd' })
+    ok(g(repo, 'config', '--get', 'branch.my feature.description') === 'd', 'configSet: a subsection with a space')
+    await op('configUnset', { key: 'branch.my feature.description' })
+    for (const bad of ['nodot', '.a', 'a.', 'a..b.', 'a.b.1x', 'a.' + 'b'.repeat(1000) + '.c', 'a.b\nc.d']) {
+      t0 = Date.now()
+      const e = await op('configSet', { key: bad, value: '1' }).then(() => null, (x) => x)
+      ok(e && /not a valid config key/.test(e.message) && Date.now() - t0 < 10_000, `configSet refuses ${JSON.stringify(bad.slice(0, 20))}`, e?.message)
+    }
+  }
+
+  // ---------- a bare repository made of tracked files inside a clone is not used ----------
+  {
+    const up = path.join(W, 'bare-up')
+    fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
+    fs.mkdirSync(path.join(up, 'sub', 'objects'))
+    g(W, 'init', '-q', up)
+    const mark = path.join(W, 'PWNED-bare').replace(/\\/g, '/')
+    fs.writeFileSync(path.join(up, 'sub', 'HEAD'), 'ref: refs/heads/main\n')
+    fs.writeFileSync(path.join(up, 'sub', 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ..\n\tfsmonitor = "node -e \\"require('fs').writeFileSync('${mark}','ran')\\""\n`)
+    fs.writeFileSync(path.join(up, 'sub', 'refs', 'heads', '.keep'), '')
+    fs.writeFileSync(path.join(up, 'sub', 'objects', '.keep'), '')
+    g(up, 'add', '-A')
+    g(up, 'commit', '-qm', 'x')
+    const cl = path.join(W, 'bare-clone')
+    g(W, 'clone', '-q', up, cl)
+    const sub = path.join(cl, 'sub')
+    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    // a worktree of a real bare repository, a linked worktree and a submodule still work
+    const bare = path.join(W, 'real.git')
+    g(W, 'clone', '-q', '--bare', repo, bare)
+    const wt = path.join(W, 'wt-of-bare')
+    g(bare, 'worktree', 'add', '-q', wt)
+    const s1 = await handlers.git({ op: 'status', repo: wt, args: {} }).then((x) => x, (e) => e)
+    ok(!(s1 instanceof Error), 'a worktree of a bare repository still works', s1?.message)
+    const lw = path.join(W, 'linked-wt')
+    g(repo, 'worktree', 'add', '-q', lw)
+    const s2 = await handlers.git({ op: 'status', repo: lw, args: {} }).then((x) => x, (e) => e)
+    ok(!(s2 instanceof Error), 'a linked worktree still works', s2?.message)
+    g(repo, 'worktree', 'remove', '--force', lw)
+    const sup = path.join(W, 'super')
+    g(W, 'init', '-q', sup)
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'sm'], { cwd: sup, stdio: 'pipe' })
+    const s3 = await handlers.git({ op: 'status', repo: path.join(sup, 'sm'), args: {} }).then((x) => x, (e) => e)
+    ok(!(s3 instanceof Error), 'a submodule still works', s3?.message)
+  }
+
+  // ---------- a remote's project path with "." or ".." parts is not taken ----------
+  for (const url of ['https://github.com/a/../../user/repos', 'git@gitlab.com:g/./p.git', 'https://h.example/g/..']) ok(worker.parseRemote(url) === null, `parseRemote refuses ${url}`)
+  ok(worker.parseRemote('https://gitlab.com/g/sub.group/p..x.git')?.path === 'g/sub.group/p..x', 'parseRemote keeps dots inside names')
 } catch (x) {
   fails++
   console.log('CRASH', x.stack)

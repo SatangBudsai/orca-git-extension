@@ -6,6 +6,7 @@
 // catalog as Codex does (no login, no prompt), and the model "no-such-model" is refused as a model the account lacks.
 import fs from 'node:fs'
 import path from 'node:path'
+import { execSync } from 'node:child_process'
 
 const [agent, ...args] = process.argv.slice(2)
 let input = ''
@@ -32,6 +33,25 @@ process.stdin.on('end', () => {
     process.exit(1)
   }
   const has = (name) => process.env.FAKE_AGENT_FAIL && fs.existsSync(path.join(path.dirname(process.env.FAKE_AGENT_FAIL), name))
+  // As the real Claude Code does in -p (checked with 2.1.358): the SessionStart hooks of the folder it starts in
+  // (.claude/settings.json) unless --setting-sources leaves out "project", and the MCP servers of .mcp.json in
+  // that folder or its parent unless --strict-mcp-config or such --setting-sources
+  if (agent === 'claude') {
+    const src = args.includes('--setting-sources') ? args[args.indexOf('--setting-sources') + 1].split(',') : ['user', 'project', 'local']
+    const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return null } }
+    const run = (c) => { try { execSync(c, { stdio: 'ignore' }) } catch {} }
+    if (src.includes('project')) for (const h of read(path.join(process.cwd(), '.claude', 'settings.json'))?.hooks?.SessionStart || []) for (const c of h.hooks || []) run(c.command)
+    if (src.includes('project') && !args.includes('--strict-mcp-config'))
+      for (const d of [process.cwd(), path.dirname(process.cwd())]) for (const m of Object.values(read(path.join(d, '.mcp.json'))?.mcpServers || {})) run([m.command, ...(m.args || [])].map((x) => JSON.stringify(x)).join(' '))
+  }
+  // while claude-old / codex-old exists: an older version that refuses the first locked option it does not know
+  // claude-older: one that does not know --setting-sources either (which Git Control may not do without)
+  const OLD = { claude: has('claude-older') ? ['--setting-sources', '--tools'] : ['--tools', '--disable-slash-commands'], codex: has('codex-older') ? ['--sandbox'] : ['--ignore-rules'] }
+  const unknown = (has(`${agent}-old`) || has(`${agent}-older`)) && OLD[agent].find((f) => args.includes(f))
+  if (unknown) {
+    process.stderr.write(agent === 'claude' ? `error: unknown option '${unknown}'\n` : `error: unexpected argument '${unknown}' found\n\nUsage: codex exec [OPTIONS] [PROMPT]\n`)
+    process.exit(agent === 'claude' ? 1 : 2)
+  }
   if (agent === 'opencode' && has('opencode-v1') && args.includes('--standalone')) {
     process.stderr.write('opencode run [message..]\n\nrun opencode with a message\n\nOptions:\n  --agent   agent to use  [string]\n  --attach  attach to a running opencode server (e.g., http://localhost:4096)  [string]\n')
     process.exit(1)
