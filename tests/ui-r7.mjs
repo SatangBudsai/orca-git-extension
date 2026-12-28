@@ -145,7 +145,8 @@ export function r7Scan() {
     const cs = [s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor]
     const why = []
     if (ws.some((w) => w > 0) && new Set(ws).size > 1 && ws.filter((w) => w > 0).length === 4) why.push(`outline ${ws.join('/')} px`)
-    if (ws.some((w, i) => w > 2 && /rgba\(.*, 0\)$|transparent/.test(cs[i]))) why.push('a wide transparent border')
+    // a transparent border that only enlarges the tap area (background clipped to the padding box) draws nothing
+    if (s.backgroundClip !== 'padding-box' && ws.some((w, i) => w > 2 && /rgba\(.*, 0\)$|transparent/.test(cs[i]))) why.push('a wide transparent border')
     if (why.length) out.drawing.push(`${name(e)} (${String(e.className).split(' ')[0]}): ${why.join(', ')}`)
   }
   // ---- counts on the middle of their text line

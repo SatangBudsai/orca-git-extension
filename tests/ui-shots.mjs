@@ -6,6 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
+import { r9Taps, r9TabRows, r9Graph } from './ui-r9.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -329,12 +330,14 @@ try {
   })
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
+  page.on('pageerror', (e) => console.log('PAGEERROR', String(e.message).slice(0, 300)))
   // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
   const cdp = await page.createCDPSession()
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await cdp.send('Page.enable')
   await cdp.send('Page.setWebLifecycleState', { state: 'active' })
   const [VW, VH] = (process.env.SIZE || '1500x900').split('x').map(Number)
+  { const setV = page.setViewport.bind(page); page.setViewport = (v) => setV({ hasTouch: v.width <= 820, ...v }) } // round 9: touch up to 820 px, whatever later views set
   await page.setViewport({ width: VW, height: VH, deviceScaleFactor: 1 })
   const reqLog = []
   // GITX_SLOW=<seed>: every reply waits 300-2000 ms (seeded), the way a loaded machine answers.
@@ -569,6 +572,7 @@ try {
     const sizeTag = `${VW}x${VH} ${THEME}`
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const kinds = {} // kind → look → [views]
+    const tabRowsSeen = {} // round 9: how the tab rows break → [views]
     const stop = async (view) => {
       if (process.env.EVAL_VIEW) console.log("EVAL_STOP", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
       await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
@@ -611,6 +615,13 @@ try {
         for (const k of Object.keys(found)) for (const x of r[k]) found[k].add(`${x} [${pos}]`)
         const r7 = await page.evaluate(r7Scan)
         for (const k of Object.keys(f7)) for (const x of r7[k]) f7[k].add(`${x} [${pos}]`)
+        if (pos === 'top') {
+          // round 9, item 3: the tab rows break at the same tab at every stop of one width
+          const rows = await page.evaluate(r9TabRows); if (rows) { tabRowsSeen[rows] ||= []; tabRowsSeen[rows].push(view) }
+          // round 9, items 3 and 6: the first commit high enough on a phone, and no graph label past its row
+          if (/^Graph/.test(view)) { const g9 = await page.evaluate(r9Graph); const lim = VW <= 340 ? 315 : VW <= 400 ? 275 : null; if (lim && view.endsWith('no commit selected') && g9.first > lim) fail(`R9-first ${sizeTag} · ${view}: the first commit starts at ${g9.first} px (want ${lim} or less)`); if (g9.cut.length) fail(`R9-label ${sizeTag} · ${view}: ${g9.cut.join('; ')}`) }
+        }
+        if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
@@ -727,6 +738,9 @@ try {
         else console.log('CHECK ok R6-26 after Save & mark resolved the focus is on', a)
       }
     }
+    // round 9, item 3: one way the tab rows break at this width
+    if (Object.keys(tabRowsSeen).length > 1) fail(`R9-tabrows ${sizeTag}: the tab rows break in ${Object.keys(tabRowsSeen).length} ways: ${Object.entries(tabRowsSeen).map(([k, v]) => `${k} (${v.slice(0, 2).join('; ')})`).join(' | ')}`)
+    else console.log('CHECK ok R9-tabrows', Object.keys(tabRowsSeen)[0])
     // item 19: the same kind looks the same in every view
     for (const [k, m] of Object.entries(kinds)) {
       const looks = Object.keys(m)

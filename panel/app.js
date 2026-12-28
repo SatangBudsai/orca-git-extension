@@ -1818,9 +1818,8 @@ async function viewRepos() {
   let data = rovState.data
   let filter = rovState.filter
   let text = rovState.text
-  const refreshBtn = h('button', { class: 'btn sm rov-refresh', title: t('Read every repository again'), onClick: () => load() }, rovState.loading ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), t('Refresh'))
   root.append(
-    h('div', { class: 'rov-top' }, h('div', { class: 'rov-heading sr-only' }, h('h2', null, t('Repo Overview')), h('span', { class: 'dim' }, t('Every repository at once'))), h('span', { class: 'grow' }), refreshBtn),
+    h('div', { class: 'rov-top' }, h('div', { class: 'rov-heading sr-only' }, h('h2', null, t('Repo Overview')), h('span', { class: 'dim' }, t('Every repository at once'))), h('span', { class: 'grow' })),
     body
   )
   // what a command acts on: the ticked repos, or every one shown when none is ticked
@@ -1832,6 +1831,7 @@ async function viewRepos() {
   const fbar = h('div', { class: 'rov-filterbar-wrap' }) // sticky: selection and commands stay in view
   const list = h('div', { class: 'rov-list' })
 
+  viewReloadSet('rov', root, () => load())
   async function load() {
     if (rovState.loading) return rovState.loading
     if (!data) clear(body).append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -1954,12 +1954,10 @@ async function viewRepos() {
       cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
       // round 8: the separator only stands between two groups (none when the merge request counts are missing)
       ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrCounts()),
-      // Refresh sits on the row of counts once there is one
-      refreshBtn,
-      // round 7, item 8: on the phone Fetch all and Refresh end the row of counts (the filter row then holds Select all and the search)
+      // round 9, item 1: the toolbar's Refresh reads every repository again; the view has no Refresh of its own
+      // round 7, item 8: on the phone Fetch all ends the row of counts (the filter row then holds Select all and the search)
       h('span', { class: 'rov-phone-acts' },
-        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')),
-        h('button', { class: 'btn sm rov-refresh-ph', title: t('Read every repository again'), 'aria-label': t('Refresh'), onClick: () => load() }, rovState.loading ? h('span', { class: 'spinner sm' }) : icon('refresh', 12)))
+        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')))
     )
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
@@ -2507,13 +2505,12 @@ function renderHeader() {
     sep(),
     lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length }), t('Stash')),
     sep(),
-    phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview }), t('Refresh')),
+    phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview && state.tab !== 'repos' }), t('Refresh')),
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn }), t('Undo')),
-    IN_TAB && phoneLbl(iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis, class: 'icon-btn tb-cmds' }), t('Actions')),
+    // round 9, item 2: Commands and Language take one tap at every width and in the side panel, as on main
+    iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis, class: 'icon-btn tb-cmds' }),
     !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
     langPicker(),
-    // phone: Commands and Language share one More (…) so the toolbar fits without swiping
-    IN_TAB && h('button', { class: 'icon-btn tb-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', disabled: dis, onClick: (e) => menu(e.currentTarget, [{ label: t('Actions'), icon: 'search', onClick: () => commandPalette() }, ...langItems()]) }, icon('more', 14))
   ])
   const ops = { [t('Fetch all (prune)')]: 'fetch', [t('Pull')]: 'pull', [t('Push')]: 'push', [t('Stash changes')]: 'stash', [t('Refresh')]: 'refresh', [t('Undo the last action (commit, reset, merge, rebase…)')]: 'undo' }
   for (const b of tb.querySelectorAll('button')) if (ops[b.title]) b.dataset.op = ops[b.title]
@@ -2529,10 +2526,14 @@ function renderHeader() {
       h('span', { class: 'ellipsis' }, st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })),
       icon('down', 11)
     ),
+    // round 9, item 3: on a phone the branch stays on the repository row (shortened) and the pills start the next row
+    h('span', { class: 'hdr-br', 'aria-hidden': 'true' }),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
     branchMrChip(),
-    ciBadge()
+    ciBadge(),
+    // round 9, item 2: where the toolbar has no room for it (320 px), Language sits at the end of this row
+    Object.assign(langPicker(), { className: 'icon-btn lang-pick lang-pick-alt' })
   ])
   tb.scrollLeft = tbKeep
   sideScroll(tb)
@@ -2606,15 +2607,30 @@ async function openTab() {
   }
 }
 
+/** round 9, item 1: the one Refresh (toolbar, F5, palette) also reloads what the open view shows: the MR list and page,
+ *  Pipelines and a pipeline, Repo Overview. Each view registers its reload with the element it lives in. */
+const viewReload = new Map()
+function viewReloadSet(key, el, run) { viewReload.set(key, { el, run }) }
+function viewReloadAll() {
+  const runs = []
+  for (const [k, v] of viewReload) {
+    if (!v.el.isConnected) { viewReload.delete(k); continue }
+    runs.push(Promise.resolve().then(v.run).catch(() => {}))
+  }
+  return Promise.all(runs)
+}
+
 /** Refresh from the button or F5: the icon spins, then a short tick and what changed. */
 async function manualRefresh() {
   taskCache.clear()
+  const views = viewReloadAll()
   const before = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
   repoAhead = null
-  const refresh = chooseRepo({ full: true })
+  const refresh = state.repo || state.followPreview ? chooseRepo({ full: true }) : Promise.resolve(true)
   const seq = lastCommand
   setWorking('refresh', true)
   const ok = await refresh
+  await views
   if (seq !== lastCommand) return
   setWorking('refresh', false, ok)
   const after = state.status ? state.status.oid + '|' + (state.status.files?.length || 0) + '|' + (state.status.ahead || 0) + '|' + (state.status.behind || 0) : ''
@@ -2738,8 +2754,12 @@ function renderTabs() {
   for (const [id, label, ic] of TABS) {
     const count = id === 'changes' ? st?.files.length : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
     nav.append(
-      h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, 'data-tab': id, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null }, count) : null)
+      h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, 'data-tab': id, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null, 'aria-label': count > 99 ? String(count) : null }, count > 99 ? '99+' : count) : null)
     )
+    // round 9, item 3: the tab rows break at the same tab on every screen of one width, whatever the counts say (CSS turns these on)
+    if (id === 'changes') nav.append(h('span', { class: 'tab-br br-commit', 'aria-hidden': 'true' }))
+    if (id === 'reviews') nav.append(h('span', { class: 'tab-br br-reviews', 'aria-hidden': 'true' }))
+    if (id === 'stash') nav.append(h('span', { class: 'tab-br br-stash', 'aria-hidden': 'true' }))
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
   // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
@@ -5888,8 +5908,12 @@ function layoutGraph(commits) {
 }
 
 // Row height: compact (28) or comfortable (34) in the tab, chosen from the graph bar.
-let ROW_H = IN_TAB ? (store.get('density', 'compact') === 'comfortable' ? 34 : 28) : 40
+// round 9, item 3: a finger needs 40 px rows: on a touch screen or up to 820 px wide the graph rows are 40 px (the sidebar panel always)
+const TOUCH_MQ = matchMedia('(max-width: 820px), (pointer: coarse)')
+const rowHeight = () => (!IN_TAB || TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
+let ROW_H = rowHeight()
 document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
+TOUCH_MQ.addEventListener?.('change', () => { ROW_H = rowHeight(); document.documentElement.style.setProperty('--row-h', `${ROW_H}px`); rowCache.clear(); renderView({ force: true }) })
 // A narrow full tab works like the sidebar panel: shrinking icon buttons, Push/Pull in words when work waits, every tab visible.
 const syncCompact = () => document.body.classList.toggle('compact', IN_TAB && innerWidth <= 820)
 syncCompact()
@@ -5897,7 +5921,7 @@ addEventListener('resize', syncCompact)
 addEventListener('resize', () => syncDock())
 function setDensity(v) {
   store.set('density', v)
-  ROW_H = v === 'comfortable' ? 34 : 28
+  ROW_H = rowHeight()
   document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
   rowCache.clear()
   renderView({ force: true })
@@ -7543,7 +7567,7 @@ ${w.path}`, 'ok', 7000)
    ========================================================================= */
 async function viewStash() {
   const list = await call('stashList')
-  const root = h('div', { class: 'view' })
+  const root = h('div', { class: 'view stash-view' })
   const msg = h('input', { type: 'text', placeholder: t('Stash message (optional)') })
   const untracked = h('input', { type: 'checkbox', checked: true })
   const keepIndex = h('input', { type: 'checkbox' })
@@ -7567,6 +7591,8 @@ async function viewStash() {
     )
   )
   root.append(h('div', { class: 'section-head' }, t('Stashes'), h('span', { class: 'count' }, list.length)))
+  // round 9, item 1: what the two row buttons do, in one line
+  if (list.length) root.append(h('div', { class: 'dim stash-hint' }, t('Apply puts the changes back and keeps the stash; Pop puts them back and removes it.')))
   if (!list.length) root.append(h('div', { class: 'empty' }, icon('stash', 26), h('div', null, t('No stashes')), h('div', { class: 'dim' }, t('Stash your changes to set them aside and come back later'))))
   for (const s of list) {
     root.append(
@@ -9767,7 +9793,7 @@ async function viewReviews() {
         ),
       h('span', { class: 'grow' }),
       h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
-      h('button', { class: 'btn sm rv-refresh', title: `${t('Refresh')} · ${t('Updated {when}', { when: ago(data.at / 1000) })}`, 'aria-label': t('Refresh'), onClick: async (e) => ((e.currentTarget.disabled = true), await loadReviews(true, true).catch((err) => toast(err.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), h('span', { class: 'btn-words' }, t('Refresh')))
+      viewReloadSet('reviews', root, async () => { await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) })
     )
   )
 
@@ -9850,7 +9876,10 @@ async function viewReviews() {
       )
     )
   const retryReviews = async (ev) => { ev.currentTarget.disabled = true; await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) }
-  for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, e), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
+  // round 9, item 1: every host failed: one message and one Try again (the card below); only some: one banner per host that failed
+  const signedHosts = (data.providers || []).filter((p) => p.signedIn).map((p) => p.host)
+  const allFailed = (data.errors || []).length > 0 && signedHosts.length > 0 && signedHosts.every((host) => data.errors.some((e) => e.includes(host)))
+  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, e), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
@@ -9880,8 +9909,10 @@ async function viewReviews() {
     )
   )
   // nothing came back because every server failed: say so, not "nothing open"
-  if (!items.length && (data.errors || []).length)
-    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')), h('button', { class: 'btn primary', onClick: retryReviews }, icon('refresh', 12), t('Try again'))))
+  if (allFailed)
+    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), ...data.errors.map((e) => h('div', { class: 'dim' }, e)), loginHelp(data.errors[0]), h('button', { class: 'btn primary', onClick: retryReviews }, icon('refresh', 12), t('Try again'))))
+  else if (!items.length && (data.errors || []).length)
+    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
   else if (!items.length)
     root.append(
       h(
@@ -10772,7 +10803,9 @@ function mdHtml(src) {
       html += '<hr>'
     } else if ((m = ln.match(/^\s*[-*+]\s+(\[[ xX]\]\s+)?(.*)/))) {
       if (list !== 'ul') closeList(), (html += '<ul>'), (list = 'ul')
-      const box = m[1] ? `<input type="checkbox" disabled ${/x/i.test(m[1]) ? 'checked' : ''}> ` : ''
+      // round 9, item 3: a task's state is a picture, not a check box nobody can press
+      const done = m[1] && /x/i.test(m[1])
+      const box = m[1] ? `<span class="md-task${done ? ' done' : ''}" role="img">${done ? '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ''}</span> ` : ''
       html += `<li>${box}${inline(m[2])}</li>`
     } else if ((m = ln.match(/^\s*\d+[.)]\s+(.*)/))) {
       if (list !== 'ol') closeList(), (html += '<ol>'), (list = 'ol')
@@ -10798,6 +10831,7 @@ function mdHtml(src) {
 function mdRender(src) {
   const el = h('div', { class: 'md' })
   el.innerHTML = mdHtml(src)
+  for (const x of el.querySelectorAll('.md-task')) x.setAttribute('aria-label', x.classList.contains('done') ? t('Done') : t('Not done'))
   el.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-ext]')
     if (!a) return
@@ -10888,12 +10922,12 @@ async function reviewDetailSheet(it, tab = 'overview') {
   const body = h('div', { class: 'mrd' }, h('div', { class: 'inline-skeleton', style: { margin: '16px' } }, h('span'), h('span'), h('span')))
   const refresh = h('button', { class: 'btn sm mrd-refresh', title: t('Refresh'), onClick: () => reread('manual') }, icon('refresh', 12), t('Refresh'))
   openSheet(`${mrRef(it)} · ${it.title}`, body, [
-    refresh,
-    h('button', { class: 'btn sm', title: t('Open the {noun} in the browser', { noun: mrNoun(it) }), onClick: () => openLink(it.url) }, icon('open', 12), t('Open')),
+    h('button', { class: 'btn sm mrd-open', title: t('Open the {noun} in the browser', { noun: mrNoun(it) }), 'aria-label': t('Open in browser'), onClick: () => openLink(it.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))),
     detachBtn(() => mrDesc(it, 'mrDetail'), () => state.sheets.at(-1) === sheet && closeSheet())
   ])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet', 'mr-detail')
+  viewReloadSet('mr-page', sheet.el, () => reread('manual'))
   placeSheet(sheet.el)
   let d
   let fresh = true // false while `d` is a preview or the last answer of an earlier visit
@@ -10929,8 +10963,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
         h('span', { class: `mrd-state s-${d.draft && d.state === 'open' ? 'draft' : d.state}` }, stateLabel),
         d.source && h('span', { class: 'mrd-route' }, h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.source)), icon('right', 12), h('span', { class: 'ref' }, icon('branch', 10), h('span', { class: 'ref-t' }, d.target))),
         h('span', { class: 'dim' }, t('{author} · opened {ago} · {repo}', { author: d.author, ago: ago(d.created), repo: it.repo })),
-        ci && h('button', { class: `ci ci-${ci}`, title: t('See the pipeline'), onClick: () => go('pipeline') }, ciBusy({ ci }) ? h('span', { class: 'spinner sm' }) : ciIcon(ci), { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci] || t('CI {state}', { state: ci })),
-        d.state === 'open' && d.myApproved && h('span', { class: 'pill rv-waiting' }, icon('check', 10), t('Approved · waiting merge'))
+        // round 9, item 1: CI state once, in the merge box (Overview) and the Pipeline tab
       )
     )
   }
@@ -11170,8 +11203,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const side = h(
       'aside',
       { class: 'mrd-side' },
-      h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Opened by')), person(d.author || it.author || '?', h('span', { class: 'dim mrd-when-small' }, ago(d.created)))),
-      h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Approvals')), h('div', { class: 'mrd-big' }, d.approvals.required ? t('{given} of {required}', { given: d.approvals.given, required: d.approvals.required }) : String(d.approvals.given), h('span', { class: 'dim' }, d.approvals.required ? ' ' + t('approved') : d.approvals.given === 1 ? ' ' + t('approval') : ' ' + t('approvals')))),
+      // round 9, item 1: author on the title line and approvals in the merge box, each once
       h('div', { class: 'mrd-box mrd-reviewers' },
         h('div', { class: 'mrd-label' }, t('Reviewers'),
           it.provider === 'gitlab' && d.state === 'open' && h('button', { type: 'button', class: 'link-btn mrd-edit-reviewers', 'aria-label': t('Edit reviewers'), onClick: editReviewers }, t('Edit'))),
@@ -11179,8 +11211,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // Bitbucket has no assignees
       it.provider !== 'bitbucket' && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Assignees')), d.assignees.length ? d.assignees.map((a) => person(a)) : h('div', { class: 'dim' }, t('None'))),
       d.labels.length > 0 && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Labels')), h('div', { class: 'mrd-labels' }, d.labels.map((l) => h('span', { class: 'pill role' }, l)))),
-      (d.stats.add != null || d.stats.files != null) &&
-        h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.files != null && (d.stats.files === 1 ? t('{n} file', { n: d.stats.files }) : t('{n} files', { n: d.stats.files })) + ' ', d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
+      // the number of files is on the Changes tab; the lines added and removed are nowhere else
+      d.stats.add != null &&
+        h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
     )
     return h('div', { class: 'mrd-overview' }, left, side, activity)
   }
@@ -11244,7 +11277,6 @@ async function reviewDetailSheet(it, tab = 'overview') {
         h('span', { class: 'grow' }, ...apText, d.myApproved && h('span', { class: 'mrw-you' }, ' · ' + t('you approved'))),
         open && d.canApprove && !d.myApproved && h('button', { class: 'btn sm primary mrw-approve', onClick: (e) => act(e.currentTarget, 'approve', null, t('Approving…')) }, icon('check', 12), t('Approve')),
         open && !d.canApprove && !d.myApproved && d.approveBlock && h('span', { class: 'dim mrw-noapprove', title: d.approveError || '' }, d.approveBlock === 'own' ? t('You opened it, so you cannot approve it') : t('Approve is not shown: could not tell who is signed in')),
-        open && d.myApproved && h('span', { class: 'pill rv-waiting' }, icon('check', 10), t('Approved')),
         open && d.myApproved && d.canUnapprove && h('button', { class: 'btn sm mrw-revoke', title: t('Take back your approval'), onClick: (e) => act(e.currentTarget, 'unapprove', null, t('Revoking…')) }, t('Revoke'))
       )
     )
@@ -11457,6 +11489,7 @@ async function viewPipelinesTab() {
   }
   const data = c.data
   const updating = !!pipesLoading && pipesLoading.repo === repo
+  viewReloadSet('pipelines', root, () => refreshPipes(repo))
   const f = (state.pipeFilter ||= { state: 'all', text: '' })
   const counts = { all: data.items.length, running: 0, failed: 0, passed: 0 }
   for (const p of data.items) {
@@ -11476,7 +11509,7 @@ async function viewPipelinesTab() {
   )
   const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter pipelines…'), title: t('Filter by branch, title or who started it…'), 'aria-label': t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
   root.append(
-    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm pipes-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(data.web) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))), h('button', { class: 'btn sm pipes-refresh', disabled: updating, title: updating ? t('Updating…') : t('Refresh'), 'aria-label': updating ? t('Updating…') : t('Refresh'), onClick: () => refreshPipes(repo).then(() => {}) }, updating ? h('span', { class: 'spinner sm' }) : icon('refresh', 12), h('span', { class: 'btn-words' }, updating ? t('Updating') : t('Refresh')))),
+    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm pipes-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(data.web) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))),
     h('div', { class: 'rv-filters' }, h('div', { class: 'rv-search-wrap' }, icon('search', 12), search))
   )
   const list = h('div', { class: 'pipe-list' })
@@ -11568,6 +11601,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     for (const el of body.children) for (const x of el.classList.contains('history-bar') ? el.querySelectorAll(':scope > :not(.crumb)') : [el]) x.inert = true
     if (detach) detach.inert = true
   }
+  viewReloadSet('pipeline-sheet', sheet.el, () => showList())
   async function showList() {
     const seq = ++showSeq
     clearTimeout(timer) // the view left behind sets no more reads
@@ -11625,7 +11659,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     const target = project || data.project
     if (!preview) Object.assign(onScreen, { pipelineId: null, jobId: null, runBranch: null, runSha: null, project: project || data.project || null })
     append(clear(body), [
-      h('div', { class: 'history-bar' }, h('span', { class: 'dim' }, data.branch ? t('{n} recent on {branch}', { n: data.items.length, branch: data.branch }) : t('{n} recent on all branches', { n: data.items.length })), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser')), h('button', { class: 'btn sm', onClick: showList }, icon('refresh', 12), t('Refresh'))),
+      h('div', { class: 'history-bar' }, h('span', { class: 'dim' }, data.branch ? t('{n} recent on {branch}', { n: data.items.length, branch: data.branch }) : t('{n} recent on all branches', { n: data.items.length })), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser'))),
       data.items.length
         ? h(
             'div',
