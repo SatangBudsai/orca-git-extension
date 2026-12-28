@@ -58,7 +58,7 @@ export function r9Sizes() {
     'btn.sm': '.btn.sm:not(.icon-btn)',
     input: 'input[type=text]:not(.pal-input), input[type=search], input:not([type]), select',
     badge: '.count, .rv-group-n, .rov-group-n, .side-n, .rv-n, .tab .count',
-    merge: '.btn.mrw-merge-btn, .rv-merge-btn, .btn[data-merge-now]',
+    merge: '.review-row .rv-merge', // Merge now in the list: the same in every row (size and fill)
     label: '.field > label, .field-label, label.field-l',
     check: 'label.check, label:has(> input[type=checkbox])',
     row: '.commit-row, #side .item, .file-row, .reflog-row, .cmp-file, .wt-row, .stash-row'
@@ -67,7 +67,7 @@ export function r9Sizes() {
   for (const [k, sel] of Object.entries(kinds)) for (const e of document.querySelectorAll(sel)) {
     if (!vis(e) || e.closest('#__probe')) continue
     const v = m(e)
-    const key = k === 'row' ? `${e.className.split(' ')[0]} h${v.h} fs${v.fs}` : k === 'badge' || k === 'label' || k === 'check' ? `h${v.h} fs${v.fs} fw${v.fw}` : `h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}${e.closest('.mrd-bar') ? ' mr-bar' : ''}`
+    const key = k === 'row' ? `${e.className.split(' ')[0]} h${v.h} fs${v.fs}` : k === 'badge' || k === 'label' || k === 'check' ? `h${v.h} fs${v.fs} fw${v.fw}` : `h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}${e.closest('.mrd-bar') ? ' mr-bar' : ''}${k === 'merge' && e.classList.contains('primary') ? ' filled' : ''}`
     ;((out[k] ||= {})[key] ||= []).push(nm(e))
   }
   return out
@@ -88,4 +88,18 @@ export function r9SizeFaults(s, { phone, rowH }) {
   for (const [v, who] of Object.entries(s.row || {})) { const [, vh, vfs] = v.match(/h(\d+) fs([\d.]+)/); if (+vh !== rowH || +vfs !== 13) out.push(`row ${v} (want h${rowH} fs13): ${who.slice(0, 3).join(', ')}`) }
   if (Object.keys(s.merge || {}).length > 1) out.push(`Merge now has ${Object.keys(s.merge).length} looks: ${Object.keys(s.merge).join(' | ')}`)
   return out
+}
+
+// round 9, item 6: the graph's bar on one row whatever pane is open; at 1500 no button there loses its word;
+// with the commit details docked the graph keeps its Author column when there is room
+export function r9Bar() {
+  const bar = document.querySelector('#main .graph-view .history-bar, #main .history-bar')
+  if (!bar || !document.querySelector('#main .commit-row')) return null
+  const kids = [...bar.querySelectorAll(':scope > *, :scope > .bar-group > *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' })
+  const mids = [...new Set(kids.map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 6) }))]
+  const lost = [...bar.querySelectorAll('.btn-words')].filter((w) => w.closest('button')?.getClientRects().length && getComputedStyle(w).display === 'none').map((w) => w.textContent.trim())
+  const a = document.querySelector('#main .commit-row .col-author')
+  const author = !!a && a.getBoundingClientRect().width > 20 && getComputedStyle(a).display !== 'none'
+  const docked = !!document.querySelector('.sheet.dock')
+  return { rows: mids.length, lost, author, docked, w: Math.round(document.querySelector('#main .commit-row').getBoundingClientRect().width) }
 }

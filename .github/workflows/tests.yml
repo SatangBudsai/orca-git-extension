@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks'
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9'
         required: false
         default: ''
       repeat:
@@ -55,10 +55,10 @@ jobs:
           INPUT_SUITE: ${{ github.event.inputs.suite }}
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           if [ -n "${INPUT_SUITE:-}" ]; then
@@ -179,14 +179,8 @@ jobs:
               # centres, 40 px phone targets, toolbar and tabs in the screen, cut text, 20 characters at 390, contrast, field edges)
               for th in dark light; do for sz in 1500x900 1024x700 390x844 320x700; do THEME=$th SIZE=$sz ONLY=tour run "ui-tour-$th-$sz" node ui-shots.mjs .. "$shots/ui-tour-$th-$sz"; done; done
               for th in dark light; do THEME=$th SIZE=360x780 ONLY=tour run "ui-tour-$th-360" node ui-shots.mjs .. "$shots/ui-tour-$th-360"; done
-              # round 7: the same tour in Thai at every size; overlaps, drawing, counts, message column and first rows in every state
-              for sz in 1500x900 1024x700 390x844 360x780 320x700; do LOCALE=th SIZE=$sz ONLY=tour run "ui-tour-th-$sz" node ui-shots.mjs .. "$shots/ui-tour-th-$sz"; done
-              for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
               ONLY=tips run ui-tips node ui-shots.mjs .. "$shots/ui-tips"
               ONLY=langlate run ui-langlate node ui-shots.mjs .. "$shots/ui-langlate"
-              # round 9: every dialog with the keyboard (dark and light), the long branch at the phone widths
-              for th in dark light; do THEME=$th ONLY=dialogs run "ui-dialogs-$th" node ui-shots.mjs .. "$shots/ui-dialogs-$th"; done
-              for sz in 390x844 360x780 320x700; do LONG_BRANCH=1 SIZE=$sz ONLY=tour run "ui-long-$sz" node ui-shots.mjs .. "$shots/ui-long-$sz"; done
               # round 6, items 24 and 29: the server cannot be reached, or refuses the login
               for st in offline signedout; do STATE=$st ONLY=states run "ui-state-$st" node ui-shots.mjs .. "$shots/ui-state-$st"; done
               # items 26, 27 and 28: focus after dialogs, graph rows and branches with the keyboard, a commit after staging elsewhere
@@ -198,6 +192,16 @@ jobs:
               SIDE=1 SIZE=360x780 ONLY=sidekeys run ui-side-keys node ui-shots.mjs .. "$shots/ui-side-keys"
               # item 32: GitHub and Bitbucket as the server
               for f in github bitbucket; do for sz in 1500x900 390x844; do FORGE=$f SIZE=$sz ONLY=tour run "ui-tour-$f-$sz" node ui-shots.mjs .. "$shots/ui-tour-$f-$sz"; done; done
+              ;;
+            ui-r9)
+              # split from ui-checks (one job has 40 minutes): the Thai tour, the states, and round 9 (dialogs, panes, long branch)
+              # round 7: the same tour in Thai at every size; overlaps, drawing, counts, message column and first rows in every state
+              for sz in 1500x900 1024x700 390x844 360x780 320x700; do LOCALE=th SIZE=$sz ONLY=tour run "ui-tour-th-$sz" node ui-shots.mjs .. "$shots/ui-tour-th-$sz"; done
+              for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
+              # round 9: every dialog with the keyboard (dark and light), the long branch at the phone widths
+              for th in dark light; do THEME=$th ONLY=dialogs run "ui-dialogs-$th" node ui-shots.mjs .. "$shots/ui-dialogs-$th"; done
+              ONLY=panes run ui-panes node ui-shots.mjs .. "$shots/ui-panes"
+              for sz in 390x844 360x780 320x700; do LONG_BRANCH=1 SIZE=$sz ONLY=tour run "ui-long-$sz" node ui-shots.mjs .. "$shots/ui-long-$sz"; done
               ;;
             *)
               echo "::error::unknown suite"; exit 1 ;;

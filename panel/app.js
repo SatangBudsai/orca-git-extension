@@ -780,6 +780,20 @@ let menuPoint = null
  * or { x, y }. An item with `items` is a cascading sub-menu: pointing at it opens the next level
  * beside it (Enter or → from the keyboard), and choosing anything closes every level.
  */
+// round 9, item 4: was the last input a key? (a menu opened from the keyboard takes the focus; one opened by a click does not)
+const KBD = { on: false }
+addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) KBD.on = true }, true)
+addEventListener('pointerdown', () => (KBD.on = false), true)
+/** After a choice the focus goes back to the opener, or to the control drawn in its place (same first class). */
+function focusOpener(anchor) {
+  const cls = anchor?.classList?.[0]
+  setTimeout(() => {
+    const a = document.activeElement
+    if (a && a !== document.body && a.isConnected) return
+    const to = anchor?.isConnected ? anchor : cls && document.querySelector(`.${CSS.escape(cls)}:not([disabled])`)
+    to?.focus?.()
+  }, 450)
+}
 function menu(anchor, items, parent = null) {
   if (!parent) closeOverlays('.menu') // a menu may open from inside a dialog: leave dialogs alone
   const el = h('div', { class: 'menu', role: 'menu' })
@@ -831,8 +845,12 @@ function menu(anchor, items, parent = null) {
           },
           onClick: () => {
             if (it.items) return openSub(btn, it)
+            let root = el
+            while (root.parentMenu) root = root.parentMenu
+            const opener = root.anchorEl
             el.closeAll()
             it.onClick()
+            focusOpener(opener)
           }
         },
         it.icon ? icon(it.icon) : h('span', { style: { width: '14px' } }),
@@ -890,6 +908,8 @@ function menu(anchor, items, parent = null) {
     const timer = setTimeout(() => document.addEventListener('mousedown', off, true))
     document.addEventListener('keydown', onKey, true)
     el.anchorEl = anchor instanceof Element ? anchor : null
+    // opened from the keyboard: the focus moves to its search field or first item (Tab no longer walks past it)
+    if (KBD.on) setTimeout(() => el.isConnected && !el.contains(document.activeElement) && (el.querySelector('input') || el.querySelector(':scope > button:not(:disabled), button:not(:disabled)'))?.focus(), 0)
     el.cleanup = () => {
       clearTimeout(timer)
       document.removeEventListener('mousedown', off, true)
@@ -2815,24 +2835,35 @@ function renderTabs() {
   // a tab that has the focus keeps it through the redraw (its button is replaced): by its place in the row
   const old = $('#tabs')
   const hadFocus = old ? [...old.querySelectorAll('.tab')].indexOf(document.activeElement) : -1
-  const nav = clear(old)
+  // round 9, item 4: the row is drawn apart and then copied onto the buttons already there, so a count that changes
+  // does not replace the tab that has the focus (screen readers do not read the whole row again)
+  const fresh = document.createElement('div')
   const st = state.status
   for (const [id, label, ic] of TABS) {
     const count = id === 'changes' ? st?.files.length : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
-    nav.append(
+    fresh.append(
       h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, 'data-tab': id, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null, 'aria-label': count > 99 ? String(count) : null }, count > 99 ? '99+' : count) : null)
     )
     // round 9, item 3: the tab rows break at the same tab on every screen of one width, whatever the counts say (CSS turns these on)
-    if (id === 'changes') nav.append(h('span', { class: 'tab-br br-commit', 'aria-hidden': 'true' }))
-    if (id === 'reviews') nav.append(h('span', { class: 'tab-br br-reviews', 'aria-hidden': 'true' }))
-    if (id === 'stash') nav.append(h('span', { class: 'tab-br br-stash', 'aria-hidden': 'true' }))
+    if (id === 'changes') fresh.append(h('span', { class: 'tab-br br-commit', 'aria-hidden': 'true' }))
+    if (id === 'reviews') fresh.append(h('span', { class: 'tab-br br-reviews', 'aria-hidden': 'true' }))
+    if (id === 'stash') fresh.append(h('span', { class: 'tab-br br-stash', 'aria-hidden': 'true' }))
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
   // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
-  nav.prepend(
+  fresh.prepend(
     h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     h('span', { class: 'tab-div', 'aria-hidden': 'true' })
   )
+  const same = old.children.length === fresh.children.length && [...old.children].every((o, i) => o.tagName === fresh.children[i].tagName && o.className.split(' ')[0] === fresh.children[i].className.split(' ')[0] && (o.dataset.tab || '') === (fresh.children[i].dataset.tab || ''))
+  if (same) for (const [i, o] of [...old.children].entries()) {
+    const n = fresh.children[i]
+    for (const at of [...o.attributes]) if (!n.hasAttribute(at.name) && !['role', 'aria-selected', 'tabindex'].includes(at.name)) o.removeAttribute(at.name)
+    for (const at of [...n.attributes]) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value)
+    if (o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes)
+  }
+  else old.replaceChildren(...fresh.childNodes)
+  const nav = old
   // only when the chosen tab changes: a row scrolled by hand stays put when a count changes
   const on = nav.querySelector('.tab.active')
   // round 5: scroll only as far as needed (a tab already in view leaves the row where it is, so Repo Overview stays readable at the start)
@@ -10451,7 +10482,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
       { class: 'review-actions' },
       h('span', { class: 'rv-result' }),
       !done && !isMine(it) && !it.myApproved && h('button', { class: 'btn sm rv-approve', title: t('Approve {ref}', { ref: mrRef(it) }), onClick: act('approve') }, icon('check', 12), t('Approve')),
-      !done && h('button', { class: `btn sm rv-merge ${it.myApproved || isMine(it) ? 'primary' : ''}`, title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
+      !done && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
       h('button', { class: 'icon-btn', title: t('Open the {noun} in the browser', { noun }), onClick: (e) => (e.stopPropagation(), open()) }, icon('open', 14)),
       h('span', { class: 'review-chev', 'aria-hidden': 'true' }, icon('right', 14))
     )

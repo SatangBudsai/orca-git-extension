@@ -2933,3 +2933,8 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
   .combo-caret { width: 40px; }
   .combo > input { padding-right: 40px; }
 }
+/* item 6: a wide panel (conflicts, pipeline, job log) leaves the graph 440 px at wide sizes, so its bar keeps every word (HEAD, Graph | Message) */
+@media (min-width: 1200px) { .wide-sheet:not(.fill), .wide-sheet.cf-sheet:not(.fill) { width: max(560px, min(800px, calc(100% - 440px))); } }
+/* item 6: beside docked details the graph keeps Author while it has room: the hash goes at 640 px, Author only at 500 */
+@container gmain (max-width: 640px) { .commit-row > .col-author, .graph-head > .col-author { display: flex !important; } }
+@container gmain (max-width: 500px) { .commit-row > .col-author, .graph-head > .col-author { display: none !important; } }

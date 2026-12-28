@@ -6,7 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env } from './ui-r9.mjs'
+import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
@@ -529,7 +529,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -624,6 +624,7 @@ try {
           if (/^Graph/.test(view)) { const g9 = await page.evaluate(r9Graph); const lim = VW <= 340 ? 315 : VW <= 400 ? 275 : null; if (lim && view.endsWith('no commit selected') && g9.first > lim) fail(`R9-first ${sizeTag} · ${view}: the first commit starts at ${g9.first} px (want ${lim} or less)`); if (g9.cut.length) fail(`R9-label ${sizeTag} · ${view}: ${g9.cut.join('; ')}`) }
         }
         if (pos === 'top') { const sz = await page.evaluate(r9Sizes); for (const [k, m] of Object.entries(sz)) for (const [v, who] of Object.entries(m)) ((sizesSeen[k] ||= {})[v] ||= []).push(view + ': ' + who.slice(0, 3).join(', ')); writeFileSync(path.join(OUT, 'sizes.json'), JSON.stringify(sizesSeen, null, 1)); const sf = r9SizeFaults(sz, await page.evaluate(r9Env)); if (sf.length) fail(`R9-sizes ${sizeTag} · ${view}: ${sf.slice(0, 5).join('; ')}${sf.length > 5 ? ` (+${sf.length - 5})` : ''}`) }
+        if (pos === 'top') { const b9 = await page.evaluate(r9Bar); if (b9) { const why = []; if (b9.rows > 1) why.push(`the bar takes ${b9.rows} rows`); if (VW >= 1500 && b9.lost.length) why.push(`words dropped: ${b9.lost.join(', ')}`); if (VW >= 1500 && b9.docked && !b9.author && b9.w > 500) why.push(`Author hidden with details docked (rows ${b9.w} px wide)`); if (why.length) fail(`R9-bar ${sizeTag} · ${view}: ${why.join('; ')}`) } }
         if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
@@ -912,6 +913,34 @@ try {
   // ---- round 9, item 4 (ONLY=dialogs): every dialog the panel has, opened one after the other. Each must be a modal
   // dialog with a name, keep Tab and Shift+Tab inside, close on Escape, leave the page behind inert while open, and
   // give the focus back to the control that opened it.
+  // ---- round 9, item 6 (ONLY=panes): the graph's bar with each pane open over it (commit details, pipeline, job log),
+  // at every width: one row, and at 1500 every word kept and Author shown beside docked details
+  if (want('panes')) {
+    const failP = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    let n = 0
+    for (const [w, hh] of [[1500, 900], [1280, 800], [1024, 768], [820, 900], [390, 844], [320, 700]]) {
+      await page.setViewport({ width: w, height: hh, deviceScaleFactor: 1, hasTouch: w <= 820, isMobile: false }); await sleep(600)
+      const panes = [
+        ['commit details', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelectorAll('.commit-row[data-hash]')[2]?.click()) }],
+        ['pipeline', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelector('#branchLine .ci')?.click()); await until(() => page.$('.sheet'), 'pipeline sheet', 5000).catch(() => {}); await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-row, .sheet .item, .sheet [data-pipeline]')][0]?.click()) }],
+        ['job log', async () => { await page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => /Show the error|View log|Log/.test(b.textContent))?.click()) }]
+      ]
+      for (const [pane, open] of panes) {
+        await open().catch(() => {}); await sleep(900)
+        const b9 = await page.evaluate(r9Bar)
+        const sheet = await page.evaluate(() => [...document.querySelectorAll('.sheet')].map((s) => s.className.split(' ').slice(0, 3).join('.')).join(','))
+        if (!b9) { console.log('PANES note', w, pane, 'no graph in view', sheet); continue }
+        n++
+        const why = []
+        if (b9.rows > 1) why.push(`the bar takes ${b9.rows} rows`)
+        if (w >= 1500 && b9.lost.length) why.push(`words dropped: ${b9.lost.join(', ')}`)
+        if (w >= 1500 && b9.docked && !b9.author && b9.w > 500) why.push(`Author hidden beside docked details (graph ${b9.w} px)`)
+        if (why.length) failP(`R9-bar ${w} · graph with ${pane} (${sheet}): ${why.join('; ')}`); else console.log('CHECK ok R9-bar', w, pane, sheet, 'graph', b9.w, 'px', b9.docked ? (b9.author ? 'Author shown' : 'Author hidden') : '')
+      }
+      await page.keyboard.press('Escape'); await sleep(300); await page.keyboard.press('Escape'); await sleep(300); await page.keyboard.press('Escape'); await sleep(300)
+    }
+    console.log('PANES measured', n)
+  }
   if (want('dialogs')) {
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const shotsD = process.env.DIALOG_SHOTS
@@ -999,6 +1028,22 @@ try {
       if (bad.length) fail(`R9-dialog ${name}: ${bad.join('; ')}`); else { ok++; console.log('CHECK ok R9-dialog', name) }
     }
     console.log('DIALOGS', ok, 'of', DIALOGS.length)
+    // round 9, item 4: a menu opened from the keyboard takes the focus, Escape gives it back to its opener
+    {
+      await page.keyboard.press('Escape'); await sleep(200)
+      const bad = []
+      for (const [what, sel] of [['branch picker', '.branch-chip'], ['repository picker', '#repoBtn']]) {
+        const ok0 = await page.evaluate((sel) => { const b = document.querySelector(sel); if (!b) return false; b.focus(); return document.activeElement === b }, sel)
+        if (!ok0) { console.log('MENU note', what, 'no opener'); continue }
+        await page.keyboard.press('Enter'); await sleep(500)
+        const inMenu = await page.evaluate(() => !!document.activeElement?.closest('.menu'))
+        if (!inMenu) bad.push(`${what}: the focus is not in its menu`)
+        await page.keyboard.press('Escape'); await sleep(300)
+        const back = await page.evaluate((sel) => !!document.activeElement?.matches(sel), sel)
+        if (!back) bad.push(`${what}: Escape does not give the focus back`)
+      }
+      if (bad.length) fail(`R9-menu ${bad.join('; ')}`); else console.log('CHECK ok R9-menu keyboard menus take and give back the focus')
+    }
     // main 0.29.0: New branch's Start from list. Escape closes the list first, the dialog second; Tab stays in the dialog
     {
       await page.keyboard.press('Escape'); await sleep(200)
