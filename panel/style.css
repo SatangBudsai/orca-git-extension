@@ -2938,3 +2938,11 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 /* item 6: beside docked details the graph keeps Author while it has room: the hash goes at 640 px, Author only at 500 */
 @container gmain (max-width: 640px) { .commit-row > .col-author, .graph-head > .col-author { display: flex !important; } }
 @container gmain (max-width: 500px) { .commit-row > .col-author, .graph-head > .col-author { display: none !important; } }
+/* item 3 (report B's touch probe): the drawer's section heads, and check boxes with their words, 40 px on touch */
+@media (max-width: 820px), (pointer: coarse) {
+  .side-head { min-height: 40px; }
+  label.check { min-height: 40px; display: inline-flex; align-items: center; }
+}
+/* report A's script: a confirmation toast ("Approved …") lay over the merge box's Merge now and caught the press.
+   A short confirmation with no button lets presses through to what is under it; errors (they scroll) and toasts with a button do not */
+.toast.ok:not(:has(button, a)) { pointer-events: none; }

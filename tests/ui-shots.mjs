@@ -1049,6 +1049,13 @@ try {
         const back = await page.evaluate((sel) => !!document.activeElement?.matches(sel), sel)
         if (!back) bad.push(`${what}: Escape does not give the focus back`)
       }
+      // a row's menu (Shift+F10) gives the focus back to the row
+      await clickTab('Graph'); await sleep(600)
+      await page.evaluate(() => { const rows = [...document.querySelectorAll('.commit-row[data-hash]')]; (rows.find((r) => r.tabIndex === 0) || rows[0])?.focus() })
+      await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift'); await sleep(500)
+      if (!(await page.evaluate(() => !!document.activeElement?.closest('.menu')))) bad.push('row menu: the focus is not in it')
+      await page.keyboard.press('Escape'); await sleep(300)
+      if (!(await page.evaluate(() => !!document.activeElement?.matches('.commit-row')))) bad.push('row menu: Escape does not give the focus back to the row')
       if (bad.length) fail(`R9-menu ${bad.join('; ')}`); else console.log('CHECK ok R9-menu keyboard menus take and give back the focus')
     }
     // main 0.29.0: New branch's Start from list. Escape closes the list first, the dialog second; Tab stays in the dialog

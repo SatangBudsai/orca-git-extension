@@ -797,6 +797,8 @@ function focusOpener(anchor) {
 function menu(anchor, items, parent = null) {
   if (!parent) closeOverlays('.menu') // a menu may open from inside a dialog: leave dialogs alone
   const el = h('div', { class: 'menu', role: 'menu' })
+  // a menu opened at a point (a row's right-click or Shift+F10) gives the focus back to what had it
+  el.prevFocus = document.activeElement !== document.body ? document.activeElement : null
   el.closeAll = () => {
     let root = el
     while (root.parentMenu) root = root.parentMenu
@@ -847,7 +849,7 @@ function menu(anchor, items, parent = null) {
             if (it.items) return openSub(btn, it)
             let root = el
             while (root.parentMenu) root = root.parentMenu
-            const opener = root.anchorEl
+            const opener = root.anchorEl || root.prevFocus
             el.closeAll()
             it.onClick()
             focusOpener(opener)
@@ -892,7 +894,9 @@ function menu(anchor, items, parent = null) {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
-        const focusBack = el.anchorEl
+        let root = el
+        while (root.parentMenu) root = root.parentMenu
+        const focusBack = root.anchorEl || root.prevFocus
         el.closeAll()
         focusBack?.focus?.()
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -10021,7 +10025,7 @@ async function viewReviews() {
     drawBulk()
   })
   // round 7: the select-all box sits in the row of the search field
-  if (openItems.length > 0) rvSelSlot?.append(selAll)
+  if (openItems.length > 0) rvSelSlot?.append(h('label', { class: 'rov-pick-hit' }, selAll))
   // every host failed: no time of an update that did not happen, no heading over a list that is not there
   if (allFailed) root.querySelectorAll('.rv-updated').forEach((x) => x.remove())
   if (!allFailed) root.append(
@@ -10437,7 +10441,8 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
   const row = h(
     'div',
     { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
-    done ? h('span', { class: 'rv-check-gap' }) : check,
+    // round 9, item 3: the box sits in a label so a finger has 40 x 40 (the label stops the row opening)
+    done ? h('span', { class: 'rv-check-gap' }) : h('label', { class: 'rov-pick-hit', onClick: (e) => e.stopPropagation() }, check),
     h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open|one') }, icon('merge', done ? 13 : 15)),
     h(
       'div',
