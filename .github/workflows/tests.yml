@@ -179,6 +179,7 @@ jobs:
               for sz in 1500x900 1024x700 390x844 360x780 320x700; do LOCALE=th SIZE=$sz ONLY=tour run "ui-tour-th-$sz" node ui-shots.mjs .. "$shots/ui-tour-th-$sz"; done
               for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
               ONLY=tips run ui-tips node ui-shots.mjs .. "$shots/ui-tips"
+              ONLY=langlate run ui-langlate node ui-shots.mjs .. "$shots/ui-langlate"
               # round 6, items 24 and 29: the server cannot be reached, or refuses the login
               for st in offline signedout; do STATE=$st ONLY=states run "ui-state-$st" node ui-shots.mjs .. "$shots/ui-state-$st"; done
               # items 26, 27 and 28: focus after dialogs, graph rows and branches with the keyboard, a commit after staging elsewhere

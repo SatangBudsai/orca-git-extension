@@ -523,7 +523,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -535,6 +535,12 @@ try {
   const density = {}
 
   if (process.env.CPU_SLOW) await page.emulateCPUThrottling(+process.env.CPU_SLOW) // like a slow CI runner
+  // round 7: the panel never loads itself again while in use (a reload loses what a person typed). Every load the
+  // test does itself goes through page.goto or page.reload and is counted; any other one is a failure (R7-reload)
+  let ownNavs = 0
+  const strayNavs = []
+  for (const k of ['goto', 'reload']) { const o = page[k].bind(page); page[k] = (...a) => (ownNavs++, o(...a)) }
+  page.on('framenavigated', (f) => { if (f !== page.mainFrame()) return; if (ownNavs > 0) ownNavs--; else strayNavs.push(f.url()) })
   await page.goto(process.env.SIDE ? 'http://gitx.test/index.html' : 'http://gitx.test/tab.html', { waitUntil: 'domcontentloaded' })
   if (emptyRepo) {
     await until(() => page.$('.empty').then(Boolean), 'empty repository view')
@@ -884,6 +890,25 @@ try {
     if (!back) bad.push('the focus is lost after closing the Commands dialog')
     if (bad.length) (checkFails.push(`R6-31: ${bad.join('; ')}`), console.log('CHECK FAIL R6-31', bad.join('; '))); else console.log('CHECK ok R6-31 side panel driven with the keyboard; focus back on', back.name)
   }
+  // ---- round 7 (ONLY=langlate): Git Control's stored language differs and its answer comes late, after the person
+  // started typing: the panel keeps what was typed (no reload) and offers Reload in a toast instead
+  if (want('langlate')) {
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const real = handlers['ui.language']
+    handlers['ui.language'] = async (input) => (input?.lang ? real(input) : (await sleep(2500), { lang: 'es' }))
+    await page.goto(page.url(), { waitUntil: 'domcontentloaded' })
+    await until(() => page.$('#tabs .tab').then(Boolean), 'tabs')
+    await page.mouse.click(VW / 2, VH - 5)
+    await page.keyboard.press('Shift')
+    const before = strayNavs.length
+    await sleep(4000)
+    const toastText = await page.$eval('#toasts', (t) => t.innerText).catch(() => '')
+    if (strayNavs.length > before) (strayNavs.length = before, fail('R7-langlate: the panel reloaded after the person had started'))
+    else if (!/Reload/.test(toastText)) fail('R7-langlate: no Reload offered: ' + JSON.stringify(toastText))
+    else console.log('R7-langlate ok:', toastText.replace(/\s+/g, ' '))
+    handlers['ui.language'] = real
+    await page.evaluate(() => localStorage.removeItem('gitx.lang'))
+  }
   // ---- round 7, item 12 (ONLY=tips): a real pointer clicks; the tooltip stays away until it has left; none on touch
   if (want('tips')) {
     const bad = []
@@ -1196,7 +1221,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
@@ -1357,6 +1382,7 @@ try {
       } catch (e) { console.log('SKIP all-repos', e.message) }
     }
   }
+  if (strayNavs.length) (checkFails.push('R7-reload'), console.log('CHECK FAIL R7-reload: the page loaded again by itself:', strayNavs.join(', ')))
   if (checkFails.length) (console.log('CHECKS FAILED', checkFails.length), (process.exitCode = 1))
   console.log('DENSITY', JSON.stringify(density))
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ theme: THEME, size: [VW, VH], density, contrast: report }, null, 1))

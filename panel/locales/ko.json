@@ -1201,6 +1201,7 @@
   "Opened by you, until merged": "내가 연 것, 병합될 때까지",
   "Opened by me": "내가 연 것",
   "Updated {when}": "{when} 업데이트됨",
+  "Filter merge requests…": "MR 필터…",
   "Filter by title, author, branch, number…": "제목, 작성자, 브랜치, 번호로 필터…",
   "All projects": "모든 프로젝트",
   "All labels": "모든 라벨",
@@ -1648,5 +1649,5 @@
   "Commands": "명령",
   "Move through the graph": "그래프에서 이동",
   "Open the commit": "커밋 열기",
-  "Filter merge requests…": "MR 필터…"
+  "The language was changed in another window.": "다른 창에서 언어가 변경되었습니다."
 }

@@ -1201,6 +1201,7 @@
   "Opened by you, until merged": "自分が作成したもの (マージされるまで)",
   "Opened by me": "自分が作成",
   "Updated {when}": "{when} に更新",
+  "Filter merge requests…": "MRを絞り込み…",
   "Filter by title, author, branch, number…": "タイトル、作成者、ブランチ、番号で絞り込み…",
   "All projects": "すべてのプロジェクト",
   "All labels": "すべてのラベル",
@@ -1648,5 +1649,5 @@
   "Commands": "コマンド",
   "Move through the graph": "グラフ内を移動",
   "Open the commit": "コミットを開く",
-  "Filter merge requests…": "MRを絞り込み…"
+  "The language was changed in another window.": "別のウィンドウで言語が変更されました。"
 }

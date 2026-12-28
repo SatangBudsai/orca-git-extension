@@ -13272,7 +13272,16 @@ document.addEventListener('keydown', (e) => {
 })
 
 // Pick up the language setting; a change since the last start reloads once in the new language.
-if (hasOrca) request('ui.language', {}, 10000).then((r) => r?.lang && applyLang(r.lang)).catch(() => {})
+// The language kept by Git Control (picked in another window) may differ from this tab's. The answer can come
+// late on a busy worker: once a person has typed or clicked, a reload would lose their work, so it waits for a press.
+let touchedSinceStart = false
+for (const ev of ['keydown', 'pointerdown', 'input']) addEventListener(ev, () => { touchedSinceStart = true }, { capture: true, once: true })
+if (hasOrca) request('ui.language', {}, 10000).then((r) => {
+  if (!r?.lang || pickLang(r.lang) === LANG) return
+  if (!touchedSinceStart) return applyLang(r.lang)
+  try { localStorage.setItem(LANG_KEY, pickLang(r.lang)) } catch {}
+  toast(t('The language was changed in another window.'), 'ok', 15000, { label: t('Reload'), run: () => location.reload() })
+}).catch(() => {})
 
 fullTab(() => {
   initialLoadPending = true

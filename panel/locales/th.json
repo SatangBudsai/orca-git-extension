@@ -1201,6 +1201,7 @@
   "Opened by you, until merged": "ที่คุณเปิด จนกว่าจะ Merge",
   "Opened by me": "ที่ฉันเปิด",
   "Updated {when}": "อัปเดต {when}",
+  "Filter merge requests…": "กรอง MR…",
   "Filter by title, author, branch, number…": "กรองตามชื่อเรื่อง ผู้เขียน Branch หมายเลข…",
   "All projects": "ทุกโปรเจกต์",
   "All labels": "ทุก label",
@@ -1648,5 +1649,5 @@
   "Commands": "คำสั่ง",
   "Move through the graph": "เลื่อนในกราฟ",
   "Open the commit": "เปิด Commit",
-  "Filter merge requests…": "กรอง MR…"
+  "The language was changed in another window.": "มีการเปลี่ยนภาษาในหน้าต่างอื่น"
 }

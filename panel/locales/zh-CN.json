@@ -1201,6 +1201,7 @@
   "Opened by you, until merged": "你打开的，直到合并",
   "Opened by me": "由我打开",
   "Updated {when}": "更新于 {when}",
+  "Filter merge requests…": "筛选合并请求…",
   "Filter by title, author, branch, number…": "按标题、作者、分支、编号筛选…",
   "All projects": "所有项目",
   "All labels": "所有标签",
@@ -1648,5 +1649,5 @@
   "Commands": "命令",
   "Move through the graph": "在图中移动",
   "Open the commit": "打开提交",
-  "Filter merge requests…": "筛选合并请求…"
+  "The language was changed in another window.": "已在另一个窗口中更改语言。"
 }

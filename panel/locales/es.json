@@ -1201,6 +1201,7 @@
   "Opened by you, until merged": "Abiertos por ti, hasta que se fusionen",
   "Opened by me": "Abiertos por mí",
   "Updated {when}": "Actualizado {when}",
+  "Filter merge requests…": "Filtrar merge requests…",
   "Filter by title, author, branch, number…": "Filtrar por título, autor, rama, número…",
   "All projects": "Todos los proyectos",
   "All labels": "Todas las etiquetas",
@@ -1648,5 +1649,5 @@
   "Commands": "Comandos",
   "Move through the graph": "Moverse por el grafo",
   "Open the commit": "Abrir el commit",
-  "Filter merge requests…": "Filtrar merge requests…"
+  "The language was changed in another window.": "El idioma se cambió en otra ventana."
 }
