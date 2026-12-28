@@ -158,7 +158,8 @@ const server = http.createServer((rq, rs) => {
       if (e.method === 'GET' && u.startsWith('/repos/o/r/actions/runs?')) return send(200, { workflow_runs: [run(7, 'completed', 'failure')] })
       if (e.method === 'GET' && u === '/repos/o/r/actions/runs/8') return send(200, run(8, 'completed', 'success'))
       if (e.method === 'GET' && u.startsWith('/repos/o/r/actions/runs/7/jobs')) return send(200, { jobs: [{ id: 9, name: 'build', workflow_name: 'CI', status: 'completed', conclusion: 'failure', html_url: `${B}/o/r/actions/runs/7/job/9`, steps: [] }] })
-      if (e.method === 'GET' && u === '/repos/o/r/actions/jobs/9/logs') return send(200, 'building\nerror: boom\n', 'text/plain')
+      // as GitHub does: a redirect to signed storage on another origin, which takes no login
+      if (e.method === 'GET' && u === '/repos/o/r/actions/jobs/9/logs') return rs.writeHead(302, { Location: `http://127.0.0.1:${blobPort}/job-logs/9?sig=abc` }), rs.end()
       if (e.method === 'POST' && u === '/repos/o/r/actions/runs/7/rerun') return send(201, {})
       if (/\/commits\/\w+\/check-runs$/.test(u)) return send(200, { check_runs: [{ conclusion: 'success' }] })
       if (/\/commits\/\w+\/status$/.test(u)) return send(200, { statuses: [] })
@@ -252,6 +253,15 @@ const server = http.createServer((rq, rs) => {
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const port = server.address().port
+// GitHub's signed storage for job logs and artifacts: another origin, which must never see the login
+const blobSeen = []
+const blob = http.createServer((rq, rs) => {
+  blobSeen.push({ url: rq.url, auth: rq.headers.authorization, pt: rq.headers['private-token'] })
+  rs.writeHead(200, { 'Content-Type': 'text/plain' })
+  rs.end('building\nerror: boom\n')
+})
+await new Promise((r) => blob.listen(0, '127.0.0.1', r))
+const blobPort = blob.address().port
 // Only this host has a login. Otherwise the implied GitHub inbox returns the same PR URL under a different host.
 if (!CLI) fs.appendFileSync(gcfg, `[credential "http://127.0.0.1:${port}"]\n\thelper = "!f() { echo username=u; echo password=TESTTOKEN; }; f"\n`)
 process.env.GITX_API_BASE = KIND === 'github' ? `http://127.0.0.1:${port}` : KIND === 'bitbucket' ? `http://127.0.0.1:${port}/2.0` : `http://127.0.0.1:${port}/api/v4`
@@ -731,6 +741,11 @@ try {
       const sent = []
       for (const [o, a] of four) sent.push(await op(o, { ...a, project: PROJ }).then(() => 'ok', (e) => e.message))
       ok(sent.every((x) => x === 'ok') && log.some((x) => x.method === 'POST'), 'list, jobs, log and retry with the remote\'s own project are sent', JSON.stringify([sent, log.map((x) => x.method + ' ' + x.url)]))
+    }
+    if (KIND === 'github') {
+      blobSeen.length = 0
+      const text = await op('jobLog', { id: 9, project: PROJ }).catch((e) => ({ failed: e.message }))
+      ok(JSON.stringify(text).includes('error: boom') && blobSeen.length === 1 && !blobSeen[0].auth && !blobSeen[0].pt, 'github job log: the redirect to signed storage on another origin is followed, without the login', JSON.stringify([text, blobSeen]))
     }
     const one = await op('pipeline', { id: ids.only, project: PROJ }).catch((e) => ({ failed: e.message }))
     ok(String(one.item?.id) === String(ids.only) && one.item?.state === 'passed' && one.project?.path === PROJ.path, 'pipeline reads a run that is no longer in the recent list', JSON.stringify(one))

@@ -46,8 +46,14 @@ process.stdin.on('end', () => {
   }
   // while claude-old / codex-old exists: an older version that refuses the first locked option it does not know
   // claude-older: one that does not know --setting-sources either (which Git Control may not do without)
-  const OLD = { claude: has('claude-older') ? ['--setting-sources', '--tools'] : ['--tools', '--disable-slash-commands'], codex: has('codex-older') ? ['--sandbox'] : ['--ignore-rules'] }
-  const unknown = (has(`${agent}-old`) || has(`${agent}-older`)) && OLD[agent].find((f) => args.includes(f))
+  // claude-notools: one that does not know --tools (not run with its tools on: "update")
+  const OLD = { claude: has('claude-older') ? ['--setting-sources', '--tools'] : has('claude-notools') ? ['--tools'] : ['--disable-slash-commands'], codex: has('codex-older') ? ['--sandbox'] : ['--ignore-rules'] }
+  const unknown = (has(`${agent}-old`) || has(`${agent}-older`) || has(`${agent}-notools`)) && OLD[agent].find((f) => args.includes(f))
+  // codex-echo: Codex prints the prompt to stderr, then the run fails for another reason (exit code 1), as codex exec does
+  if (agent === 'codex' && has('codex-echo')) {
+    process.stderr.write(input + '\nERROR: stream disconnected before completion\n')
+    process.exit(1)
+  }
   if (unknown) {
     process.stderr.write(agent === 'claude' ? `error: unknown option '${unknown}'\n` : `error: unexpected argument '${unknown}' found\n\nUsage: codex exec [OPTIONS] [PROMPT]\n`)
     process.exit(agent === 'claude' ? 1 : 2)

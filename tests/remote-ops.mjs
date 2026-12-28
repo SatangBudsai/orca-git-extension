@@ -657,7 +657,8 @@ try {
     fs.writeFileSync(victim, 'keep\n')
     for (const f of ['Git.control', '.gitignore']) fs.rmSync(path.join(dir, f), { force: true }), fs.symlinkSync(victim, path.join(dir, f))
     const tabErr = await handlers['tab.open']({ repo: r }).then(() => null, (e) => e)
-    ok(tabErr && fs.readFileSync(victim, 'utf8') === 'keep\n', `Git.control symlink not written through (${where})`, tabErr?.message)
+    // a link is not a tab file Git Control made: left as it is, and the tab opens from .git-control/ instead
+    ok(fs.readFileSync(victim, 'utf8') === 'keep\n' && fs.lstatSync(path.join(dir, 'Git.control')).isSymbolicLink() && (tabErr || fs.existsSync(path.join(dir, '.git-control', 'Git.control'))), `Git.control symlink not written through (${where})`, tabErr?.message)
     const ignErr = await op('ignore', { pattern: '*.log' }, r).then(() => null, (e) => e)
     ok(ignErr && /symbolic link/.test(ignErr.message) && fs.readFileSync(victim, 'utf8') === 'keep\n', `.gitignore symlink not written through (${where})`, ignErr?.message)
     for (const f of ['Git.control', '.gitignore']) fs.rmSync(path.join(dir, f), { force: true })
@@ -816,7 +817,8 @@ try {
   ok(!after.servers.some((x) => x.id === 'office-alias') && !after.repos.length, 'removed server and its projects are gone', JSON.stringify(after))
 
   // a merge request of a repository on a server: its detail, line comments and queued merges use the
-  // sign-in saved on that server, which the desktop does not have
+  // sign-in saved on that server, which the desktop does not have. Over https only (the stand-in service answers
+  // plain http through the test-only API base): over http the server's login is never sent from this computer
   {
     const tokens = new Set(['server-token'])
     const seen = [] // each request of the stand-in service: { method, path, token }
@@ -847,21 +849,22 @@ try {
     const merged = new Set()
     await new Promise((r) => service.listen(0, '127.0.0.1', r))
     const host = `127.0.0.1:${service.address().port}`
-    const item = (number) => ({ provider: 'gitlab', host, protocol: 'http', number, projectId: 42, repo: 'group/proj', title: `Server MR ${number}`, url: `http://${host}/group/proj/-/merge_requests/${number}` })
+    const item = (number) => ({ provider: 'gitlab', host, protocol: 'https', number, projectId: 42, repo: 'group/proj', title: `Server MR ${number}`, url: `https://${host}/group/proj/-/merge_requests/${number}` })
     const until = async (f) => {
       for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 50))
       return f()
     }
     const puts = (n) => seen.filter((x) => x.method === 'PUT' && x.path.endsWith(`/merge_requests/${n}/merge`)).map((x) => x.token)
     // from here on the server has its own Git config with a login for the service; the desktop's has none
-    fs.writeFileSync(path.join(W, 'home', '.gitconfig'), `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[credential "http://${host}"]\n\thelper = "!f() { echo username=u; echo password=server-token; }; f"\n`)
+    fs.writeFileSync(path.join(W, 'home', '.gitconfig'), `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[credential "https://${host}"]\n\thelper = "!f() { echo username=u; echo password=server-token; }; f"\n`)
+    process.env.GITX_API_BASE = `http://${host}/api/v4`
     try {
       const d = await handlers['reviews.detail']({ ...item(3), locator: R }).catch((e) => e)
       ok(d?.title === 'Server MR 3' && seen.some((x) => x.token === 'server-token' && x.path.endsWith('/merge_requests/3')), "detail of a merge request uses the server's sign-in", d?.message || JSON.stringify(seen))
       const lc = await handlers['reviews.lineComment']({ item: item(3), locator: R, path: 'a', line: 1, side: 'new', body: 'x' }).catch((e) => e)
       ok(lc?.ok && seen.some((x) => x.method === 'POST' && x.path.endsWith('/merge_requests/3/discussions') && x.token === 'server-token'), "line comment uses the server's sign-in", lc?.message || JSON.stringify(seen))
       // two merge requests of one project queued from two machines: each is merged with the sign-in of the machine that queued it
-      fs.appendFileSync(gcfg, `[credential "http://${host}"]\n\thelper = "!f() { echo username=u; echo password=desktop-token; }; f"\n`)
+      fs.appendFileSync(gcfg, `[credential "https://${host}"]\n\thelper = "!f() { echo username=u; echo password=desktop-token; }; f"\n`)
       tokens.add('desktop-token')
       gate = new Promise((r) => (release = r))
       await handlers['reviews.queue']({ items: [item(4)], approve: false })
@@ -881,7 +884,12 @@ try {
       await handlers['reviews.detail']({ ...item(3), locator: R }).catch(() => null) // refused with the old token
       const again = await handlers['reviews.detail']({ ...item(3), locator: R }).catch((e) => e)
       ok(again?.title === 'Server MR 3', 'a refused saved login is asked for again', again?.message)
+      // the server's remote is http://127.0.0.1: that address means the server, but the request would leave from here
+      const n0 = seen.length
+      const plain = await handlers['reviews.detail']({ ...item(3), protocol: 'http', url: `http://${host}/group/proj/-/merge_requests/3`, locator: R }).catch((e) => e)
+      ok(plain?.data?.kind === 'http-server-local' && seen.length === n0, 'an http loopback address of a project on a server: nothing is sent from this computer, and it says why', JSON.stringify([plain?.message, plain?.data, seen.slice(n0)]))
     } finally {
+      delete process.env.GITX_API_BASE
       service.close()
     }
   }

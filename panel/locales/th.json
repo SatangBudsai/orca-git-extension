@@ -1666,5 +1666,11 @@
   "{model} (not in the list)": "{model} (ไม่อยู่ในรายการ)",
   "Use the agent default": "ใช้ค่าเริ่มต้นของ agent",
   "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "Model ID ใช้ได้เฉพาะตัวอักษร ตัวเลข และ . _ - / : @ ห้ามขึ้นต้นด้วย - และยาวไม่เกิน 100 ตัวอักษร",
-  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "Model {model} ใช้ไม่ได้กับ {agent} ในบัญชีนี้ เลือก \"ค่าเริ่มต้นของ agent\" ที่ Model หรือเลือก model อื่น"
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "Model {model} ใช้ไม่ได้กับ {agent} ในบัญชีนี้ เลือก \"ค่าเริ่มต้นของ agent\" ที่ Model หรือเลือก model อื่น",
+  "{host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.": "{host} ใช้ http ไม่ใช่ https ข้อมูลล็อกอิน Git ที่บันทึกไว้จึงจะถูกส่งโดยไม่เข้ารหัส Git Control จะส่งไปที่นั่นหลังจากคุณอนุญาตสำหรับเซิร์ฟเวอร์นี้เท่านั้น",
+  "{host} is an http address on the server, and Git Control would send the request from this computer, where {name} is this computer and not the server. The saved Git login is not sent there. Use the server's https address for the remote, or open the merge requests in the browser.": "{host} เป็นที่อยู่ http บนเซิร์ฟเวอร์ แต่ Git Control จะส่งคำขอจากคอมพิวเตอร์เครื่องนี้ ซึ่ง {name} หมายถึงคอมพิวเตอร์เครื่องนี้ ไม่ใช่เซิร์ฟเวอร์ จึงไม่ส่งข้อมูลล็อกอิน Git ที่บันทึกไว้ไปที่นั่น ใช้ที่อยู่ https ของเซิร์ฟเวอร์สำหรับรีโมต หรือเปิด merge request ในเบราว์เซอร์",
+  "The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.": "ตอนนี้ข้อมูลล็อกอิน Git ที่บันทึกไว้จะถูกส่งไปยัง {host} ผ่าน http คุณยกเลิกได้ในแท็บ MR / PR",
+  "Allow http for {host}": "อนุญาต http สำหรับ {host}",
+  "{host} uses http: your saved Git login goes there unencrypted, as you allowed.": "{host} ใช้ http: ข้อมูลล็อกอิน Git ที่บันทึกไว้ถูกส่งไปโดยไม่เข้ารหัส ตามที่คุณอนุญาต",
+  "Stop sending it": "หยุดส่ง"
 }

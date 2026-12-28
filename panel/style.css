@@ -2174,8 +2174,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .mr-target-ref .combo { flex: 1; min-width: 0; }
 .mr-route .combo > input { height: 28px; min-height: 0; font-weight: 600; }
 
-/* =====================================================================
-   Minimal look, round 2 (last, so these win): fewer boxes.
+/* ==============================================================   Minimal look, round 2 (last, so these win): fewer boxes.
    Buttons: one filled primary per view; everything else is text + icon until hover, focus or press.
    Outlines stay only where a control needs one to be recognised (segmented controls, selects, fields).
    ===================================================================== */
@@ -2835,3 +2834,5 @@ html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merg
 /* round 8: a longer word for the operation in progress (Thai, …) goes under the conflict count rather than over the next column */
 .rov-changes { flex-wrap: wrap; row-gap: 2px; min-width: 0; max-width: 100%; }
 .rov-changes > * { white-space: nowrap; }
+=======
+.empty .http-notice { max-width: 560px; text-align: left; }

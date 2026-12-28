@@ -129,7 +129,7 @@ try {
   ok(s.agents?.find((a) => a.id === 'claude')?.available === false, 'claude, installed nowhere: not offered', JSON.stringify(s.agents || s))
   const msg = await said(handlers['ai.commitMessage']({ repo, agent: 'codex' }))
   ok(typeof msg === 'string' && msg.startsWith('Answer from codex'), 'codex answers from where it is installed (a path with spaces and &)', JSON.stringify(msg))
-  ok(runs().some((r) => r.agent === 'codex' && r.args.join(' ') === 'exec --skip-git-repo-check --sandbox read-only --ignore-rules -'), 'codex started with its own arguments', JSON.stringify(runs()))
+  ok(runs().some((r) => r.agent === 'codex' && r.args.join(' ') === 'exec --skip-git-repo-check -c approval_policy=never -c project_root_markers=[] --sandbox read-only --ignore-rules -'), 'codex started with its own arguments', JSON.stringify(runs()))
   const st = await said(handlers['ai.explain']?.({ repo, hash: g(repo, 'rev-parse', 'HEAD'), agent: 'codex' }) ?? Promise.resolve('skip'))
   ok(!st?.error, 'a second agent call works', JSON.stringify(st))
   const missing = await said(handlers['ai.commitMessage']({ repo, agent: 'claude' }))

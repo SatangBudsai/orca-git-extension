@@ -298,6 +298,7 @@ async function request(name, input, timeoutMs = 30000) {
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
     if (typeof e?.message === 'string' && MODEL_REFUSED.test(e.message)) e.modelRefused = true
+    if (typeof e?.message === 'string') e.message = maskLogin(e.message)
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
     if (said != null) {
       e.message = said
@@ -315,6 +316,49 @@ const AHEAD_KEEPS = new Set([
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
 ])
+const httpText = (host) => t('{host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.', { host })
+const httpLocalText = (host, name) => t('{host} is an http address on the server, and Git Control would send the request from this computer, where {name} is this computer and not the server. The saved Git login is not sent there. Use the server\'s https address for the remote, or open the merge requests in the browser.', { host, name })
+/**
+ * The notice for a server that uses http (the worker's `http` answer or an error's data): in plain words why the
+ * saved Git login is not sent, and one button that allows it for this server. `after` runs once it is allowed.
+ * An http address on an SSH server that means the server itself has no button: it is never sent.
+ */
+function httpNotice(n, after) {
+  if (n.kind === 'http-server-local') return h('div', { class: 'setup-problem http-notice' }, icon('alert', 12), h('span', null, httpLocalText(n.host, String(n.host).replace(/:\d+$/, ''))))
+  return h(
+    'div',
+    { class: 'setup-problem http-notice' },
+    icon('alert', 12),
+    h(
+      'div',
+      { class: 'grow' },
+      h('div', null, httpText(n.host)),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn sm',
+          style: { marginTop: '6px' },
+          onClick: async (e) => {
+            e.currentTarget.disabled = true
+            try {
+              await request('forge.httpAllow', { host: n.host, allow: true })
+              toast(t('The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.', { host: n.host }), 'ok', 6000)
+              after?.()
+            } catch (err) {
+              e.currentTarget.disabled = false
+              toast(err.message, 'error')
+            }
+          }
+        },
+        icon('lock', 12),
+        t('Allow http for {host}', { host: n.host })
+      )
+    )
+  )
+}
+/** An error box of a view: its message, with the http notice's button when the error is that one. */
+const errorBox = (e, retry) => h('div', { class: 'empty' }, icon('alert', 28), e?.data?.kind === 'http-login' ? httpNotice(e.data, retry) : h('div', null, e.message))
 /**
  * The worker's own refusals, which answer in English, in the panel's language; null for any other message.
  * The ones that end in a file name are matched by that ending first: the name may hold any text.
@@ -329,6 +373,10 @@ function workerText(m) {
   const end = Object.keys(ends).find((e) => m.endsWith(e) && m.length > e.length)
   if (end) return ends[end](m.slice(0, -end.length))
   if (m === 'The original project cannot be reached') return t('The original project cannot be reached')
+  const http = /^(\S+) uses http, not https, so the saved Git login would travel unencrypted\. Git Control sends it there only after you allow it for this server\.$/.exec(m)
+  if (http) return httpText(http[1])
+  const local = /^(\S+) is an http address on the server, and Git Control would send the request from this computer, where (\S+) is this computer and not the server\./.exec(m)
+  if (local) return httpLocalText(local[1], local[2])
   const refused = MODEL_REFUSED.exec(m)
   if (refused) return t('The model {model} is not available for {agent} with this account. Choose "Agent default" under Model, or another model.', { model: refused[1], agent: refused[2] }) + (refused[3] || '')
   if (m.startsWith('A model ID may hold only')) return t('A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters')
@@ -475,7 +523,10 @@ window.addEventListener(
 /* =========================================================================
    feedback: toasts, dialogs, menus
    ========================================================================= */
+/** Any address in a text with its login hidden, as the worker does (maskLogin in worker/main.mjs). */
+const maskLogin = (text) => String(text).replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@:]*:(?!\d*(?:[/?#\s]|$))[^\s@]*|[^\s/@]+)@/gi, '$1•••@')
 function toast(msg, kind = 'ok', ms, action) {
+  if (typeof msg === 'string') msg = maskLogin(msg)
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
   $('#toasts').append(el)
@@ -7867,14 +7918,14 @@ async function viewSettings() {
         h(
           'div',
           { class: 'cfg-row' },
-          h('div', { style: { minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, r.name), h('div', { class: 'cfg-key', style: { wordBreak: 'break-all' } }, r.fetch)),
+          h('div', { style: { minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, r.name), h('div', { class: 'cfg-key', style: { wordBreak: 'break-all' }, title: r.push && r.push !== r.fetch ? `push: ${maskLogin(r.push)}` : null }, maskLogin(r.fetch))),
           h(
             'div',
             { class: 'row', style: { gap: 0 } },
             /^https?:\/\//.test(r.fetch) || /^git@|^ssh:\/\//.test(r.fetch)
               ? iconBtn('globe', /^https?:/.test(r.fetch) ? t('Switch to SSH') : t('Switch to HTTPS'), async () => {
                   const url = swapProtocol(r.fetch)
-                  if (url && (await confirmBox(t('Use {protocol} for {remote}?', { protocol: /^https?:/.test(url) ? 'HTTPS' : 'SSH', remote: r.name }), url, t('Switch'))))
+                  if (url && (await confirmBox(t('Use {protocol} for {remote}?', { protocol: /^https?:/.test(url) ? 'HTTPS' : 'SSH', remote: r.name }), maskLogin(url), t('Switch'))))
                     run('remoteSetUrl', { name: r.name, url }, { success: t('Remote updated') })
                 })
               : null,
@@ -9247,6 +9298,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     createBtn.title = can ? t('Push and create the {noun} on {service} right here', { noun, service }) : t('Needs {cli}, set up once', { cli: info.tools.cli })
     linkBtn.disabled = createBtn.disabled = !hasPair()
     clear(note)
+    if (!can && info.tools.http) note.append(httpNotice(info.tools.http, () => ((info.tools.via = 'git'), delete info.tools.http, drawButtons())))
     if (can)
       note.append(
         icon('check', 13),
@@ -9767,6 +9819,7 @@ async function viewReviews() {
         { class: 'card setup-card' },
         h('div', { class: 'row' }, icon('globe', 14), h('strong', null, t('Connect {host}', { host: p.host }))),
         p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
+        p.http && httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))),
         h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host })) : p.provider === 'github' ? t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli })),
         h(
           'div',
@@ -9781,6 +9834,21 @@ async function viewReviews() {
       )
     )
   }
+  // a server the saved login goes to over http because the person allowed it: said, with the way to stop it
+  for (const p of data.providers.filter((x) => x.httpAllowed))
+    root.append(
+      h(
+        'div',
+        { class: 'banner http-allowed' },
+        h(
+          'div',
+          { class: 'row' },
+          icon('lock', 14),
+          h('span', { class: 'grow' }, t('{host} uses http: your saved Git login goes there unencrypted, as you allowed.', { host: p.host })),
+          h('button', { class: 'btn sm', onClick: async (e) => ((e.currentTarget.disabled = true), await request('forge.httpAllow', { host: p.host, allow: false }).catch((err) => toast(err.message, 'error')), await loadReviews(true).catch(() => {}), renderView({ force: true })) }, t('Stop sending it'))
+        )
+      )
+    )
   const retryReviews = async (ev) => { ev.currentTarget.disabled = true; await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) }
   for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, e), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
 
@@ -11357,7 +11425,7 @@ function refreshPipes(repo) {
       }
     } catch (e) {
       // no list yet: the tab says why; a list already shown stays, with a toast
-      if (!pipesCache.get(repo)?.data) pipesCache.set(repo, { at: Date.now(), error: e.message })
+      if (!pipesCache.get(repo)?.data) pipesCache.set(repo, { at: Date.now(), error: e.message, http: e?.data?.kind === 'http-login' ? e.data : null })
       else {
         pipesCache.set(repo, { ...pipesCache.get(repo), at: Date.now(), tried: Date.now() }) // not asked again at once
         if (state.tab === 'pipelines' && state.repo === repo) toast(e.message, 'error') // not for a repo left behind
@@ -11379,14 +11447,9 @@ async function viewPipelinesTab() {
   if (!pipesLoading && !c?.error && (!c || (!c.full && Date.now() - (c.tried || 0) > 4000) || Date.now() - c.at > 4000)) refreshPipes(repo)
   if (!c?.data) {
     if (c?.error && !pipesLoading) {
-      {
-        // round 7, item 5: the same banner and card as the MR list
-        const again = () => (pipesCache.delete(repo), renderView({ force: true }))
-        root.append(
-          h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, c.error), h('button', { class: 'btn sm', onClick: again }, t('Try again')), loginHelp(c.error))),
-          h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')), h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again')))
-        )
-      }
+      const again = () => (pipesCache.delete(repo), renderView({ force: true }))
+      // round 9, item 1: one message and one Try again
+      root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), c.http ? httpNotice(c.http, again) : h('div', { class: 'dim' }, c.error), !c.http && loginHelp(c.error), h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again'))))
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -11536,7 +11599,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     } catch (e) {
       if (seq !== showSeq) return
       showSeq++
-      return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+      return append(clear(body), [errorBox(e, () => showList())])
     }
     if (!alive() || seq !== showSeq) return
     listBranch = data.branch || null
@@ -11550,7 +11613,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       } catch (e) {
         if (!alive() || seq !== showSeq) return
         if (sheet.base && e.message === 'not found') return notLoaded('pipeline')
-        if (sheet.base) return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+        if (sheet.base) return append(clear(body), [errorBox(e, () => showList())])
       }
       if (!alive() || seq !== showSeq) return
       if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project }, jobsAsked)
@@ -11606,7 +11669,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       pipeJobsLast.delete(key)
       // the tab's own run, gone since the list was read: not loaded, as for an unknown run
       if (sheet.base && !shown && e.message === 'not found') return notLoaded('pipeline')
-      return append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message))])
+      return append(clear(body), [errorBox(e, () => showList())])
     }
     if (!alive() || seq !== showSeq) return
     pipeJobsLast.set(key, jobs)

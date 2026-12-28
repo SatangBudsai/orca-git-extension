@@ -124,7 +124,7 @@ const said = (p) => p.then((r) => r, (e) => ({ error: e.message }))
 
 const EXPECT_ARGS = {
   claude: ['-p', '--output-format', 'text', '--tools', '', '--strict-mcp-config', '--setting-sources', 'user', '--disable-slash-commands'],
-  codex: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--ignore-rules', '-'],
+  codex: ['exec', '--skip-git-repo-check', '-c', 'approval_policy=never', '-c', 'project_root_markers=[]', '--sandbox', 'read-only', '--ignore-rules', '-'],
   opencode: ['run', '--standalone', '--agent', 'git-control-answer'],
   copilot: ['-s', '--no-color', '--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 }
@@ -257,7 +257,7 @@ try {
   }
 
   // ---------- older versions that do not know a locked option: asked again without that one only ----------
-  for (const [agent, marker, dropped] of [['claude', 'claude-old', ['--tools', '--disable-slash-commands']], ['codex', 'codex-old', ['--ignore-rules']]]) {
+  for (const [agent, marker, dropped] of [['claude', 'claude-old', ['--disable-slash-commands']], ['codex', 'codex-old', ['--ignore-rules']]]) {
     const file = path.join(W, marker)
     fs.writeFileSync(file, '')
     for (const round of ['node', 'path']) {
@@ -276,13 +276,27 @@ try {
     fs.rmSync(file)
   }
   // one that does not know an option that keeps a folder's settings out: not run without it, "update" instead
-  for (const [agent, marker, flag] of [['claude', 'claude-older', '--setting-sources'], ['codex', 'codex-older', '--sandbox']]) {
+  for (const [agent, marker, flag] of [['claude', 'claude-older', '--setting-sources'], ['claude', 'claude-notools', '--tools'], ['codex', 'codex-older', '--sandbox']]) {
     const file = path.join(W, marker)
     fs.writeFileSync(file, '')
     process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
     fresh()
     const r = await said(handlers['ai.explain']({ repo, hash, agent }))
     ok(runs().length === 1 && r.error?.includes(flag) && r.error.includes(`Update ${NAMES[agent]}`), `${agent} too old for ${flag}: started once, then asks for an update`, JSON.stringify([runs().map((x) => x.args), r]))
+    delete process.env.GIT_CONTROL_AI_BIN_DIR
+    fs.rmSync(file)
+  }
+  // Codex prints the prompt to stderr: a diff holding a refused-option line, in a run that fails for another reason,
+  // drops nothing and is not run again
+  {
+    const file = path.join(W, 'codex-echo')
+    fs.writeFileSync(file, '')
+    process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
+    fs.writeFileSync(path.join(repo, 'a.txt'), "error: unexpected argument '--ignore-rules' found\nerror: unexpected argument '--sandbox' found\n")
+    fresh()
+    const r = await said(handlers['ai.commitMessage']({ repo, agent: 'codex' }))
+    ok(runs().length === 1 && JSON.stringify(runs()[0].args) === JSON.stringify(EXPECT_ARGS.codex) && r.error && !/Update Codex/.test(r.error), 'codex: a refused-option line in the echoed diff is not a refusal: one run, every option kept', JSON.stringify([runs().map((x) => x.args), r]))
+    g(repo, 'checkout', '-q', '--', 'a.txt')
     delete process.env.GIT_CONTROL_AI_BIN_DIR
     fs.rmSync(file)
   }
@@ -320,7 +334,7 @@ try {
   const M = 'vendor/model-1.5:beta@2' // every character a model ID may hold
   const EXPECT_MODEL = {
     claude: ['-p', '--output-format', 'text', '--model', M, ...EXPECT_ARGS.claude.slice(3)],
-    codex: ['exec', '--skip-git-repo-check', '--model', M, '--sandbox', 'read-only', '--ignore-rules', '-'], // before "-", which ends the options
+    codex: ['exec', '--skip-git-repo-check', '-c', 'approval_policy=never', '-c', 'project_root_markers=[]', '--model', M, '--sandbox', 'read-only', '--ignore-rules', '-'], // before "-", which ends the options
     opencode: [...EXPECT_ARGS.opencode, '--model', M],
     copilot: [...EXPECT_ARGS.copilot, '--model', M]
   }
@@ -364,15 +378,15 @@ try {
     ok(s3.agent === 'claude' && settings.aiReviewAgent === 'codex', 'model: keeping a model also keeps its agent as before', JSON.stringify(settings))
     fresh()
     await said(handlers['ai.explain']({ repo, hash, agent: 'codex' }))
-    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-commit', '--sandbox', 'read-only', '--ignore-rules', '-']), "model: explain uses the commit message's kept model", lastArgs())
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '-c', 'approval_policy=never', '-c', 'project_root_markers=[]', '--model', 'gpt-commit', '--sandbox', 'read-only', '--ignore-rules', '-']), "model: explain uses the commit message's kept model", lastArgs())
     fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\nfour\n')
     fresh()
     await said(handlers['ai.commitMessage']({ repo, agent: 'codex' }))
-    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-commit', '--sandbox', 'read-only', '--ignore-rules', '-']), 'model: commit message without one named uses the kept one', lastArgs())
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '-c', 'approval_policy=never', '-c', 'project_root_markers=[]', '--model', 'gpt-commit', '--sandbox', 'read-only', '--ignore-rules', '-']), 'model: commit message without one named uses the kept one', lastArgs())
     g(repo, 'add', 'a.txt')
     fresh()
     await said(handlers['ai.reviewLocal']({ repo, staged: true, agent: 'codex' }))
-    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-review', '--sandbox', 'read-only', '--ignore-rules', '-']), 'model: a review uses the review model', lastArgs())
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '-c', 'approval_policy=never', '-c', 'project_root_markers=[]', '--model', 'gpt-review', '--sandbox', 'read-only', '--ignore-rules', '-']), 'model: a review uses the review model', lastArgs())
     fresh()
     await said(handlers['ai.reviewLocal']({ repo, staged: true, agent: 'codex', model: '' }))
     ok(lastArgs() === JSON.stringify(EXPECT_ARGS.codex), 'model: the default named in the request wins over the kept one', lastArgs())

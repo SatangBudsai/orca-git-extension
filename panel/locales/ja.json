@@ -1666,5 +1666,11 @@
   "{model} (not in the list)": "{model}（一覧にありません）",
   "Use the agent default": "エージェントの既定を使う",
   "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "モデル ID に使えるのは英字、数字、. _ - / : @ のみで、- で始めることはできず、100 文字以内です",
-  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "モデル {model} はこのアカウントの {agent} では使えません。「モデル」で「エージェントの既定」か別のモデルを選んでください。"
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "モデル {model} はこのアカウントの {agent} では使えません。「モデル」で「エージェントの既定」か別のモデルを選んでください。",
+  "{host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.": "{host} は https ではなく http を使っているため、保存された Git のログイン情報が暗号化されずに送られます。Git Control は、このサーバーに許可するまで送信しません。",
+  "{host} is an http address on the server, and Git Control would send the request from this computer, where {name} is this computer and not the server. The saved Git login is not sent there. Use the server's https address for the remote, or open the merge requests in the browser.": "{host} はサーバー上の http アドレスですが、Git Control はこのコンピューターからリクエストを送ります。ここでは {name} はサーバーではなくこのコンピューターを指します。保存された Git のログイン情報はそこへ送られません。リモートにはサーバーの https アドレスを使うか、マージリクエストをブラウザーで開いてください。",
+  "The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.": "保存された Git のログイン情報を http で {host} に送るようになりました。MR / PR タブで取り消せます。",
+  "Allow http for {host}": "{host} に http を許可",
+  "{host} uses http: your saved Git login goes there unencrypted, as you allowed.": "{host} は http を使っています: 許可したとおり、保存された Git のログイン情報は暗号化されずに送られます。",
+  "Stop sending it": "送信をやめる"
 }

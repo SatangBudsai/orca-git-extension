@@ -1666,5 +1666,11 @@
   "{model} (not in the list)": "{model} (no está en la lista)",
   "Use the agent default": "Usar el predeterminado del agente",
   "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "Un ID de modelo solo puede tener letras, dígitos y . _ - / : @, no puede empezar por - y tiene como máximo 100 caracteres",
-  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "El modelo {model} no está disponible para {agent} con esta cuenta. Elige \"Predeterminado del agente\" en Modelo, u otro modelo."
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "El modelo {model} no está disponible para {agent} con esta cuenta. Elige \"Predeterminado del agente\" en Modelo, u otro modelo.",
+  "{host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.": "{host} usa http, no https, así que el inicio de sesión guardado de Git viajaría sin cifrar. Git Control solo lo envía allí cuando lo permites para este servidor.",
+  "{host} is an http address on the server, and Git Control would send the request from this computer, where {name} is this computer and not the server. The saved Git login is not sent there. Use the server's https address for the remote, or open the merge requests in the browser.": "{host} es una dirección http en el servidor, y Git Control enviaría la petición desde este equipo, donde {name} es este equipo y no el servidor. El inicio de sesión guardado de Git no se envía allí. Usa la dirección https del servidor para el remoto, o abre las solicitudes de fusión en el navegador.",
+  "The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.": "El inicio de sesión guardado de Git ahora se envía a {host} por http. Puedes retirarlo en la pestaña MR / PR.",
+  "Allow http for {host}": "Permitir http para {host}",
+  "{host} uses http: your saved Git login goes there unencrypted, as you allowed.": "{host} usa http: tu inicio de sesión guardado de Git va allí sin cifrar, como permitiste.",
+  "Stop sending it": "Dejar de enviarlo"
 }

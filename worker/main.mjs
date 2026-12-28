@@ -11,9 +11,16 @@ const BASE_ENV = baseEnv()
 const NET_TIMEOUT = 110_000 // panel requests time out at 120 s
 const LOCAL_TIMEOUT = 30_000
 
+/**
+ * Any address in a text with its login hidden: scheme://user:password@host becomes scheme://•••@host. A password
+ * may hold a "/" (written unescaped): after "user:", everything up to the "@" is the password, unless it is a port
+ * followed by a path (https://host:8080/a@b is a host, a port and a path).
+ */
+export const LOGIN_IN_URL = /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@:]*:(?!\d*(?:[/?#\s]|$))[^\s@]*|[^\s/@]+)@/gi
+export const maskLogin = (text) => String(text).replace(LOGIN_IN_URL, '$1•••@')
 class GitError extends Error {
   constructor(message) {
-    super(message)
+    super(maskLogin(message))
     this.code = 'action_failed'
   }
 }
@@ -48,7 +55,7 @@ function logCmd(args, code, ms, host) {
     else plain.push(args[i])
   }
   args = plain
-  const shown = args.map((a) => (SECRET.test(a) ? a.replace(/=.*/, '=•••') : a))
+  const shown = args.map((a) => maskLogin(SECRET.test(a) ? a.replace(/=.*/, '=•••') : a))
   CMD_LOG.push({ at: Date.now(), host: host || undefined, cmd: 'git ' + shown.map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' '), code, ms })
   if (CMD_LOG.length > 150) CMD_LOG.splice(0, CMD_LOG.length - 150)
 }
@@ -1490,15 +1497,47 @@ const OLD_TAB_FILES = ['.orca-git-graph.gitgraph', 'Git.Control']
  * Keep Git Control tab files (this one and the "untitled.gitgraph" the + menu creates) out of
  * `git status` in every worktree of the repo, through .git/info/exclude: never committed or shared.
  */
-async function ignoreGraphFiles(repo) {
+async function ignoreGraphFiles(repo, { top } = {}) {
+  // the top's Git.control is hidden only while it is ours (or not there): a project's own stays in git status
+  top ??= (await tabFileOwner((await paths(repo)).toplevel, TAB_FILE, true).catch(() => 'theirs')) !== 'theirs'
   const common = await commonDir(repo)
   const P = hpath()
   const exclude = P.join(common, 'info', 'exclude')
-  const cur = await fsx.read(exclude, 'utf8').catch(() => '')
-  const lines = cur.split(/\r?\n/)
-  const add = ['*.gitgraph', TAB_FILE, `/${TAB_DIR}/`].filter((x) => !lines.includes(x))
+  let cur = await fsx.read(exclude, 'utf8').catch(() => '')
+  // only the one at the top: "Git.control" alone (before 0.28.2) also hid a project's own in any folder
+  const old = cur.split(/\r?\n/).includes(TAB_FILE)
+  const lines = cur.split(/\r?\n/).filter((l) => l !== TAB_FILE && (top || l !== `/${TAB_FILE}`))
+  if (old || !top) cur = lines.join('\n')
+  const add = ['*.gitgraph', ...(top ? [`/${TAB_FILE}`] : []), `/${TAB_DIR}/`].filter((x) => !lines.includes(x))
   if (add.length) await fsx.mkdirp(P.dirname(exclude))
-  if (add.length) await fsx.write(exclude, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + (lines.includes('*.gitgraph') ? '' : '# Git Control tabs\n') + add.join('\n') + '\n')
+  const next = add.length ? cur + (cur && !cur.endsWith('\n') ? '\n' : '') + (lines.includes('*.gitgraph') ? '' : '# Git Control tabs\n') + add.join('\n') + '\n' : cur
+  if (next !== (await fsx.read(exclude, 'utf8').catch(() => ''))) await fsx.write(exclude, next)
+}
+
+/**
+ * Whether a file at the top of `top` is one Git Control made, so it may be written over or removed: 'none' (nothing
+ * there), 'ours', or 'theirs'. Ours is a plain file (never a link or a folder) that Git does not track, whose content
+ * is one of the tab files Git Control has written: empty, {"repo"} (before tab files were signed) or {"repo","sig"}.
+ */
+export async function tabFileOwner(top, name, inRepo) {
+  const f = hpath().join(top, name)
+  const kind = await fsx.kind(f)
+  if (!kind) return 'none'
+  if (kind !== 'file') return 'theirs'
+  // icase: one file on a case-insensitive disk, whichever spelling the project tracks
+  if (inRepo && (await git(top, ['ls-files', '--', `:(literal,icase)${name}`])).trim()) return 'theirs'
+  const text = await fsx.read(f, 'utf8').catch(() => null)
+  if (text == null || text.length > 64 * 1024) return 'theirs'
+  if (!text.trim()) return 'ours'
+  let d
+  try {
+    d = JSON.parse(text)
+  } catch {
+    return 'theirs'
+  }
+  const keys = d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d) : null
+  const plain = keys && typeof d.repo === 'string' && keys.every((k) => k === 'repo' || k === 'sig') && (d.sig === undefined || /^[0-9a-f]{64}$/.test(d.sig))
+  return plain ? 'ours' : 'theirs'
 }
 
 /**
@@ -1516,16 +1555,33 @@ async function openGraphTab(repo, { focus = true } = {}) {
     if (currentHost() || !(await reposInside(repo)).children.length) throw e
     top = path.resolve(repo)
   }
-  const file = P.join(top, TAB_FILE)
   // signed, so the tab takes the repository from it. Signed first: when that fails nothing is written or opened,
   // and a file signed earlier stays as it is
   const desc = { repo: toLocator(top) }
   const sig = await signTab(desc)
-  if (await fsx.exists(P.join(top, '.git'))) await ignoreGraphFiles(top) // ignored before the file exists, so it never shows as a change
-  // tab files of earlier versions; removed first, since on Windows and macOS "Git.Control" and
-  // "Git.control" are one file and writing would keep the old spelling
-  const names = await fsx.readdir(top).catch(() => [])
-  for (const old of OLD_TAB_FILES) if (names.includes(old)) await fsx.rm(P.join(top, old)).catch(() => {})
+  const inRepo = !!(await fsx.kind(P.join(top, '.git')))
+  // only a file Git Control made is written over or removed. A project's own Git.control (or one of the old
+  // names) stays as it is: the tab then lives in .git-control/, and Git.control is no longer hidden from git status
+  const owner = await tabFileOwner(top, TAB_FILE, inRepo)
+  let file
+  if (owner !== 'theirs') {
+    file = P.join(top, TAB_FILE)
+    if (inRepo) await ignoreGraphFiles(top, { top: true }) // ignored before the file exists, so it never shows as a change
+    // tab files of earlier versions; removed first, since on Windows and macOS "Git.Control" and
+    // "Git.control" are one file and writing would keep the old spelling
+    const names = await fsx.readdir(top).catch(() => [])
+    for (const old of OLD_TAB_FILES) if (names.includes(old) && (await tabFileOwner(top, old, inRepo)) === 'ours') await fsx.rm(P.join(top, old)).catch(() => {})
+    // still there under the other spelling (theirs): not written through it
+    if ((await tabFileOwner(top, TAB_FILE, inRepo)) === 'theirs') file = null
+  }
+  if (!file) {
+    const dir = P.join(top, TAB_DIR)
+    file = P.join(dir, TAB_FILE)
+    await safeTabDir(top, file, { kind: await fsx.kind(dir), inRepo })
+    if (inRepo) await ignoreGraphFiles(top, { top: false })
+    const there = await fsx.kind(file)
+    if (there && there !== 'file') throw tabFolderError(`${TAB_FILE} in it is not a plain file`)
+  }
   // the tab reads which repository it shows from its file: a locator for one on a remote host
   await fsx.write(file, JSON.stringify({ ...desc, sig }) + '\n')
   await openInOrca(file, top, { focus, what: 'the tab' })
@@ -1613,7 +1669,7 @@ async function verifyTab(desc) {
 }
 /** A readable start of the tab's file name: safe characters only, at most 40 of them. */
 export const tabLabel = (label) =>
-  String(label || 'Tab')
+  maskLogin(String(label || 'Tab'))
     .replace(/[^A-Za-z0-9 ._!#()+,-]/g, '-')
     .replace(/^[. ]+/, '')
     .slice(0, 40)
@@ -1764,7 +1820,7 @@ async function touchTab({ repo, folder, key }) {
 // settings, hooks, instructions or MCP servers a repository carries are loaded, and with its tools off:
 // Claude Code with no built-in tools, no MCP servers and only the user's own settings; Codex in its
 // read-only sandbox without execpolicy rules (Codex has no switch for its shell tool: it can still read
-// files, never write them or reach the network); OpenCode with every permission denied; Copilot with
+// files, never write them or run a networked command; web search the user turned on stays on); OpenCode with every permission denied; Copilot with
 // every tool off. A version that does not know one of these options is asked once more without it.
 const OPENCODE_ANSWER = JSON.stringify({
   agent: { 'git-control-answer': { mode: 'primary', description: 'Answers from its input only, with no tools', permission: { '*': 'deny' } } },
@@ -1776,6 +1832,7 @@ function opencodeRefusedStandalone(stderr) {
   if (/unknown (argument|option|flag)s?:?[^\n]*standalone/i.test(t)) return true
   return /opencode run\b/.test(t) && /--agent\b/.test(t) && /--attach\b/.test(t) && !/standalone/i.test(t)
 }
+const CODEX_FIXED = ['-c', 'approval_policy=never', '-c', 'project_root_markers=[]']
 const COPILOT_NO_TOOLS = ['--available-tools=', '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url', '--deny-tool=memory', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user']
 const AI = {
   claude: {
@@ -1784,17 +1841,24 @@ const AI = {
     // an older Claude Code that refuses one ("unknown option '--tools'") is asked again without that one only;
     // never without the two that keep a folder's settings, hooks and MCP servers out: those mean "update"
     locked: [['--tools', ''], ['--strict-mcp-config'], ['--setting-sources', 'user'], ['--disable-slash-commands']],
-    required: ['--strict-mcp-config', '--setting-sources'],
+    required: ['--tools', '--strict-mcp-config', '--setting-sources'],
+    // commander: "error: unknown option '--tools'" as its first line, exit code 1
+    refusedCode: 1,
     name: 'Claude Code',
     session: (p) => `claude "${p}"`
   },
   // the model and the locked options go before "-" (the prompt on stdin), which ends the options
+  // -c approval_policy=never: no request to leave the sandbox, which an approval reviewer in the user's settings
+  // could grant; -c project_root_markers=[]: the empty folder is the project, never a git repository around it
+  // (a home folder kept in git) whose AGENTS.md and MCP servers would be loaded. Both in every argument list.
   codex: {
     bin: 'codex',
-    args: ['exec', '--skip-git-repo-check', '-'],
-    withModel: (m) => ['exec', '--skip-git-repo-check', '--model', m, '-'],
+    args: ['exec', '--skip-git-repo-check', ...CODEX_FIXED, '-'],
+    withModel: (m) => ['exec', '--skip-git-repo-check', ...CODEX_FIXED, '--model', m, '-'],
     locked: [['--sandbox', 'read-only'], ['--ignore-rules']],
     required: ['--sandbox'],
+    // clap: "error: unexpected argument '--ignore-rules' found" as its first line, exit code 2 (a run that fails is 1)
+    refusedCode: 2,
     name: 'Codex',
     session: (p) => `codex "${p}"`
   },
@@ -1954,10 +2018,15 @@ function argsOf(a, drop = new Set()) {
   const locked = (a.locked || []).filter((o) => !drop.has(o[0])).flat()
   return base.at(-1) === '-' ? [...base.slice(0, -1), ...locked, '-'] : [...base, ...locked]
 }
-/** The locked option an older version refused, from its error (Claude Code: commander; Codex: clap), or null. */
-function refusedOption(a, r) {
-  if (!a.locked || r.code <= 0 || r.stdout.trim()) return null
-  const m = /(?:unknown option|unexpected argument|unrecognized option|unknown argument)[^'"\n]*['"](--[\w-]+)/i.exec(r.stderr.replace(ANSI, ''))
+/**
+ * The locked option an older version refused, or null: only from the program's own error, its exit code for a refused
+ * option (Claude Code: commander, 1; Codex: clap, 2) and the error as the first line it prints. Never from text further
+ * on: Codex prints the prompt (a diff, which may hold any line) to stderr before a run that fails for another reason.
+ */
+export function refusedOption(a, r) {
+  if (!a.locked || r.code !== a.refusedCode || r.stdout.trim()) return null
+  const first = r.stderr.replace(ANSI, '').split(/\r?\n/).find((l) => l.trim()) || ''
+  const m = /^\s*error:\s*(?:unknown option|unexpected argument|unrecognized option|unknown argument)\s+['"](--[\w-]+)['"]/i.exec(first)
   return m && a.locked.some((o) => o[0] === m[1]) ? m[1] : null
 }
 /**
@@ -1982,7 +2051,8 @@ async function askAI(a, prompt, opts) {
   try {
     const prog = await agentProgram(a)
     if (!prog) return { code: -1, stdout: '', stderr: `${a.bin} not found` }
-    const run = (args) => runProc(prog.bin, args, { ...opts, cwd: dir, localCwd: true, env: prog.env, input: prompt })
+    // a login in an address (a remote in a config file of the diff) is not the agent's to read
+    const run = (args) => runProc(prog.bin, args, { ...opts, cwd: dir, localCwd: true, env: prog.env, input: maskLogin(prompt) })
     const drop = new Set()
     let args = argsOf(a)
     let r = await run(args)
@@ -2217,15 +2287,74 @@ function gitCredential(where, cwd) {
       () => null
     )
   // A repository on a remote host: the login git uses there (it pushes from there), else this machine's.
+  // Over http, never the server's login: an http address is read on this computer, where a name such as
+  // localhost or a short host name of the server's network may be another machine (httpBlock)
   const p = currentHost()
-    ? fill(cwd || null).then((c) => c || onHost(null, () => fill(os.homedir())))
+    ? where.protocol === 'http'
+      ? onHost(null, () => fill(os.homedir()))
+      : fill(cwd || null).then((c) => c || onHost(null, () => fill(os.homedir())))
     : fill(cwd || os.homedir())
   const entry = { at: Date.now(), p, ttl: 10 * 60_000 }
   credCache.set(key, entry)
   p.then((c) => c || (entry.ttl = 60_000)) // no login: look again in a minute
   return p
 }
-const hasGitLogin = (where, cwd) => gitCredential(where, cwd).then((c) => !!c, () => false)
+// A saved login is a login Git has, that may also be sent to this server now (httpBlock)
+const hasGitLogin = async (where, cwd) => !(await httpBlock(where)) && (await gitCredential(where, cwd).then((c) => !!c, () => false))
+
+// ---------- a saved login over http ----------
+
+// The servers ("name:port") the person allowed to receive the saved Git login over http, in plugin storage
+const HTTP_KEY = 'httpLogin.v1'
+let httpAllowed = null // Promise<Set>
+const httpServers = () => (httpAllowed ||= storageGet(HTTP_KEY).then((v) => new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.length < 300) : [])))
+/** A server as the http allowance keeps it: lower-case name and port (80 when the address names none). */
+export const httpServer = (where) => `${String(where.hostname).toLowerCase()}:${/:(\d+)$/.exec(where.host)?.[1] || '80'}`
+/** A name that means "this machine": localhost, a .localhost name, 127.x.x.x. */
+export const isLoopback = (name) => /^(localhost|[\w.-]+\.localhost|127(\.\d{1,3}){3})\.?$/i.test(String(name))
+/**
+ * Why the saved Git login is not sent to this server now, or null. Over https always sent. Over http only once
+ * the person allowed this server (its name and port), or to this machine itself for a repository on this machine.
+ * A repository on an SSH server and a loopback http address: never, allowed or not. The address means the server
+ * itself, while the request leaves from this computer and would reach this computer (or, with another name, a
+ * machine of the server's network as this computer resolves it). The server's own login is never read for http at
+ * all (gitCredential): only this computer's, under the same allowance as a local repository.
+ */
+/** Whether requests for this remote go over http: Bitbucket Cloud's and github.com's APIs are https whatever the remote says (apiBase). */
+const overHttp = (where) => where.protocol === 'http' && where.kind !== 'bitbucket' && !(where.kind === 'github' && where.hostname === 'github.com')
+export async function httpBlock(where) {
+  if (!overHttp(where)) return null
+  const host = where.host
+  if (isLoopback(where.hostname)) {
+    if (!currentHost()) return null
+    return { kind: 'http-server-local', host, server: currentHost(), message: `${host} is an http address on the server, and Git Control would send the request from this computer, where ${where.hostname} is this computer and not the server. The saved Git login is not sent there. Use the server's https address for the remote, or open the merge requests in the browser.` }
+  }
+  if ((await httpServers()).has(httpServer(where))) return null
+  return { kind: 'http-login', host, message: `${host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.` }
+}
+/** Allow or stop sending the saved login over http to one server ("name:port" from its host). */
+async function setHttpAllowed({ host, allow } = {}) {
+  const h = String(host || '')
+  if (!/^[\w.-]+(:\d{1,5})?$/.test(h)) throw new GitError('bad host')
+  const key = httpServer({ hostname: h.replace(/:\d+$/, ''), host: h })
+  const set = new Set(await httpServers())
+  if (allow) set.add(key)
+  else set.delete(key)
+  await storageSet(HTTP_KEY, [...set])
+  httpAllowed = Promise.resolve(set)
+  listShared.clear()
+  return { allowed: !!allow, server: key }
+}
+/** The http notice for a server with no gh / glab where Git keeps a login: null when the login may be sent. */
+async function httpNotice(where, cwd) {
+  const b = await httpBlock(where)
+  if (!b) return null
+  // the server's own login is never read for http, so whether it has one is not known: said in any case
+  if (b.kind === 'http-server-local') return b
+  return (await gitCredential(where, cwd).then((c) => !!c, () => false)) ? b : null
+}
+/** An error that carries the http notice, for a view the person opened. */
+const httpError = (b) => Object.assign(new GitError(b.message), { data: b })
 
 function apiBase(where) {
   if (process.env.GITX_API_BASE) return process.env.GITX_API_BASE.replace(/\/+$/, '') // tests only
@@ -2251,25 +2380,54 @@ async function loadFacts() {
 }
 const bbHold = new Map() // Bitbucket host → when its rate limit lifts (ms)
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+/**
+ * fetch with a login header, following redirects by hand (at most 5). The login goes only to the origin of
+ * the first address (scheme, name and port): a redirect elsewhere, or from https down to http, is followed
+ * without it. fetch itself drops Authorization on such a redirect but keeps PRIVATE-TOKEN. GitHub's job logs
+ * and artifacts answer with a redirect to signed storage that needs no login.
+ */
+export async function fetchWithLogin(url, init, auth) {
+  let { method = 'GET', body, headers = {} } = init
+  const origin = new URL(url).origin
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(url, { ...init, method, body, headers: { ...headers, ...(new URL(url).origin === origin ? auth : {}) }, redirect: 'manual' })
+    const to = REDIRECTS.has(res.status) && res.headers.get('location')
+    if (!to) return res
+    res.body?.cancel().catch(() => {})
+    if (hop >= 5) throw new Error('too many redirects')
+    url = new URL(to, url).href
+    if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('redirected to an address that is not http or https')
+    // as browsers do: 303, and 301 / 302 after a POST, go on as a GET without the body
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      method = 'GET'
+      body = undefined
+      const { 'Content-Type': _, ...rest } = headers
+      headers = rest
+    }
+  }
+}
+
 /** Send one authenticated REST request to GitHub, GitLab or Bitbucket with the saved Git login. */
 async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
   // Bitbucket said "too many requests": every call waits until it lifts instead of making it worse
   const hold = bbHold.get(where.host)
   if (hold && hold > Date.now()) throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP 429); it lifts at ${new Date(hold).toLocaleTimeString()}`), { status: 429, resetAt: hold })
+  const blocked = await httpBlock(where)
+  if (blocked) throw httpError(blocked)
   const cred = await gitCredential(where, cwd)
   if (!cred) throw new GitError(`There is no saved Git login for ${where.host}`)
   const send = (auth) =>
-    fetch(apiBase(where) + apiPath, {
+    fetchWithLogin(apiBase(where) + apiPath, {
       method,
       headers: {
-        ...auth,
         Accept: accept || (where.kind === 'github' ? 'application/vnd.github+json' : 'application/json'),
         'User-Agent': 'git-control',
         ...(body ? { 'Content-Type': 'application/json' } : {})
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(60_000)
-    })
+    }, auth)
   try {
     // GitLab: an OAuth token works as Bearer; a personal access token only as PRIVATE-TOKEN. Remember
     // which one this host took, so every later request is one request, not a refused one and a retry.
@@ -2559,7 +2717,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
   const sourceRef = await sourceOn(repo, branch, dest)
   const cli = cliFor(where.kind)
-  const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall()])
+  const toolsP = Promise.all([installed(cli), cliSignedIn(where.kind, where.host), hasGitLogin(where, repo), canInstall(), httpNotice(where, repo)])
   const full = (targetRef === null ? '' : await git(repo, ['log', '--format=%s%x1f%b%x1e', '-50', `${targetRef}..${sourceRef}`], { okCodes: [0, 128] }).catch(() => ''))
     .split('\x1e')
     .map((r) => r.trim())
@@ -2573,10 +2731,10 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   const ahead = upstream ? +(await git(repo, ['rev-list', '--count', `refs/remotes/${upstream}..${sourceRef}`]).catch(() => '1')).trim() : null
   // commits the other way round (target has, source lacks): the person likely meant the reverse
   const reverse = targetRef === null ? 0 : +(await git(repo, ['rev-list', '--count', `${sourceRef}..${targetRef}`], { okCodes: [0, 128] }).catch(() => '0')).trim() || 0
-  const [inst, signedIn, gitLogin, install] = await toolsP
+  const [inst, signedIn, gitLogin, install, http] = await toolsP
   // via: how "Create now" will create it: 'cli' (gh/glab), 'git' (the saved Git login), or null (web page only)
   // Bitbucket: no CLI to install; its "sign in" step saves a token in Git (cli names what to set up)
-  const tools = { cli: setupName(where.kind), installed: cli ? inst : true, signedIn, gitLogin, canInstall: cli ? install : false, via: signedIn ? 'cli' : gitLogin ? 'git' : null }
+  const tools = { cli: setupName(where.kind), installed: cli ? inst : true, signedIn, gitLogin, canInstall: cli ? install : false, via: signedIn ? 'cli' : gitLogin ? 'git' : null, ...(http && !signedIn ? { http } : {}) }
   return { source: branch, sourceRef, oid, target: targetName, ...(targetRef === null ? { targetRef } : {}), remote, upstream: upstream || null, needsPush: hasLocal && (!upstream || ahead > 0), setUpstream: dest.setUpstream, reverse, ...where, commits, defaults, tools, defaultBranch, remoteSource, targets }
 }
 
@@ -2738,6 +2896,8 @@ async function pipeTarget(repo, project) {
   if (!w) throw new GitError(project ? 'The original project cannot be reached' : 'Could not tell where the remote is hosted')
   if (project && (project.provider !== w.kind || project.host !== w.host || project.path !== w.path)) throw new GitError('The original project cannot be reached')
   const via = await viaFor(w, repo)
+  const notice = !via && (await httpNotice(w, repo))
+  if (notice) throw httpError(notice)
   if (!via && w.kind === 'bitbucket') throw new GitError(`Save a Bitbucket API token in Git first (MR / PR tab: Connect ${w.host})`)
   if (!via) throw new GitError(`Sign in to ${w.host} first: ${cliFor(w.kind)}, or a saved Git login with API access`)
   return { w, via }
@@ -4530,7 +4690,11 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
       const cli = cliFor(h.kind)
       const [inst, cliIn] = await Promise.all([installed(cli), cliSignedIn(h.kind, h.host)])
       const login = !cliIn && (await hasGitLogin(h, repo))
-      return { provider: h.kind, host: h.host, cli: setupName(h.kind), installed: cli ? inst : true, signedIn: cliIn || login, via: cliIn ? cli : login ? 'git' : null, canInstall: cli ? await install : false, _h: h }
+      // http: the notice and its Allow button (no gh / glab, and Git has a login it may not send yet);
+      // httpAllowed: sent over http because the person allowed it, with the way to take that back
+      const http = !cliIn && !login ? await httpNotice(h, repo) : null
+      const httpAllowed = login && overHttp(h) && !isLoopback(h.hostname)
+      return { provider: h.kind, host: h.host, cli: setupName(h.kind), installed: cli ? inst : true, signedIn: cliIn || login, via: cliIn ? cli : login ? 'git' : null, canInstall: cli ? await install : false, ...(http ? { http } : {}), ...(httpAllowed ? { httpAllowed: true } : {}), _h: h }
     })
   )).filter((p, _, all) => !(p._h.implied && !p.signedIn && all.length > 1)) // no "Connect github.com" for someone whose repositories are all elsewhere (Bitbucket, GitLab)
   const others = await othersAsked
@@ -4615,6 +4779,8 @@ async function itemTarget(it) {
     w.mr = `projects/${w.projectId}/merge_requests/${+it.number}`
   }
   const via = await viaFor(w, undefined, it.via === 'git' ? 'git' : undefined)
+  const notice = !via && (await httpNotice(w))
+  if (notice) throw httpError(notice)
   if (!via) throw new GitError(w.kind === 'bitbucket' ? `There is no saved Git login for ${host}: save your Bitbucket user name and an API token in Git` : `Neither ${cliFor(w.kind)} nor a saved Git login can reach ${host}`)
   return { w, via }
 }
@@ -6639,6 +6805,7 @@ Click to open Git Control`
   orca.panels.handle('reviews.checkout', (input = {}) => reviewCheckout(orca, input))
   orca.panels.handle('reviews.queue', ({ items = [], approve = true } = {}) => queueMerges(items, { approve }))
   orca.panels.handle('reviews.queueState', () => mergeQueueState())
+  orca.panels.handle('forge.httpAllow', (input = {}) => setHttpAllowed(input))
   orca.panels.handle('reviews.setup', async ({ host, step } = {}) => {
     // same terminal setup as the merge request dialog, for a host instead of a repository
     return runSetup(orca, null, step, host, 'Review inbox setup')

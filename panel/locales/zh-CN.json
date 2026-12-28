@@ -1666,5 +1666,11 @@
   "{model} (not in the list)": "{model}（不在列表中）",
   "Use the agent default": "使用代理默认",
   "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "模型 ID 只能包含字母、数字和 . _ - / : @，不能以 - 开头，最多 100 个字符",
-  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "模型 {model} 对此账户的 {agent} 不可用。请在“模型”中选择“代理默认”或其他模型。"
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "模型 {model} 对此账户的 {agent} 不可用。请在“模型”中选择“代理默认”或其他模型。",
+  "{host} uses http, not https, so the saved Git login would travel unencrypted. Git Control sends it there only after you allow it for this server.": "{host} 使用 http 而不是 https，保存的 Git 登录信息会以未加密的方式传输。只有在你为此服务器允许后，Git Control 才会发送。",
+  "{host} is an http address on the server, and Git Control would send the request from this computer, where {name} is this computer and not the server. The saved Git login is not sent there. Use the server's https address for the remote, or open the merge requests in the browser.": "{host} 是服务器上的 http 地址，但 Git Control 会从这台电脑发出请求，在这里 {name} 指的是这台电脑而不是服务器。因此不会把保存的 Git 登录信息发送过去。请为远程仓库使用服务器的 https 地址，或在浏览器中打开合并请求。",
+  "The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.": "现在会通过 http 把保存的 Git 登录信息发送到 {host}。可以在 MR / PR 标签页中撤销。",
+  "Allow http for {host}": "允许 {host} 使用 http",
+  "{host} uses http: your saved Git login goes there unencrypted, as you allowed.": "{host} 使用 http：按照你的允许，保存的 Git 登录信息以未加密方式发送。",
+  "Stop sending it": "停止发送"
 }

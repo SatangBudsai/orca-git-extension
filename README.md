@@ -266,7 +266,9 @@ cannot make it edit files, run commands or open web pages, and settings, hooks, 
 repository carries (`.claude/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `.codex/`) are not loaded. Your own user
 settings still apply; a model or provider set only in a repository does not, so set it in your user settings or
 pick the model in the AI dialog. Codex has no switch for its shell tool: it runs in its read-only sandbox, where it
-can read files but not change them or reach the network. Resolve with AI opens the agent in a terminal of its own,
+can read files but not change them, and it never asks to leave the sandbox. Its commands have no network there, but
+if your own Codex settings turn on web search (`web_search = "live"`), Codex can still search the web; Claude Code
+starts only with its tools off, and a version too old for that is asked to update. Resolve with AI opens the agent in a terminal of its own,
 with its usual permissions.
 
 ## Languages
@@ -296,11 +298,22 @@ Each language is one file, `panel/locales/<language>.json`, mapping the English 
 Git Control runs `git`, and `gh` / `glab` when present, on your machine (and `git` on your SSH hosts,
 over your own ssh). It talks only to your own
 GitHub, GitLab or Bitbucket hosts (`api.bitbucket.org` for Bitbucket Cloud), with the login Git already uses; the token is never shown, logged or sent
-anywhere else.
+anywhere else. When a host redirects a request to another address, the login goes only to the host it belongs
+to, never along with the redirect and never from https down to http. A host whose remote uses `http://` gets the
+login only after you allow it for that server (one button where its merge requests or pipelines would show; take
+it back in the MR / PR tab), since it would travel unencrypted; `localhost` for a project on your computer needs no
+permission. For a project on an SSH server, the login Git keeps on the server is never sent to an `http://`
+address, and nothing is sent to an `http://localhost` (or `127.x`) address there, since the request leaves from
+your computer, where that name means your computer and not the server. A login written inside an address
+(`https://user:token@host/…`) is hidden in the Git commands list, in messages and in the remotes list, and is
+left out of what goes to an AI agent; the address you edit keeps it.
 
 Merge request descriptions, comments and AI answers are treated as untrusted: their Markdown becomes
 text and plain `https` links, never markup of its own. The files Git Control writes in a working tree
 (`Git.control`, `.gitignore`, the `.git-control/` tab folder) are never written through a symlink a repository commits.
+A `Git.control` at the top of a project is written or removed only when Git Control made it (not tracked, a plain
+file holding one of its tab files); a project's own stays untouched and visible in `git status`, and the tab then
+opens from `.git-control/Git.control`.
 
 ## Development
 
