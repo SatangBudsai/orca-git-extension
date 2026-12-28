@@ -134,6 +134,9 @@ try {
     await page.exposeFunction('__orcaRequest', async (name, input) => {
       const n = name === 'git' ? `git:${input?.op}` : name
       calls.push({ n, input })
+      // DT_SLOW="git:status=1500,git:conflicts=900": slows the named replies, to find what a slow runner reorders
+      const slow = Object.fromEntries((process.env.DT_SLOW || '').split(',').filter(Boolean).map((x) => x.split('=')))
+      if (slow[n] || slow['*']) await sleep(+(slow[n] || slow['*']))
       try {
         return { out: stub.has(n) ? await stub.get(n)(input) : await handlers[name](input) }
       } catch (e) {
@@ -238,10 +241,12 @@ try {
       const o = opens().length
       await until(() => full.page.$(row(file, staged)), `row ${file}`)
       await full.page.click(row(file, staged))
-      await until(() => opens().length > o, `tab for ${file}`).catch(() => {})
+      // a slow Orca answers late: wait for this file's own line, never "the last line" (CI once read the line before)
+      await until(() => opens().slice(o).some((l) => l.includes(`${file} `)), `tab for ${file}`, 20000).catch(() => {})
       const sent = detaches(full.calls).slice(before)
-      const line = opens().at(-1) || ''
-      ok(sent.length === 1 && sent[0].sheet?.kind === kind && sent[0].sheet?.file === file && sent[0].repo === REPO && opens().length === o + 1 && line.includes(file), `tab setting, full tab, ${what} (${file}): one click opens its ${kind} diff in its own tab`, JSON.stringify(sent) + ' ' + line)
+      const mine = opens().slice(o).filter((l) => l.includes(`${file} `))
+      const line = mine[0] || ''
+      ok(sent.length === 1 && sent[0].sheet?.kind === kind && sent[0].sheet?.file === file && sent[0].repo === REPO && mine.length === 1 && line.includes(file), `tab setting, full tab, ${what} (${file}): one click opens its ${kind} diff in its own tab`, JSON.stringify(sent) + ' ' + line)
       await sleep(150)
       ok(!(await paneShows(full.page, file)), `tab setting, full tab, ${what}: the pane does not show it inline`)
     }
@@ -258,9 +263,10 @@ try {
     const filesBefore = tabFiles().length
     const o = opens().length
     await full.page.click(row('a.txt', false))
-    await until(() => opens().length > o, 'reopen').catch(() => {})
+    await until(() => opens().slice(o).some((l) => l.includes('a.txt working ')), 'reopen', 20000).catch(() => {})
     const first = opens().find((l) => l.includes('a.txt working ')) || ''
-    ok(opens().length === o + 1 && opens().at(-1) === first && tabFiles().length === filesBefore, 'a second click on the same file opens the same tab file again and writes no new one', `${opens().at(-1)} vs ${first}; ${filesBefore} -> ${tabFiles().length}`)
+    const again = opens().slice(o).filter((l) => l.includes('a.txt working '))
+    ok(again.length === 1 && again[0] === first && tabFiles().length === filesBefore, 'a second click on the same file opens the same tab file again and writes no new one', `${opens().at(-1)} vs ${first}; ${filesBefore} -> ${tabFiles().length}`)
 
     // a double click, and quick repeated clicks, while Orca is slow: one Detach
     writeFileSync(OPEN_DELAY, '1200')
@@ -269,6 +275,7 @@ try {
     await full.page.click(row('n.txt', false))
     await full.page.click(row('n.txt', false))
     await sleep(2200)
+    await until(() => opens().some((l) => l.includes('n.txt working ')), 'n.txt tab', 20000).catch(() => {})
     ok(detaches(full.calls).length - b === 1, 'a double click and quick repeats on one file send one Detach', String(detaches(full.calls).length - b))
 
     // quick clicks on different files: each opens its own file
@@ -277,9 +284,10 @@ try {
     await full.page.click(row('a.txt', false))
     await full.page.click(row('s.txt', true))
     await full.page.click(row('gone.txt', false))
-    await until(() => opens().length >= o2 + 3, 'three tabs', 10000).catch(() => {})
+    const theirs = (l) => ['a.txt working', 's.txt staged', 'gone.txt working'].some((n) => l.includes(n))
+    await until(() => opens().slice(o2).filter(theirs).length >= 3, 'three tabs', 20000).catch(() => {})
     const three = detaches(full.calls).slice(b).map((d) => `${d.repo}|${d.sheet.kind}|${d.sheet.file}`)
-    const lines = opens().slice(o2)
+    const lines = opens().slice(o2).filter(theirs)
     ok(JSON.stringify(three) === JSON.stringify([`${REPO}|worktree|a.txt`, `${REPO}|index|s.txt`, `${REPO}|worktree|gone.txt`]), 'quick clicks on three files send each file, in the selected repository', JSON.stringify(three))
     ok(lines.length === 3 && ['a.txt working', 's.txt staged', 'gone.txt working'].every((n) => lines.some((l) => l.includes(n))), 'each of the three quick clicks opens its own tab', lines.join(' | '))
     rmSync(OPEN_DELAY)

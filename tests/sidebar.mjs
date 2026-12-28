@@ -1241,7 +1241,7 @@ try {
     await until(() => page.evaluate(() => {
       const item = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim().startsWith('merge-me'))
       if (item) return item.click(), true
-      if (!document.querySelector('.menu')) document.querySelector('#branchLine .branch-chip:enabled')?.click()
+      if (!document.querySelector('.menu')) document.querySelector('#branchLine .branch-chip:not([aria-disabled="true"])')?.click()
       return false
     }), 'merge-me in the branch menu')
     await submitDialog('Checkout merge-me')
@@ -1636,16 +1636,16 @@ try {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => heldState.refs === 'asked' && page.$('#main textarea'), 'Changes before refs')
-      if (!await page.$('.branch-chip:disabled')) throw new Error('branch picker active without refs')
+      if (!await page.$('.branch-chip[aria-disabled="true"]')) throw new Error('branch picker active without refs')
       await page.evaluate(() => { window.draftBox = document.querySelector('#main textarea') })
       release()
-      await until(() => page.$('.branch-chip:enabled'), 'branch picker ready')
+      await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'branch picker ready')
       if (!await page.evaluate(() => window.draftBox === document.querySelector('#main textarea'))) throw new Error('refs replaced Changes')
 
       const late = gate('refs', repo)
       try {
         await refresh()
-        await until(() => heldState.refs === 'asked' && page.$('.branch-chip:disabled'), 'app refs held')
+        await until(() => heldState.refs === 'asked' && page.$('.branch-chip[aria-disabled="true"]'), 'app refs held')
         handlers.git = (input) => {
           if (input.repo === repo2 && input.op === 'status') reads.push(input.args?.fresh)
           return git(input)
@@ -1654,14 +1654,14 @@ try {
         focusedRepo = repo2
         await refresh()
         await until(() => reads.length && heldState.refs === 'asked' && page.evaluate(() =>
-          document.querySelector('#repoName').textContent === 'other' && document.querySelector('.branch-chip')?.disabled), 'fresh status on first visit')
+          document.querySelector('#repoName').textContent === 'other' && document.querySelector('.branch-chip')?.getAttribute('aria-disabled') === 'true'), 'fresh status on first visit')
         if (reads[0] !== true) throw new Error('Refresh used speculative status')
         late()
         await until(() => late.answered, 'old refs returned')
         await new Promise((r) => setTimeout(r, 150))
-        if (!await page.$('.branch-chip:disabled')) throw new Error('old refs enabled the new picker')
+        if (!await page.$('.branch-chip[aria-disabled="true"]')) throw new Error('old refs enabled the new picker')
         other()
-        await until(() => page.$('.branch-chip:enabled'), 'new picker ready')
+        await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'new picker ready')
       } finally {
         late()
       }
@@ -1685,7 +1685,7 @@ try {
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('.branch-chip:enabled'), 'ambiguous branch ready')
+      await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'ambiguous branch ready')
       await visitTab('History')
       await until(() => page.$('#main .commit-row .current[data-ref="heads/main"]'), 'disambiguated HEAD')
       await visitTab('Branches')
@@ -1733,7 +1733,7 @@ try {
     handlers.git = (input) => (input.op === 'merge' ? (merges.push(input.args.ref), '') : git(input))
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+      await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'panel ready')
       await visitTab('History')
       for (const [ref, kind, at] of [['remotes/origin/twin', 'remote', 'HEAD~2'], ['heads/origin/twin', 'branch', 'HEAD~1']]) {
         const label = `#main .commit-row [data-ref="${ref}"][data-kind="${kind}"][data-drop-ref="${ref}"]`
@@ -1752,7 +1752,7 @@ try {
       handlers.git = (input) => (['checkout', 'merge'].includes(input.op) ? (asked.push([input.op, input.args.ref, !!input.args.track].join(' ')), input.op === 'merge' ? '' : git(input)) : git(input))
       const dropTopic = async () => {
         await page.reload({ waitUntil: 'domcontentloaded' })
-        await until(() => page.$('.branch-chip:enabled'), 'panel ready again')
+        await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'panel ready again')
         await visitTab('History')
         await until(async () => (await page.$('#main [data-drag-ref="topic"]')) && page.$('#main [data-drop-ref="remotes/origin/twin"]'), 'both labels')
         await page.evaluate(() => {
@@ -1789,7 +1789,7 @@ try {
   }))
   await step('Amend: the last message, read late, never replaces what was typed meanwhile', () => withPreview(async () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'panel ready')
     await visitTab('Changes')
     await until(() => page.$('.commit-box textarea'), 'commit box')
     const amend = () => until(() => page.evaluate(() => {
@@ -1841,7 +1841,7 @@ try {
   }, { pinned: false }))
   await step('Settings shows loading rows at once when Git takes a while', () => withPreview(async () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await until(() => page.$('.branch-chip:enabled'), 'panel ready')
+    await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'panel ready')
     await visitTab('History')
     await until(() => page.$('#main .commit-row'), 'history')
     const go = gate('configList', repo)
@@ -1872,7 +1872,7 @@ try {
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => retries === 1 && reads === 3 && page.$('.branch-chip:disabled'), 'mismatched commit rejected')
+      await until(() => retries === 1 && reads === 3 && page.$('.branch-chip[aria-disabled="true"]'), 'mismatched commit rejected')
       const before = polls
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await until(() => polls > before, 'unchanged status poll')
@@ -1910,7 +1910,7 @@ try {
       await visitTab('History')
       release()
       await until(() => page.$eval('#main .empty', (el) => el.textContent.includes('Could not read this repository')), 'History read error', 2500)
-      if (reads !== 2 || await page.$('#main .commit-row, .branch-chip:enabled')) throw new Error('unbounded retry or live controls without refs')
+      if (reads !== 2 || await page.$('#main .commit-row, .branch-chip:not([aria-disabled="true"])')) throw new Error('unbounded retry or live controls without refs')
     } finally {
       release()
       handlers.git = git
@@ -1935,7 +1935,7 @@ try {
       await visitTab('Branches')
       await until(() => page.$('#main .item.current[data-drag-ref="main"]'), 'new current branch', 2500)
       if (statuses.length !== 2 || !statuses[1] || refs.length !== 2 || !refs[1] ||
-          !await page.$eval('.branch-chip:enabled', (el) => el.textContent.includes('main'))) throw new Error('expected one fresh refs and status retry')
+          !await page.$eval('.branch-chip:not([aria-disabled="true"])', (el) => el.textContent.includes('main'))) throw new Error('expected one fresh refs and status retry')
     } finally {
       handlers.git = git
     }
@@ -1956,11 +1956,11 @@ try {
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => retries === 1 && page.$('.branch-chip:disabled'), 'failed status catch-up')
+      await until(() => retries === 1 && page.$('.branch-chip[aria-disabled="true"]'), 'failed status catch-up')
       if (reads !== 2) throw new Error('unexpected refs retry before poll')
       const before = polls
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-      await until(() => polls > before && page.$('.branch-chip:enabled'), 'next poll installed refs', 2500)
+      await until(() => polls > before && page.$('.branch-chip:not([aria-disabled="true"])'), 'next poll installed refs', 2500)
       if (reads !== 3 || retries !== 1) throw new Error('expected one new refs read on poll')
     } finally {
       handlers.git = git
@@ -1977,7 +1977,7 @@ try {
     }
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('.branch-chip:enabled'), 'first repository ready')
+      await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'first repository ready')
       await visitTab('History')
       await until(() => page.$('#main .commit-row'), 'first History')
       await visitTab('Changes')
@@ -1985,7 +1985,7 @@ try {
       focusedRepo = repo2
       await refresh()
       await until(() => page.evaluate(() => document.querySelector('#repoName').textContent === 'other' &&
-        !!document.querySelector('.branch-chip:enabled')), 'other repository ready')
+        !!document.querySelector('.branch-chip:not([aria-disabled="true"])')), 'other repository ready')
       await visitTab('Reflog')
       await until(() => page.$('#main .item .rk'), 'reflog ready')
       await page.click('#main .item .rk')
@@ -2021,7 +2021,7 @@ try {
       }
       try {
         await page.reload({ waitUntil: 'domcontentloaded' })
-        await until(() => page.$('.branch-chip:enabled'), 'picker recovered')
+        await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'picker recovered')
         if (reads.length !== 2 || !reads[1]) throw new Error('expected one fresh refs retry')
         await visitTab('Branches')
         await until(() => page.$('#main [data-drag-ref="main"]'), 'branches ready')
@@ -2044,9 +2044,9 @@ try {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(() => logs && page.$('#main textarea'), 'History read ahead while Changes remains usable')
-      if (reads !== 2 || !await page.$('.branch-chip:disabled')) throw new Error('unexpected refs retry count or picker state')
+      if (reads !== 2 || !await page.$('.branch-chip[aria-disabled="true"]')) throw new Error('unexpected refs retry count or picker state')
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-      await until(() => page.$('.branch-chip:enabled'), 'unchanged poll recovered refs', 2500)
+      await until(() => page.$('.branch-chip:not([aria-disabled="true"])'), 'unchanged poll recovered refs', 2500)
       await visitTab('History')
       await until(() => page.$('#main .commit-row'), 'warmed History')
       if (reads !== 3 || logs !== 1) throw new Error(`History did not reuse the recovered refs and first page: refs ${reads}, log ${logs}`)
@@ -3791,7 +3791,7 @@ try {
       await refresh()
       await until(() => heldState.refs === 'asked' && page.$('#side[inert] [data-drag-ref="old/0"]'), 'inert old sidebar')
       if (!await page.$('#main .view[inert] .commit-row')) throw new Error('old graph still active')
-      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || !await page.$('.branch-chip:disabled')) throw new Error('sidebar jumped or picker stayed active')
+      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || !await page.$('.branch-chip[aria-disabled="true"]')) throw new Error('sidebar jumped or picker stayed active')
       release()
       await until(() => page.$('#side:not([inert]) [data-drag-ref="new/0"]'), 'live new sidebar')
       if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || await page.$('#side [data-drag-ref="old/0"]')) throw new Error('scroll or branch replacement lost')

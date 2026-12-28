@@ -297,7 +297,7 @@ try {
   refsAsked = 0
   await page.$eval('[title="Refresh"]', (b) => b.click())
   await until(async () => refsAsked > 0 || (await page.$eval('[title="Refresh"]', (b) => b.click()), await sleep(700), refsAsked > 0), 'the refs read again')
-  await until(() => page.$eval('.branch-chip', (b) => b.disabled), 'the panel waits for the refs (actions on refs off)')
+  await until(() => page.$eval('.branch-chip', (b) => b.getAttribute('aria-disabled') === 'true'), 'the panel waits for the refs (actions on refs off)')
   t0 = Date.now()
   await openDialog()
   const slowOpen = Date.now() - t0
@@ -315,14 +315,14 @@ try {
   await create('while-slow')
   ok(at('while-slow') === c1, 'slow refs: created from the typed branch')
 
-  await until(() => page.$eval('.branch-chip', (b) => !b.disabled), 'the refs read after the slow part')
+  await until(() => page.$eval('.branch-chip', (b) => b.getAttribute('aria-disabled') !== 'true'), 'the refs read after the slow part')
   // 6. failing refs (read while the dialog is open, then refused): HEAD only, a typed ref still works
   refsMode = { delay: 1000, fail: true }
   git(repo, 'branch', 'marker-2')
   refsAsked = 0
   await page.$eval('[title="Refresh"]', (b) => b.click())
   await until(async () => refsAsked > 0 || (await page.$eval('[title="Refresh"]', (b) => b.click()), await sleep(700), refsAsked > 0), 'the refs read again')
-  await until(() => page.$eval('.branch-chip', (b) => b.disabled), 'the panel waits for the refs (actions on refs off)')
+  await until(() => page.$eval('.branch-chip', (b) => b.getAttribute('aria-disabled') === 'true'), 'the panel waits for the refs (actions on refs off)')
   await openDialog()
   await setName('while-failing')
   await page.focus(START)

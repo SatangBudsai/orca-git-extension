@@ -63,6 +63,8 @@ export function r7Scan() {
     if (la !== lb) continue // one lies in a layer over the other
     const pa = pinOf(a.e), pb = pinOf(b.e)
     if (pa !== pb) { const p = pa || pb, other = pa ? b.e : a.e; if (p && scrollers(other).some((s) => s.contains(p))) continue } // content passing under a pinned bar
+    // a combo field and its own caret button, drawn inside the field's right padding on purpose
+    if ([a.e, b.e].some((x) => x.matches?.('.combo-caret')) && a.e.parentElement === b.e.parentElement) continue
     // a label and the field it names (the field's own text box lies inside the label's)
     const key = `${name(a.e)} × ${name(b.e)}`
     if (seen.has(key)) continue

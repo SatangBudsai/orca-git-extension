@@ -787,11 +787,14 @@ addEventListener('pointerdown', () => (KBD.on = false), true)
 /** After a choice the focus goes back to the opener, or to the control drawn in its place (same first class). */
 function focusOpener(anchor) {
   const cls = anchor?.classList?.[0]
+  // round 9b, item 3: a waiting branch button (disabled while the refs load) still takes the focus back
+  const take = (el) => el?.focus?.()
+  if (KBD.on && anchor?.isConnected && (document.activeElement === document.body || !document.activeElement)) take(anchor)
   setTimeout(() => {
     const a = document.activeElement
     if (a && a !== document.body && a.isConnected) return
     const to = anchor?.isConnected ? anchor : cls && document.querySelector(`.${CSS.escape(cls)}:not([disabled])`)
-    to?.focus?.()
+    take(to)
   }, 450)
 }
 function menu(anchor, items, parent = null) {
@@ -1720,7 +1723,7 @@ async function tagManyModal(repos, onDone) {
   const box = h(
     'div',
     { class: 'dialog tag-many-dialog', role: 'dialog' },
-    h('div', { class: 'ai-title' }, h('span', { class: 'tm-badge' }, icon('tag', 14)), h('div', null, h('h3', null, repos.length === 1 ? t('Tag {name}', { name: repos[0].name }) : t('Tag {n} repositories', { n: repos.length })), h('p', null, t('Everything is filled in: check the new tag, then create.')))),
+    h('div', { class: 'ai-title' }, h('div', null, h('h3', null, repos.length === 1 ? t('Tag {name}', { name: repos[0].name }) : t('Tag {n} repositories', { n: repos.length })), h('p', null, t('Everything is filled in: check the new tag, then create.')))),
     // the whole choice as one sentence
     h('div', { class: 'tm-sentence' }, t('Create'), patternSel, t('tags on branch'), branchBox, h('span', { class: 'dim tm-fetch-note' }, t('fetched from origin first'))),
     table,
@@ -2606,16 +2609,21 @@ function renderHeader() {
   for (const b of tb.querySelectorAll('button')) if (ops[b.title]) b.dataset.op = ops[b.title]
   paintWorking()
 
-  const bl = clear($('#branchLine'))
-  if (!st) return
+  // round 9b, item 3: the branch button is updated in place (never drawn again), so a keyboard user who switched
+  // branches keeps the focus on it; while the refs load it is aria-disabled (a disabled button would drop the focus)
+  const blEl = $('#branchLine')
+  let chip = blEl.querySelector(':scope > .branch-chip')
+  for (const c of [...blEl.children]) if (c !== chip) c.remove()
+  const bl = blEl
+  if (!st) { if (chip && document.activeElement === chip) chipWait(chip, true); else chip?.remove(); return } // a focused one waits for the status in place
+  const chipName = st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })
+  if (!chip) chip = h('button', { class: 'branch-chip', title: t('Switch branch'), onClick: (e) => { if (e.currentTarget.getAttribute('aria-disabled') !== 'true') quickSwitch(e.currentTarget) } }, icon('branch', 12), h('span', { class: 'ellipsis' }), icon('down', 11))
+  chip.title = t('Switch branch')
+  chipWait(chip, !refsReady)
+  const chipWords = chip.querySelector('.ellipsis')
+  if (chipWords.textContent !== chipName) chipWords.textContent = chipName
+  if (chip.parentElement !== bl) bl.prepend(chip) // never moved once there: moving a node drops its focus
   append(bl, [
-    h(
-      'button',
-      { class: 'branch-chip', title: t('Switch branch'), disabled: !refsReady, onClick: (e) => quickSwitch(e.currentTarget) },
-      icon('branch', 12),
-      h('span', { class: 'ellipsis' }, st.branch || t('detached @ {sha}', { sha: (st.oid || '').slice(0, 7) })),
-      icon('down', 11)
-    ),
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
     !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
     branchMrChip(),
@@ -2928,12 +2936,16 @@ let refreshing = null
 let pendingRefs = null
 // Polls and views reuse this result until the branch, commit or refs change, or the user presses Refresh.
 const mismatchedRefs = Promise.resolve(null)
+/** round 9b, item 3: while the refs load the branch button waits: aria-disabled, never disabled, so it keeps or takes back the focus */
+function chipWait(chip, wait) {
+  if (wait) chip.setAttribute('aria-disabled', 'true'); else chip.removeAttribute('aria-disabled')
+}
 let refsReady = false
 function enableRefActions(ready) {
   refsReady = ready
   if (DETACHED) return
   const chip = $('.branch-chip')
-  if (chip) chip.disabled = !ready
+  if (chip) chipWait(chip, !ready)
   for (const { el } of state.sheets) {
     for (const item of el.querySelectorAll('.commit-detail, .commit-row')) item.inert = !ready
   }
@@ -6710,6 +6722,17 @@ async function commitDetails(hash) {
   return detailCache.get(key)
 }
 
+let inlineBackTop = null, inlineScroller = null
+// the element that scrolls the commit list (#main, or the graph's own list)
+function scrollerOf(el) {
+  for (let e = el?.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e
+  return $('#main')
+}
+function inlineBack() {
+  if (inlineBackTop != null && inlineScroller) inlineScroller.scrollTop = inlineBackTop
+  inlineBackTop = null
+  inlineScroller = null
+}
 function toggleInline(c, row) {
   const H = state.history
   const list = row.parentElement
@@ -6718,6 +6741,7 @@ function toggleInline(c, row) {
   if (H.open === c.hash) {
     H.open = null
     viewMem.set({ open: null })
+    inlineBack()
     return
   }
   H.open = c.hash
@@ -6725,6 +6749,17 @@ function toggleInline(c, row) {
   row.classList.add('selected')
   const el = inlineDetail(c)
   row.after(el)
+  // round 9b, item 2: on a phone the chosen row goes to the top of the list, so the actions and the first files show;
+  // closing puts the list back where it was
+  const main0 = innerWidth <= 820 && scrollerOf(row)
+  if (main0) {
+    if (inlineBackTop == null) (inlineBackTop = main0.scrollTop), (inlineScroller = main0)
+    const m = main0.getBoundingClientRect()
+    const stick = Math.max(m.top, ...[...main0.querySelectorAll('.history-bar, .graph-head')].filter((x) => getComputedStyle(x).position === 'sticky').map((x) => x.getBoundingClientRect().bottom))
+    main0.scrollTop += (row.getBoundingClientRect().top - stick) / ZOOM
+    return
+  }
+  inlineBackTop = null
   // keep the opened details in view without jumping
   requestAnimationFrame(() => {
     const main = $('#main')
@@ -6739,6 +6774,7 @@ function inlineDetail(c) {
     state.history.open = null
     el.previousElementSibling?.classList.remove('selected')
     el.remove()
+    inlineBack()
   }
   const body = h('div', { class: 'inline-body' }, h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span')))
   const el = h(
@@ -9229,7 +9265,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
   const box = h(
     'div',
     { class: 'dialog ai-dialog local-review-dialog', role: 'dialog' },
-    h('div', { class: 'ai-title' }, h('span', { class: 'ai-badge' }, icon('sparkle', 14)), h('div', null, h('h3', null, staged ? t('Review your changes with AI') : t('Review with AI before the merge request')), h('p', null, staged ? t('Before you commit: the staged changes, or every change when nothing is staged') : t('{source} → {target}: the changes the merge request will show', { source: source || state.status?.branch, target })))),
+    h('div', { class: 'ai-title' }, h('div', null, h('h3', null, staged ? t('Review your changes with AI') : t('Review with AI before the merge request')), h('p', null, staged ? t('Before you commit: the staged changes, or every change when nothing is staged') : t('{source} → {target}: the changes the merge request will show', { source: source || state.status?.branch, target })))),
     h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel, note.el), model.el),
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), out),
@@ -13737,7 +13773,7 @@ a11yFix(document.body)
       all.find((e) => d.tip && e.title === d.tip)
     if (same) return same
     if (top) return top.querySelector('.sheet-body .btn.primary:not(:disabled), .sheet-body button:not(:disabled), .sheet-head button:not(:disabled)')
-    const hdr = [...document.querySelectorAll('header button, #toolbar button')].find((e) => visible(e) && ((d.op && e.dataset.op === d.op) || (d.label && e.getAttribute('aria-label') === d.label)))
+    const hdr = [...document.querySelectorAll('header button, #toolbar button')].find((e) => visible(e) && ((d.op && e.dataset.op === d.op) || (d.label && e.getAttribute('aria-label') === d.label) || (d.tip && e.title === d.tip)))
     return hdr || document.querySelector('#tabs .tab[aria-selected="true"]')
   }
   const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected }
@@ -13751,6 +13787,9 @@ a11yFix(document.body)
         if (i < 0) continue
         const [s] = stack.splice(i, 1)
         // a sheet replaced by another one (openSheet swaps them) is not closed: only restore when nothing covers it
+        // round 9b, item 3: a dialog that closed gives the focus back at once (no moment on the page body); a sheet
+        // waits a tick, as it may only be replaced by another one
+        if (n.matches('.overlay')) queueMicrotask(() => { if (!document.querySelector('.overlay') && lost()) find(s.opener)?.focus({ preventScroll: false }) }) // after the dialog helper lifts inert
         setTimeout(() => { if (!n.isConnected) restore(s.opener) }, 0)
       }
     }

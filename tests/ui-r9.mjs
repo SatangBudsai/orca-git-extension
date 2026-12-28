@@ -103,3 +103,30 @@ export function r9Bar() {
   const docked = !!document.querySelector('.sheet.dock')
   return { rows: mids.length, lost, author, docked, w: Math.round(document.querySelector('#main .commit-row').getBoundingClientRect().width) }
 }
+// round 9b, item 1: the merge request page at 1200 px and wider keeps round 8's width: the right column beside the
+// description (not above it), the bar on one row, the list beside it about 360 px
+export function r9MrPage() {
+  const s = document.querySelector('.sheet.mr-detail'); if (!s) return null
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' }
+  const bar = s.querySelector('.mrd-bar')
+  const kids = bar ? [...bar.querySelectorAll(':scope > *, :scope > .mrd-bar-state > *')].filter((e) => !e.classList.contains('mrd-bar-state') && vis(e)) : []
+  const rows = new Set(kids.map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 6) })).size
+  const side = s.querySelector('.mrd-side'), main = s.querySelector('.mrd-main')
+  const beside = !!side && !!main && side.getBoundingClientRect().left >= main.getBoundingClientRect().right - 1
+  const list = Math.round(s.getBoundingClientRect().left - (document.querySelector('#main')?.getBoundingClientRect().left || 0))
+  return { rows, beside, list, items: kids.map((e) => { const r = e.getBoundingClientRect(); return `${e.textContent.trim().slice(0, 30)}@${Math.round(r.left)},${Math.round(r.top)} w${Math.round(r.width)}` }).join(' | '), sw: Math.round(s.getBoundingClientRect().width), mw: main && Math.round(main.getBoundingClientRect().width), ov: getComputedStyle(s.querySelector('.mrd-overview') || s).display }
+}
+// round 9b, item 5: framed neighbours keep a gap: the toolbar's dashed (disabled) buttons 4 px apart (they touched in an
+// empty repository), the Repo Overview filter 8 px above what follows it (it sat on the group's line)
+export function r9Gaps() {
+  const out = []
+  const bs = [...document.querySelectorAll('header .toolbar button')].filter((b) => b.getClientRects().length && getComputedStyle(b).borderStyle === 'dashed').map((b) => b.getBoundingClientRect())
+  for (let i = 1; i < bs.length; i++) { const a = bs[i - 1], b = bs[i]; if (Math.abs(a.top - b.top) < 4 && b.left - a.right < 3.5) out.push(`toolbar buttons ${Math.round(b.left - a.right)} px apart`) }
+  const s = document.querySelector('.rov-search')
+  if (s && s.getClientRects().length) {
+    const wrap = s.closest('.rov-filterbar-wrap') || s.parentElement
+    const below = wrap.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom
+    if (below < 7.5) out.push(`the filter field is ${Math.round(below)} px above the line below it`)
+  }
+  return out
+}

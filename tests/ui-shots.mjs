@@ -6,7 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar } from './ui-r9.mjs'
+import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
@@ -131,7 +131,9 @@ try {
   write('src/search/facets.ts', 'export const facets = []\n\nexport function count(name: string) {\n  return facets.filter((f) => f === name).length\n}\n')
   write('src/search/sort.ts', 'export type Sort = "relevance" | "price-asc" | "price-desc" | "newest"\n')
   // looks like a GitLab project; pushes still go to the local test remote
-  g('remote', 'set-url', 'origin', `https://${process.env.FORGE || 'gitlab'}.example.test/acme/web.git`)
+  // STATE=http (round 9b, item 9): the server is reached over plain http on another machine, not allowed yet, so
+  // every server view shows 0.28.2's http notice instead of sending the login
+  g('remote', 'set-url', 'origin', process.env.STATE === 'http' ? `http://${process.env.FORGE || 'gitlab'}.example.test:8080/acme/web.git` : `https://${process.env.FORGE || 'gitlab'}.example.test/acme/web.git`)
   if (process.env.FORGE) g('config', 'gitcontrol.provider', process.env.FORGE)
   g('remote', 'set-url', '--push', 'origin', origin.replace(/\\/g, '/'))
   g('config', 'credential.helper', '!f() { echo username=kit; echo password=TESTTOKEN; }; f')
@@ -348,6 +350,7 @@ try {
   await page.exposeFunction('__orcaRequest', async (name, input) => {
     const entry = [name === 'git' ? 'git:' + input?.op : name, Date.now()]
     reqLog.push(entry)
+    if (process.env.CHIP_DEBUG && slowState !== null) console.log('REQ', entry[0], JSON.stringify(input || {}).slice(0, 120))
     if (slowState !== null) {
       slowState = (slowState * 1103515245 + 12345) % 2147483648
       await sleep(300 + (slowState % 1701))
@@ -355,7 +358,8 @@ try {
     try {
       return { out: await handlers[name](input) }
     } catch (e) {
-      return { error: e.message }
+      if (process.env.CHIP_DEBUG) console.log('REQERR', name, input?.op, e.message.slice(0, 200))
+      return { error: e.message, data: e.data } // Orca passes an error's data on (the http notice needs it)
     }
   })
   // EMPTY_REPO=1: a fresh repository with no commits, for the empty-repository picture
@@ -376,7 +380,7 @@ try {
       plugin: {
         request: async (name, input) => {
           const r = await window.__orcaRequest(name, input ?? null)
-          if (r.error) throw new Error(r.error)
+          if (r.error) throw Object.assign(new Error(r.error), r.data ? { data: r.data } : {})
           return r.out
         }
       },
@@ -428,7 +432,14 @@ try {
   }
   // a tab by its place, in any language (the Thai Pipelines tab reads "Pipeline")
   const TAB_ID = { Graph: 'history', Commit: 'changes', 'MR / PR': 'reviews', Pipelines: 'pipelines', Worktrees: 'worktrees', Stash: 'stash', Reflog: 'reflog', Settings: 'settings' }
-  const clickTab = (name) => until(() => page.evaluate((id, nm) => { const e = document.querySelector(`#tabs .tab[data-tab="${id}"]`) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.includes(nm)); if (e) e.click(); return !!e }, TAB_ID[name] || '', name), `tab ${name}`)
+  // round 9b, item 6: a tab is pressed the way a person does (a real press moves the focus with it, as el.click() does not)
+  const clickTab = (name) => until(async () => {
+    const e = await page.evaluateHandle((id, nm) => document.querySelector(`#tabs .tab[data-tab="${id}"]`) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.includes(nm)) || null, TAB_ID[name] || '', name)
+    const el = e.asElement(); if (!el) return false
+    const covered = await el.evaluate((x) => { const r = x.getBoundingClientRect(); if (!r.width) return true; x.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const q = x.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !(top && x.contains(top)) })
+    if (covered) await el.evaluate((x) => x.click()); else await el.click()
+    return true
+  }, `tab ${name}`)
   // on a time-out it says what the page showed instead (an intermittent "click Pipelines" on the runners)
   const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`).catch(async (err) => {
     const seen = await page.evaluate((s) => ({ url: location.href, n: document.querySelectorAll(s).length, texts: [...document.querySelectorAll(s)].map((x) => x.textContent.trim().slice(0, 20)).slice(0, 12), overlay: document.querySelector('.overlay')?.innerText.slice(0, 120) || '' }), sel).catch((e) => ({ error: e.message }))
@@ -529,7 +540,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -621,6 +632,8 @@ try {
           // round 9, item 3: the tab rows break at the same tab at every stop of one width
           const rows = await page.evaluate(r9TabRows); if (rows) { tabRowsSeen[rows] ||= []; tabRowsSeen[rows].push(view) }
           // round 9, items 3 and 6: the first commit high enough on a phone, and no graph label past its row
+          { const tf = await page.evaluate(() => { const a = document.activeElement; return a?.matches?.('#tabs .tab:focus-visible') && a.getAttribute('aria-selected') !== 'true' ? a.textContent.trim() : null }); if (tf) fail(`R9-tabfocus ${sizeTag} · ${view}: the focus ring is on ${tf}, not on the open tab`) }
+          { const g = await page.evaluate(r9Gaps); if (g.length) fail(`R9-gap ${sizeTag} · ${view}: ${g.join('; ')}`) }
           if (/^Graph/.test(view)) { const g9 = await page.evaluate(r9Graph); const lim = VW <= 340 ? 315 : VW <= 400 ? 275 : null; if (lim && view.endsWith('no commit selected') && g9.first > lim) fail(`R9-first ${sizeTag} · ${view}: the first commit starts at ${g9.first} px (want ${lim} or less)`); if (g9.cut.length) fail(`R9-label ${sizeTag} · ${view}: ${g9.cut.join('; ')}`) }
         }
         if (pos === 'top') { const sz = await page.evaluate(r9Sizes); for (const [k, m] of Object.entries(sz)) for (const [v, who] of Object.entries(m)) ((sizesSeen[k] ||= {})[v] ||= []).push(view + ': ' + who.slice(0, 3).join(', ')); writeFileSync(path.join(OUT, 'sizes.json'), JSON.stringify(sizesSeen, null, 1)); const sf = r9SizeFaults(sz, await page.evaluate(r9Env)); if (sf.length) fail(`R9-sizes ${sizeTag} · ${view}: ${sf.slice(0, 5).join('; ')}${sf.length > 5 ? ` (+${sf.length - 5})` : ''}`) }
@@ -655,6 +668,20 @@ try {
     await clickText('.commit-row', 'Merge branch')
     await until(() => phone ? page.evaluate(() => document.body.innerText.includes('payment.ts')) : page.$eval('.sheet.dock', (e) => e.textContent.includes('payment')).catch(() => false), 'details')
     await sleep(800)
+    if (phone) {
+      // round 9b, item 2: on a phone the opened details show their actions and at least three files on the first
+      // screen; closing them puts the list back where it was
+      const v = await page.evaluate(() => {
+        const vh = innerHeight, inl = document.querySelector('#main .commit-inline'); if (!inl) return null
+        const inView = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= vh + 1 }
+        return { acts: [...inl.querySelectorAll('.actions-wrap .btn')].filter(inView).length, files: [...inl.querySelectorAll('.item')].filter(inView).length }
+      })
+      const wantFiles = VH >= 800 ? 3 : 1 // three files at 390x844 (the brief); a shorter phone shows at least the first
+      if (!v || v.acts < 3 || v.files < wantFiles) fail(`R9-inline ${sizeTag}: commit details show ${v?.acts ?? 0} actions and ${v?.files ?? 0} files on the first screen (want the actions and ${wantFiles} files)`); else console.log('CHECK ok R9-inline', sizeTag, v.acts, 'actions', v.files, 'files')
+      const back = await page.evaluate(async () => { let m = document.querySelector('#main .commit-row')?.parentElement; while (m && !(m.scrollHeight > m.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(m).overflowY))) m = m.parentElement; m = m || document.querySelector('#main'); document.querySelector('#main .commit-inline .inline-head button[title="Close"], #main .commit-inline .inline-head button[aria-label="Close"]')?.click(); await new Promise((r) => setTimeout(r, 300)); return m.scrollTop })
+      if (back > 2) fail(`R9-inline ${sizeTag}: after closing the details the list stays scrolled (${Math.round(back)} px)`)
+      await clickText('.commit-row', 'Merge branch'); await sleep(800)
+    }
     await stop('Graph, a commit selected')
     await page.keyboard.press('Escape'); await sleep(400)
     await tab('Commit')
@@ -799,6 +826,17 @@ try {
         if (tag === 'signedout' && !/replace the saved login/.test(st.text)) bad.push('does not say how to replace the saved login')
         if (bad.length) (checkFails.push(`R6-24 ${tag}: ${bad.join(', ')}`), console.log('CHECK FAIL R6-24', tag, bad.join(', '))); else console.log('CHECK ok R6-24', tag)
       }
+      if (tag === 'http') {
+        // round 9b, item 9: the http notice of 0.28.2 in the new look, in the Create MR dialog too
+        const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getClientRects().length && /^(Create MR|New merge request)/.test(x.textContent.trim())); b?.click(); return !!b })
+        if (!opened) {
+          await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))
+          await clickText('.menu button', 'Merge request').catch(() => {})
+          await clickText('.menu button', 'feature/search-filters → main').catch(() => {})
+        }
+        await until(() => page.$('.mr-dialog').then(Boolean), 'MR dialog', 8000).then(() => snap('dialog'), () => sfail('R9b-http: the Create MR dialog did not open'))
+        await page.keyboard.press('Escape'); await sleep(400)
+      }
       await tab('Pipelines'); await snap('pipelines')
       await page.click('.tab-repos'); await snap('overview')
     }
@@ -920,7 +958,7 @@ try {
   if (want('panes')) {
     const failP = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     let n = 0
-    for (const [w, hh] of [[1500, 900], [1280, 800], [1024, 768], [820, 900], [390, 844], [320, 700]]) {
+    for (const [w, hh] of [[1500, 900], [1280, 800], [1200, 800], [1024, 768], [820, 900], [390, 844], [320, 700]]) {
       await page.setViewport({ width: w, height: hh, deviceScaleFactor: 1, hasTouch: w <= 820, isMobile: false }); await sleep(600)
       const panes = [
         ['commit details', async () => { await clickTab('Graph'); await sleep(500); await page.evaluate(() => document.querySelectorAll('.commit-row[data-hash]')[2]?.click()) }],
@@ -945,6 +983,24 @@ try {
         if (why.length) failP(`R9-bar ${w} · graph with ${pane} (${sheet}): ${why.join('; ')}`); else console.log('CHECK ok R9-bar', w, pane, sheet, 'graph', b9.w, 'px', b9.docked ? (b9.author ? 'Author shown' : 'Author hidden') : '')
       }
       await page.keyboard.press('Escape'); await sleep(300); await page.keyboard.press('Escape'); await sleep(300); await page.keyboard.press('Escape'); await sleep(300)
+      if (w >= 1200) {
+        // round 9b, item 1: the merge request page keeps its side column and a one-row bar, at the top and scrolled down
+        await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000).catch(() => {})
+        await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((x) => x.textContent.includes('price, brand and stock'))?.click())
+        await until(() => page.$eval('.mr-detail .mrd-thread', (t) => t.textContent.includes('sorted by result count')).catch(() => false), 'mr detail', 8000).catch(() => {})
+        await sleep(800)
+        for (const where of ['top', 'scrolled']) {
+          if (where === 'scrolled') { await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); if (b) b.scrollTop = b.scrollHeight }); await sleep(600) }
+          const m = await page.evaluate(r9MrPage)
+          if (!m) { failP(`R9-mrpage ${w}: the merge request page did not open`); break }
+          const why = []
+          if (m.rows > 1) why.push(`the bar takes ${m.rows} rows`)
+          if (w >= 1500 && !m.beside) why.push('the reviewers column is not beside the description')
+          if (w >= 1500 && (m.list < 300 || m.list > 420)) why.push(`the list beside it is ${m.list} px (want about 360)`)
+          if (why.length) failP(`R9-mrpage ${w} ${where}: ${why.join('; ')} [${m.sw} ${m.mw} ${m.ov}] ${m.items}`); else console.log('CHECK ok R9-mrpage', w, where, 'list', m.list)
+        }
+        await page.keyboard.press('Escape'); await sleep(300); await page.keyboard.press('Escape'); await sleep(300)
+      }
     }
     console.log('PANES measured', n)
   }
@@ -1024,6 +1080,20 @@ try {
           if (!(await inside())) { bad.push(`${key} ×${i + 1} leaves the dialog`); break }
         }
       }
+      // round 9b, item 4: no coloured icon tile in a dialog's title; the footer's buttons sit on even rows, each inside
+      // the dialog and the window, with 12 px or more below the last row
+      const foot = await page.evaluate(() => {
+        const ov = [...document.querySelectorAll('.overlay')].at(-1); const d = ov?.querySelector('.dialog, .palette, [role=dialog]'); if (!d) return null
+        const tile = [...d.querySelectorAll('.ai-title > span, [class*="-badge"]')].filter((e) => e.querySelector('svg') && getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)').length
+        const bs = [...(d.querySelector(':scope > .buttons, .buttons')?.querySelectorAll(':scope > .btn, :scope > button') || [])].filter((b) => b.getClientRects().length)
+        if (!bs.length) return { tile, gap: null }
+        d.scrollTop = d.scrollHeight
+        const db = d.getBoundingClientRect(), low = Math.max(...bs.map((b) => b.getBoundingClientRect().bottom))
+        const out = bs.filter((b) => { const r = b.getBoundingClientRect(); return r.left < db.left - 1 || r.right > db.right + 1 || r.bottom > innerHeight + 1 }).length
+        return { tile, gap: Math.round(db.bottom - low), out }
+      })
+      if (foot?.tile) bad.push('a coloured icon tile in the title')
+      if (foot?.gap != null && (foot.gap < 12 || foot.out)) bad.push(`its buttons: ${foot.out} outside, ${foot.gap} px below the last row (want 12 or more)`)
       if (shotsD) await page.screenshot({ path: path.join(OUT, `dialog-${String(ok + 1).padStart(2, '0')}.png`) })
       await page.keyboard.press('Escape')
       const closed = await until(() => page.$('.overlay').then((o) => !o), `${name} closes`, 4000).then(() => true, () => false)
@@ -1136,6 +1206,61 @@ try {
     if (bad.length) (checkFails.push(`R7-tip: ${bad.join('; ')}`), console.log('CHECK FAIL R7-tip', bad.join('; '))); else console.log('CHECK ok R7-tip tooltips stay away after a click and on touch')
   }
   // ---- round 6, item 27 (ONLY=keys): graph rows and the branch list with the keyboard and a screen reader
+  // ---- round 9b, item 3 (ONLY=chipfocus): switch branches from the keyboard 20 times with every git reply slowed
+  // (300-2000 ms): the focus is sampled every 30 ms and must never fall to the page body; it ends on the branch button
+  if (want('chipfocus')) {
+    const failC = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    await clickTab('Graph'); await sleep(800)
+    slowState = 7
+    let lost = 0, ok = 0
+    if (process.env.CHIP_DEBUG) await page.evaluate(() => {
+      window.__flog = []
+      const note = (what, node) => { const a = document.activeElement; if (a && a !== document.body && node && (node === a || node.contains?.(a))) window.__flog.push(`${what} ${a.className}: ${new Error().stack.split('\n').slice(2, 7).map((l) => l.trim()).join(' < ')}`) }
+      for (const [proto, name] of [[Element.prototype, 'remove'], [Element.prototype, 'replaceWith'], [Element.prototype, 'replaceChildren'], [Node.prototype, 'removeChild'], [Node.prototype, 'replaceChild'], [Node.prototype, 'appendChild'], [Element.prototype, 'append'], [Element.prototype, 'before'], [Element.prototype, 'after'], [Element.prototype, 'prepend']]) {
+        const orig = proto[name]
+        proto[name] = function (...args) { if (name === 'remove' || name === 'replaceWith' || name === 'replaceChildren') note(name, name === 'replaceChildren' ? this : this); else for (const x of args) note(name + '(move)', x instanceof Node ? x : null); if (name === 'removeChild' || name === 'replaceChild') note(name, args.at(-1)); return orig.apply(this, args) }
+      }
+      const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert')
+      Object.defineProperty(HTMLElement.prototype, 'inert', { set(v) { if (v) note('inert', this); d.set.call(this, v) }, get() { return d.get.call(this) } })
+      const dd = Object.getOwnPropertyDescriptor(HTMLButtonElement.prototype, 'disabled')
+      Object.defineProperty(HTMLButtonElement.prototype, 'disabled', { set(v) { if (v) note('disabled', this); dd.set.call(this, v) }, get() { return dd.get.call(this) } })
+      const bl = HTMLElement.prototype.blur; HTMLElement.prototype.blur = function () { note('blur', this); return bl.call(this) }
+      const tc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent'); Object.defineProperty(Node.prototype, 'textContent', { set(v) { note('textContent', this); tc.set.call(this, v) }, get() { return tc.get.call(this) } })
+      const ih = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML'); Object.defineProperty(Element.prototype, 'innerHTML', { set(v) { note('innerHTML', this); ih.set.call(this, v) }, get() { return ih.get.call(this) } })
+    })
+    for (let i = 0; i < (+process.env.CHIP_N || 20); i++) {
+      await until(() => page.$('#branchLine .branch-chip:not([disabled]):not([aria-disabled="true"])'), 'branch button ready', 30000).catch(() => {})
+      const before = await page.$eval('#branchLine .branch-chip .ellipsis', (e) => e.textContent)
+      await page.focus('#branchLine .branch-chip'); await page.keyboard.press('Enter')
+      const opened = await until(() => page.evaluate(() => document.activeElement?.closest('.menu') ? true : null), 'menu takes the focus', 15000).then(() => true, () => false)
+      if (!opened) { failC(`R9-chipfocus switch ${i + 1}: the branch menu did not take the focus (${await page.evaluate(() => [document.activeElement?.outerHTML.slice(0, 120), !!document.querySelector('.menu'), document.querySelector('#branchLine')?.innerHTML.slice(0, 200)].join(' :: '))})`); await page.keyboard.press('Escape'); continue }
+      // go back and forth between two branches the tour repository can switch between, choosing by arrow keys as a person would
+      const target = before === 'main' ? 'feature/search-filters' : 'main'
+      for (let k = 0; k < 12 && await page.evaluate((t) => !(document.activeElement?.textContent || '').trim().startsWith(t), target); k++) await page.keyboard.press('ArrowDown')
+      const picked = await page.evaluate(() => (document.activeElement?.textContent || '').trim() + ' in ' + (document.activeElement?.closest('.menu') ? 'menu' : document.activeElement?.className))
+      await page.keyboard.press('Enter')
+      const end = Date.now() + 40000
+      let where = '', bodyAt = 0, done = false, confirmed = false, last = null; const seen = []
+      while (Date.now() < end) {
+        // the tour's repository has local changes: Checkout with changes asks first, answered from the keyboard
+        if (await page.evaluate(() => !!document.activeElement?.closest('.overlay button.primary'))) { if (!confirmed || Date.now() - confirmed > 1500) { confirmed = Date.now(); await sleep(120); await page.keyboard.press('Enter') } }
+        const f = await page.evaluate((b) => ({ was: (window.__was = document.activeElement === document.body ? window.__was : (document.activeElement?.className || document.activeElement?.tagName) + ':' + (document.activeElement?.textContent || '').trim().slice(0, 30)), body: document.activeElement === document.body || !document.activeElement, chip: document.activeElement?.classList.contains('branch-chip') ?? false, name: document.querySelector('#branchLine .branch-chip .ellipsis')?.textContent, ready: !document.querySelector('#branchLine .branch-chip')?.matches('[disabled],[aria-disabled="true"]') }), before)
+        last = f
+        const ov = await page.evaluate(() => document.querySelector('.overlay')?.textContent.trim().slice(0, 160)); if (ov && !seen.includes(ov)) seen.push(ov)
+        if (f.body && !bodyAt) bodyAt = Date.now()
+        if (!f.body) bodyAt = 0
+        if (bodyAt) { if (process.env.CHIP_DEBUG) console.log('FLOG', (await page.evaluate(() => window.__flog.splice(0))).slice(-6).join('\n   ')); where = `the page body (it was on ${f.was}; overlay ${await page.evaluate(() => !!document.querySelector('.overlay'))}, menu ${await page.evaluate(() => !!document.querySelector('.menu'))})`; break }
+        if (f.name !== before && f.ready && f.chip) { done = true; break }
+        await sleep(30)
+      }
+      // the first switch went through the Checkout-with-changes dialog; its stash may not come back cleanly. Clean the
+      // temporary repository so the other switches are plain ones (the dialog's focus was checked once above)
+      if (i === 0) { for (const a of [['reset', '-q', '--hard'], ['clean', '-qfd'], ['stash', 'clear']]) execFileSync('git', a, { cwd: repo }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500) }
+      if (where) { lost++; failC(`R9-chipfocus switch ${i + 1}: the focus fell to ${where}`) } else if (!done) failC(`R9-chipfocus switch ${i + 1}: the switch did not end on the branch button (${before} -> ${last?.name}, ready ${last?.ready}, focus on the button ${last?.chip}, was ${last?.was}; picked ${picked}; dialogs ${seen.join(' // ')}; ${await page.evaluate(() => [...document.querySelectorAll('.toast, .toasts *')].map((e) => e.textContent.trim()).filter(Boolean).slice(-2).join(' / ').slice(0, 300))})`); else ok++
+    }
+    slowState = null
+    console.log('CHIPFOCUS', ok, 'of 20 kept the focus,', lost, 'lost it')
+  }
   if (want('keys')) {
     const bad = []
     for (const [label, sel] of [['graph', '#main .commit-row[data-hash]'], ['branches', '#side .item']]) {
@@ -1419,7 +1544,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

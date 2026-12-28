@@ -197,10 +197,12 @@ jobs:
               # split from ui-checks (one job has 40 minutes): the Thai tour, the states, and round 9 (dialogs, panes, long branch)
               # round 7: the same tour in Thai at every size; overlaps, drawing, counts, message column and first rows in every state
               for sz in 1500x900 1024x700 390x844 360x780 320x700; do LOCALE=th SIZE=$sz ONLY=tour run "ui-tour-th-$sz" node ui-shots.mjs .. "$shots/ui-tour-th-$sz"; done
-              for st in loading offline signedout bulk gitfail; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
+              for st in loading offline signedout bulk gitfail http; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz ONLY=states run "ui-r7-state-$st-$sz" node ui-shots.mjs .. "$shots/ui-r7-state-$st-$sz"; done; done
               # round 9: every dialog with the keyboard (dark and light), the long branch at the phone widths
               for th in dark light; do THEME=$th ONLY=dialogs run "ui-dialogs-$th" node ui-shots.mjs .. "$shots/ui-dialogs-$th"; done
               for th in dark light; do THEME=$th ONLY=panes run "ui-panes-$th" node ui-shots.mjs .. "$shots/ui-panes-$th"; done
+              # round 9b: 20 branch switches from the keyboard with slow git replies; the focus never falls to the page
+              ONLY=chipfocus run ui-chipfocus node ui-shots.mjs .. "$shots/ui-chipfocus"
               for sz in 390x844 360x780 320x700; do LONG_BRANCH=1 SIZE=$sz ONLY=tour run "ui-long-$sz" node ui-shots.mjs .. "$shots/ui-long-$sz"; done
               ;;
             *)
