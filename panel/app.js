@@ -1896,8 +1896,8 @@ async function viewRepos() {
       cnt('behind', count('behind'), t('to pull'), '', t('{n} commits behind', { n: sum('behind') })),
       cnt('ahead', count('ahead'), t('to push'), '', t('{n} commits ahead', { n: sum('ahead') })),
       cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
-      h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }),
-      ...mrCounts(),
+      // round 8: the separator only stands between two groups (none when the merge request counts are missing)
+      ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrCounts()),
       // Refresh sits on the row of counts once there is one
       refreshBtn,
       // round 7, item 8: on the phone Fetch all and Refresh end the row of counts (the filter row then holds Select all and the search)
@@ -2011,10 +2011,10 @@ async function viewRepos() {
               'span',
               { class: `rov-changes ${r.changes ? 'has' : ''}` },
               r.conflicts ? h('span', { class: 'bad' }, r.conflicts > 1 ? t('{n} conflicts', { n: r.conflicts }) : t('{n} conflict', { n: r.conflicts })) : r.changes ? t('{n} changed', { n: r.changes }) : h('span', { class: 'dim' }, t('clean')),
-              r.state ? h('span', { class: 'pill rv-conflict' }, `${r.state}`) : null
+              r.state ? h('span', { class: 'pill rv-conflict', title: t('A {op} is in progress', { op: opWord(r.state) }) }, opWord(r.state)) : null
             ),
             h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, icon('tag', 10), h('span', { class: 'ellipsis' }, r.tag)) : h('span', { class: 'dim' }, t('no tags'))),
-            h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: r.ci }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), r.ci) : null),
+            h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: ciWord(r.ci) }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), ciWord(r.ci)) : null),
             h(
               'span',
               { class: 'rov-rv' },
@@ -11718,6 +11718,14 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
   showList()
 }
 
+// a CI state in the panel's language (the forge sends English words)
+// the git operation under way, in the panel's language
+function opWord(s) {
+  return { merge: t('merging'), rebase: t('rebasing'), 'cherry-pick': t('cherry-picking'), revert: t('reverting') }[s] || s
+}
+function ciWord(s) {
+  return { passed: t('passed'), failed: t('failed'), running: t('running'), canceled: t('canceled'), pending: t('pending'), skipped: t('skipped') }[s] || s
+}
 function ciBadge() {
   const ci = state.ci
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null

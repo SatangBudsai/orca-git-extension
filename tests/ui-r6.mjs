@@ -171,7 +171,7 @@ export function r6Untranslated() {
     '.side-n', '#side .item', '.rv-label', '.mrd-avatar', '.mrd-person', '.pc-by', '.author', '.cf-name', '.item[data-path]',
     '.sheet-title .mono', '.rv-repo-head > b', '.rv-repo-name', '.rv-repo-chip', '.mr-pill', '.stash-row .ellipsis', '.wt-path', '.wt-branch',
     '.rl-msg', '.rl-ref', '.pipe-log', '.cfg-field input', '.side-chip', '.mrd-ref', '.cmp-file', '.date-float', '.col-date',
-    '[data-hash]', '[data-ref]', '.pipes-src', '.rk', '.idp-title', '.pipe-failed .dim', '.item > .grow.ellipsis', '.item:has(.stash-actions) .ellipsis', '.pipe-stage', '.pipe-job', '.pipe-head', '.rov-group', '.rov-group-head', '.mrd-labels', '.mrd-side .pill', '.sheet.dock .sheet-body', '.reflog', '.rl-row', '.stash-row', '.cfg-identity', '.pp-name', '[data-path]', '.tip', 'option', '.lang-pick', '.menu .hint', '.rov-group-name', '.rv-repo-head', '.commit-inline .inline-head .grow', '.commit-detail .kv > :not(.k):not(.kk)', '.sheet-sub', '.sheet-title .dim'
+    '[data-hash]', '[data-ref]', '.pipes-src', '.rk', '.idp-title', '.pipe-failed .dim', '.item > .grow.ellipsis', '.item:has(.stash-actions) .ellipsis', '.pipe-stage', '.pipe-job', '.pipe-head', '.rov-group', '.rov-group-head', '.mrd-labels', '.mrd-side .pill', '.sheet.dock .sheet-body', '.reflog', '.rl-row', '.stash-row', '.cfg-identity', '.pp-name', '[data-path]:not(.rov-row)', '.tip', 'option', '.lang-pick', '.menu .hint', '.rov-group-name', '.rv-repo-head', '.commit-inline .inline-head .grow', '.commit-detail .kv > :not(.k):not(.kk)', '.sheet-sub', '.sheet-title .dim'
   ].join(', ')
   const out = new Set()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)

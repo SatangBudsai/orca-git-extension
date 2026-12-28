@@ -1770,7 +1770,7 @@ nav.tabs .tab.active > svg { opacity: 1; color: var(--accent); }
 
 /* pipelines tab: columns like GitLab's list */
 .pipe-list { gap: 0 !important; }
-.pc-head, .pipe-list .pipe-row { display: grid !important; grid-template-columns: 128px minmax(200px, 1fr) minmax(150px, 260px) 150px 150px 16px; align-items: center; gap: 12px; }
+.pc-head, .pipe-list .pipe-row { display: grid !important; grid-template-columns: 128px minmax(160px, 1fr) minmax(120px, 260px) minmax(96px, 150px) minmax(80px, 150px) 16px; align-items: center; gap: 12px; }
 .pc-head { padding: 4px 12px; font-size: var(--text-xs); font-weight: 600; color: var(--text-subtle); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); }
 .pipe-list .pipe-row { border-radius: 0 !important; border-width: 0 0 1px 3px !important; border-color: var(--border) !important; background: transparent !important; padding: 8px 12px !important; }
 .pipe-list .pipe-row:hover { background: var(--hover) !important; }
@@ -1855,7 +1855,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .rov-name { min-width: 0; }
 .rov-title { display: flex; align-items: center; gap: 4px; font-weight: 600; min-width: 0; }
 .rov-path { font-size: var(--text-xs); margin-top: 2px; }
-.rov-cells { display: grid; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 70px 120px 130px 80px minmax(0, 150px); align-items: center; gap: 8px; min-width: 0; }
+.rov-cells { display: grid; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 64px 110px 90px 72px minmax(0, 180px); align-items: center; gap: 8px; min-width: 0; }
 .rov-branch { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--fg); font: inherit; font-size: var(--text-sm); font-family: var(--mono); cursor: pointer; min-width: 0; justify-self: start; }
 .rov-branch:hover { border-color: var(--accent); }
 .rov-sync { display: inline-flex; gap: 8px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -2636,7 +2636,8 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 }
 @media (max-width: 820px) {
-  .md input[type=checkbox], .mrd-desc input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; width: 13px; height: 13px; margin: 0 4px 0 0; background: none; }
+  .md input[type=checkbox], .mrd-desc input[type=checkbox] { width: 14px; height: 14px; margin: 0 4px 0 0; }
+  .md input[type=checkbox]:disabled, .mrd-desc input[type=checkbox]:disabled { opacity: 1; }
   .md input[type=checkbox]::after, .mrd-desc input[type=checkbox]::after { content: none; }
   .rv-search { height: 40px !important; min-height: 40px !important; }
   .rv-repo-head { min-height: 40px; }
@@ -2801,3 +2802,28 @@ html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merg
 /* Round 7: merge options on the phone (Bitbucket shows two, one above the other): each label is a 40 px row, so the boxes' targets never overlap */
 @media (max-width: 820px) { .mrw-opts { row-gap: 4px !important; } .mrw-opts > label.check { min-height: 40px; display: inline-flex; align-items: center; } }
 @media (max-width: 820px) { .mrw-opts > label.check input[type=checkbox]::after { content: none; } }
+/* Round 8: the merge banner on a narrow phone moves the whole route to its own line rather than shortening short names */
+@media (max-width: 820px) {
+  .banner.op-banner > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
+  .op-banner .cf-route.sm { flex: 0 1 auto; max-width: 100%; }
+  .op-banner .cf-route.sm .side-chip { flex: 0 1 auto; min-width: 0; }
+  .op-banner .cf-route.sm .side-chip .side-n { min-width: min(9ch, 100%); }
+}
+/* Round 8, item 2: the graph bar gives things up in order as its room shrinks: the search field shrinks to 160 px,
+   then becomes the icon (below 510 px); HEAD keeps its word wherever the row still fits (above 370 px, the phone at 390 included) */
+@container gmain (min-width: 511px) {
+  .history-bar .graph-search-btn { display: none !important; }
+  .history-bar:not(.search-open) > .graph-search-wrap { display: flex !important; }
+  .sheet-host.docked .history-bar > .graph-search-wrap, .history-bar > .graph-search-wrap { flex: 1 1 160px; min-width: 160px; }
+}
+@container gmain (min-width: 371px) {
+  .history-bar .head-btn { width: auto !important; padding: 0 8px !important; }
+  .history-bar .head-btn .btn-words { display: inline !important; }
+}
+/* beside the conflicts page the graph keeps room for its bar on one row */
+@media (min-width: 1200px) { .wide-sheet.cf-sheet:not(.fill) { width: min(900px, 72%); } }
+.sheet-host.docked .history-bar:has(> .density-btn) { flex-wrap: nowrap !important; }
+/* round 8, item 3: under 1200 px the page is one column, so the description, the box and the comments use its whole width */
+@media (max-width: 1199px) { .mrd-overview { align-items: stretch; } .mrd-overview > * { align-self: stretch; } }
+/* round 8, item 3: the bottom bar drops its icons before an action falls to a second row */
+@media (min-width: 821px) and (max-width: 1199px) { .mrd-bar > .btn svg { display: none; } .mrd-bar > .btn { padding-left: 8px; padding-right: 8px; } .mrd-bar { column-gap: 4px; } }

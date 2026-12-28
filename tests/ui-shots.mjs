@@ -5,6 +5,7 @@ import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
+import { r8Scan } from './ui-r8.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -610,7 +611,7 @@ try {
         for (const k of Object.keys(found)) for (const x of r[k]) found[k].add(`${x} [${pos}]`)
         const r7 = await page.evaluate(r7Scan)
         for (const k of Object.keys(f7)) for (const x of r7[k]) f7[k].add(`${x} [${pos}]`)
-        if (pos === 'top') first7 = r7.first
+        if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
       await page.evaluate(r6ScrollTo, 0)
@@ -746,6 +747,7 @@ try {
       // round 7: the same drawing checks as the tour, in every state
       const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
       const r7 = await page.evaluate(r7Scan)
+      for (const x of await page.evaluate(r8Scan)) sfail(`${x.split(" ")[0]} ${VW}x${VH} ${THEME} · state ${tag} ${view}: ${x.slice(x.indexOf(" ") + 1)}`)
       if (process.env.EVAL_VIEW) console.log("EVAL_VIEW", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
       const at = `${VW}x${VH} ${THEME} · state ${tag} ${view}`
       for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
