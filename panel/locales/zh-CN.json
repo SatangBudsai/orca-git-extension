@@ -1062,7 +1062,6 @@
   "{name} is writing": "{name} 正在编写",
   "{name} is still working (large changes take longer)": "{name} 仍在处理（较大的更改需要更长时间）",
   "{n}s": "{n} 秒",
-  "{name} (not installed)": "{name}（未安装）",
   "Staged changes ({n} files)": "暂存的更改（{n} 个文件）",
   "Staged changes ({n} file)": "暂存的更改（{n} 个文件）",
   "All changes ({n} files)": "所有更改（{n} 个文件）",
@@ -1656,5 +1655,16 @@
   "Commands": "命令",
   "Move through the graph": "在图中移动",
   "Open the commit": "打开提交",
-  "The language was changed in another window.": "已在另一个窗口中更改语言。"
+  "The language was changed in another window.": "已在另一个窗口中更改语言。",
+  "{name} (not found on PATH)": "{name}（在 PATH 中未找到）",
+  "Not found on PATH: install it, or restart Orca if you installed it after Orca started.": "在 PATH 中未找到：请先安装；如果是在 Orca 启动后安装的，请重启 Orca。",
+  "Model": "模型",
+  "Agent default": "代理默认",
+  "Other…": "其他…",
+  "Model ID": "模型 ID",
+  "Model ID, e.g. {example}": "模型 ID，例如 {example}",
+  "{model} (not in the list)": "{model}（不在列表中）",
+  "Use the agent default": "使用代理默认",
+  "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "模型 ID 只能包含字母、数字和 . _ - / : @，不能以 - 开头，最多 100 个字符",
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "模型 {model} 对此账户的 {agent} 不可用。请在“模型”中选择“代理默认”或其他模型。"
 }

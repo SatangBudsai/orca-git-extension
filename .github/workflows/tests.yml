@@ -149,6 +149,7 @@ jobs:
               run tag-many node tag-many.mjs
               run ai-review-local node ai-review-local.mjs
               run ai-agents node ai-agents.mjs
+              run program-paths node program-paths.mjs
               run notify node notify.mjs
               run keep-last-list node keep-last-list.mjs
               run md node md.mjs

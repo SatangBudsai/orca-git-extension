@@ -1062,7 +1062,6 @@
   "{name} is writing": "{name} está escribiendo",
   "{name} is still working (large changes take longer)": "{name} sigue trabajando (los cambios grandes tardan más)",
   "{n}s": "{n}s",
-  "{name} (not installed)": "{name} (no instalado)",
   "Staged changes ({n} files)": "Cambios preparados ({n} archivos)",
   "Staged changes ({n} file)": "Cambios preparados ({n} archivo)",
   "All changes ({n} files)": "Todos los cambios ({n} archivos)",
@@ -1656,5 +1655,16 @@
   "Commands": "Comandos",
   "Move through the graph": "Moverse por el grafo",
   "Open the commit": "Abrir el commit",
-  "The language was changed in another window.": "El idioma se cambió en otra ventana."
+  "The language was changed in another window.": "El idioma se cambió en otra ventana.",
+  "{name} (not found on PATH)": "{name} (no encontrado en el PATH)",
+  "Not found on PATH: install it, or restart Orca if you installed it after Orca started.": "No se encontró en el PATH: instálalo o, si lo instalaste después de abrir Orca, reinicia Orca.",
+  "Model": "Modelo",
+  "Agent default": "Predeterminado del agente",
+  "Other…": "Otro…",
+  "Model ID": "ID del modelo",
+  "Model ID, e.g. {example}": "ID del modelo, p. ej. {example}",
+  "{model} (not in the list)": "{model} (no está en la lista)",
+  "Use the agent default": "Usar el predeterminado del agente",
+  "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "Un ID de modelo solo puede tener letras, dígitos y . _ - / : @, no puede empezar por - y tiene como máximo 100 caracteres",
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "El modelo {model} no está disponible para {agent} con esta cuenta. Elige \"Predeterminado del agente\" en Modelo, u otro modelo."
 }

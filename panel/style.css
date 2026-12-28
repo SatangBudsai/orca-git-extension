@@ -498,7 +498,12 @@ html.light .overlay { background: rgba(20, 24, 32, .25); }
 .ai-title h3 { margin: 0 0 2px; }
 .ai-title p { font-size: var(--text-sm); }
 .ai-badge { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-full); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.ai-row { display: flex; gap: 12px; }
+.ai-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.ai-row > .field { min-width: 150px; }
+.ai-model-other { margin-top: 6px; }
+.ai-model-error:empty { display: none; }
+.ai-error-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.ai-model-error { margin-top: 4px; font-size: var(--text-sm); }
 .ai-result { min-height: 130px; font: var(--text-sm)/1.55 var(--mono); }
 .ai-result.generating { color: var(--text-subtle); background: linear-gradient(90deg, var(--surface-2) 25%, color-mix(in srgb, var(--accent) 9%, var(--surface-2)) 50%, var(--surface-2) 75%) !important; background-size: 200% 100% !important; animation: shimmer 1.4s linear infinite; }
 .ai-status { min-height: 18px; display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--text-muted); }

@@ -1436,6 +1436,57 @@ await step('AI commit dialog opens with agent, instructions and message', async 
   g('clean', '-fdq')
 })
 
+await step('AI dialog: Model beside Agent, kept per agent, Other… checked, refused model offers the default (issue 42)', async () => {
+  write('ai.txt', 'export const answer = 42\n')
+  await refresh()
+  await tab('Commit')
+  const saved = []
+  const sent = []
+  const kept = { commit: { codex: 'gpt-gone' }, review: {} }
+  fakes['ai.settings'] = async (i) => {
+    if (i && i.model !== undefined) saved.push(i), i.model ? (kept[i.review ? 'review' : 'commit'][i.agent] = i.model) : delete kept[i.review ? 'review' : 'commit'][i.agent]
+    return { agent: 'claude', reviewAgent: 'claude', models: JSON.parse(JSON.stringify(kept)), agents: ['claude', 'codex', 'opencode', 'copilot'].map((id) => ({ id, name: id, available: true })) }
+  }
+  fakes['ai.models'] = async ({ agent }) => (agent === 'codex' ? { listed: true, models: [{ id: 'gpt-fake-1', name: 'GPT Fake 1' }] } : agent === 'claude' ? { listed: false, models: ['fable', 'opus', 'sonnet', 'haiku'].map((id) => ({ id, name: id })) } : { listed: false, models: [] })
+  fakes['ai.commitMessage'] = async (i) => (sent.push(i), i.model === 'no-such-model' ? Promise.reject(new Error('The model no-such-model is not available for Codex with this account. Choose "Agent default" under Model, or another model.\nError: no')) : 'feat: x')
+  await clickText('.commit-box .btn', 'AI message')
+  await until(() => page.$$eval('.ai-model select option', (o) => o.map((x) => x.textContent).join('|') === 'Agent default|fable|opus|sonnet|haiku|Other…'), 'model list for Claude Code: its default first, its aliases, Other…')
+  const lab = await page.$eval('.ai-model select', (s) => document.querySelector(`label[for="${s.id}"]`)?.textContent)
+  if (lab !== 'Model') throw new Error('the select has no label: ' + lab)
+  if ((await page.$eval('.ai-model select', (s) => s.value)) !== '') throw new Error('not the default at first')
+  // another agent: its own kept model, which its list no longer has, stays chosen and is marked
+  await page.select('.ai-dialog .ai-row select', 'codex')
+  await until(() => page.$eval('.ai-model select', (s) => s.value === 'gpt-gone' && s.selectedOptions[0].textContent === 'gpt-gone (not in the list)'), 'kept model restored and marked as not in the list')
+  await sleep(500) // the dialog has faded in
+  await shot('issue42-model-desktop')
+  // by keyboard: Other…, then a model ID typed in
+  await page.focus('.ai-model select')
+  await page.select('.ai-model select', '\u0000other')
+  await until(() => page.$eval('.ai-model-other', (i) => i.offsetParent && document.activeElement === i), 'Other… shows the ID box, focused')
+  if ((await page.$eval('.ai-model-other', (i) => i.getAttribute('aria-label'))) !== 'Model ID') throw new Error('ID box without a label')
+  await page.$eval('.ai-model-other', (i) => (i.value = ''))
+  await page.type('.ai-model-other', '-rm x&y')
+  await page.keyboard.press('Enter')
+  await until(() => page.$eval('.ai-model-error', (e) => /may hold only/.test(e.textContent)), 'a bad ID is refused in the panel')
+  if (saved.some((x) => x.model === '-rm x&y')) throw new Error('a bad ID was saved')
+  await page.$eval('.ai-model-other', (i) => (i.value = ''))
+  await page.type('.ai-model-other', 'no-such-model')
+  await page.keyboard.press('Enter')
+  await until(() => saved.some((x) => x.agent === 'codex' && x.model === 'no-such-model' && !x.review), 'the typed ID is kept for that agent')
+  await until(() => page.$eval('.ai-model select', (s) => s.value === 'no-such-model' && !document.querySelector('.ai-model-other').offsetParent), 'the typed ID chosen')
+  await clickText('.ai-dialog .btn', 'Generate')
+  await until(() => page.$eval('.ai-status', (s) => /not available for Codex with this account/.test(s.textContent)).catch(() => false), 'refused model: says so')
+  if (sent.at(-1)?.model !== 'no-such-model' || sent.at(-1)?.agent !== 'codex') throw new Error('the model was not sent: ' + JSON.stringify(sent.at(-1)))
+  await phoneCheck('issue42-model')
+  await clickText('.ai-status .btn', 'Use the agent default')
+  await until(async () => (await page.$eval('.ai-model select', (s) => s.value === '')) && saved.at(-1)?.model === '', 'the default chosen and kept')
+  await clickText('.ai-dialog .btn', 'Generate')
+  await until(() => sent.at(-1)?.model === '', 'the default sent')
+  await clickText('.ai-dialog .btn', 'Close')
+  for (const n of ['ai.settings', 'ai.models', 'ai.commitMessage']) delete fakes[n]
+  g('clean', '-fdq')
+})
+
 await step('Commit tab shows the diff beside the files; arrow keys move', async () => {
   g('switch', '-q', 'main'); g('reset', '-q', '--hard', 'origin/main'); g('clean', '-fdq')
   write('a.txt', 'one\nTWO\nthree\n'); write('b.txt', 'b\nnew line\n')

@@ -1062,7 +1062,6 @@
   "{name} is writing": "{name} が書いています",
   "{name} is still working (large changes take longer)": "{name} はまだ作業中です (大きな変更は時間がかかります)",
   "{n}s": "{n}秒",
-  "{name} (not installed)": "{name} (未インストール)",
   "Staged changes ({n} files)": "ステージ済みの変更 ({n} ファイル)",
   "Staged changes ({n} file)": "ステージ済みの変更 ({n} ファイル)",
   "All changes ({n} files)": "すべての変更 ({n} ファイル)",
@@ -1656,5 +1655,16 @@
   "Commands": "コマンド",
   "Move through the graph": "グラフ内を移動",
   "Open the commit": "コミットを開く",
-  "The language was changed in another window.": "別のウィンドウで言語が変更されました。"
+  "The language was changed in another window.": "別のウィンドウで言語が変更されました。",
+  "{name} (not found on PATH)": "{name} (PATH に見つかりません)",
+  "Not found on PATH: install it, or restart Orca if you installed it after Orca started.": "PATH に見つかりません。インストールしてください。Orca の起動後にインストールした場合は Orca を再起動してください。",
+  "Model": "モデル",
+  "Agent default": "エージェントの既定",
+  "Other…": "その他…",
+  "Model ID": "モデル ID",
+  "Model ID, e.g. {example}": "モデル ID（例: {example}）",
+  "{model} (not in the list)": "{model}（一覧にありません）",
+  "Use the agent default": "エージェントの既定を使う",
+  "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "モデル ID に使えるのは英字、数字、. _ - / : @ のみで、- で始めることはできず、100 文字以内です",
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "モデル {model} はこのアカウントの {agent} では使えません。「モデル」で「エージェントの既定」か別のモデルを選んでください。"
 }

@@ -1062,7 +1062,6 @@
   "{name} is writing": "{name} กำลังเขียน",
   "{name} is still working (large changes take longer)": "{name} ยังทำงานอยู่ (การเปลี่ยนแปลงใหญ่ใช้เวลานานกว่า)",
   "{n}s": "{n} วิ",
-  "{name} (not installed)": "{name} (ยังไม่ได้ติดตั้ง)",
   "Staged changes ({n} files)": "การเปลี่ยนแปลงที่ stage แล้ว ({n} ไฟล์)",
   "Staged changes ({n} file)": "การเปลี่ยนแปลงที่ stage แล้ว ({n} ไฟล์)",
   "All changes ({n} files)": "การเปลี่ยนแปลงทั้งหมด ({n} ไฟล์)",
@@ -1656,5 +1655,16 @@
   "Commands": "คำสั่ง",
   "Move through the graph": "เลื่อนในกราฟ",
   "Open the commit": "เปิด Commit",
-  "The language was changed in another window.": "มีการเปลี่ยนภาษาในหน้าต่างอื่น"
+  "The language was changed in another window.": "มีการเปลี่ยนภาษาในหน้าต่างอื่น",
+  "{name} (not found on PATH)": "{name} (ไม่พบใน PATH)",
+  "Not found on PATH: install it, or restart Orca if you installed it after Orca started.": "ไม่พบใน PATH: ติดตั้งก่อน หรือถ้าติดตั้งหลังจากเปิด Orca แล้ว ให้รีสตาร์ต Orca",
+  "Model": "Model",
+  "Agent default": "ค่าเริ่มต้นของ agent",
+  "Other…": "อื่นๆ…",
+  "Model ID": "Model ID",
+  "Model ID, e.g. {example}": "Model ID เช่น {example}",
+  "{model} (not in the list)": "{model} (ไม่อยู่ในรายการ)",
+  "Use the agent default": "ใช้ค่าเริ่มต้นของ agent",
+  "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "Model ID ใช้ได้เฉพาะตัวอักษร ตัวเลข และ . _ - / : @ ห้ามขึ้นต้นด้วย - และยาวไม่เกิน 100 ตัวอักษร",
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "Model {model} ใช้ไม่ได้กับ {agent} ในบัญชีนี้ เลือก \"ค่าเริ่มต้นของ agent\" ที่ Model หรือเลือก model อื่น"
 }

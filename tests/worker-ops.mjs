@@ -184,7 +184,8 @@ try {
     try {
       ChildProcess.prototype.spawn = function (opts) {
         const result = spawn.call(this, opts)
-        if (opts.file === 'git' && opts.cwd === dir) {
+        // git is started by its full path
+        if (/^git(\.exe)?$/i.test(path.basename(opts.file)) && opts.cwd === dir) {
           calls.push(opts.args.slice(1))
         }
         return result

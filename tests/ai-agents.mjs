@@ -73,6 +73,7 @@ const PROMPT_PART = `START>${hostile}\n${filler}<END`
 
 const handlers = {}
 const settings = { aiAgent: 'claude' }
+const storage = {} // the plugin's own storage, where the kept models live
 const terminals = []
 const orca = {
   panels: { handle: (n, f) => (handlers[n] = f), post() {} },
@@ -80,8 +81,10 @@ const orca = {
   events: { on() {} },
   log() {},
   host: {
-    has: (n) => ['workspace.list', 'settings.get', 'settings.set', 'terminal.create'].includes(n),
+    has: (n) => ['workspace.list', 'settings.get', 'settings.set', 'terminal.create', 'storage.get', 'storage.set'].includes(n),
     async call(n, args) {
+      if (n === 'storage.get') return { value: storage[args.key] ?? null }
+      if (n === 'storage.set') return (storage[args.key] = JSON.parse(JSON.stringify(args.value))), {}
       if (n === 'settings.get') return { settings }
       if (n === 'settings.set') return (settings[args.key] = args.value), {}
       if (n === 'workspace.list') return { workspaces: [{ id: 'w1', kind: 'folder', path: repo }] }
@@ -224,14 +227,125 @@ try {
     const keep = fs.readFileSync(file)
     fs.rmSync(file)
     const r = await said(handlers['ai.explain']({ repo, hash, agent }))
-    ok(r.error === `${NAMES[agent]} CLI (${agent}) was not found on PATH`, `${agent} not installed: says so`, JSON.stringify(r))
+    ok(r.error?.startsWith(`${NAMES[agent]} CLI (${agent}) was not found on PATH. Install it, or restart Orca`), `${agent} not installed: says so`, JSON.stringify(r))
     const s = await handlers['ai.settings']({})
     ok(s.agents.find((x) => x.id === agent)?.available === false && s.agents.filter((x) => x.id !== agent && x.id !== 'claude').every((x) => x.available), `${agent} not installed: the picker marks only it`, JSON.stringify(s.agents))
     fs.writeFileSync(file, keep, { mode: 0o755 })
+    // installed now: Refresh in the dialog looks again at once
+    const again = await handlers['ai.settings']({ fresh: true })
+    ok(again.agents.find((x) => x.id === agent)?.available === true, `${agent} installed afterwards: Refresh finds it`, JSON.stringify(again.agents))
   }
   {
     const s = await handlers['ai.settings']({})
     ok(JSON.stringify(s.agents.map((x) => [x.id, x.name])) === JSON.stringify(AGENTS.map((a) => [a, NAMES[a]])), 'the picker lists the four agents', JSON.stringify(s.agents))
+  }
+
+  // ---------- the model (issue 42) ----------
+  const M = 'vendor/model-1.5:beta@2' // every character a model ID may hold
+  const EXPECT_MODEL = {
+    claude: [...EXPECT_ARGS.claude, '--model', M],
+    codex: ['exec', '--skip-git-repo-check', '--model', M, '-'], // before "-", which ends the options
+    opencode: [...EXPECT_ARGS.opencode, '--model', M],
+    copilot: [...EXPECT_ARGS.copilot, '--model', M]
+  }
+  const lastArgs = () => JSON.stringify(runs().at(-1)?.args)
+  for (const round of ['node', 'path']) {
+    if (round === 'node') process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
+    else delete process.env.GIT_CONTROL_AI_BIN_DIR
+    const label = round === 'node' ? 'stand-in' : win ? 'through cmd.exe' : 'on PATH'
+    for (const agent of AGENTS) {
+      // no model chosen: exactly the command line of before
+      fresh()
+      await said(handlers['ai.explain']({ repo, hash, agent }))
+      ok(lastArgs() === JSON.stringify(EXPECT_ARGS[agent]), `model ${label}: ${agent} with no model, the arguments of before`, lastArgs())
+      fresh()
+      const r = await said(handlers['ai.explain']({ repo, hash, agent, model: M, instructions: `START>${hostile}<END` }))
+      ok(r.text === `Answer from ${agent}\n\nSecond line`, `model ${label}: ${agent} answers with a model`, JSON.stringify(r))
+      ok(lastArgs() === JSON.stringify(EXPECT_MODEL[agent]), `model ${label}: ${agent} the model's option and nothing else`, lastArgs())
+      ok(pwned().length === 0, `model ${label}: ${agent} the prompt ran nothing`)
+      const run = runs().at(-1)
+      if (agent === 'opencode') ok(JSON.parse(run.env.OPENCODE_CONFIG_CONTENT).permission['*'] === 'deny' && run.files?.length === 0, `model ${label}: opencode keeps every tool off in its own folder`, JSON.stringify(run.env))
+      if (agent === 'copilot') ok(run.env.COPILOT_ALLOW_PROCESS_SPAWN === '0' && EXPECT_ARGS.copilot.every((x) => run.args.includes(x)) && run.files?.length === 0, `model ${label}: copilot keeps its tools denied`, JSON.stringify(run))
+    }
+  }
+  delete process.env.GIT_CONTROL_AI_BIN_DIR
+  // refused IDs: never reach a program, in the worker itself (the panel checks too)
+  for (const bad of ['-x', '--model', 'a b', 'a&b', 'x"y', '%PATH%', 'a|b', 'a^b', 'a;b', 'a\nb', 'é', 'x'.repeat(101), '$(x)', 5, {}]) {
+    fresh()
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'codex', model: bad }))
+    ok(/^A model ID may hold only/.test(r.error || '') && runs().length === 0, `model ${JSON.stringify(bad).slice(0, 20)} refused before any program starts`, JSON.stringify(r))
+    const s2 = await said(handlers['ai.settings']({ agent: 'codex', model: bad }))
+    ok(/^A model ID may hold only/.test(s2.error || '') && !storage['ai.models']?.commit?.codex, `model ${JSON.stringify(bad).slice(0, 20)} not kept`, JSON.stringify([s2, storage]))
+  }
+  ok(!(await said(handlers['ai.explain']({ repo, hash, agent: 'codex', model: 'x'.repeat(100) }))).error, 'model of 100 characters accepted')
+  // kept per agent and per use, restored, and used by what has no Model picker of its own
+  {
+    await handlers['ai.settings']({ agent: 'codex', model: 'gpt-commit' })
+    await handlers['ai.settings']({ agent: 'codex', model: 'gpt-review', review: true })
+    await handlers['ai.settings']({ agent: 'claude', model: 'opus' })
+    const s3 = await handlers['ai.settings']({})
+    ok(JSON.stringify(s3.models) === JSON.stringify({ commit: { codex: 'gpt-commit', claude: 'opus' }, review: { codex: 'gpt-review' } }), 'model kept per agent, apart for reviews', JSON.stringify(s3.models))
+    ok(s3.agent === 'claude' && settings.aiReviewAgent === 'codex', 'model: keeping a model also keeps its agent as before', JSON.stringify(settings))
+    fresh()
+    await said(handlers['ai.explain']({ repo, hash, agent: 'codex' }))
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-commit', '-']), "model: explain uses the commit message's kept model", lastArgs())
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\nfour\n')
+    fresh()
+    await said(handlers['ai.commitMessage']({ repo, agent: 'codex' }))
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-commit', '-']), 'model: commit message without one named uses the kept one', lastArgs())
+    g(repo, 'add', 'a.txt')
+    fresh()
+    await said(handlers['ai.reviewLocal']({ repo, staged: true, agent: 'codex' }))
+    ok(lastArgs() === JSON.stringify(['exec', '--skip-git-repo-check', '--model', 'gpt-review', '-']), 'model: a review uses the review model', lastArgs())
+    fresh()
+    await said(handlers['ai.reviewLocal']({ repo, staged: true, agent: 'codex', model: '' }))
+    ok(lastArgs() === JSON.stringify(EXPECT_ARGS.codex), 'model: the default named in the request wins over the kept one', lastArgs())
+    g(repo, 'reset', '-q')
+    g(repo, 'checkout', '-q', '--', 'a.txt')
+    fresh()
+    await said(handlers['ai.explain']({ repo, hash, agent: 'opencode' }))
+    ok(lastArgs() === JSON.stringify(EXPECT_ARGS.opencode), 'model: another agent keeps its own (none)', lastArgs())
+    await handlers['ai.settings']({ agent: 'codex', model: '' })
+    const s4 = await handlers['ai.settings']({})
+    ok(!('codex' in s4.models.commit) && s4.models.review.codex === 'gpt-review', 'model: back to the default forgets the commit one only', JSON.stringify(s4.models))
+    // the worker restarted: what was kept comes back from storage
+    const s5 = await handlers['ai.settings']({})
+    ok(s5.models.commit.claude === 'opus', 'model restored from the plugin storage', JSON.stringify(s5.models))
+    storage['ai.models'] = { commit: { claude: '-bad', ghost: 'x', copilot: 'auto' }, review: 'junk' }
+    const s6 = await handlers['ai.settings']({})
+    ok(JSON.stringify(s6.models) === JSON.stringify({ commit: { copilot: 'auto' }, review: {} }), 'model: a kept value that is not a plain ID, or of no agent, is dropped', JSON.stringify(s6.models))
+    storage['ai.models'] = {}
+  }
+  // the CLI refuses the model: says so and offers the default, never another model
+  fresh()
+  {
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'codex', model: 'no-such-model' }))
+    ok(r.error?.startsWith('The model no-such-model is not available for Codex with this account. Choose "Agent default" under Model, or another model.\nError: The model') && !/\x1b/.test(r.error), 'model refused: says this model is not available for this agent and account, and offers the default', JSON.stringify(r))
+    ok(runs().length === 1, 'model refused: not run again with another model', runs().length)
+  }
+  // OpenCode 1.x: its one retry without --standalone keeps the model
+  fs.writeFileSync(V1, '')
+  fresh()
+  {
+    const r = await said(handlers['ai.explain']({ repo, hash, agent: 'opencode', model: 'anthropic/claude-x' }))
+    const all = runs()
+    ok(r.text && all.length === 2 && JSON.stringify(all[1].args) === JSON.stringify(['run', '--agent', 'git-control-answer', '--model', 'anthropic/claude-x']), 'model: opencode 1.x retries once without --standalone, with the model', JSON.stringify(all.map((x) => x.args)))
+  }
+  fs.rmSync(V1)
+  // what the picker offers: Codex lists its models (debug models, no login, no prompt); the others their documented names
+  {
+    fresh()
+    const c = await handlers['ai.models']({ agent: 'codex' })
+    ok(c.listed && JSON.stringify(c.models) === JSON.stringify([{ id: 'gpt-fake-1', name: 'GPT Fake 1' }, { id: 'gpt-fake-2', name: 'GPT Fake 2' }]), 'models: codex lists what debug models shows', JSON.stringify(c))
+    ok(runs().length === 1 && JSON.stringify(runs()[0].args) === '["debug","models"]' && runs()[0].input === '', 'models: codex asked once, with no prompt', JSON.stringify(runs()))
+    fresh()
+    await handlers['ai.models']({ agent: 'codex' })
+    ok(runs().length === 0, 'models: kept, not asked again', runs().length)
+    const cl = await handlers['ai.models']({ agent: 'claude' })
+    ok(!cl.listed && JSON.stringify(cl.models.map((m) => m.id)) === '["fable","opus","sonnet","haiku"]', 'models: claude its documented aliases', JSON.stringify(cl))
+    ok(JSON.stringify((await handlers['ai.models']({ agent: 'copilot' })).models.map((m) => m.id)) === '["auto"]', 'models: copilot auto')
+    ok((await handlers['ai.models']({ agent: 'opencode' })).models.length === 0, 'models: opencode lists none (Other… only)')
+    ok(/Unknown agent/.test((await said(handlers['ai.models']({ agent: 'x' }))).error || ''), 'models: an unknown agent refused')
   }
 
   // the terminal that resolves conflicts: each agent's own way to start a session with a prompt
@@ -250,7 +364,10 @@ try {
     settings.aiAgent = agent
     terminals.length = 0
     const r = await said(handlers['ai.resolve']({ repo }))
-    ok(!r.error && terminals.length === 1 && terminals[0].command === EXPECT_TERMINAL[agent] && r.agent === NAMES[agent], `${agent} conflict terminal: ${EXPECT_TERMINAL[agent].slice(0, 30)}…`, r.error || terminals[0]?.command)
+    // started by the full path found, never by a name a shell would also look up in the repository
+    const full = path.join(pathDir, win ? `${agent}.cmd` : agent)
+    const want = EXPECT_TERMINAL[agent].replace(agent, /^[\w\-.:/\\]+$/.test(full) ? full : `'${full}'`)
+    ok(!r.error && terminals.length === 1 && terminals[0].command === want && r.agent === NAMES[agent], `${agent} conflict terminal: ${EXPECT_TERMINAL[agent].slice(0, 30)}…`, r.error || terminals[0]?.command)
   }
 } finally {
   delete process.env.GIT_CONTROL_AI_BIN_DIR

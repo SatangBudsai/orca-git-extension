@@ -1062,7 +1062,6 @@
   "{name} is writing": "{name}이(가) 쓰는 중",
   "{name} is still working (large changes take longer)": "{name}이(가) 아직 작업 중 (변경이 크면 오래 걸립니다)",
   "{n}s": "{n}초",
-  "{name} (not installed)": "{name} (설치 안 됨)",
   "Staged changes ({n} files)": "스테이징된 변경 (파일 {n}개)",
   "Staged changes ({n} file)": "스테이징된 변경 (파일 {n}개)",
   "All changes ({n} files)": "모든 변경 (파일 {n}개)",
@@ -1656,5 +1655,16 @@
   "Commands": "명령",
   "Move through the graph": "그래프에서 이동",
   "Open the commit": "커밋 열기",
-  "The language was changed in another window.": "다른 창에서 언어가 변경되었습니다."
+  "The language was changed in another window.": "다른 창에서 언어가 변경되었습니다.",
+  "{name} (not found on PATH)": "{name} (PATH에서 찾을 수 없음)",
+  "Not found on PATH: install it, or restart Orca if you installed it after Orca started.": "PATH에서 찾을 수 없습니다. 설치하거나, Orca를 시작한 뒤에 설치했다면 Orca를 다시 시작하세요.",
+  "Model": "모델",
+  "Agent default": "에이전트 기본값",
+  "Other…": "기타…",
+  "Model ID": "모델 ID",
+  "Model ID, e.g. {example}": "모델 ID (예: {example})",
+  "{model} (not in the list)": "{model} (목록에 없음)",
+  "Use the agent default": "에이전트 기본값 사용",
+  "A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters": "모델 ID에는 영문자, 숫자와 . _ - / : @ 만 쓸 수 있고, -로 시작할 수 없으며, 최대 100자입니다",
+  "The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.": "모델 {model}은(는) 이 계정의 {agent}에서 사용할 수 없습니다. 모델에서 \"에이전트 기본값\"이나 다른 모델을 고르세요."
 }

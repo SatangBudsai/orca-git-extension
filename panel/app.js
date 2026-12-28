@@ -297,6 +297,7 @@ async function request(name, input, timeoutMs = 30000) {
     return JSON.parse(parts.join(''))
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
+    if (typeof e?.message === 'string' && MODEL_REFUSED.test(e.message)) e.modelRefused = true
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
     if (said != null) {
       e.message = said
@@ -309,7 +310,7 @@ async function request(name, input, timeoutMs = 30000) {
 }
 // The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
 const AHEAD_KEEPS = new Set([
-  'answer.part', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
+  'answer.part', 'ai.models', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
   'repo.resolve', 'repo.inside', 'repo.task', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
@@ -318,6 +319,7 @@ const AHEAD_KEEPS = new Set([
  * The worker's own refusals, which answer in English, in the panel's language; null for any other message.
  * The ones that end in a file name are matched by that ending first: the name may hold any text.
  */
+const MODEL_REFUSED = /^The model (\S+) is not available for (.+?) with this account\. Choose "Agent default" under Model, or another model\.(\n[\s\S]*)?$/
 function workerText(m) {
   const ends = {
     ' is a folder now; nothing was discarded': (name) => t('{name} is a folder now; nothing was discarded', { name }),
@@ -327,6 +329,9 @@ function workerText(m) {
   const end = Object.keys(ends).find((e) => m.endsWith(e) && m.length > e.length)
   if (end) return ends[end](m.slice(0, -end.length))
   if (m === 'The original project cannot be reached') return t('The original project cannot be reached')
+  const refused = MODEL_REFUSED.exec(m)
+  if (refused) return t('The model {model} is not available for {agent} with this account. Choose "Agent default" under Model, or another model.', { model: refused[1], agent: refused[2] }) + (refused[3] || '')
+  if (m.startsWith('A model ID may hold only')) return t('A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters')
   const why = { 'it is a symbolic link': t('it is a symbolic link'), 'it is not a folder': t('it is not a folder'), 'the repository tracks files in it': t('the repository tracks files in it'), 'Git does not ignore it': t('Git does not ignore it') }
   const folder = /^The tab folder (\.git-control) cannot be used: (.+)$/.exec(m)
   return folder && Object.hasOwn(why, folder[2]) ? t('The tab folder {folder} cannot be used: {why}', { folder: folder[1], why: why[folder[2]] }) : null
@@ -8686,8 +8691,108 @@ const AI_AGENTS = [
   { id: 'opencode', name: 'OpenCode', available: true },
   { id: 'copilot', name: 'Copilot', available: true }
 ]
+/** An agent in a picker: its name, or that it was not found */
+const agentLabel = (a) => (a.available ? a.name : t('{name} (not found on PATH)', { name: a.name }))
+/** Under an agent picker, when an agent was not found: what to do, and Refresh, which looks again. */
+function agentNote(load) {
+  const el = h('div', { class: 'dim ai-agent-note' })
+  el.style.display = 'none'
+  return {
+    el,
+    load: () => load(false),
+    show(agents) {
+      clear(el)
+      const missing = agents.some((a) => !a.available)
+      el.style.display = missing ? '' : 'none'
+      if (missing)
+        el.append(
+          h('span', null, t('Not found on PATH: install it, or restart Orca if you installed it after Orca started.')),
+          ' ',
+          h('button', { type: 'button', class: 'btn sm', onClick: () => (modelOffers.clear(), load(true)) }, icon('refresh', 12), t('Refresh'))
+        )
+    }
+  }
+}
 /** The worker's agent list, and the agent to start with: the chosen one, or when it is not installed the first that is. */
 const agentChoice = (r, chosen = r.agent) => ({ agents: r.agents, agent: r.agents.some((a) => a.id === chosen && a.available) ? chosen : r.agents.find((a) => a.available)?.id || chosen })
+
+// The worker checks a model ID again (worker/main.mjs MODEL_ID): plain characters only, never read as an option
+const MODEL_ID = /^(?!-)[A-Za-z0-9._\-/:@]{1,100}$/
+const modelOffers = new Map() // agent -> the worker's answer to ai.models, asked once while this page lives
+/**
+ * Model, beside an agent picker: the agent's own default first (no option on its command line), what the worker
+ * offers for that agent, and Other…, where any model ID can be typed. Kept per agent, apart for reviews. A kept
+ * model that the agent's list no longer has stays chosen, marked as not in the list.
+ */
+function modelPicker(review) {
+  const OTHER = '\u0000other'
+  let agent = ''
+  let kept = {}
+  let chosen = ''
+  let offer = null // { models, listed } for this agent, once known
+  const id = 'ai-model-' + (review ? 'r' : 'c') + Math.random().toString(36).slice(2, 8)
+  const sel = h('select', { id, onChange: () => (sel.value === OTHER ? showOther() : choose(sel.value)) })
+  const other = h('input', { type: 'text', class: 'ai-model-other', maxlength: 100, spellcheck: 'false', autocomplete: 'off', 'aria-label': t('Model ID'), placeholder: t('Model ID, e.g. {example}', { example: 'provider/model' }) })
+  const err = h('div', { class: 'ai-error ai-model-error', role: 'alert' })
+  other.style.display = 'none'
+  const fill = () => {
+    clear(sel)
+    const list = offer?.models || []
+    sel.append(h('option', { value: '' }, t('Agent default')))
+    for (const m of list) sel.append(h('option', { value: m.id }, m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id))
+    if (chosen && !list.some((m) => m.id === chosen)) sel.append(h('option', { value: chosen }, offer?.listed ? t('{model} (not in the list)', { model: chosen }) : chosen))
+    sel.append(h('option', { value: OTHER }, t('Other…')))
+    sel.value = chosen
+  }
+  const save = () => request('ai.settings', { agent, model: chosen, ...(review ? { review: true } : {}) }).catch(() => {})
+  const choose = (m) => {
+    chosen = m
+    kept[agent] = m
+    other.style.display = 'none'
+    err.textContent = ''
+    fill()
+    save()
+  }
+  const showOther = () => {
+    other.style.display = ''
+    other.value = chosen
+    other.focus()
+  }
+  const typed = () => {
+    const v = other.value.trim()
+    if (!v) return choose('')
+    if (!MODEL_ID.test(v)) return (err.textContent = t('A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters'))
+    choose(v)
+  }
+  other.addEventListener('change', typed)
+  other.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') e.preventDefault(), typed(), sel.focus()
+    if (e.key === 'Escape' && other.value.trim() === chosen) e.stopPropagation(), (other.style.display = 'none'), (err.textContent = ''), fill(), sel.focus()
+  })
+  return {
+    el: h('div', { class: 'field grow ai-model' }, h('label', { for: id }, t('Model')), sel, other, err),
+    /** The model to send: '' for the agent's default */
+    value: () => chosen,
+    /** Show the model kept for this agent, and ask once what it offers (it does not hold up the dialog). */
+    setAgent(a, models) {
+      if (models) kept = { ...(review ? models.review : models.commit) }
+      agent = a
+      chosen = kept[a] || ''
+      offer = null
+      other.style.display = 'none'
+      err.textContent = ''
+      fill()
+      if (!modelOffers.has(a)) modelOffers.set(a, request('ai.models', { agent: a }, 20000).catch(() => (modelOffers.delete(a), null)))
+      modelOffers.get(a).then((o) => o && agent === a && ((offer = o), fill()))
+    },
+    useDefault: () => choose('')
+  }
+}
+/** A failed run in an AI dialog: the message, and for a model the agent refused, a button back to the default. */
+const aiError = (e, model) =>
+  e.modelRefused && model.value()
+    ? h('div', { class: 'ai-error-wrap' }, h('span', { class: 'ai-error' }, icon('alert', 12), e.message), h('button', { type: 'button', class: 'btn sm', onClick: () => model.useDefault() }, t('Use the agent default')))
+    : h('span', { class: 'ai-error' }, icon('alert', 12), e.message)
 
 async function aiCommitModal({ staged, total, onUse, onCommit }) {
   closeOverlays()
@@ -8697,18 +8802,24 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
   let gen = 0 // bumps on each run so a cancelled run's answer is ignored
   let busy = false
 
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value }).catch(() => {}) })
+  const model = modelPicker(false)
+  const agentSel = h('select', { onChange: () => (request('ai.settings', { agent: agentSel.value }).catch(() => {}), model.setAgent(agentSel.value)) })
   const fillAgents = () => {
     clear(agentSel)
-    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
+    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, agentLabel(a)))
+    note.show(agents)
   }
+  const note = agentNote((fresh) =>
+    request('ai.settings', fresh ? { fresh: true } : {}, 20000)
+      .then((r) => {
+        ;({ agents, agent } = agentChoice(r))
+        fillAgents()
+        model.setAgent(agentSel.value, r.models)
+      })
+      .catch(() => {})
+  )
   fillAgents()
-  request('ai.settings', {}, 20000)
-    .then((r) => {
-      ;({ agents, agent } = agentChoice(r))
-      fillAgents()
-    })
-    .catch(() => {})
+  note.load()
 
   const scopeSel = h(
     'select',
@@ -8749,7 +8860,7 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
     setBusy2(true, t('{name} is reading your changes…', { name }))
     const started = Date.now()
     try {
-      const msg = await request('ai.commitMessage', { repo: state.repo, agent: agentSel.value, instructions: instructions.value, scope: scopeSel.value }, 115000)
+      const msg = await request('ai.commitMessage', { repo: state.repo, agent: agentSel.value, model: model.value(), instructions: instructions.value, scope: scopeSel.value }, 115000)
       if (my !== gen) return
       result.value = msg
       setBusy2(false, t('Generated by {name} in {secs}s. Review and edit before committing.', { name, secs: ((Date.now() - started) / 1000).toFixed(1) }))
@@ -8757,7 +8868,7 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
     } catch (e) {
       if (my !== gen) return
       setBusy2(false, '')
-      clear(status).append(h('span', { class: 'ai-error' }, icon('alert', 12), e.message))
+      clear(status).append(aiError(e, model))
     }
   }
   function finish(cb) {
@@ -8785,7 +8896,7 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
     'div',
     { class: 'dialog ai-dialog', role: 'dialog', 'aria-label': t('Generate commit message') },
     h('div', { class: 'ai-title' }, h('div', null, h('h3', null, t('Generate commit message')), h('p', null, t('An AI agent reads your diff and drafts a message. Nothing is committed until you choose.')))),
-    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel), h('div', { class: 'field grow' }, h('label', null, t('Changes')), scopeSel)),
+    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel, note.el), model.el, h('div', { class: 'field grow' }, h('label', null, t('Changes')), scopeSel)),
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', null, t('Message')), genBtn), aiWrap(result)),
     status,
@@ -8839,15 +8950,20 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
   let gen = 0
   let busy = false
   const what = staged ? t('staged changes') : `${source || state.status?.branch || t('this branch')} → ${target}`
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
+  const model = modelPicker(true)
+  const agentSel = h('select', { onChange: () => (request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}), model.setAgent(agentSel.value)) })
   const fillAgents = () => {
     clear(agentSel)
-    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
+    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, agentLabel(a)))
+    note.show(agents)
   }
+  const note = agentNote((fresh) =>
+    request('ai.settings', fresh ? { fresh: true } : {}, 20000)
+      .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents(), model.setAgent(agentSel.value, r.models)))
+      .catch(() => {})
+  )
   fillAgents()
-  request('ai.settings', {}, 20000)
-    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
-    .catch(() => {})
+  note.load()
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
   const out = h('div', { class: 'local-review-out' }, h('div', { class: 'dim local-review-empty' }, icon('sparkle', 14), t('The review of {what} appears here. Nothing is posted anywhere.', { what })))
@@ -8884,7 +9000,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     out.classList.add('generating')
     const started = Date.now()
     try {
-      const r = await request('ai.reviewLocal', { repo: state.repo, source, target, staged, agent: agentSel.value, instructions: instructions.value }, 178000)
+      const r = await request('ai.reviewLocal', { repo: state.repo, source, target, staged, agent: agentSel.value, model: model.value(), instructions: instructions.value }, 178000)
       if (my !== gen) return
       has = true
       clear(out).append(reviewBody(r.review))
@@ -8895,7 +9011,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     } catch (e) {
       if (my !== gen) return
       sync(false, '')
-      clear(status).append(h('span', { class: 'ai-error' }, icon('alert', 12), e.message))
+      clear(status).append(aiError(e, model))
     } finally {
       out.classList.remove('generating')
     }
@@ -8911,7 +9027,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     'div',
     { class: 'dialog ai-dialog local-review-dialog', role: 'dialog' },
     h('div', { class: 'ai-title' }, h('span', { class: 'ai-badge' }, icon('sparkle', 14)), h('div', null, h('h3', null, staged ? t('Review your changes with AI') : t('Review with AI before the merge request')), h('p', null, staged ? t('Before you commit: the staged changes, or every change when nothing is staged') : t('{source} → {target}: the changes the merge request will show', { source: source || state.status?.branch, target })))),
-    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel)),
+    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel, note.el), model.el),
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), out),
     status,
@@ -10193,15 +10309,20 @@ async function aiReviewModal(it) {
   let busy = false
   let verdict = 'comment'
 
-  const agentSel = h('select', { onChange: () => request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}) })
+  const model = modelPicker(true)
+  const agentSel = h('select', { onChange: () => (request('ai.settings', { agent: agentSel.value, review: true }).catch(() => {}), model.setAgent(agentSel.value)) })
   const fillAgents = () => {
     clear(agentSel)
-    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, a.available ? a.name : t('{name} (not installed)', { name: a.name })))
+    for (const a of agents) agentSel.append(h('option', { value: a.id, selected: a.id === agent, disabled: !a.available }, agentLabel(a)))
+    note.show(agents)
   }
+  const note = agentNote((fresh) =>
+    request('ai.settings', fresh ? { fresh: true } : {}, 20000)
+      .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents(), model.setAgent(agentSel.value, r.models)))
+      .catch(() => {})
+  )
   fillAgents()
-  request('ai.settings', {}, 20000)
-    .then((r) => (({ agents, agent } = agentChoice(r, r.reviewAgent)), fillAgents()))
-    .catch(() => {})
+  note.load()
   const instructions = h('textarea', { rows: 2, placeholder: t('Optional, e.g. "Write in Thai", "Focus on security", "We use React Query"') })
   instructions.value = prefs.instructions || ''
   const result = h('textarea', { class: 'ai-result', rows: 12, placeholder: t('The review appears here. Edit it before posting.') })
@@ -10244,7 +10365,7 @@ async function aiReviewModal(it) {
     sync(true, t('{name} is reading the {noun}…', { name, noun }))
     const started = Date.now()
     try {
-      const r = await request('ai.review', { ...it, ci: undefined, agent: agentSel.value, instructions: instructions.value }, 118000)
+      const r = await request('ai.review', { ...it, ci: undefined, agent: agentSel.value, model: model.value(), instructions: instructions.value }, 118000)
       if (my !== gen) return
       result.value = r.review
       verdict = r.verdict
@@ -10252,7 +10373,7 @@ async function aiReviewModal(it) {
     } catch (e) {
       if (my !== gen) return
       sync(false, '')
-      clear(status).append(h('span', { class: 'ai-error' }, icon('alert', 12), e.message))
+      clear(status).append(aiError(e, model))
     }
   }
   async function post(action) {
@@ -10276,7 +10397,7 @@ async function aiReviewModal(it) {
     'div',
     { class: 'dialog ai-dialog ai-review-dialog', role: 'dialog' },
     h('div', { class: 'ai-title' }, h('div', null, h('h3', null, t('AI review')), h('p', null, `${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number} · ${it.title}`))),
-    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel)),
+    h('div', { class: 'ai-row' }, h('div', { class: 'field grow' }, h('label', null, t('Agent')), agentSel, note.el), model.el),
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), aiWrap(result)),
     status,

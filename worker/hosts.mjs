@@ -84,6 +84,8 @@ export function baseEnv() {
     fill('USERPROFILE', home)
     fill('APPDATA', path.join(home, 'AppData', 'Roaming'))
     fill('LOCALAPPDATA', path.join(home, 'AppData', 'Local'))
+    // cmd.exe (and what a .cmd file starts) then never looks in its current folder before PATH
+    env.NoDefaultCurrentDirectoryInExePath = '1'
     fill('ProgramData', process.env.ALLUSERSPROFILE || path.join(path.parse(process.env.SystemRoot || 'C:\\Windows').root, 'ProgramData'))
   }
   return env
@@ -98,7 +100,7 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
     let child
     try {
       // a stand-in written in Node (tests, on any OS: Windows cannot run a #!/bin/sh one) runs with Node
-      child = /\.mjs$/.test(bin) ? spawn(process.execPath, [bin, ...argv], { cwd: cwd || undefined, windowsHide: true, env }) : spawn(bin, argv, { cwd: cwd || undefined, windowsHide: true, env })
+      child = spawnProgram(bin, argv, { cwd: cwd || undefined, windowsHide: true, env })
     } catch (e) {
       return resolve({ code: null, out: Buffer.alloc(0), err: '', killedFor: null, spawnError: e })
     }
@@ -130,6 +132,150 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
     if (input != null) child.stdin.end(input)
     else child.stdin.end()
   })
+}
+
+// ---------- programs, by their full path ----------
+//
+// Every program the worker starts is first looked up here, and started by the full path found. A bare
+// name is never handed to the system: on Windows both cmd.exe and Node look in the current folder (a
+// repository) before PATH, and on any system a PATH entry that is empty, "." or relative names a folder
+// relative to where the program starts. Only absolute PATH entries are searched; on Windows only
+// .com, .exe, .bat and .cmd files count.
+
+const WIN_EXTS = ['.COM', '.EXE', '.BAT', '.CMD']
+/** An absolute folder: a drive path or a UNC path on Windows ("\foo" alone depends on the current drive). */
+export const absoluteDir = (d, platform = process.platform) => (platform === 'win32' ? /^([a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(d) : d.startsWith('/'))
+/** The PATH of an environment, whatever the case of its name (Windows has Path). */
+export const pathOf = (env = process.env) => env[Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'] || ''
+/** The absolute folders of a PATH, in order; empty, "." and relative entries are left out. */
+export function pathDirs(value, platform = process.platform) {
+  return String(value || '')
+    .split(platform === 'win32' ? ';' : ':')
+    .map((d) => (platform === 'win32' ? d.trim().replace(/^"(.*)"$/, '$1') : d))
+    .filter((d) => d && absoluteDir(d, platform))
+}
+function isProgram(p, platform) {
+  try {
+    if (!fs.statSync(p).isFile()) return false
+    if (platform !== 'win32') fs.accessSync(p, fs.constants.X_OK)
+    return true
+  } catch {
+    if (platform !== 'win32') return false
+    // an app execution alias (…\Microsoft\WindowsApps\x.exe) is a link stat cannot follow
+    try {
+      return fs.lstatSync(p).isSymbolicLink() || !fs.lstatSync(p).isDirectory()
+    } catch {
+      return false
+    }
+  }
+}
+/**
+ * The full path of program `name` in `dirs` (default: the absolute folders of env's PATH), or null.
+ * An absolute `name` is taken when it exists; a relative path (with a slash) is never taken.
+ */
+export function findProgram(name, { dirs, env = process.env, platform = process.platform } = {}) {
+  const P = platform === 'win32' ? path.win32 : path.posix
+  name = String(name || '')
+  if (!name) return null
+  if (absoluteDir(name, platform)) return isProgram(name, platform) ? name : null
+  if (/[\\/]/.test(name) || name === '.' || name === '..') return null
+  let exts = ['']
+  if (platform === 'win32') {
+    const own = P.extname(name).toUpperCase()
+    const list = String(env.PATHEXT || WIN_EXTS.join(';')).split(';').map((e) => e.trim().toUpperCase()).filter((e) => WIN_EXTS.includes(e))
+    exts = WIN_EXTS.includes(own) ? [''] : list.length ? list : WIN_EXTS
+  }
+  for (const d of dirs ?? pathDirs(pathOf(env), platform)) for (const e of exts) {
+    const p = P.join(d, name + e.toLowerCase())
+    if (isProgram(p, platform)) return p
+  }
+  return null
+}
+// Found paths are kept for the day (a program found once stays put); not found is asked again after a minute.
+const programs = new Map()
+const today = () => new Date().toDateString()
+export function programPath(name, env = process.env) {
+  const key = name + '\0' + pathOf(env)
+  const hit = programs.get(key)
+  // a path found is checked again (cheap): a program removed since is looked for afresh
+  if (hit && (hit.p ? hit.day === today() && isProgram(hit.p, process.platform) : Date.now() - hit.at < 60_000)) return hit.p
+  const p = findProgram(name, { env })
+  programs.set(key, { p, day: today(), at: Date.now() })
+  return p
+}
+export const forgetPrograms = () => programs.clear()
+
+/** One word for cmd.exe inside its outer quotes; refuses what cmd would read (", %, line breaks). */
+function cmdWord(s) {
+  s = String(s)
+  if (/["%\r\n\0]/.test(s)) throw Object.assign(new Error(`cannot pass ${JSON.stringify(s)} to a .cmd or .bat program`), { code: 'EINVAL' })
+  return /^[\w\-.=:/\\,+@]+$/.test(s) ? s : `"${s}"`
+}
+const systemExe = (exe) => path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', exe)
+/**
+ * Start a program by its full path (see findProgram); throws ENOENT when there is none. A .cmd or
+ * .bat file runs through cmd.exe, from System32, with the path and each argument quoted.
+ */
+export function spawnProgram(bin, args, opts = {}) {
+  // a stand-in written in Node (tests, on any OS) runs with Node
+  if (/\.mjs$/.test(bin) && absoluteDir(bin)) return spawn(process.execPath, [bin, ...args], { ...opts, shell: false })
+  const full = programPath(bin, opts.env || process.env)
+  if (!full) throw Object.assign(new Error(`spawn ${bin} ENOENT`), { code: 'ENOENT' })
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(full))
+    return spawn(systemExe('cmd.exe'), ['/d', '/s', '/c', `"${[full, ...args].map(cmdWord).join(' ')}"`], { ...opts, shell: false, windowsVerbatimArguments: true })
+  return spawn(full, args, { ...opts, shell: false })
+}
+const plain = (p) => /^[\w\-.:/\\~]+$/.test(p)
+/** Windows: the short (8.3) form of a path, when the volume keeps short names; else null. */
+function shortPath(full) {
+  if (/["%]/.test(full)) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    let out = ''
+    let child
+    try {
+      child = spawn(systemExe('cmd.exe'), ['/d', '/s', '/c', `"for %I in ("${full}") do @echo %~sI"`], { windowsHide: true, windowsVerbatimArguments: true, env: baseEnv(), cwd: path.dirname(full) })
+    } catch {
+      return resolve(null)
+    }
+    const timer = setTimeout(() => child.kill(), 5000)
+    child.stdout.on('data', (d) => (out += d))
+    child.on('error', () => resolve(null))
+    child.on('close', () => {
+      clearTimeout(timer)
+      const p = out.trim()
+      resolve(p && plain(p) && fs.existsSync(p) ? p : null)
+    })
+  })
+}
+/**
+ * Windows, a path with spaces or symbols and no short form: a one-line .cmd in Git Control's own temp
+ * folder that starts it by its full path, when that folder can be written plainly; else null.
+ */
+function launcher(full) {
+  const dir = path.join(os.tmpdir(), 'git-control')
+  const file = path.join(dir, `start-${path.basename(full).replace(/[^\w.-]/g, '_')}.cmd`.replace(/\.(cmd|bat|exe|com)\.cmd$/i, '.cmd'))
+  if (!plain(file) || /["%]/.test(full)) return null
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, `@"${full}" %*\r\n`)
+    return file
+  } catch {
+    return null
+  }
+}
+/**
+ * A command line for a terminal on this machine, whose program is named by its full path when one is
+ * found: quoted for a POSIX shell; on Windows written plainly, as cmd and PowerShell both read a plain
+ * path alike (its short form, or a launcher, when it has spaces or symbols). Else the line as it is.
+ */
+export async function terminalCommand(line, full) {
+  const m = /^(\S+)(.*)$/s.exec(line)
+  full = m && (full || programPath(m[1], baseEnv()))
+  if (!full) return line
+  if (plain(full)) return full + m[2]
+  if (process.platform !== 'win32') return shq(full) + m[2]
+  const short = (await shortPath(full)) || launcher(full)
+  return short ? short + m[2] : line
 }
 
 /** Quote one word for a POSIX shell; also right for bash, zsh and fish login shells. */
@@ -344,7 +490,7 @@ function loginPath(dest) {
   const hit = loginPaths.get(dest)
   if (hit && Date.now() - hit.at < hit.ms) return hit.p
   const ask = `"$SHELL" -l -i -c ${shq('printf "\\n<gc-path>%s</gc-path>\\n" "$PATH"')} </dev/null 2>/dev/null`
-  const p = ssh([...sshBaseArgs(), dest, ask], { timeout: 8000, what: 'ssh' }).then((r) => r.out.toString('utf8').match(/<gc-path>([^\n]+)<\/gc-path>/)?.[1] || '', () => '')
+  const p = ssh([...sshBaseArgs(), dest, ask], { timeout: 8000, what: 'ssh' }).then((r) => pathDirs(r.out.toString('utf8').match(/<gc-path>([^\n]+)<\/gc-path>/)?.[1] || '', 'linux').join(':'), () => '') // absolute folders only: never "." or the repository
   const entry = { at: Date.now(), p, ms: 30 * 60_000 }
   loginPaths.set(dest, entry)
   p.then((v) => v || (entry.ms = 5 * 60_000))
