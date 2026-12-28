@@ -2040,7 +2040,8 @@ async function viewRepos() {
     pick.addEventListener('change', () => (pick.checked ? rovState.sel.add(r.path) : rovState.sel.delete(r.path), row.classList.toggle('sel', pick.checked), drawSelBar()))
     row.classList.toggle('sel', rovState.sel.has(r.path))
     clear(row).append(
-      pick,
+      // round 9, item 3: the box sits in a label so a finger has 40 x 40 to hit (the label only stops the row opening)
+      h('label', { class: 'rov-pick-hit', onClick: (e) => e.stopPropagation() }, pick),
       h('span', { class: `rov-dot ${tone}`, title: tone === 'ok' ? t('Clean and up to date') : tone === 'bad' ? t('Needs fixing') : t('Something to do') }),
       h(
         'div',
@@ -2722,7 +2723,7 @@ function renderBanner() {
       h(
         'div',
         { class: 'row op-actions' },
-        conflicts > 0 && h('button', { class: 'btn sm primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
+        conflicts > 0 && h('button', { class: 'btn primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
         !conflicts && h('button', { class: 'btn sm primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
         st.state !== 'merge' && h('button', { class: 'btn sm', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
         h(
@@ -8402,9 +8403,9 @@ async function viewReflog() {
         h('span', { class: 'meta-right dim', style: { fontSize: '11px' } }, ago(e.time)),
         h(
           'div',
-          { class: 'hover-actions', onClick: (ev) => ev.stopPropagation() },
-          h('button', { class: 'btn sm', title: t('Create a branch at this point (recovers lost commits)'), onClick: () => newBranch(e.hash) }, icon('plus', 12), t('Branch here')),
-          h('button', { class: 'btn sm', title: t('Move the current branch back to this point'), onClick: () => resetTo(e.hash) }, icon('undo', 12), t('Reset here'))
+          { class: 'hover-actions reflog-acts', onClick: (ev) => ev.stopPropagation() },
+          h('button', { class: 'btn sm', title: t('Create a branch at this point (recovers lost commits)'), 'aria-label': t('Branch here'), onClick: () => newBranch(e.hash) }, icon('plus', 12), h('span', { class: 'btn-words' }, t('Branch here'))),
+          h('button', { class: 'btn sm', title: t('Move the current branch back to this point'), 'aria-label': t('Reset here'), onClick: () => resetTo(e.hash) }, icon('undo', 12), h('span', { class: 'btn-words' }, t('Reset here')))
         )
       )
     )
@@ -11288,9 +11289,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
         apOk ? 'ok' : '',
         icon(apOk ? 'check' : 'user', 13),
         h('span', { class: 'grow' }, ...apText, d.myApproved && h('span', { class: 'mrw-you' }, ' · ' + t('you approved'))),
-        open && d.canApprove && !d.myApproved && h('button', { class: 'btn sm primary mrw-approve', onClick: (e) => act(e.currentTarget, 'approve', null, t('Approving…')) }, icon('check', 12), t('Approve')),
+        open && d.canApprove && !d.myApproved && h('button', { class: 'btn primary mrw-approve', onClick: (e) => act(e.currentTarget, 'approve', null, t('Approving…')) }, icon('check', 12), t('Approve')),
         open && !d.canApprove && !d.myApproved && d.approveBlock && h('span', { class: 'dim mrw-noapprove', title: d.approveError || '' }, d.approveBlock === 'own' ? t('You opened it, so you cannot approve it') : t('Approve is not shown: could not tell who is signed in')),
-        open && d.myApproved && d.canUnapprove && h('button', { class: 'btn sm mrw-revoke', title: t('Take back your approval'), onClick: (e) => act(e.currentTarget, 'unapprove', null, t('Revoking…')) }, t('Revoke'))
+        open && d.myApproved && d.canUnapprove && h('button', { class: 'btn mrw-revoke', title: t('Take back your approval'), onClick: (e) => act(e.currentTarget, 'unapprove', null, t('Revoking…')) }, t('Revoke'))
       )
     )
     if (!open) rows.push(rowEl(d.state === 'merged' ? 'merged' : '', icon(d.state === 'merged' ? 'merge' : 'x', 13), h('span', { class: 'grow' }, h('b', null, d.state === 'merged' ? t('Merged') : t('Closed')))))
@@ -11778,7 +11779,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
           { class: 'pipe-failed' },
           icon('alert', 15),
           h('div', { class: 'grow' }, h('b', null, failed.length === 1 ? t('{n} job failed', { n: failed.length }) : t('{n} jobs failed', { n: failed.length })), h('div', { class: 'dim' }, failed.map((j) => j.name).join(', '))),
-          h('button', { class: 'btn sm primary', onClick: () => showLog(p, failed[0], data) }, icon('alert', 12), t('Show the error'))
+          h('button', { class: 'btn primary', onClick: () => showLog(p, failed[0], data) }, icon('alert', 12), t('Show the error'))
         ),
       h(
         'div',
@@ -13663,7 +13664,7 @@ a11yFix(document.body)
     }
     // the page behind: inert while the dialog is open (a menu or list opened later from the dialog stays usable)
     const made = []
-    for (const el of document.body.children) if (el !== overlay && !el.inert && !el.matches('#toasts, .tip, script, style')) { el.inert = true; made.push(el) }
+    for (const el of document.body.children) if (el !== overlay && !el.inert && !el.matches('#toasts, .tip, .menu, .combo-list, script, style')) { el.inert = true; made.push(el) }
     open.push({ overlay, box, made })
     overlay.addEventListener('keydown', (e) => {
       if (open.at(-1)?.overlay !== overlay) return

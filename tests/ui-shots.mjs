@@ -6,7 +6,8 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9Taps, r9TabRows, r9Graph } from './ui-r9.mjs'
+import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env } from './ui-r9.mjs'
+const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -622,6 +623,7 @@ try {
           // round 9, items 3 and 6: the first commit high enough on a phone, and no graph label past its row
           if (/^Graph/.test(view)) { const g9 = await page.evaluate(r9Graph); const lim = VW <= 340 ? 315 : VW <= 400 ? 275 : null; if (lim && view.endsWith('no commit selected') && g9.first > lim) fail(`R9-first ${sizeTag} · ${view}: the first commit starts at ${g9.first} px (want ${lim} or less)`); if (g9.cut.length) fail(`R9-label ${sizeTag} · ${view}: ${g9.cut.join('; ')}`) }
         }
+        if (pos === 'top') { const sz = await page.evaluate(r9Sizes); for (const [k, m] of Object.entries(sz)) for (const [v, who] of Object.entries(m)) ((sizesSeen[k] ||= {})[v] ||= []).push(view + ': ' + who.slice(0, 3).join(', ')); writeFileSync(path.join(OUT, 'sizes.json'), JSON.stringify(sizesSeen, null, 1)); const sf = r9SizeFaults(sz, await page.evaluate(r9Env)); if (sf.length) fail(`R9-sizes ${sizeTag} · ${view}: ${sf.slice(0, 5).join('; ')}${sf.length > 5 ? ` (+${sf.length - 5})` : ''}`) }
         if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)

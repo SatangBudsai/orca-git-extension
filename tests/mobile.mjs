@@ -65,7 +65,7 @@ const errors = []
 const extraRequests = []
 page.on('pageerror', (e) => errors.push(String(e)))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-page.on('request', (r) => !r.url().startsWith('data:') && extraRequests.push(r.url()))
+page.on('request', (r) => !r.url().startsWith('data:') && !r.url().endsWith('/panel/graph.html') && extraRequests.push(r.url())) // the page itself is opened from its file
 await page.exposeFunction('__orcaRequest', async (name, input) => {
   try {
     return { out: await handlers[name](input) }
@@ -89,8 +89,8 @@ await page.evaluateOnNewDocument((repoPath) => {
   })
 }, REPO)
 
-const html = readFileSync(path.join(PLUGIN, 'panel/graph.html'))
-await page.goto('data:text/html;base64,' + html.toString('base64'), { waitUntil: 'domcontentloaded' })
+// the page passed 2 MB as base64 (Chrome's limit for a data: address), so it is opened from its file
+await page.goto(pathToFileURL(path.join(PLUGIN, 'panel/graph.html')).href, { waitUntil: 'domcontentloaded' })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(fn, label, ms = 10000) {

@@ -47,3 +47,45 @@ export function r9Graph() {
   }
   return { first: first ? Math.round(first.getBoundingClientRect().top) : null, cut }
 }
+
+// round 9, item 5: what every kind of control measures, for the size table (runs in the page)
+export function r9Sizes() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) return false; for (let x = e; x; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false } return !e.closest('[hidden], .sr-only') }
+  const m = (e) => { const cs = getComputedStyle(e), r = e.getBoundingClientRect(); return { h: Math.round(r.height), fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, pl: parseFloat(cs.paddingLeft), rad: parseFloat(cs.borderTopLeftRadius) } }
+  const nm = (e) => (e.getAttribute('aria-label') || e.textContent || e.placeholder || e.className).replace(/\s+/g, ' ').trim().slice(0, 30)
+  const kinds = {
+    btn: '.btn:not(.sm):not(.icon-btn):not(.link)',
+    'btn.sm': '.btn.sm:not(.icon-btn)',
+    input: 'input[type=text]:not(.pal-input), input[type=search], input:not([type]), select',
+    badge: '.count, .rv-group-n, .rov-group-n, .side-n, .rv-n, .tab .count',
+    merge: '.btn.mrw-merge-btn, .rv-merge-btn, .btn[data-merge-now]',
+    label: '.field > label, .field-label, label.field-l',
+    check: 'label.check, label:has(> input[type=checkbox])',
+    row: '.commit-row, #side .item, .file-row, .reflog-row, .cmp-file, .wt-row, .stash-row'
+  }
+  const out = {}
+  for (const [k, sel] of Object.entries(kinds)) for (const e of document.querySelectorAll(sel)) {
+    if (!vis(e) || e.closest('#__probe')) continue
+    const v = m(e)
+    const key = k === 'row' ? `${e.className.split(' ')[0]} h${v.h} fs${v.fs}` : k === 'badge' || k === 'label' || k === 'check' ? `h${v.h} fs${v.fs} fw${v.fw}` : `h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}${e.closest('.mrd-bar') ? ' mr-bar' : ''}`
+    ;((out[k] ||= {})[key] ||= []).push(nm(e))
+  }
+  return out
+}
+
+// round 9, item 5: faults against the size table (height, text size, weight); padding and radius are listed by r9Sizes
+// runs in Node on r9Sizes' answer; env is { phone, rowH } read in the page
+export const r9Env = () => ({ phone: matchMedia('(max-width: 820px), (pointer: coarse)').matches, rowH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h')) || 28 })
+export function r9SizeFaults(s, { phone, rowH }) {
+  const out = []
+  const want = { btn: [phone ? 40 : 30, 13, 500], 'btn.sm': [phone ? 40 : 24, 12, 500], input: [phone ? 40 : 30, 13, null], badge: [18, 11, 500], label: [null, 12, 500], check: [null, 13, 400] }
+  for (const [k, [h, fs, fw]] of Object.entries(want)) for (const [v, who] of Object.entries(s[k] || {})) {
+    const [, vh, vfs, vfw] = v.match(/h(\d+) fs([\d.]+) fw(\d+)/) || []
+    // the phone's MR head bar keeps its buttons on one row with 12 px words (report: size table, exceptions)
+    const okPhoneBar = phone && k === 'btn' && +vfs === 12 && / mr-bar$/.test(v)
+    if (((h && +vh !== h && !(phone && +vh > h)) || +vfs !== fs || (fw && +vfw !== fw)) && !okPhoneBar) out.push(`${k} ${v} (want h${h ?? '-'} fs${fs} fw${fw ?? '-'}): ${who.slice(0, 3).join(', ')}`)
+  }
+  for (const [v, who] of Object.entries(s.row || {})) { const [, vh, vfs] = v.match(/h(\d+) fs([\d.]+)/); if (+vh !== rowH || +vfs !== 13) out.push(`row ${v} (want h${rowH} fs13): ${who.slice(0, 3).join(', ')}`) }
+  if (Object.keys(s.merge || {}).length > 1) out.push(`Merge now has ${Object.keys(s.merge).length} looks: ${Object.keys(s.merge).join(' | ')}`)
+  return out
+}
