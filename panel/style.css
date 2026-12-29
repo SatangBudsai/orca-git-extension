@@ -3132,3 +3132,6 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
   .cf-hub .cf-file:not(.cf-ok) > .cf-name { grid-row: 1; padding-left: 21px; }
   .cf-hub .cf-file:not(.cf-ok) > .cf-state { grid-row: 1; }
 }
+/* round 9d, first click p16: on the phone "not published" stands beside the branch name, on its row */
+@media (max-width: 820px) { #branchLine > .sync { order: 1; } }
+@media (max-width: 340px) { #branchLine > .sync { order: 2; } }
