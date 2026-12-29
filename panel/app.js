@@ -8880,11 +8880,11 @@ async function viewReflog() {
     root.append(
       h(
         'div',
-        { class: 'item', title: e.subject, onClick: () => openCommit(e.hash) },
-        h('span', { class: 'mono dim', style: { width: '56px', flex: 'none' } }, e.hash.slice(0, 7)),
+        { class: 'item reflog-row', title: e.subject, onClick: () => openCommit(e.hash) },
+        h('span', { class: 'mono dim rf-hash', style: { width: '56px', flex: 'none' } }, e.hash.slice(0, 7)),
         reflogKind(e.subject),
-        h('span', { class: 'grow ellipsis' }, e.subject.replace(/^[\w -]+?(\(.*?\))?: /, '')),
-        h('span', { class: 'meta-right dim', style: { fontSize: '11px' } }, ago(e.time)),
+        h('span', { class: 'grow ellipsis rf-msg' }, e.subject.replace(/^[\w -]+?(\(.*?\))?: /, '')),
+        h('span', { class: 'meta-right dim rf-time', style: { fontSize: '11px' } }, ago(e.time)),
         h(
           'div',
           { class: 'hover-actions reflog-acts', onClick: (ev) => ev.stopPropagation() },
