@@ -3227,3 +3227,10 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 @media (max-width: 820px) { .srv-what { display: none; } .srv-short { display: inline; } }
 /* nothing to filter: the search row goes (the segments stay, dimmed) */
 .rv-filters.off { display: none !important; }
+/* Round 9h, item 5: the title takes the free width; the other columns what they need (fitPipeColumns) */
+.pc-head, .pipe-list .pipe-row { grid-template-columns: 112px minmax(0, 1fr) var(--pc-c3, minmax(120px, 220px)) var(--pc-c4, max-content) var(--pc-c5, max-content) 16px; }
+.pc-stages { flex-wrap: nowrap; }
+.pc-by { white-space: nowrap; }
+@media (max-width: 900px) { .pc-head, .pipe-list .pipe-row { grid-template-columns: 110px 1fr 16px; } }
+body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, .side-panel .pipe-list .pipe-row { grid-template-columns: 110px 1fr 16px; }
+.pc-dot { flex: none; }

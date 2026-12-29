@@ -2429,6 +2429,27 @@ try {
     await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines tab')
     await sleep(600)
     await shot('pipelines')
+    // round 9h, item 5: the title takes the free width; Branch, Stages and Started by take what they need. A title may be
+    // cut only when no other column has room to spare, and Stages and Started by are never cut or squeezed
+    const P = await page.evaluate(() => {
+      const bad = []
+      const rows = [...document.querySelectorAll('.pipe-list > .pipe-row')]
+      if (!rows.length || getComputedStyle(rows[0]).gridTemplateColumns.split(' ').length < 6) return { bad, skipped: true }
+      const natural = (c) => { const s = c.style.width; c.style.width = 'max-content'; const w = c.getBoundingClientRect().width; c.style.width = s; return w }
+      const slack = { '.pc-ref': 0, '.pc-stages': 0, '.pc-by': 0 }
+      const need = { '.pc-ref': 0, '.pc-stages': 0, '.pc-by': 0 }
+      for (const r of rows) for (const sel of Object.keys(need)) { const c = r.querySelector(sel); if (c) need[sel] = Math.max(need[sel], natural(c)) }
+      const r0 = rows[0]
+      for (const sel of Object.keys(need)) { const c = r0.querySelector(sel); slack[sel] = c.getBoundingClientRect().width - Math.min(need[sel], sel === '.pc-ref' ? 220 : 1e9) }
+      for (const r of rows) {
+        for (const sel of ['.pc-stages', '.pc-by']) { const c = r.querySelector(sel); if (c && natural(c) > c.getBoundingClientRect().width + 1) bad.push(`#${r.textContent.match(/#(\d+)/)?.[1]} ${sel.slice(4)} squeezed (${Math.round(c.getBoundingClientRect().width)} of ${Math.round(natural(c))} px)`) }
+        const ti = r.querySelector('.pc-title')
+        if (ti && ti.scrollWidth > ti.clientWidth + 1) { const spare = Object.entries(slack).filter(([, v]) => v > 16).map(([k, v]) => `${k.slice(4)} +${Math.round(v)}`); if (spare.length) bad.push(`#${r.textContent.match(/#(\d+)/)?.[1]} title cut while ${spare.join(', ')} px spare`) }
+      }
+      return { bad }
+    })
+    if (P.bad.length) (checkFails.push(`R9h-5 ${VW}x${VH}: ${P.bad.slice(0, 8).join('; ')}`), console.log('CHECK FAIL R9h-5', VW, P.bad.slice(0, 8).join('; ')))
+    else console.log(`CHECK ok R9h-5 ${VW}x${VH} the Pipelines table: title takes the free width${P.skipped ? ' (stacked here)' : ''}`)
   }
   if (want('settings')) {
     await page.click('#tabs .tab:last-child')

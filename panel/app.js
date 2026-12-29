@@ -1078,6 +1078,34 @@ function serverProblems(errors, ownHost, retry) {
     refused && h('div', { class: 'dim srv-how' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')),
     retry && h('button', { class: 'btn primary', onClick: retry }, icon('refresh', 14), t('Try again')))
 }
+// Round 9h, item 5: the Pipelines table gives the title the free width; Branch, Stages and Started by take what their
+// widest cell needs (the branch at most 220 px, cut with an ellipsis after that), as GitLab's list does
+function fitPipeColumns(list) {
+  if (list._fit) return
+  const fit = () => {
+    const rows = [...list.querySelectorAll(':scope > .pipe-row')]
+    if (!rows.length || getComputedStyle(rows[0]).gridTemplateColumns.split(' ').length < 6) return
+    const need = (sel, cap) => {
+      let w = 0
+      for (const r of rows) {
+        const c = r.querySelector(sel)
+        if (!c) continue
+        const s = c.style.width
+        c.style.width = 'max-content'
+        const k = c.getBoundingClientRect().width
+        c.style.width = s
+        w = Math.max(w, k)
+      }
+      return Math.ceil(Math.min(cap, w))
+    }
+    const hd = [...(list.querySelector('.pc-head')?.children || [])].map((x) => { const s = x.style.width; x.style.width = 'max-content'; const v = x.getBoundingClientRect().width; x.style.width = s; return Math.ceil(v) })
+    list.style.setProperty('--pc-c3', Math.max(need('.pc-ref', 220), hd[2] || 0, 80) + 'px')
+    list.style.setProperty('--pc-c4', Math.max(need('.pc-stages', 220), hd[3] || 0) + 'px')
+    list.style.setProperty('--pc-c5', Math.max(need('.pc-by', 180), hd[4] || 0) + 'px')
+  }
+  list._fit = new ResizeObserver(() => requestAnimationFrame(fit))
+  list._fit.observe(list)
+}
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   const t0 = Date.now()
   setBusy(1)
@@ -11970,6 +11998,7 @@ async function viewPipelinesTab() {
     const items = data.items.filter((p) => (f.state === 'all' || (f.state === 'running' ? p.state === 'running' || p.state === 'pending' : p.state === f.state)) && words.every((w) => `${p.branch} ${p.title} ${p.name} ${p.by} ${p.sha}`.toLowerCase().includes(w)))
     clear(list)
     if (!items.length) return list.append(h('div', { class: 'empty' }, icon('check', 28), h('div', null, data.items.length ? t('Nothing matches') : t('No pipelines yet')), h('div', { class: 'dim' }, data.items.length ? t('Clear the filter to see every pipeline.') : t('Push a commit; its pipeline shows up here.'))))
+    fitPipeColumns(list)
     list.append(h('div', { class: 'pc-head' }, h('span', null, t('Status')), h('span', null, t('Pipeline')), h('span', null, t('Branch / commit')), h('span', null, t('Stages')), h('span', null, t('Started by')), h('span')))
     for (const p of items)
       list.append(
