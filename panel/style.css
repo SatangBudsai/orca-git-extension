@@ -2841,7 +2841,7 @@ html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merg
 /* item 1: the merge route once: the banner says it, so the file resolver's head does not repeat it */
 body:has(.op-banner .cf-route) .res-top > .cf-route { display: none; }
 /* item 1: on the Stash tab the form's button starts a stash; the toolbar's Stash keeps its place but is not there to press */
-body:has(.stash-view) #toolbar button[data-op="stash"] { visibility: hidden; }
+/* round 9c, B3: the toolbar Stash stays on the Stash tab too (hidden, it left a hole between two dividers) */
 .stash-hint { padding: 0 16px 8px; font-size: var(--text-sm); }
 /* item 2: Commands and Language back on the phone toolbar and in the side panel (one tap, as on main); no More button.
    At 320 px Language moves to the end of the pills' row, where there is room */
@@ -2962,8 +2962,6 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
   :is(.ai-review-dialog, .local-review-dialog) .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   :is(.ai-review-dialog, .local-review-dialog) .buttons > .grow { display: none; }
   :is(.ai-review-dialog, .local-review-dialog) .buttons > .btn { justify-content: center; min-width: 0; }
-  :is(.ai-review-dialog, .local-review-dialog) .buttons > .btn:first-child { order: 3; }
-  :is(.ai-review-dialog, .local-review-dialog) .buttons > .btn:last-child { order: 4; }
   :is(.ai-review-dialog, .local-review-dialog) .ai-result { min-height: 0; height: 9em; }
   /* "Nothing is posted" on its own line above the two buttons, not floating between them */
   :is(.ai-review-dialog, .local-review-dialog) .buttons > .local-review-note { display: block !important; grid-column: 1 / -1; order: 1; text-align: center; margin: 0; }
@@ -2984,3 +2982,101 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 /* round 9b, item 9: in an empty view (Pipelines) the http notice is one block of at most 560 px in the middle, its icon
    beside its words */
 .empty > .http-notice { align-self: center; margin-left: auto; margin-right: auto; width: auto; max-width: min(560px, 100%); text-align: left; }
+
+/* round 9c, B2: Open / All is the grey segmented control at every width, like every other pair of filters (the
+   bordered chips stay for longer filter sets that must wrap) */
+.reviews .rv-filter.rv-tabs { display: inline-flex; flex-wrap: nowrap; gap: 4px; padding: 2px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--surface-2); }
+html.light .reviews .rv-filter.rv-tabs { background: var(--surface-4); }
+.reviews .rv-filter.rv-tabs button { height: auto; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-muted); }
+.reviews .rv-filter.rv-tabs button.on { border: 0; background: var(--surface-4); color: var(--text); box-shadow: var(--shadow-sm); }
+html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
+/* round 9c, B5: keyboard hints only where there is a keyboard-like pointer */
+@media (pointer: coarse) and (not (any-pointer: fine)) { .kbd-hint { display: none !important; } }
+
+/* R9c A1/A3: Edit commits. The action group no longer clips (its ends take the corners), the scrolling list leaves room
+   for a row's ring, and on touch every action and arrow is 40 px tall. */
+.rb-acts { overflow: visible; }
+.rb-act:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.rb-act:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.rb-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; position: relative; z-index: 1; }
+.rb-list { padding: 3px; margin: 7px -3px; }
+@media (pointer: coarse) {
+  .rb-act { min-height: 40px; min-width: 40px; padding: 0 10px; }
+  .rb-move .icon-btn, .rb-move button { min-width: 40px; min-height: 40px; }
+}
+
+/* R9c B4: conflicts on the phone. Whole merge: its name (and AI resolve) on one line, the two Accept buttons side by
+   side under it. A file: its name on one line, its four actions on one row; at 320 two even rows of two. */
+@media (max-width: 560px) {
+  .cf-all { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; }
+  .cf-all > .cf-all-k { grid-column: 1; grid-row: 1; white-space: nowrap; }
+  .cf-all > .ai-gen { grid-column: 2; grid-row: 1; justify-self: end; }
+  .cf-all > .grow, .cf-all > .cf-auto-slot:empty { display: none; }
+  .cf-all > .cf-auto-slot { grid-column: 1 / -1; }
+  .cf-all > .cf-cur, .cf-all > .cf-inc { grid-row: 2; justify-content: center; min-width: 0; }
+  .cf-all > .cf-cur { grid-column: 1; }
+  .cf-all > .cf-inc { grid-column: 2; }
+  .cf-hub .cf-file:not(.cf-ok) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }
+  .cf-hub .cf-file:not(.cf-ok) > svg { display: none; }
+  .cf-hub .cf-file:not(.cf-ok) > .cf-name { grid-column: 1 / 4; min-height: 40px; }
+  .cf-hub .cf-file:not(.cf-ok) > .cf-state { grid-column: 4; justify-self: end; }
+  .cf-hub .cf-file:not(.cf-ok) > .cf-state:empty { display: block; }
+  .cf-hub .cf-file:not(.cf-ok) > .btn { justify-content: center; min-width: 0; margin: 0; }
+}
+@media (max-width: 360px) {
+  .cf-hub .cf-file:not(.cf-ok) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cf-hub .cf-file:not(.cf-ok) > .cf-name { grid-column: 1; }
+  .cf-hub .cf-file:not(.cf-ok) > .cf-state { grid-column: 2; }
+}
+/* R9c A4: a note in a footer sits on the buttons' centre line */
+.dialog .buttons { align-items: center; }
+.dialog .buttons > .dim { display: inline-flex; align-items: center; min-height: 32px; }
+
+/* R9c A1/A7/A8 on touch: one rule for every dialog, palette and chooser.
+   - every text field 16 px (one size in a dialog, and iOS does not zoom in)
+   - every row, check box, chip and small button reachable with a 40 px finger
+   - a dialog never taller than the window: its body scrolls, its footer stays, a margin all round */
+@media (pointer: coarse) {
+  .overlay :is(input:not([type=checkbox]):not([type=radio]), textarea, select), .palette input, .combo input { font-size: 16px; }
+  .overlay :is(input:not([type=checkbox]):not([type=radio]), select) { min-height: 40px; }
+  .pp-chip { min-height: 40px; padding-right: 0 !important; }
+  .pp-chip .pp-x { width: 40px; height: 40px; margin: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
+  .pal-item, .pp-item, .combo-item, .combo-list [role=option] { min-height: 40px; }
+  .dialog label:has(> input[type=checkbox]), .dialog label:has(> input[type=radio]) { min-height: 40px; display: flex; align-items: center; gap: 8px; }
+  .dialog .pp-me, .dialog .link-btn { min-height: 44px; display: inline-flex; align-items: center; }
+  .dialog .field > label.row:has(.link-btn) { min-height: 44px; align-items: center; }
+  .dialog .icon-btn { min-width: 42px; min-height: 42px; }
+  .local-review-out button { min-height: 40px; padding-block: 10px; }
+  .rb-list { padding: 4px; margin: 6px -4px; }
+}
+.overlay { padding: 16px; }
+.overlay > .dialog { max-height: calc(100dvh - 32px); }
+.overlay > .dialog.fit-scroll { overflow: auto; overscroll-behavior: contain; }
+.overlay > .dialog.fit-scroll .buttons:last-child { position: sticky; bottom: -16px; margin-bottom: -16px; padding: 12px 0 16px; background: var(--surface-3); z-index: 2; }
+@media (max-width: 820px) {
+  .overlay { padding: 8px 0; }
+  .overlay > .dialog { max-height: calc(100dvh - 16px); }
+}
+.rb-list { scroll-padding: 8px; }
+
+/* R9c at 320 and on the phone: New merge request's branch pair stays inside the dialog (no sideways scroll that cut the
+   rings), and its footer is two even rows: extra actions above, Cancel and Create now below with Create now at the right.
+   Edit commits: the five actions share the row in equal columns, so Drop is never pushed out. */
+@media (max-width: 520px) {
+  .mr-route { flex-wrap: wrap; min-width: 0; }
+  .mr-route .ref { max-width: 42%; min-width: 0; }
+  .mr-target-ref { flex: 1 1 0; min-width: 0; }
+  .mr-dialog .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mr-dialog .buttons > .grow { display: none; }
+  .mr-dialog .buttons > .btn { justify-content: center; min-width: 0; }
+}
+@media (max-width: 400px) {
+  .rb-acts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); flex: 1 1 100%; }
+  .rb-act { min-width: 0; padding: 0 2px; white-space: normal; line-height: 1.15; }
+}
+.dialog.fit-scroll { overflow-x: hidden; scroll-padding: 12px; }
+@media (max-width: 820px) { .overlay > .dialog { max-height: calc(100dvh - 18px); } }
+
+/* R9c A7: the review box in the same size as every other field of its dialog */
+.overlay textarea.ai-result { font-size: var(--text-md, 13px); }
+@media (pointer: coarse) { .overlay textarea.ai-result { font-size: 16px; } }

@@ -127,6 +127,8 @@ try {
     // A request held under a test double must never reach the real worker during cleanup.
     const handler = handlers[name]
     if (name === 'git') gitInFlight++, (gitActivity = Date.now())
+    // SB_SLOW="reviews.moreMerged=1500,git:status=800": slows the named replies, to find what a slow runner reorders
+    { const slow = Object.fromEntries((process.env.SB_SLOW || '').split(',').filter(Boolean).map((x) => x.split('='))); const n = name === 'git' ? 'git:' + input?.op : name; if (slow[n] || slow['*']) await new Promise((res) => setTimeout(res, +(slow[n] || slow['*']))) }
     try {
       if (name === 'reviews.list') return (slowReviews && (await new Promise((res) => setTimeout(res, slowReviews))), { out: fakeReviews })
       if (slowStatus && name === 'git' && input?.op === 'status') await new Promise((res) => setTimeout(res, slowStatus))
@@ -2769,15 +2771,22 @@ try {
   await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
     const more = handlers['reviews.moreMerged']
     const pages = []
+    let refreshes = 0
     handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
-      if (refresh) return { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
+      if (refresh) return refreshes++, { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
       pages.push(page)
       return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
     }
     try {
       await clickCurrent('.rv-tabs button:last-child')
       await clickCurrent('.rv-more button:not(.rv-more-btn)')
+      // the reviews poll landing now (as on a slow runner) merges into page 1 instead of reading it again as a new list
+      await until(async () => pages.length === 2 && (await page.$('.rv-more-btn:enabled')), 'first page after Try again')
+      await page.evaluate(() => window.reviewsChanged())
+      await until(() => refreshes > 0, 'background reload of the newest merged page')
+      await new Promise((res) => setTimeout(res, 300))
+      if (pages.join() !== '1,1' || !(await page.$('.rv-more-btn:enabled'))) throw new Error('a background reload read page 1 again: ' + pages)
       await clickCurrent('.rv-more-btn')
       await until(async () => pages.length === 3 && (await page.$('.rv-more-btn:enabled')), 'second page retry available')
       await clickCurrent('.rv-more-btn')

@@ -6,6 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
+import { r9cDialog, r9cRing } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -333,7 +334,8 @@ try {
   })
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
-  page.on('pageerror', (e) => console.log('PAGEERROR', String(e.message).slice(0, 300)))
+  const pageErrors = []
+  page.on('pageerror', (e) => pageErrors.push(String(e.message)) && console.log('PAGEERROR', String(e.message).slice(0, 300), String(e.stack || '').split('\n').slice(1, 5).join(' / ').slice(0, 500)))
   if (process.env.DEBUG_CONSOLE) page.on('console', (m) => console.log('CONSOLE', m.text().slice(0, 300)))
   // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
   const cdp = await page.createCDPSession()
@@ -540,7 +542,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -1003,6 +1005,264 @@ try {
       }
     }
     console.log('PANES measured', n)
+  }
+  if (want('r9cb')) {
+    // round 9c, B: one check for each single fault, each failing on 0f07925
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const touch = VW <= 820
+    const tag = `${VW}x${VH}`
+    const esc = async () => { for (let i = 0; i < 3 && (await page.$('.overlay, .menu')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    // B1: New branch from a commit: the short hash, the commit's title beside it; created from the full hash
+    if (!touch) {
+      await clickTab('Graph'); await until(() => page.$('.commit-row[data-hash]'), 'graph rows')
+      const row = await page.evaluate(() => { const r = [...document.querySelectorAll('.commit-row[data-hash]')][2]; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + b.height / 2 })); return { hash: r.dataset.hash, subject: r.querySelector('.commit-subject .s, .s')?.textContent.trim() } })
+      await until(() => page.$('.menu'), 'row menu')
+      await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((b) => /^Create branch here/.test(b.textContent.trim()))?.click())
+      await until(() => page.$('.overlay input'), 'new branch dialog')
+      await sleep(400)
+      const f = await page.evaluate(() => { const ins = [...document.querySelectorAll('.overlay input:not([type=checkbox])')]; const start = ins[1]; start.focus(); start.dispatchEvent(new Event('focus')); return { value: start.value } })
+      await sleep(500)
+      const opt = await page.evaluate(() => [...document.querySelectorAll('.combo-list [role=option], .combo-list .combo-item')].map((o) => o.textContent.replace(/\s+/g, ' ').trim())[0] || '')
+      const want7 = row.hash.slice(0, 7)
+      if (f.value !== want7) fail(`R9c-B1 ${tag}: Start from shows "${f.value}", want the short hash ${want7}`)
+      else if (row.subject && !opt.includes(row.subject.slice(0, 20))) fail(`R9c-B1 ${tag}: the first suggestion "${opt.slice(0, 80)}" does not carry the commit's title "${row.subject}"`)
+      else ok(`R9c-B1 ${tag} ${f.value} · ${opt.slice(0, 60)}`)
+      // create it, and see the full hash go to git
+      const sent = []
+      await page.exposeFunction('__r9cSent', (x) => sent.push(x)).catch(() => {})
+      await page.evaluate(() => { const o = window.__orcaRequest; if (o && !o.__r9c) { window.__orcaRequest = Object.assign((...a) => { if (a[0] === 'git' && a[1]?.op === 'branchCreate') window.__r9cSent(JSON.stringify(a[1])); return o(...a) }, { __r9c: true }) } })
+      await page.evaluate(() => { const n = document.querySelector('.overlay input:not([type=checkbox])'); n.focus() })
+      // the temp repository has changes: create it without switching to it
+      await page.evaluate(() => { const c = document.querySelector('.overlay input[type=checkbox]'); if (c?.checked) c.click() })
+      await page.keyboard.type('r9c-from-commit'); await page.keyboard.press('Enter')
+      const rev = () => { try { return execFileSync('git', ['-C', repo, 'rev-parse', '-q', '--verify', 'refs/heads/r9c-from-commit'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return '' } }
+      await until(() => rev(), 'branch made', 6000).catch(() => {})
+      const made = rev()
+      if (made !== row.hash) fail(`R9c-B1 ${tag}: the branch points at ${made || 'nothing'}, want ${row.hash} (${await page.evaluate(() => [...document.querySelectorAll('#toasts .toast, .overlay')].map((x) => x.innerText.replace(/\s+/g, ' ').slice(0, 120)).join(' | '))})`)
+      else ok(`R9c-B1 ${tag} created from the full hash`)
+      try { execFileSync('git', ['-C', repo, 'branch', '-q', '-D', 'r9c-from-commit']) } catch {}
+      await esc()
+    }
+    // B2: on the phone the MR / PR Open/All is the grey segmented control
+    if (touch) {
+      await clickTab('MR / PR'); await until(() => page.$('.rv-tabs'), 'mr tabs', 8000).catch(() => {})
+      const seg = await page.evaluate(() => { const g = document.querySelector('.rv-tabs'); if (!g) return null; const cs = getComputedStyle(g); const b = [...g.querySelectorAll('button')]; return { bg: cs.backgroundColor, borders: b.map((x) => getComputedStyle(x).borderTopWidth), on: b.map((x) => getComputedStyle(x).backgroundColor) } })
+      if (!seg) fail(`R9c-B2 ${tag}: no Open/All control`)
+      else if (/rgba\(0, 0, 0, 0\)|transparent/.test(seg.bg) || seg.borders.some((w) => parseFloat(w) > 0) || new Set(seg.on).size < 2) fail(`R9c-B2 ${tag}: Open/All is not a grey segmented control (${JSON.stringify(seg)})`)
+      else ok(`R9c-B2 ${tag} segmented`)
+    }
+    // B3: the toolbar keeps its Stash button on the Stash tab: no hole, nothing moves
+    {
+      const bar = () => page.evaluate(() => [...document.querySelectorAll('#toolbar button')].filter((b) => b.getClientRects().length).map((b) => `${b.dataset.op || b.textContent.trim()}@${Math.round(b.getBoundingClientRect().left)}:${getComputedStyle(b).visibility}`).join(' '))
+      await clickTab('Graph'); await sleep(800); const g = await bar()
+      await clickTab('Stash'); await sleep(800); const st = await bar()
+      if (g !== st) fail(`R9c-B3 ${tag}: the toolbar changes on the Stash tab\n  Graph ${g}\n  Stash ${st}`)
+      else ok(`R9c-B3 ${tag} toolbar the same`)
+    }
+    // B5: keyboard hints hidden with a touch screen and no mouse
+    if (touch) {
+      const coarse = await page.evaluate(() => matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches)
+      await clickTab('Commit'); await sleep(800)
+      const shown = await page.evaluate(() => {
+        const out = []
+        const ta = document.querySelector('.commit-box textarea'); if (ta && /Ctrl\+Enter|Ctrl/.test(ta.placeholder)) out.push('commit box: ' + ta.placeholder)
+        for (const e of document.querySelectorAll('#main *')) if (e.children.length === 0 && /↑\s*↓ move between files/.test(e.textContent) && e.getClientRects().length) out.push('↑↓ move between files')
+        return out
+      })
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus()); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await sleep(500)
+      const foot = await page.evaluate(() => { const f = document.querySelector('.pal-foot'); return f && f.getClientRects().length ? f.textContent.trim() : '' })
+      if (foot) shown.push('palette foot: ' + foot.slice(0, 40))
+      await esc()
+      if (!coarse) fail(`R9c-B5 ${tag}: the touch run does not match (pointer: coarse) and (not (any-pointer: fine))`)
+      else if (shown.length) fail(`R9c-B5 ${tag}: keyboard hints shown on a touch screen: ${shown.join(' | ')}`)
+      else ok(`R9c-B5 ${tag} no keyboard hints`)
+    }
+    // B6: "repository" in English everywhere; only the tab name "Repo Overview" says Repo
+    {
+      const found = new Set()
+      for (const tb of ['Repo Overview', 'Graph', 'Commit', 'Stash', 'Worktrees', 'MR / PR', 'Pipelines', 'Reflog', 'Settings']) {
+        await clickTab(tb).catch(() => {}); await sleep(900)
+        const hits = await page.evaluate(() => { const out = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) { const s = n.textContent.replace(/Repo Overview/g, ''); if (/\brepos?\b/i.test(s) && n.parentElement.getClientRects().length && !n.parentElement.closest('.mono, code, .ref, .rov-name, .wt-path, .file-dir, [data-path]')) out.push(s.trim().slice(0, 60)) } for (const e of document.querySelectorAll('[title], [aria-label], [placeholder]')) for (const a of ['title', 'aria-label', 'placeholder']) { const v = (e.getAttribute(a) || '').replace(/Repo Overview/g, ''); if (/\brepos?\b/i.test(v) && !/github\.com|\/repo/.test(v)) out.push(`${a}: ${v.slice(0, 60)}`) } return out })
+        for (const x of hits) found.add(`${tb}: ${x}`)
+      }
+      if (found.size) fail(`R9c-B6 ${tag}: "repo" in the words: ${[...found].slice(0, 8).join(' | ')}`)
+      else ok(`R9c-B6 ${tag} only Repo Overview`)
+    }
+    // B4: conflicts on the phone: Whole merge on one line, the two Accept buttons side by side; a file's actions on one
+    // row at 390, two even rows at 320
+    if (touch) {
+      await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 2), 'overview', 8000).catch(() => {})
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await until(() => page.$('.op-banner'), 'conflict banner', 8000).catch(() => {})
+      await until(async () => (await page.$('.cf-hub .cf-file')) || (await page.evaluate(() => void (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click()), false), 'conflict panel', 10000).catch(() => {})
+      await sleep(800)
+      const L = await page.evaluate(() => {
+        const R = (e) => e?.getBoundingClientRect()
+        const k = document.querySelector('.cf-all-k'), cur = document.querySelector('.cf-all .cf-cur'), inc = document.querySelector('.cf-all .cf-inc')
+        const f = document.querySelector('.cf-hub .cf-file'); const bs = f ? [...f.querySelectorAll(':scope > .btn')] : []
+        const tops = [...new Set(bs.map((b) => Math.round(R(b).top)))]
+        const lh = k ? parseFloat(getComputedStyle(k).lineHeight) || 20 : 0
+        return { k: k && Math.round(R(k).height), lh, curTop: cur && Math.round(R(cur).top), incTop: inc && Math.round(R(inc).top), kBottom: k && Math.round(R(k).bottom), rows: tops.length, perRow: tops.map((t) => bs.filter((b) => Math.round(R(b).top) === t).length), widths: bs.map((b) => Math.round(R(b).width)) }
+      })
+      shot && (await page.screenshot({ path: path.join(OUT, `r9cb-conflicts-${tag}.png`) }))
+      const bad = []
+      if (!L.k) bad.push('no conflicts view')
+      else {
+        if (L.k > L.lh * 1.5) bad.push(`"Whole merge" wraps (${L.k} px)`)
+        if (L.curTop !== L.incTop) bad.push(`the Accept buttons are not side by side (${L.curTop} / ${L.incTop})`)
+        if (!(L.curTop > L.kBottom - 2)) bad.push('the Accept buttons are not under the title')
+        if (VW >= 380 && L.rows !== 1) bad.push(`a file's actions take ${L.rows} rows at ${VW}`)
+        if (VW < 380 && !(L.rows === 2 && L.perRow.every((n) => n === 2))) bad.push(`a file's actions are not two rows of two at ${VW} (${L.perRow})`)
+      }
+      if (bad.length) fail(`R9c-B4 ${tag}: ${bad.join('; ')}`); else ok(`R9c-B4 ${tag} ${JSON.stringify(L)}`)
+    }
+  }
+  if (want('alldialogs')) {
+    // round 9c, rule A: every dialog, chooser, palette and popover the app can show, reached the way a person reaches
+    // them (every palette command, every item of every menu and every button of every view), each checked by the
+    // same eight rules (tests/ui-r9c.mjs) and photographed. Items that act at once (no dialog) are left alone when
+    // they would change the repository without asking; everything else is pressed.
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const touch = VW <= 820
+    const tag = `${VW}x${VH}`
+    const cancelWords = await page.evaluate(() => [window.__t?.('Cancel'), window.__t?.('Close')].filter(Boolean)).catch(() => [])
+    const CANCEL = cancelWords.length ? cancelWords : ['Cancel', 'Close', 'Don’t change', "Don't change", 'Go back']
+    // acts at once and changes the repository or a server, with no dialog by design: not pressed
+    const SKIP = /^(Fetch|Pull|Push( tag| \{|$)|Stage|Unstage|Refresh|Copy|Cherry-pick|Revert without|Cherry-pick without|Pop$|Apply$|Apply and|Approve$|Approve \{|Merge now|Retry|Load more|Stop|Wrap|Unified|Split|Previous|Next|Back|Select|Clear|Swap|Show (only|all|the|with|base|more)|Hide|Mark (good|bad|as resolved|resolved)|Lock|Unlock|Accept|Use this|Keep|Save|Generate|Regenerate|Start review|Review again|Write with AI|Explain|Open|View here|Switch Orca|Set global|Use for|Assign to me|Add me|Check again|Try again|Undo$|Prune$|Fetch & prune|Garbage collect|Update all|Clean untracked|Abort$|Continue$|Skip$|Commit|Amend|Empty commit|Stage all|Unstage all|Rescan|Search again|Show in the menu|Hide from the menu|English|ไทย|Español|日本語|한국어|中文)/
+    const seen = new Map() // title -> where
+    const menusSeen = new Set()
+    let shotN = 0
+    const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+    const overlayInfo = () => page.evaluate(() => {
+      const ov = [...document.querySelectorAll('.overlay')].at(-1); if (!ov) return null
+      const box = ov.querySelector('.palette, [role=dialog], .dialog') || ov.firstElementChild
+      const title = (box?.getAttribute('aria-label') || box?.querySelector('h3, h2, .ai-title, .sheet-title')?.textContent || box?.querySelector('input')?.placeholder || '').replace(/\s+/g, ' ').trim()
+      return { title: title || '(untitled)', palette: !!ov.querySelector('.palette') }
+    })
+    const settle = async (n = 3) => { for (let i = 0; i < n; i++) { if (!(await page.$('.overlay, .menu'))) break; await page.keyboard.press('Escape'); await sleep(250) } if (await page.$('.overlay, .menu')) { await page.evaluate((words) => { const ov = [...document.querySelectorAll('.overlay')].at(-1); const b = ov && [...ov.querySelectorAll('button')].reverse().find((x) => words.includes(x.textContent.trim()) || x.getAttribute('aria-label') === 'Close'); b ? b.click() : document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) }, CANCEL); await sleep(300) } if (await page.$('.overlay')) console.log('CRAWL note: left open', await page.evaluate(() => document.querySelector('.overlay').innerText.slice(0, 60))) }
+    const closeSheets = async () => { for (let i = 0; i < 3 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    const check = async (kind, title, where) => {
+      // measured at rest: a dialog opens with a short scale animation
+      await page.evaluate(async () => { for (let i = 0; i < 20; i++) { const run = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity); if (!run.length) break; await Promise.race([Promise.all(run.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 300))]) } })
+      const bad = await page.evaluate(r9cDialog, { touch, cancelWords: CANCEL })
+      // 3: the ring on every Tab stop (up to 24)
+      if (kind === 'dialog') {
+        const cut = new Set()
+        for (let i = 0; i < 24; i++) { await page.keyboard.press('Tab'); const c = await page.evaluate(r9cRing); if (c) cut.add(c) }
+        if (cut.size) bad.push(`3 focus ring cut: ${[...cut].slice(0, 4).join('; ')}`)
+      }
+      shotN++
+      const file = `${String(shotN).padStart(3, '0')}-${kind}-${slug(title)}.png`
+      await page.screenshot({ path: path.join(OUT, file) })
+      if (bad.length) fail(`R9c-${kind} ${tag} · ${title} (${where}): ${bad.join(' | ')}`); else console.log('CHECK ok R9c', kind, tag, title)
+      return file
+    }
+    // one item of a menu (by its words), then what it opens: a dialog, a submenu, or nothing
+    const pressItem = async (open, words, where, depth) => {
+      await settle(); await closeSheets()
+      if (!(await open().then(() => true, (e) => (console.log('CRAWL note', where, words, e.message), false)))) return
+      const got = await until(() => page.evaluate((w) => { const b = [...document.querySelectorAll('.menu button, .menu [role=menuitem], .palette .pal-item')].filter((x) => x.getClientRects().length).find((x) => x.textContent.replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); b.click(); return true }, words), words, 4000).then(() => true, () => false)
+      if (!got) return
+      // a dialog may first read what it shows (New merge request): up to 3 s, unless a submenu opened
+      await sleep(400)
+      await until(() => page.evaluate((n0) => !!document.querySelector('.overlay') || [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length).length > n0, depth + 1), 'dialog', 3000).catch(() => {})
+      await sleep(300)
+      const ov = await overlayInfo()
+      if (ov && !ov.palette) {
+        if (!seen.has(ov.title)) { seen.set(ov.title, `${where} › ${words}`); console.log('DIALOG', ov.title, '<-', where, '›', words); await check('dialog', ov.title, `${where} › ${words}`) }
+        // a dialog that opens a chooser of its own (a combo, a select) stays as it is: Escape closes it
+        await settle()
+        return
+      }
+      // a submenu ("More", "Copy"): its items too
+      const sub = await page.evaluate(() => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); return ms.length > 1 ? [...ms.at(-1).querySelectorAll('button, [role=menuitem]')].filter((b) => !b.disabled && b.getClientRects().length).map((b) => b.textContent.replace(/\s+/g, ' ').trim()) : null })
+      if (sub && depth < 2) {
+        const key = `${where} › ${words}`
+        if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) }
+        for (const w of sub) if (!SKIP.test(w)) await pressItem(async () => { await open(); await page.evaluate((w0) => { const b = [...document.querySelectorAll('.menu button, .menu [role=menuitem]')].find((x) => x.textContent.replace(/\s+/g, ' ').trim() === w0); b?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); b?.click() }, words); await sleep(400) }, w, key, depth + 1)
+      }
+      await settle(); await closeSheets()
+    }
+    const crawlMenu = async (where, before, open) => {
+      await settle(); await closeSheets(); await restore()
+      if (before) await before().catch((e) => console.log('CRAWL note', where, e.message))
+      const go = async () => { await open(); await sleep(400) }
+      // the list redraws after a refresh: a press on a row being replaced opens nothing, so up to three tries
+      for (let k = 0; k < 3; k++) { await go().catch((e) => k === 2 && console.log('CRAWL note', where, e.message)); if (await page.$('.menu, .palette')) break; await sleep(800); if (before) await before().catch(() => {}) }
+      const items = await page.evaluate(() => [...document.querySelectorAll('.menu button, .menu [role=menuitem], .palette .pal-item')].filter((b) => !b.disabled && !b.matches('[aria-disabled=true]') && b.getClientRects().length).map((b) => b.textContent.replace(/\s+/g, ' ').trim()))
+      if (!items.length) { console.log('CRAWL note', where, 'no menu'); return }
+      if (!menusSeen.has(where)) { menusSeen.add(where); await check(where === 'palette' ? 'palette' : 'menu', where, where) }
+      for (const w of [...new Set(items)]) {
+        if (SKIP.test(w)) continue
+        await pressItem(async () => { if (before) await before().catch(() => {}); await go() }, w, where, 0)
+      }
+    }
+    const ctx = (sel, text) => page.evaluate((sel, text) => { const e = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); if (!e) throw new Error('no ' + sel + ' ' + text); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + Math.min(60, r.width / 2), clientY: r.top + r.height / 2 })) }, sel, text)
+    const press = (sel, re) => page.evaluate((sel, re) => { const b = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length && (!re || new RegExp(re).test((x.getAttribute('aria-label') || x.title || x.textContent).trim()))); if (!b) throw new Error('no ' + sel + ' ' + re); b.click() }, sel, re)
+    const tabGo = (name) => async () => { if (name === 'MR page') { await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000).catch(() => {}); await clickText('.review-row', 'price, brand and stock').catch(() => {}); await until(() => page.$('.mr-detail'), 'mr page', 8000).catch(() => {}); await sleep(800); return } await clickTab(name); await sleep(700); if (name === 'Graph') await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {}); if (name === 'Commit') await until(() => page.$('#main [data-path]'), 'changed files', 8000).catch(() => {}) }
+    const sideOpen = async () => { if (touch) await page.evaluate(() => document.querySelector('#sideToggle, .side-toggle, header [aria-label="Branches"]')?.click()); await sleep(300) }
+    const openSide = async (n) => { await page.evaluate((n) => { const hd = document.querySelectorAll('#side .side-head')[n]; if (hd && !(hd.nextElementSibling && !hd.nextElementSibling.matches('.side-head'))) hd.click() }, n); await sleep(400) }
+    const palette = async () => { await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus()); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await until(() => page.$('.palette'), 'palette', 4000) }
+    // a stash, so the Stash tab has a row and its menu
+    try { writeFileSync(path.join(repo, 'stash-me.txt'), 'kept aside\n'); execFileSync('git', ['-C', repo, 'stash', 'push', '-u', '-q', '-m', 'wip: price slider', '--', 'stash-me.txt']) } catch {}
+    // Some items act at once (switch to a branch, apply a stash). Before each source the temp repository is put back:
+    // its branch, its commit, no merge or rebase under way, and one changed file so the Commit tab has a row.
+    const git = (...a) => { try { return execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return '' } }
+    const home = { branch: git('rev-parse', '--abbrev-ref', 'HEAD'), sha: git('rev-parse', 'HEAD') }
+    const restore = async () => {
+      for (const op of [['merge', '--abort'], ['rebase', '--abort'], ['cherry-pick', '--abort'], ['revert', '--abort'], ['bisect', 'reset']]) git(...op)
+      git('checkout', '-q', '-f', home.branch); git('reset', '-q', '--hard', home.sha)
+      try { writeFileSync(path.join(repo, 'notes-r9c.md'), '# fake notes\n') } catch {}
+      await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1200)
+    }
+    const SOURCES = [
+      ['palette', tabGo('Graph'), palette],
+      ['commit row (HEAD)', tabGo('Graph'), () => ctx('.commit-row[data-hash]', '')],
+      ['commit row (merge)', tabGo('Graph'), () => ctx('.commit-row[data-hash]', 'Merge branch')],
+      ['commit row (older)', tabGo('Graph'), () => page.evaluate(() => { const rows = [...document.querySelectorAll('.commit-row[data-hash]')]; const e = rows[Math.min(4, rows.length - 1)]; const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 60, clientY: r.top + r.height / 2 })) })],
+      ['branch chip', null, () => press('#branchLine .branch-chip')],
+      ['pull menu', null, () => press('#toolbar button[data-op="pull"]')],
+      ['push menu', null, () => press('#toolbar button[data-op="push"]')],
+      ['repository menu', null, () => press('#repoBtn')],
+      ['branches: current', async () => { await tabGo('Graph')(); await sideOpen() }, () => ctx('#side .item, .view .item', 'feature/search-filters')],
+      ['branches: other local', async () => { await tabGo('Graph')(); await sideOpen() }, () => ctx('#side .item, .view .item', 'fix/cart-rounding')],
+      ['branches: remote', async () => { await tabGo('Graph')(); await sideOpen(); await openSide(1) }, () => ctx('#side .item', 'origin/')],
+      ['branches: tag', async () => { await tabGo('Graph')(); await sideOpen(); await openSide(2) }, () => page.evaluate(() => { const hd = document.querySelectorAll('#side .side-head')[2]; const e = hd?.nextElementSibling?.querySelector('.item'); if (!e) throw new Error('no tag row'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + r.height / 2 })) })],
+      ['commit tab: file', tabGo('Commit'), () => ctx('#main .item[data-path]', '')],
+      ['overview row', async () => { await tabGo('Repo Overview')(); await until(() => page.$('.rov-row-more'), 'overview rows', 8000) }, () => press('.rov-row-more')]
+    ]
+    for (const [where, before, open] of SOURCES) await crawlMenu(where, before, open)
+    // the buttons of every view that open something
+    const VIEWS = [['MR page', '.mr-detail'], ['Commit', '#main'], ['Stash', '#main'], ['Worktrees', '#main'], ['Settings', '#main'], ['Repo Overview', '#main'], ['MR / PR', '#main'], ['Pipelines', '#main'], ['Reflog', '#main'], ['Graph', 'header, #side']]
+    for (const [tabName, scope] of VIEWS) {
+      await settle(); await closeSheets(); await restore(); await tabGo(tabName)()
+      const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu, nav#tabs, #toolbar, #branchLine')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
+      for (const w of [...new Set(labels)]) {
+        if (SKIP.test(w)) continue
+        await settle(); await closeSheets(); await tabGo(tabName)()
+        const ok0 = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return true }, scope, w)
+        if (!ok0) continue
+        await sleep(900)
+        const ov = await overlayInfo()
+        if (ov && !seen.has(ov.title)) { seen.set(ov.title, `${tabName} › ${w}`); console.log('DIALOG', ov.title, '<-', tabName, '›', w); await check(ov.palette ? 'palette' : 'dialog', ov.title, `${tabName} › ${w}`) }
+        else if (!ov && (await page.$('.menu'))) { const key = `${tabName} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
+      }
+    }
+    await settle(); await closeSheets()
+    // what the code can open, by its title, against what the run opened
+    const src = readFileSync(path.join(PLUGIN, 'panel', 'app.js'), 'utf8')
+    const titles = new Set()
+    for (const re of [/dialog\(\{\s*title:\s*t\('((?:[^'\\]|\\.)+)'/g, /confirmBox\(\s*t\('((?:[^'\\]|\\.)+)'/g, /class: '[^']*dialog[^']*'[\s\S]{0,400}?h\('h3'[^)]*?t\('((?:[^'\\]|\\.)+)'/g]) for (const m of src.matchAll(re)) titles.add(m[1])
+    const asRe = (s) => new RegExp('^' + s.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\\{[^}]*\\\}|\{[^}]*\}/g, '.+'))
+    const got = [...seen.keys()]
+    const reached = [...titles].filter((x) => got.some((g) => asRe(x).test(g)))
+    const missed = [...titles].filter((x) => !reached.includes(x))
+    // an error in the page while dialogs open and close is a fault too (a sheet closed before its answer came)
+    if (pageErrors.length) fail(`R9c-pageerror ${tag}: ${[...new Set(pageErrors)].slice(0, 3).join(' | ')}`)
+    console.log(`ALLDIALOGS ${tag}: opened ${seen.size} dialogs and ${menusSeen.size} menus/palettes; of ${titles.size} titles in the code ${reached.length} reached`)
+    console.log('NOT REACHED', JSON.stringify(missed))
+    writeFileSync(path.join(OUT, `alldialogs-${tag}.json`), JSON.stringify({ seen: Object.fromEntries(seen), menus: [...menusSeen], titles: [...titles], missed }, null, 1))
   }
   if (want('dialogs')) {
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
@@ -1544,7 +1804,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

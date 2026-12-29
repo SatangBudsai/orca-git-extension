@@ -611,6 +611,17 @@ function mountOverlay(overlay, dispose, stack = false) {
   overlay.dispose = dispose
   if (stack) overlay.classList.add('stacked')
   document.body.append(overlay)
+  // taller than the window: the dialog scrolls and keeps its footer (only then, so a short dialog's lists are never cut)
+  const box = overlay.querySelector(':scope > .dialog')
+  if (box && typeof ResizeObserver === 'function') {
+    const fit = () => (overlay.isConnected ? box.classList.toggle('fit-scroll', box.scrollHeight > innerHeight - (innerWidth <= 820 ? 16 : 32) + 1) : (ro.disconnect(), removeEventListener('resize', fit)))
+    const ro = new ResizeObserver(fit)
+    ro.observe(box)
+    addEventListener('resize', fit)
+    const done = overlay.dispose
+    overlay.dispose = (...a) => (ro.disconnect(), removeEventListener('resize', fit), done?.(...a))
+    fit()
+  }
   return overlay
 }
 
@@ -1728,7 +1739,7 @@ async function tagManyModal(repos, onDone) {
     h('div', { class: 'tm-sentence' }, t('Create'), patternSel, t('tags on branch'), branchBox, h('span', { class: 'dim tm-fetch-note' }, t('fetched from origin first'))),
     table,
     h('div', { class: 'tm-opts' }, h('label', { class: 'check' }, push, t('Push the tags')), h('details', { class: 'tm-more' }, h('summary', null, t('Message')), msgIn), h('span', { class: 'grow' }), status),
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Close')), h('span', { class: 'grow' }), okBtn)
+    h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Close')), okBtn)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && !busy && close() }, box)
   mountOverlay(overlay, close)
@@ -2066,8 +2077,8 @@ async function viewRepos() {
     body.append(summary, fbar, list)
     body.append(
       data.roots?.length
-        ? h('div', { class: 'rov-foot dim', title: data.roots.join('\n') }, icon('folder', 12), t('Also listing the repos inside {folders}', { folders: data.roots.map(shortPath).join('; ') }), ' · ', h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Change')))
-        : h('div', { class: 'rov-foot dim' }, data.servers ? t('Lists the repositories opened in Orca and the ones on your servers. ') : t('Lists the repositories opened in Orca. '), h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Scan a folder')), t(' to add the repos inside it too.')) // i18n: "[Scan a folder] to add the repos inside it too."
+        ? h('div', { class: 'rov-foot dim', title: data.roots.join('\n') }, icon('folder', 12), t('Also listing the repositories inside {folders}', { folders: data.roots.map(shortPath).join('; ') }), ' · ', h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Change')))
+        : h('div', { class: 'rov-foot dim' }, data.servers ? t('Lists the repositories opened in Orca and the ones on your servers. ') : t('Lists the repositories opened in Orca. '), h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Scan a folder')), t(' to add the repositories inside it too.')) // i18n: "[Scan a folder] to add the repos inside it too."
     )
     drawList()
   }
@@ -2218,7 +2229,7 @@ async function viewRepos() {
   }
   async function switchAll() {
     const rs = targets()
-    toast(t('Reading the branches of every repo…'))
+    toast(t('Reading the branches of every repository…'))
     const map = await branchMap(rs)
     // branches found in two repos or more first: those are the ones worth switching together
     const names = [...map.entries()]
@@ -2228,8 +2239,8 @@ async function viewRepos() {
     if (!names.length) return toast(t('No branches found'))
     const res = await dialog({
       title: t('Switch all to a branch'),
-      message: t('Every repo that has this branch (here or on origin) switches to it. The others stay where they are.'),
-      fields: [{ key: 'name', label: t('Branch'), type: 'select', value: names[0][0], options: names.slice(0, 200).map(([n, c]) => [n, c > 1 ? t('{branch}  ({n} repos)', { branch: n, n: c }) : t('{branch}  ({n} repo)', { branch: n, n: c })]) }],
+      message: t('Every repository that has this branch (here or on origin) switches to it. The others stay where they are.'),
+      fields: [{ key: 'name', label: t('Branch'), type: 'select', value: names[0][0], options: names.slice(0, 200).map(([n, c]) => [n, c > 1 ? t('{branch}  ({n} repositories)', { branch: n, n: c }) : t('{branch}  ({n} repository)', { branch: n, n: c })]) }],
       ok: t('Next'),
       stack: true
     })
@@ -2239,7 +2250,7 @@ async function viewRepos() {
     const on = rs.filter((r) => r.branch === name)
     const go = rs.filter((r) => r.branch !== name && (v.local.has(r.path) || v.remote.has(r.path)))
     const none = rs.filter((r) => !v.local.has(r.path) && !v.remote.has(r.path))
-    if (!go.length) return toast(on.length ? t('Every repo that has {branch} is already on it', { branch: name }) : t('No repo has {branch}', { branch: name }))
+    if (!go.length) return toast(on.length ? t('Every repository that has {branch} is already on it', { branch: name }) : t('No repository has {branch}', { branch: name }))
     const msg = [
       `${t('Switch to {branch}:', { branch: name })}\n${go.map((r) => `  • ${r.name} (${v.local.has(r.path) ? t('from {branch}', { branch: r.branch || t('detached') }) : t('from {branch}, new from origin', { branch: r.branch || t('detached') })})${r.changes ? ` · ${r.changes > 1 ? t('{n} uncommitted changes kept when they do not clash', { n: r.changes }) : t('{n} uncommitted change kept when they do not clash', { n: r.changes })}` : ''}`).join('\n')}`,
       on.length ? `\n${t('Already on it: {repos}', { repos: on.map((r) => r.name).join(', ') })}` : '',
@@ -2253,8 +2264,8 @@ async function viewRepos() {
     const rs = targets()
     const shown = new Set([...list.children].map((x) => x.dataset?.path).filter(Boolean))
     const res = await dialog({
-      title: t('New branch in several repos'),
-      message: t('Creates the branch from the commit each repo is on now.'),
+      title: t('New branch in several repositories'),
+      message: t('Creates the branch from the commit each repository is on now.'),
       fields: [
         { key: 'name', label: t('Branch name'), value: '', placeholder: 'feature/new-thing' },
         { key: 'checkout', label: t('Switch to it'), type: 'check', value: true },
@@ -2266,7 +2277,7 @@ async function viewRepos() {
     const name = res?.name?.trim()
     if (!name) return
     const pick = rs.filter((r, i) => res[`r${i}`])
-    if (!pick.length) return toast(t('No repo picked'))
+    if (!pick.length) return toast(t('No repository picked'))
     const errs = await runEach(pick, (r) => act(r, 'branchCreate', { name, checkout: !!res.checkout }, true))
     errs.length ? toast(`${t('Created {branch} in {n} of {total}', { branch: name, n: pick.length - errs.length, total: pick.length })}\n${errs.join('\n')}`, 'error') : toast(t('Created {branch} in {repos}', { branch: name, repos: plural(pick.length) }))
   }
@@ -2386,8 +2397,8 @@ async function viewRepos() {
   }
   async function scanFolders() {
     const res = await dialog({
-      title: t('Scan folders for repos'),
-      message: t('Repos overview also lists the Git repositories inside these folders (up to two levels deep), for repos not opened in Orca. Separate folders with ;'),
+      title: t('Scan folders for repositories'),
+      message: t('Repo Overview also lists the Git repositories inside these folders (up to two levels deep), for repositories not opened in Orca. Separate folders with ;'),
       fields: [{ key: 'folders', label: t('Folders'), value: (data?.roots || []).join('; '), placeholder: 'C:\\work\\project' }],
       ok: t('Save'),
       stack: true
@@ -4982,7 +4993,7 @@ async function openRepoFile(file, repo) {
 
 /** The list on the left, the selected item's diff on the right (Commit and Stash tabs, full tab only). */
 function splitWrap(root, hint) {
-  const empty = () => h('div', { class: 'empty' }, icon('file', 26), h('div', null, hint), h('div', { class: 'dim' }, t('↑ ↓ move between files')))
+  const empty = () => h('div', { class: 'empty' }, icon('file', 26), h('div', null, hint), h('div', { class: 'dim kbd-hint' }, t('↑ ↓ move between files')))
   const pane = h('div', { class: 'diff-pane' }, empty())
   pane._empty = (keepSelection = false) => {
     clear(pane).append(empty())
@@ -5675,7 +5686,7 @@ async function viewChanges() {
   // commit box
   const ta = h('textarea', {
     'data-focus-key': 'commit-message',
-    placeholder: st.branch ? t('Message for {branch} · Ctrl+Enter', { branch: st.branch }) : t('Commit message'),
+    placeholder: st.branch ? (TOUCH_ONLY() ? t('Message for {branch}', { branch: st.branch }) : t('Message for {branch} · Ctrl+Enter', { branch: st.branch })) : t('Commit message'),
     value: state.commitDraft,
     onInput: (e) => {
       state.commitDraft = e.target.value
@@ -7250,13 +7261,25 @@ async function checkoutCommit(hash) {
   closeSheet()
   checkout(hash, { detach: true })
 }
+// round 9c, B5: keyboard hints are left out where there is only a finger (a coarse pointer and no fine one);
+// a phone-wide window with a mouse keeps them
+const TOUCH_ONLY = () => matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
 async function newBranch(start) {
   // Start from a branch, remote branch, tag or commit: pick one from the list or type any ref.
   // The dialog opens at once; the list fills in when the refs are read (and stays HEAD only if that fails).
   // Names are Git's short names: heads/x and tags/x when a branch and a tag share x, so each reads its own commit.
   const starts = [{ value: 'HEAD', detail: t('Current commit') }]
+  // round 9c, B1: a commit shows as its short hash with its title beside it; the branch is still made from the full hash
+  const full = /^[0-9a-f]{40}$/i.test(start || '') ? start : null
+  const short = full && full.slice(0, 7)
+  if (full) {
+    const c = state.history?.commits?.find((x) => x.hash === full)
+    starts.unshift({ value: short, detail: c?.subject || (full === state.status?.oid ? t('Current commit') : t('Commit')) })
+    start = short
+  }
   const fill = (refs) => {
-    if (!refs || starts.length > 1) return
+    if (!refs || starts.filled) return
+    starts.filled = true
     const cur = state.status?.branch
     for (const b of refs.local || []) starts.push({ value: b.name, detail: b.current || b.branch === cur ? t('Current branch') : t('Branch') })
     for (const b of refs.remote || []) starts.push({ value: b.name, detail: t('Remote branch') })
@@ -7281,7 +7304,7 @@ async function newBranch(start) {
   if (!r?.name.trim()) return
   if (state.sheets.length) closeSheet()
   resetHistory()
-  run('branchCreate', { name: r.name.trim(), start: r.start.trim() || undefined, checkout: r.checkout }, { success: t('Created {branch}', { branch: r.name.trim() }) })
+  run('branchCreate', { name: r.name.trim(), start: (full && r.start.trim() === short ? full : r.start.trim()) || undefined, checkout: r.checkout }, { success: t('Created {branch}', { branch: r.name.trim() }) })
 }
 // The conflict check and the AI after the merge stay in the repository the merge ran in.
 const mergeRef = repoAction(async (ref) => {
@@ -7496,13 +7519,17 @@ function tagRow(tag) {
 }
 async function showBranchLog(ref) {
   openSheet(t('History · {ref}', { ref }), h('div', { class: 'empty' }, t('Loading…')))
+  // its own sheet: closed (or covered and closed) before the log comes, it is left alone
+  const sheet = state.sheets[state.sheets.length - 1]
+  const alive = () => state.sheets.includes(sheet)
   let commits
   try {
     commits = await call('log', { ref, limit: 200 })
   } catch (e) {
-    closeSheet()
+    if (alive() && state.sheets.at(-1) === sheet) closeSheet()
     return toast(e.message, 'error')
   }
+  if (!alive()) return
   const rows = layoutGraph(commits)
   const width = graphWidth(rows) + 4
   const list = h('div')
@@ -7521,7 +7548,7 @@ async function showBranchLog(ref) {
       )
     )
   )
-  clear(state.sheets[state.sheets.length - 1].el.querySelector('.sheet-body')).append(list)
+  clear(sheet.el.querySelector('.sheet-body')).append(list)
 }
 async function renameBranch(name) {
   const from = plainName(name)
@@ -7809,7 +7836,7 @@ const COMMON = [
       ['false', t('false (no conversion)')]
     ]
   },
-  { key: 'init.defaultBranch', label: t('Default branch for new repos'), placeholder: 'main', globalOnly: true },
+  { key: 'init.defaultBranch', label: t('Default branch for new repositories'), placeholder: 'main', globalOnly: true },
   {
     key: 'push.autoSetupRemote',
     label: t('Auto set upstream on first push'),
@@ -7948,13 +7975,13 @@ async function identityProfiles(globalP, localP) {
       h(
         'div',
         { class: 'idp-main' },
-        h('div', { class: 'idp-title' }, h('b', null, p.label || p.name), p.label && h('span', { class: 'dim' }, p.name), isGlobal && h('span', { class: 'pill idp-global' }, t('Global')), isLocal && h('span', { class: 'pill idp-local' }, t('This repo')), inUse && state.repo && h('span', { class: 'pill idp-use' }, icon('check', 10), t('Commits use this'))),
+        h('div', { class: 'idp-title' }, h('b', null, p.label || p.name), p.label && h('span', { class: 'dim' }, p.name), isGlobal && h('span', { class: 'pill idp-global' }, t('Global')), isLocal && h('span', { class: 'pill idp-local' }, t('This repository')), inUse && state.repo && h('span', { class: 'pill idp-use' }, icon('check', 10), t('Commits use this'))),
         h('div', { class: 'dim mono idp-mail' }, p.email)
       ),
       h(
         'div',
         { class: 'idp-actions' },
-        state.repo && !isLocal && h('button', { class: 'btn sm', title: t('Commit as this identity in this repository only'), onClick: () => apply(p, 'local') }, icon('check', 12), t('Use for this repo')),
+        state.repo && !isLocal && h('button', { class: 'btn sm', title: t('Commit as this identity in this repository only'), onClick: () => apply(p, 'local') }, icon('check', 12), t('Use for this repository')),
         !isGlobal && h('button', { class: 'btn sm', title: t('Make this the identity for every repository'), onClick: () => apply(p, 'global') }, icon('globe', 12), t('Set global')),
         iconBtn('edit', t('Edit profile'), () => edit(p)),
         iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)))
@@ -8278,7 +8305,7 @@ async function preCommitCheck() {
       h('div', { class: 'pc-list' }, ws.map((w) => h('div', { class: `pc-item k-${w.kind}` }, icon(ic[w.kind] || 'alert', 13), h('span', null, w.text)))),
       ws.some((w) => w.kind === 'secret') && h('p', { class: 'pc-hint' }, t('Secrets in history are hard to remove and stay readable by everyone with the repository. Unstage the file, or move the value to an ignored .env file.')),
       ws.some((w) => w.kind === 'branch') && h('label', { class: 'check' }, quiet, t("Don't ask about {branch} again in this repository", { branch: r.branch })),
-      h('div', { class: 'buttons' }, h('button', { class: 'btn', onClick: () => done(false) }, t('Go back')), h('span', { class: 'grow' }), h('button', { class: `btn ${ws.some((w) => w.kind === 'secret') ? 'danger' : 'primary'}`, onClick: () => done(true) }, t('Commit anyway')))
+      h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { class: 'btn', onClick: () => done(false) }, t('Go back')), h('button', { class: `btn ${ws.some((w) => w.kind === 'secret') ? 'danger' : 'primary'}`, onClick: () => done(true) }, t('Commit anyway')))
     )
     const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && done(false) }, box)
     mountOverlay(overlay, () => done(false))
@@ -8740,10 +8767,10 @@ const interactiveRebase = repoAction(async (base) => {
     'div',
     { class: 'dialog wide-dialog rb-dialog', role: 'dialog' },
     h('h3', null, todo.length > 1 ? t('Edit {n} commits on {branch}', { n: todo.length, branch: cur }) : t('Edit {n} commit on {branch}', { n: todo.length, branch: cur })),
-    h('p', { class: 'dim' }, t('After {base}, oldest first. Drag to reorder; choose what happens to each. Keys: p r s f d, Alt+↑ ↓ to move.', { base: base.slice(0, 7) })),
+    h('p', { class: 'dim' }, t('After {base}, oldest first. Drag to reorder; choose what happens to each.', { base: base.slice(0, 7) }), ' ', h('span', { class: 'kbd-hint' }, t('Keys: p r s f d, Alt+↑ ↓ to move.'))),
     list,
     summary,
-    h('div', { class: 'buttons' }, h('button', { class: 'btn', onClick: close }, t('Cancel')), h('span', { class: 'grow' }), start)
+    h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { class: 'btn', onClick: close }, t('Cancel')), start)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
   mountOverlay(overlay, close)
@@ -9139,7 +9166,7 @@ async function aiCommitModal({ staged, total, onUse, onCommit }) {
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', null, t('Message')), genBtn), aiWrap(result)),
     status,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', title: t('A generated message stays in the commit box'), onClick: () => close() }, t('Close')), h('span', { class: 'grow' }), commitBtn)
+    h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', title: t('A generated message stays in the commit box'), onClick: () => close() }, t('Close')), commitBtn)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && !busy && close() }, box)
   mountOverlay(overlay, () => close())
@@ -9270,7 +9297,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), out),
     status,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => close() }, t('Close')), h('span', { class: 'grow dim local-review-note', title: t('Runs on this machine with your AI CLI. Nothing is posted to GitHub or GitLab.') }, t('Nothing is posted')), nextBtn)
+    h('div', { class: 'buttons' }, h('span', { class: 'grow dim local-review-note', title: t('Runs on this machine with your AI CLI. Nothing is posted to GitHub or GitLab.') }, t('Nothing is posted')), h('button', { type: 'button', class: 'btn', onClick: () => close() }, t('Close')), nextBtn)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
   mountOverlay(overlay, close)
@@ -9752,7 +9779,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     gitlabOpts,
     h('label', { class: 'check' }, draft, t('Draft (Create now only)')),
     note,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Cancel')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, createBtn)
+    // R9c footer rule: extra actions at the left, Cancel directly left of the main button at the right
+    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn ai-review-btn', title: t('Let AI review these changes before anyone else sees them'), onClick: () => localReviewModal({ source: info.source, target: info.target, onNext: () => {} }) }, icon('sparkle', 13), t('Review with AI first')), linkBtn, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Cancel')), createBtn)
   )
   setPair(info)
   const box = h('div', { class: 'dialog mr-dialog', role: 'dialog' }, h('h3', null, isGh || isBb ? t('New pull request') : t('New merge request')), form)
@@ -9846,7 +9874,8 @@ async function loadReviews(force, fresh = false) {
   // the Refresh button reads every merged page again; a background reload (poll, reviews.changed, after an action)
   // reads the newest merged page into the pages loaded with Show more, which stay until the project changes
   if (force && state.rvMore?.repo === state.repo && !mergedLoading) {
-    if (fresh || !(state.rvMore.page > 1)) state.rvMore = null
+    // page 1 too: setting it aside made All read it again as a new list, with its spinner, on every poll
+    if (fresh || !(state.rvMore.page >= 1)) state.rvMore = null
     else refreshNewestMerged()
   }
   const repo = state.repo
@@ -10412,7 +10441,7 @@ function refreshNewestMerged() {
     .then((r) => {
       const now = state.rvMore
       // a newer refresh, a page load still on its way, or another project: leave the pages to them
-      if (mergedRefresh !== pending || mergedLoading || r.scanFailed || now?.repo !== repo || !(now.page > 1)) return
+      if (mergedRefresh !== pending || mergedLoading || r.scanFailed || now?.repo !== repo || !(now.page >= 1)) return
       const got = r.items || []
       const urls = new Set(got.map((it) => it.url))
       state.rvMore = { ...now, items: got.concat(now.items.filter((it) => !urls.has(it.url))) }
@@ -10665,7 +10694,7 @@ async function aiReviewModal(it) {
     h('div', { class: 'field' }, h('label', null, t('Instructions')), instructions),
     h('div', { class: 'field' }, h('div', { class: 'ai-msg-head' }, h('label', { class: 'row' }, t('Review'), verdictEl), genBtn), aiWrap(result)),
     status,
-    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'btn', onClick: close }, t('Close')), h('span', { class: 'grow' }), postBtns.comment, postBtns.changes, postBtns.approve)
+    h('div', { class: 'buttons' }, postBtns.comment, postBtns.changes, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', onClick: close }, t('Close')), postBtns.approve)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && !busy && close() }, box)
   mountOverlay(overlay, close)
@@ -12452,7 +12481,7 @@ const resetTo = repoAction(async (hash, mode = 'mixed') => {
       run('reset', { hash, mode: pick }, { success: t('Reset {branch} to {ref} ({mode})', { branch: cur, ref: short, mode: pick }) })
     }
     const onKey = (e) => isTopOverlay(overlay) && (e.key === 'Escape' ? close() : e.key === 'Enter' && pick !== 'hard' && finish(true))
-    const box = h('div', { class: 'dialog choice-dialog', role: 'dialog' }, h('h3', null, t('Reset {branch} to {ref}?', { branch: cur, ref: short })), list, what, h('div', { class: 'buttons' }, h('button', { class: 'btn', onClick: close }, t('Cancel')), h('span', { class: 'grow' }), go))
+    const box = h('div', { class: 'dialog choice-dialog', role: 'dialog' }, h('h3', null, t('Reset {branch} to {ref}?', { branch: cur, ref: short })), list, what, h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { class: 'btn', onClick: close }, t('Cancel')), go))
     const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && close() }, box)
     mountOverlay(overlay, close)
     document.addEventListener('keydown', onKey)
@@ -13573,7 +13602,7 @@ function commandPalette() {
   const cmds = [
     [t('Fetch all'), 'fetch', () => run('fetch', {}, { success: t('Fetched') })],
     [t('Repo Overview'), 'grid', () => reposOverview()],
-    ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repo {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
+    ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repository {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
     [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') })],
     [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') })],
     [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
@@ -13630,7 +13659,7 @@ function commandPalette() {
     }
   }
   input.addEventListener('input', () => ((sel = 0), draw()))
-  const overlay = h('div', { class: 'overlay pal-overlay', onMousedown: (e) => e.target === overlay && done() }, h('div', { class: 'palette' }, input, list, h('div', { class: 'pal-foot' }, t('↑↓ choose · Enter run · Esc close'))))
+  const overlay = h('div', { class: 'overlay pal-overlay', onMousedown: (e) => e.target === overlay && done() }, h('div', { class: 'palette' }, input, list, h('div', { class: 'pal-foot kbd-hint' }, t('↑↓ choose · Enter run · Esc close'))))
   mountOverlay(overlay, done)
   document.addEventListener('keydown', onKey, true)
   draw()

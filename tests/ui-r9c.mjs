@@ -1,0 +1,138 @@
+// Round 9c, rule A: every dialog, chooser, palette and popover by one set of rules. Runs in the page on the topmost
+// overlay (or an open popover menu) and returns what breaks a rule, in words.
+//   1 touch targets of 40 x 40 or more (the hit area measured with elementFromPoint)
+//   2 the footer order: the main button at the right, Cancel or Close directly to its left, other actions further left
+//   3 a focus ring drawn whole (not cut by a scrolling list or the dialog's edge): checked by r9cRing on each Tab stop
+//   4 items in one row share a centre line (the footer, and every row of controls)
+//   5 fields side by side start their boxes at the same height
+//   6 equal gaps between equal things (check boxes, fields, list rows)
+//   7 one text size for every text field of a dialog; 16 px or more on touch
+//   8 the dialog inside the window with a margin all round, its footer not at the window's edge
+export function r9cDialog({ touch, cancelWords }) {
+  const bad = []
+  const ov = [...document.querySelectorAll('.overlay')].at(-1)
+  const d = ov ? ov.querySelector('.palette, [role=dialog], .dialog') || ov.firstElementChild : [...document.querySelectorAll('.menu:not([hidden])')].filter((m) => m.getClientRects().length).at(-1) // the topmost: a submenu over its parent
+  if (!d) return ['nothing open']
+  const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && +cs.opacity !== 0 && !e.closest('[hidden]') }
+  const R = (e) => e.getBoundingClientRect()
+  const name = (e) => ((e.getAttribute('aria-label') || e.textContent || e.title || e.placeholder || e.tagName).replace(/\s+/g, ' ').trim() || e.tagName).slice(0, 28)
+  const db = R(d)
+  // what the person sees of a scrolled element: its box cut by every ancestor that clips
+  const clipOf = (e) => { let r = { l: -1e9, t: -1e9, r: 1e9, b: 1e9 }; for (let p = e.parentElement; p; p = p.parentElement) { const cs = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) { const q = R(p); r = { l: Math.max(r.l, q.left), t: Math.max(r.t, q.top), r: Math.min(r.r, q.right), b: Math.min(r.b, q.bottom) } } } return { l: Math.max(r.l, 0), t: Math.max(r.t, 0), r: Math.min(r.r, innerWidth), b: Math.min(r.b, innerHeight) } }
+  const whole = (e) => { const r = R(e), c = clipOf(e); return r.top >= c.t - 1 && r.bottom <= c.b + 1 && r.left >= c.l - 1 && r.right <= c.r + 1 }
+  const shown = (e) => { const r = R(e), c = clipOf(e); return r.right > c.l + 1 && r.left < c.r - 1 && r.bottom > c.t + 1 && r.top < c.b - 1 }
+
+  // 8: inside the window, a margin all round, the footer above the window's edge
+  const m = touch ? 8 : 16
+  if (ov) {
+    if (db.top < m - 0.5 || db.left < (touch ? 0 : m) - 0.5 || db.right > innerWidth - (touch ? 0 : m) + 0.5 || db.bottom > innerHeight - m + 0.5) bad.push(`8 the box reaches the window's edge (${Math.round(db.left)},${Math.round(db.top)} to ${Math.round(db.right)},${Math.round(db.bottom)} in ${innerWidth}x${innerHeight}; want ${m} px all round)`)
+    const foot = d.querySelector(':scope .buttons, :scope .pal-foot')
+    if (foot && vis(foot) && R(foot).bottom > innerHeight - m + 0.5) bad.push(`8 the footer is at the window's edge (${Math.round(R(foot).bottom)} of ${innerHeight})`)
+  }
+
+  // 1: touch targets
+  if (touch) {
+    const ctl = [...d.querySelectorAll('button, a[href], input, select, textarea, [role=option], [role=menuitem], [role=button], label.check, .combo-item, .pal-item')].filter((e) => vis(e) && whole(e) && !e.closest('label.check:not(:scope)') && !(e.matches('input[type=checkbox]') && e.closest('label')))
+    const small = []
+    for (const e of ctl) {
+      const r = R(e), cx = r.left + r.width / 2, cy = r.top + r.height / 2
+      // how far the finger reaches from the centre and still lands on it (its own box, padding or an enlarging ::before)
+      const hits = (x, y) => { const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t) || (!!e.closest('label') && t.closest('label') === e.closest('label')) || (!!e.closest('.combo, .pp-box') && t.closest('.combo, .pp-box') === e.closest('.combo, .pp-box'))) }
+      // 40 px of its own box (at least 39.5, rounding) free of anything on top near its edges, or 40 px of an enlarged hit area
+      const free = (dx, dy) => hits(cx - dx, cy - dy) && hits(cx + dx, cy + dy)
+      const w = (r.width >= 39.5 && free(r.width / 2 - 1.5, 0)) || free(19.75, 0)
+      const hgt = (r.height >= 39.5 && free(0, r.height / 2 - 1.5)) || free(0, 19.75)
+      if (!hits(cx, cy)) continue // covered by something else: not this rule's business
+      if (!w || !hgt) small.push(`${name(e)} ${Math.round(r.width)}x${Math.round(r.height)}`)
+    }
+    if (small.length) bad.push(`1 under 40x40 on touch: ${[...new Set(small)].slice(0, 8).join('; ')}${small.length > 8 ? ` (+${small.length - 8})` : ''}`)
+  }
+
+  // 2: footer order
+  const footer = d.querySelector('.buttons')
+  if (footer && vis(footer)) {
+    const bs = [...footer.querySelectorAll(':scope > .btn, :scope > button, :scope > * > .btn')].filter(vis)
+    const main = bs.filter((b) => b.matches('.primary, [type=submit]')).length ? bs.filter((b) => b.matches('.primary, [type=submit]')) : bs.filter((b, i) => b.matches('.danger') && i === bs.length - 1) // a red button among several (Request changes) is not the main one
+    const mainB = main.at(-1)
+    const cancel = bs.find((b) => cancelWords.includes(b.textContent.trim()))
+    // reading order: rows top to bottom, then left to right
+    const order = [...bs].sort((a, b) => (Math.abs(R(a).top - R(b).top) > 8 ? R(a).top - R(b).top : R(a).left - R(b).left))
+    if (mainB && order.at(-1) !== mainB) bad.push(`2 the main button "${name(mainB)}" is not the last at the right (last: "${name(order.at(-1))}")`)
+    if (mainB && cancel && cancel !== mainB && order.indexOf(cancel) !== order.indexOf(mainB) - 1) bad.push(`2 "${name(cancel)}" is not directly left of "${name(mainB)}" (order: ${order.map(name).join(' | ')})`)
+    // no button marked main (a next step not yet the point): Close is last, or directly left of that step
+    if (!mainB && cancel && order.at(-1) !== cancel && order.indexOf(cancel) !== order.length - 2) bad.push(`2 "${name(cancel)}" is neither last nor directly left of the last button (order: ${order.map(name).join(' | ')})`)
+    // directly left also on the screen: beside it, not across the dialog
+    const next = mainB || order.at(-1)
+    if (cancel && next && cancel !== next && Math.abs(R(cancel).top - R(next).top) < 8 && R(next).left - R(cancel).right > 16) bad.push(`2 "${name(cancel)}" is ${Math.round(R(next).left - R(cancel).right)} px from "${name(next)}"`)
+  }
+
+  // 4: one row, one centre line: the footer's items and every row of controls
+  const rows = [footer, ...d.querySelectorAll('.row, .ai-row, .field-row, .mr-row, .tm-row, .pal-foot')].filter((x) => x && vis(x))
+  for (const row of rows) {
+    const kids = [...row.children].filter((k) => vis(k) && R(k).height > 4 && !k.matches('.grow:empty, .combo-list'))
+    const lines = []
+    for (const k of kids) { const r = R(k); const ln = lines.find((L) => Math.min(L.b, r.bottom) - Math.max(L.t, r.top) > Math.min(L.b - L.t, r.height) * 0.5); if (ln) (ln.k.push(k), (ln.t = Math.min(ln.t, r.top)), (ln.b = Math.max(ln.b, r.bottom))); else lines.push({ t: r.top, b: r.bottom, k: [k] }) }
+    for (const L of lines) if (L.k.length > 1) {
+      const cs = L.k.map((k) => { const r = R(k); return r.top + r.height / 2 })
+      if (Math.max(...cs) - Math.min(...cs) > 2.5) bad.push(`4 not on one centre line: ${L.k.map((k) => `"${name(k)}" ${Math.round(R(k).top + R(k).height / 2)}`).join(', ')}`)
+    }
+  }
+
+  // 5: fields side by side start their boxes at the same height
+  const fields = [...d.querySelectorAll('.field')].filter(vis)
+  for (let i = 0; i < fields.length; i++) for (let j = i + 1; j < fields.length; j++) {
+    const a = R(fields[i]), b = R(fields[j])
+    if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) < 8 || Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0) continue
+    const box = (f) => f.querySelector('input:not([type=checkbox]), textarea, select, .people-box, .combo')
+    const ba = box(fields[i]), bb = box(fields[j])
+    if (ba && bb && Math.abs(R(ba).top - R(bb).top) > 1.5) bad.push(`5 side by side, the boxes start at different heights: "${name(fields[i].querySelector('label') || fields[i])}" ${Math.round(R(ba).top)}, "${name(fields[j].querySelector('label') || fields[j])}" ${Math.round(R(bb).top)}`)
+  }
+
+  // 6: equal gaps between equal things in one column
+  const groups = new Map()
+  for (const e of d.querySelectorAll('label.check, .field, .pal-item, .rb-row, .co-choice, .choice')) {
+    if (!vis(e) || !shown(e)) continue
+    const key = e.parentElement
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(e)
+  }
+  for (const list of groups.values()) {
+    const same = list.filter((e) => e.className === list[0].className && Math.abs(R(e).left - R(list[0]).left) < 2)
+    const consecutive = same.filter((e, i) => i === 0 || e.previousElementSibling === same[i - 1])
+    if (consecutive.length < 3) continue
+    const gaps = consecutive.slice(1).map((e, i) => R(e).top - R(consecutive[i]).bottom)
+    if (Math.max(...gaps) - Math.min(...gaps) > 2.5) bad.push(`6 uneven gaps between ${consecutive.length} "${consecutive[0].className}": ${gaps.map((g) => Math.round(g)).join(', ')} px`)
+  }
+
+  // 7: one text size for the text fields; 16 px on touch
+  const tf = [...d.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea')].filter(vis)
+  const sizes = [...new Set(tf.map((e) => getComputedStyle(e).fontSize))]
+  if (sizes.length > 1) bad.push(`7 text fields in ${sizes.join(' and ')}: ${tf.map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 5).join('; ')}`)
+  if (touch && tf.some((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5)) bad.push(`7 a text field under 16 px on touch (iOS zooms in): ${tf.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5).map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 4).join('; ')}`)
+  return bad
+}
+
+// 3: the focus ring of the focused element is drawn whole: its outline (width + offset) fits inside every ancestor that
+// clips it and inside the window
+export function r9cRing() {
+  const a = document.activeElement
+  if (!a || a === document.body) return null
+  const cs = getComputedStyle(a)
+  if (!a.matches(':focus-visible')) return null
+  const ring = (cs.outlineStyle !== 'none' ? parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset)) : 0) || 0
+  const spread = Math.max(ring, (cs.boxShadow.match(/0px 0px 0px (\d+(\.\d+)?)px/) || [0, 0])[1] * 1)
+  if (!spread) return null
+  const r = a.getBoundingClientRect()
+  const want = { l: r.left - spread + 0.5, t: r.top - spread + 0.5, r: r.right + spread - 0.5, b: r.bottom + spread - 0.5 }
+  for (let p = a.parentElement; p; p = p.parentElement) {
+    const s = getComputedStyle(p)
+    if (!/(auto|scroll|hidden|clip)/.test(s.overflowX + s.overflowY)) continue
+    const q = p.getBoundingClientRect()
+    if (want.l < q.left || want.t < q.top || want.r > q.right || want.b > q.bottom) {
+      const sides = [want.t < q.top && 'top', want.l < q.left && 'left', want.r > q.right && 'right', want.b > q.bottom && 'bottom'].filter(Boolean)
+      // a scrolled list cuts the ring only when the item sits at its edge on purpose: the item is fully scrolled in
+      if (sides.length) return `${(a.getAttribute('aria-label') || a.textContent || a.tagName).trim().slice(0, 24)}: ring cut at the ${sides.join(', ')} by ${p.className || p.tagName}`
+    }
+  }
+  return null
+}
