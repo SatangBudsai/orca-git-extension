@@ -752,6 +752,27 @@ try {
     await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
     await sleep(600)
     await stop('Merge request scrolled, box out of view')
+    // round 9j, item 1: at every scroll position (steps of 40 px) Approve and Merge are each wholly visible exactly once:
+    // in the box when it is wholly above the bar, else in the bar
+    {
+      const steps = await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); return Math.ceil((b.scrollHeight - b.clientHeight) / 40) })
+      const off = []
+      for (let i = 0; i <= steps; i++) {
+        await page.evaluate((y) => { document.querySelector('.mr-detail .sheet-body').scrollTop = y }, i * 40)
+        await sleep(120)
+        const n = await page.evaluate(() => {
+          const sc = document.querySelector('.mr-detail .sheet-body').getBoundingClientRect(), bar = document.querySelector('.mr-detail .mrd-bar')?.getBoundingClientRect()
+          const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.top >= sc.top - 0.5 && r.bottom <= Math.min(sc.bottom, bar ? bar.top : sc.bottom) + 0.5 }
+          const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => whole(b, !!b.closest('.mrd-bar'))).length
+          return { approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]') }
+        })
+        if (n.approve !== 1 || n.merge !== 1) off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
+      }
+      if (off.length) fail(`R9j-1 ${sizeTag}: ${off.slice(0, 6).join('; ')}${off.length > 6 ? ` (+${off.length - 6})` : ''}`)
+      else console.log(`CHECK ok R9j-1 ${sizeTag} Approve and Merge each wholly visible once at all ${steps + 1} scroll positions`)
+      await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
+      await sleep(400)
+    }
     // round 7, item 6: the bar's reason is whole (no "…"), and its full words are the tooltip and the screen reader's
     {
       const bar = await page.evaluate(() => { const e = document.querySelector('.mrd-bar-t'); if (!e) { const row = document.querySelector('.mrw-merge'); const r = row?.getBoundingClientRect(); return r && r.bottom <= innerHeight && r.top >= 0 ? { inView: true } : null } return { cut: e.scrollWidth > e.clientWidth + 1, text: e.textContent, title: e.title, sr: e.parentElement.querySelector('.sr-only')?.textContent || '' } })
@@ -2577,6 +2598,16 @@ try {
     await clickText('.tab', 'Graph')
     await until(() => page.$$eval('svg.graph', (s) => s.length > 3), 'graph')
     await sleep(400)
+    // round 9j, item 7: no date hint on a fresh page, nor once the list has rested after scrolling
+    const hint = () => page.evaluate(() => { const c = document.querySelector('.date-float'); return c && c.classList.contains('on') && +getComputedStyle(c).opacity > 0.05 ? c.textContent : '' })
+    const h0 = await hint()
+    await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = Math.min(m.scrollHeight, 400); m.dispatchEvent(new Event('scroll')) })
+    await sleep(1800)
+    const h1 = await hint()
+    await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = 0 })
+    await sleep(400)
+    if (h0 || h1) (checkFails.push(`R9j-7 ${VW}x${VH}: the date hint shows ${h0 ? 'on a fresh page' : 'at rest after scrolling'} ("${h0 || h1}")`), console.log('CHECK FAIL R9j-7', VW, h0 || h1))
+    else console.log(`CHECK ok R9j-7 ${VW}x${VH} no date hint at rest`)
     await page.screenshot({ path: path.join(OUT, `r9i-graph-tab-${VW}.png`) })
     const g1 = await page.evaluate(r9iGraph)
     await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))

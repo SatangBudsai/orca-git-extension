@@ -330,8 +330,8 @@ export function r9jLook() {
   const R = (e) => e.getBoundingClientRect()
   const ink = (e) => { const rg = document.createRange(); rg.selectNodeContents(e); const rs = [...rg.getClientRects()].filter((x) => x.width > 0); return rs.length ? { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)), top: Math.min(...rs.map((x) => x.top)), bottom: Math.max(...rs.map((x) => x.bottom)), lines: new Set(rs.map((x) => Math.round(x.top))).size } : null }
   // 2: a reflog entry on the phone shows its message over the row's width and its time
-  if (W <= 820) for (const row of [...document.querySelectorAll('.reflog-row')].filter(vis).slice(0, 6)) {
-    const m = row.querySelector('.rf-msg'), tm = row.querySelector('.rf-time')
+  if (W <= 820) for (const row of [...document.querySelectorAll('#main .item:has(> .rk)')].filter(vis).slice(0, 6)) {
+    const m = row.querySelector(':scope > .grow'), tm = row.querySelector(':scope > .meta-right')
     if (m && R(m).width < R(row).width * 0.55) out.push(`R9j-2 reflog message only ${Math.round(R(m).width)} of ${Math.round(R(row).width)} px`)
     if (!vis(tm)) out.push('R9j-2 reflog time hidden')
   }
@@ -372,8 +372,13 @@ export function r9jLook() {
   // 9: a badge is no choice
   for (const p of [...document.querySelectorAll('span.pill.on')].filter(vis)) { const cs = getComputedStyle(p); if (cs.boxShadow !== 'none' || +cs.fontWeight >= 600) out.push(`R9j-9 badge "${p.textContent.trim()}" drawn as a choice`) }
   // 10: the item open in a sheet is marked in its list, and only it
-  const keys = [...document.querySelectorAll('.sheet.mr-detail, .sheet.wide-sheet')].length
-  if (keys) { const rows = [...document.querySelectorAll('#main [data-open-key]')].filter(vis); const cur = rows.filter((r) => r.getAttribute('aria-current') === 'true'); if (rows.length && document.querySelector('.sheet.mr-detail') && rows[0].matches('.review-row') && cur.length !== 1) out.push(`R9j-10 ${cur.length} MR rows marked open`) }
+  for (const [sheetSel, rowSel, what] of [['.sheet.mr-detail', '#main .review-row', 'MR'], ['.sheet .pd-bar, .sheet .pipe-jobhead', '#main .pipe-list .pipe-row', 'pipeline']]) {
+    if (!document.querySelector(sheetSel)) continue
+    const rows = [...document.querySelectorAll(rowSel)].filter(vis)
+    if (!rows.length) continue
+    const cur = rows.filter((r) => r.getAttribute('aria-current') === 'true')
+    if (cur.length !== 1) out.push(`R9j-10 ${cur.length} ${what} rows marked open`)
+  }
   // 11: the stash form starts at the left edge of "Stashes"
   const sf = document.querySelector('.stash-form > input'); const sh = [...document.querySelectorAll('#main .section-head')].find((h) => vis(h) && /Stash/.test(h.textContent))
   if (sf && sh && vis(sf)) { const il = R(sf).left, hl = ink(sh.firstChild?.nodeType === 3 ? sh : sh)?.left; if (hl != null && Math.abs(il - hl) > 1.5) out.push(`R9j-11 stash form at ${il.toFixed(0)}, "Stashes" at ${hl.toFixed(0)}`) }

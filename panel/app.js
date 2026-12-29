@@ -11932,7 +11932,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
         const last = rows.filter((row) => full(row)).slice(-1)[0]
         const text = last ? full(last) : ''
         const short = last?.dataset.short || text
-        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, mergeLongOf.has(short) ? [h('span', { class: 'mrd-long' }, mergeLongOf.get(short)), h('span', { class: 'mrd-short' }, short)] : short), h('span', { class: 'sr-only' }, text), ...unseen.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, mergeLongOf.has(short) ? [h('span', { class: 'mrd-long' }, mergeLongOf.get(short)), h('span', { class: 'mrd-short' }, short)] : short), h('span', { class: 'sr-only' }, text), ...unseen.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), 'data-of': b.classList.contains('mrw-approve') ? 'approve' : 'merge', disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
       }
       if (!show) clear(state)
       state.hidden = !show
