@@ -5505,6 +5505,9 @@ function kbTabbables(scope) {
 // Round 9j, item 15: the regions the focus keeper stays inside, and how it finds the used control again
 const KB_REGIONS = '.overlay, .sheet, .menu, header, #tabs, #side, #sidebar, #banner, #main, body'
 let kbPointer = false // the last thing used was the mouse (or a finger), not a key
+// Round 9j, item 15: any focus moved by code after a mouse click or a tap draws no ring, unless it is a text field
+const kbFocusRaw = HTMLElement.prototype.focus
+HTMLElement.prototype.focus = function (o) { return kbFocusRaw.call(this, kbPointer && !this.matches('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]') && !(o && 'focusVisible' in o) ? { ...(o || {}), focusVisible: false } : o) }
 const kbLabel = (x) => ((x.getAttribute?.('aria-label') || x.getAttribute?.('data-base-label') || x.title || x.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 60)
 function kbRegionSel(el) {
   const r = el.closest(KB_REGIONS)

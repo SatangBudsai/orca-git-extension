@@ -3308,7 +3308,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 @media (max-width: 700px) {
   .tm-row { grid-template-columns: 22px minmax(0, 1fr) !important; }
   .tm-row > :not(:first-child) { grid-column: 2; min-width: 0; max-width: 100%; }
-  .tm-row select, .tm-row input, .tm-branch > *, .tm-at > * { max-width: 100%; min-width: 0 !important; width: 100%; box-sizing: border-box; }
+  .tm-row select, .tm-row input:not([type=checkbox]):not([type=radio]), .tm-branch > *, .tm-at > * { max-width: 100%; min-width: 0 !important; width: 100%; box-sizing: border-box; }
   .tm-branch .dim, .tm-at .dim { white-space: normal; overflow-wrap: anywhere; }
   .tm-table { overflow-x: hidden; }
   .tm-sentence, .tm-line { min-width: 0; }
@@ -3330,7 +3330,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 }
 @media (max-width: 700px) {
   .tm-branch .ellipsis, .tm-at .ellipsis { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
-  .tm-row select, .tm-row input { font-size: var(--text-sm) !important; }
+  .tm-row select, .tm-row input:not([type=checkbox]) { font-size: var(--text-sm) !important; }
 }
 /* Round 9j, item 5: on a narrow phone the four actions take one row of four under the Approve row (a label may break onto
    two lines), each a 40 px target, so the description keeps its room */
@@ -3339,7 +3339,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
   .mr-detail .mrd-bar > .mrd-bar-state:not([hidden]) { flex: 1 1 100% !important; }
   .mr-detail .mrd-bar > .grow:empty { display: none; }
   .mr-detail .mrd-bar > .grow:not(:empty) { flex: 1 1 100%; }
-  .mr-detail .mrd-bar > .btn { flex: 1 1 0 !important; min-width: 0 !important; min-height: 40px; height: auto !important; white-space: normal !important; line-height: 1.15; padding: 2px 4px !important; font-size: 13px; text-align: center; justify-content: center; }
+  .mr-detail .mrd-bar > .btn { flex: 1 1 0 !important; min-width: 0 !important; min-height: 40px; height: auto !important; white-space: normal !important; line-height: 1.15; padding: 2px 4px !important; font-size: 13px; text-align: center; justify-content: center; align-self: stretch; }
 }
 @media (max-width: 820px) { .item.reflog-row { border-bottom: 1px solid var(--border); } }
 /* Round 9j, item 7: the date hint stands at the right edge on a solid ground, where it covers no commit text */
@@ -3367,3 +3367,13 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 }
 /* round 9j, item 8: the chip's inset is the same on both sides (the kind pill and the name) */
 .side-chip { padding: 2px 8px !important; }
+/* round 9j, item 6 (CI, es with a long job name): the job's whole name may take two lines, so the title bar and the
+   log bar give the room back on a phone */
+@media (max-width: 600px) {
+  .sheet-head:has(.sheet-title-crumb) { padding-top: 2px; padding-bottom: 2px; min-height: 0; }
+  .pipe-jobhead { padding-top: 2px !important; }
+  .pipe-logbar { padding-top: 0; }
+  .pl-errnav > b { white-space: nowrap; }
+  .pl-errnav { min-width: 0; flex-wrap: nowrap; }
+  .pl-errnav .check { white-space: normal; min-width: 0; line-height: 1.15; }
+}

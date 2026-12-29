@@ -359,6 +359,7 @@ try {
   page.screenshot = async (o = {}) => {
     try {
       const name = path.basename(o.path || 'shot')
+      if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await page.waitForTimeout(1500)
       for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis], ['R9j', r9jLook]]) {
         const got = await page.evaluate(fn)
         for (const g of got) { const m = `${tag} ${name}: ${g}`; if (!shotSeen.has(m)) { shotSeen.add(m); checkFails.push(m); console.log('CHECK FAIL', m) } }

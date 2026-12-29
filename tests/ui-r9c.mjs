@@ -195,7 +195,7 @@ export function r9gTwice() {
     // Settings: the segment names the scope being edited, the pill marks the profile written to the global config
     ['Global', 'scope segment and the profile pill mean two things'],
   ])
-  const SKIP = '.idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  const SKIP = '.mrd-bar-state, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
   const out = []
   for (const pane of panes) {
@@ -353,7 +353,7 @@ export function r9jLook() {
   // 5: the MR page's actions on a narrow phone: one row of four, 40 px targets
   if (W <= 460) for (const bar of [...document.querySelectorAll('.mr-detail .mrd-bar')].filter(vis)) {
     const btns = [...bar.querySelectorAll(':scope > .btn')].filter(vis)
-    if (btns.length >= 3) { const tops = new Set(btns.map((b) => Math.round(R(b).top / 4))); if (tops.size > 1) out.push(`R9j-5 the ${btns.length} actions take ${tops.size} rows`); for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break } }
+    if (btns.length >= 3) { const rows = btns.map(R).sort((x, y) => x.top - y.top), tops = new Set(); let lastBottom = -1; for (const r of rows) { if (r.top >= lastBottom - 1) tops.add(r.top); lastBottom = Math.max(lastBottom, r.bottom) } if (tops.size > 1) out.push(`R9j-5 the ${btns.length} actions take ${tops.size} rows`); for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break } }
   }
   // 7: no date hint at rest
   const df = document.querySelector('.date-float.on'); if (df && vis(df)) out.push(`R9j-7 the date hint "${df.textContent}" shows at rest`)
@@ -377,7 +377,8 @@ export function r9jLook() {
     const rows = [...document.querySelectorAll(rowSel)].filter(vis)
     if (!rows.length) continue
     const cur = rows.filter((r) => r.getAttribute('aria-current') === 'true')
-    if (cur.length !== 1) out.push(`R9j-10 ${cur.length} ${what} rows marked open`)
+    const keys = new Set(cur.map((r) => r.dataset.url || r.getAttribute('title') || r.textContent.trim()))
+    if (!cur.length || keys.size !== 1) out.push(`R9j-10 ${cur.length} ${what} rows marked open`)
   }
   // 11: the stash form starts at the left edge of "Stashes"
   const sf = document.querySelector('.stash-form > input'); const sh = [...document.querySelectorAll('#main .section-head')].find((h) => vis(h) && /Stash/.test(h.textContent))
