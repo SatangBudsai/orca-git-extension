@@ -166,6 +166,49 @@ function editorEnv(args) {
 const GIT_STOP_TREE = new Set(['status', 'log', 'rev-parse', 'for-each-ref', 'show', 'diff-tree', 'cat-file', 'ls-files', 'ls-tree', 'name-rev', 'blame', 'check-ignore', 'check-attr', 'merge-base', 'rev-list', 'describe', 'shortlog', 'count-objects', 'grep', 'ls-remote', 'fetch', 'push'])
 /** The ones of those that only read: safe to send again when the line to a server drops under them (not fetch, push). */
 const GIT_READS = new Set([...GIT_STOP_TREE].filter((c) => c !== 'fetch' && c !== 'push'))
+/**
+ * Whether a whole git command line only reads, so it may be sent again when the line to a server drops (and
+ * a lost answer is not called a change). By the whole line, not the first word: `stash list` reads, `stash pop`
+ * writes. Anything not known to read counts as a write. `diff` may refresh the index; sent twice that does no harm.
+ */
+export function gitReadsOnly(args) {
+  let i = 0
+  while (args[i] === '-c') i += 2
+  if (args[i] === '--literal-pathspecs') i++
+  const sub = args[i]
+  const rest = args.slice(i + 1).map(String)
+  const has = (...f) => rest.some((a) => f.includes(a))
+  const words = rest.filter((a) => !a.startsWith('-'))
+  if (GIT_READS.has(sub) || sub === 'diff' || sub === 'version' || sub === 'var') return true
+  switch (sub) {
+    case 'config': // --get…, --list; never with a value or --unset, --add, --replace-all, --rename-section…
+      return has('--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l') && !rest.some((a) => /^--(unset|add|replace|rename|remove|edit)/.test(a))
+    case 'stash':
+      return words[0] === 'list' || words[0] === 'show'
+    case 'worktree':
+      return words[0] === 'list'
+    case 'remote': // `remote`, `remote -v`, `remote get-url <name>`
+      return words.length === 0 || words[0] === 'get-url'
+    case 'branch': // --list, --show-current, --merged/--contains with only the commit they take
+      return has('--show-current') || (has('--list', '--merged', '--no-merged', '--contains') && !rest.some((a) => /^-([dDmMcC]|-delete|-move|-copy|-set-upstream|-unset-upstream|-edit-description|-track|-force)/.test(a)) && words.length <= 1)
+    case 'tag':
+      return has('--list', '-l') && !has('-d', '--delete', '-a', '-s', '-m', '-f')
+    case 'reflog': // showing it; never expire or delete
+      return !['expire', 'delete', 'drop', 'write'].includes(words[0])
+    case 'symbolic-ref': // reading one name; two names would set it
+      return words.length === 1 && !has('-d', '--delete', '-m')
+    case 'submodule':
+      return words[0] === 'status'
+    case 'hash-object':
+      return !has('-w')
+    case 'merge-file':
+      return has('-p', '--stdout')
+    case 'format-patch':
+      return has('--stdout')
+    default:
+      return false
+  }
+}
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
 function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
@@ -192,7 +235,7 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   // are found through their .git file and still work. An older git ignores the setting.
   const argv = ['-c', 'safe.bareRepository=explicit', ...args]
   const run = host
-    ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: GIT_READS.has(sub) }) // a read may be sent again on a dropped line
+    ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: gitReadsOnly(args) }) // a read may be sent again on a dropped line
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
   if (!host) {
     localGits++

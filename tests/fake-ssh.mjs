@@ -37,6 +37,11 @@ if (dest === 'newkey-host') {
   process.stderr.write('No ED25519 host key is known for newkey-host and you have requested strict checking.\r\nHost key verification failed.\r\n')
   process.exit(255)
 }
+// an alias whose server listens on another port: known_hosts has it as [build.example.com]:2222
+if (dest === 'changed-alias') {
+  process.stderr.write('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nHost key for [build.example.com]:2222 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
 if (dest === 'changedkey-host') {
   process.stderr.write('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key for changedkey-host has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
   process.exit(255)

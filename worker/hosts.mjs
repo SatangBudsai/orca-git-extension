@@ -555,10 +555,14 @@ const unless = (p, signal) =>
 
 function unreachable(dest, why) {
   const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
-  const bare = dest.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, '')
+  // the name known_hosts holds the key under, as ssh says it ("[build.example.com]:2222" for another port), not
+  // our alias; ours only when ssh names none. Only host characters, brackets, colon and digits go in the line
+  const said = (why || '').match(/Host key for (\S+) has changed/)?.[1]
+  const plainName = (n) => (n && /^[\w.\-[\]:]+$/.test(n) ? n : null)
+  const bare = plainName(said) || plainName(dest.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, ''))
   // a host key that is not the known one: never a step that skips the check
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(why || ''))
-    return new HostError(`Could not reach ${dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key with: ssh-keygen -R ${bare}\nThen try again: the next connection asks you to check the new key.`)
+    return new HostError(`Could not reach ${dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key${bare ? ` with: ssh-keygen -R "${bare}"` : ' from ~/.ssh/known_hosts'}\nThen try again: the next connection asks you to check the new key.`)
   if (/host key verification failed/i.test(why || ''))
     return new HostError(`Could not reach ${dest} over SSH: this computer does not know the server's key yet (${detail}).\n\nTo fix it:\n1. In a terminal on this computer, run: ssh ${dest} 'git --version'\n2. It shows the server's key fingerprint. Compare it with the one whoever runs the server gives you, and answer yes only when they match.\n3. Then try again.`)
   // what to do, step by step: shown only here, when a server cannot be reached

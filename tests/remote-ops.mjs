@@ -824,6 +824,39 @@ try {
       const lost = await op('commit', { message: 'made once' }).then(() => null, (e) => e)
       ok(lost && +g(repo, 'rev-list', '--count', 'HEAD') === n + 1 && dropped().filter((l) => /'commit'/.test(l)).length === 1, 'a commit whose answer was lost is made once and never sent again', lost?.message || JSON.stringify(dropped()))
       ok(lost && /^The connection to tgt-1 dropped while the change was being made \(.*\)\. The change may already have been made there: refresh and look before you do it again\.$/.test(lost.message) && !/Could not reach|ssh-copy-id|To fix it/.test(lost.message), 'that commit says the connection dropped and it may be done, with no setup steps', lost?.message)
+      // one poll of the panel on a line that drops under every git command's first try: answers, never "change"
+      const markers = () => { for (const n of fs.readdirSync(path.dirname(drop))) if (n.startsWith(path.basename(drop) + '.') && /\.[0-9a-f]{40}$/.test(n)) fs.rmSync(path.join(path.dirname(drop), n)) }
+      const everyGit = (when) => (markers(), fs.writeFileSync(drop, JSON.stringify({ match: 'safe.bareRepository', when, once: true })))
+      write('poll.txt', 'p\n')
+      g(repo, 'stash', 'push', '-u', '-m', 'poll')
+      write('a.txt', 'changed\n')
+      everyGit('before')
+      const pollDrops = dropped().length
+      const polled = {}
+      for (const [o, a] of [['status', {}], ['refs', {}], ['log', { limit: 10 }], ['diff', { file: 'a.txt' }], ['stashList', {}], ['stashShow', { ref: 'stash@{0}' }], ['worktrees', {}], ['remotes', {}], ['configList', {}], ['reflog', {}], ['submodules', {}], ['undoInfo', {}], ['blame', { file: 'a.txt' }]])
+        polled[o] = await op(o, a).then(() => 'ok', (e) => e.message)
+      ok(Object.values(polled).every((v) => v === 'ok') && dropped().length - pollDrops >= 13, 'one panel poll on a dropped line answers every read, never "change"', JSON.stringify(polled))
+      g(repo, 'checkout', '--', 'a.txt')
+      g(repo, 'stash', 'drop')
+      // each writing op whose answer is lost: an error that says it may be done (a resend would have answered)
+      everyGit('after')
+      write('w1.txt', 'w\n')
+      const writes = [['stage', { files: ['w1.txt'] }], ['unstage', { files: ['w1.txt'] }], ['stage', { files: ['w1.txt'] }], ['commit', { message: 'w' }], ['branchCreate', { name: 'wb' }], ['branchRename', { from: 'wb', to: 'wb2' }], ['checkout', { ref: 'wb2' }], ['checkout', { ref: 'main' }], ['branchDelete', { name: 'wb2' }], ['tagCreate', { name: 'wt' }], ['tagDelete', { name: 'wt' }], ['configSet', { key: 'x.y', value: '1' }], ['configUnset', { key: 'x.y' }], ['remoteAdd', { name: 'wr', url: '/nowhere' }], ['remoteSetUrl', { name: 'wr', url: '/elsewhere' }], ['remoteRemove', { name: 'wr' }], ['reset', { hash: 'HEAD~1', mode: 'soft' }], ['worktreePrune', {}]]
+      const said = []
+      for (const [o, a] of writes) {
+        markers()
+        said.push([o, await op(o, a).then(() => 'answered', (e) => (/may already have been made/.test(e.message) ? 'once' : e.message))])
+      }
+      fs.rmSync(drop)
+      markers()
+      ok(said.every(([, v]) => v === 'once'), 'each writing op whose answer is lost says so, and is not sent again', JSON.stringify(said.filter(([, v]) => v !== 'once')))
+      g(repo, 'reset', '-q', 'HEAD')
+      fs.rmSync(path.join(repo, 'w1.txt'), { force: true })
+      // the line sorting, by the whole line
+      const gitReadsOnly = worker.gitReadsOnly || (() => null) // an older worker has none: a FAIL, not a crash
+      const readL = [['diff', '--no-color'], ['stash', 'list'], ['stash', 'show', '-p', 'stash@{0}'], ['worktree', 'list', '--porcelain'], ['config', '--get', 'a.b'], ['config', '--local', '--list', '-z'], ['remote'], ['remote', '-v'], ['remote', 'get-url', 'origin'], ['branch', '--show-current'], ['branch', '--merged', 'refs/heads/main', '--format=%(refname:strip=2)'], ['reflog', '-n', '300'], ['symbolic-ref', '-q', '--short', 'HEAD'], ['submodule', 'status', '--recursive'], ['tag', '--list'], ['hash-object', '--stdin'], ['merge-file', '-p', 'a', 'b', 'c'], ['format-patch', '-1', '--stdout', 'HEAD'], ['-c', 'core.editor=true', 'status']]
+      const writesL = [['stash', 'push'], ['stash', 'pop'], ['worktree', 'prune'], ['config', '--local', 'a.b', '1'], ['config', '--unset-all', 'a.b'], ['config', '--get', 'a.b', '--unset'], ['remote', 'add', 'x', 'y'], ['branch', '-D', 'x'], ['branch', 'x', 'HEAD'], ['branch', '--merged', 'main', '-d', 'x'], ['reflog', 'expire'], ['symbolic-ref', 'HEAD', 'refs/heads/x'], ['submodule', 'update'], ['tag', 'x'], ['tag', '-d', 'x'], ['hash-object', '-w', '--stdin'], ['merge-file', 'a', 'b', 'c'], ['format-patch', '-1', 'HEAD'], ['commit', '-m', 'x'], ['fetch'], ['push'], ['credential', 'fill']]
+      ok(readL.every((a) => gitReadsOnly(a)) && writesL.every((a) => !gitReadsOnly(a)), 'git lines are sorted into reads and writes by the whole line', JSON.stringify({ notRead: readL.filter((a) => !gitReadsOnly(a)), notWrite: writesL.filter((a) => gitReadsOnly(a)) }))
       // a host that refused keeps its pause while many reads are sent to it
       const downs = () => dests().filter((d) => d === 'down-host').length
       const d0 = downs()
@@ -832,8 +865,11 @@ try {
       // host keys: a new server, and one whose key changed; never a step that skips the check
       const newKey = await onH('newkey-host', () => rem('newkey-host', 'echo x')).then(() => null, (e) => e)
       ok(newKey && /does not know the server's key yet/.test(newKey.message) && /run: ssh newkey-host 'git --version'/.test(newKey.message) && /fingerprint/.test(newKey.message) && !/ssh-copy-id|StrictHostKeyChecking|BatchMode/.test(newKey.message), 'a new server: check the fingerprint once in a terminal, no ssh-copy-id', newKey?.message)
+      // an alias on another port: the name known_hosts holds, as ssh says it, never the alias
+      const aliased = await onH('changed-alias', () => rem('changed-alias', 'echo x')).then(() => null, (e) => e)
+      ok(aliased && /ssh-keygen -R "\[build\.example\.com\]:2222"/.test(aliased.message) && !/-R "?changed-alias/.test(aliased.message), 'a changed key behind an alias with a port names the key as known_hosts holds it', aliased?.message)
       const changed = await onH('changedkey-host', () => rem('changedkey-host', 'echo x')).then(() => null, (e) => e)
-      ok(changed && /not the one this computer knows/.test(changed.message) && /somebody is between you and the server/.test(changed.message) && /Ask whoever runs the server/.test(changed.message) && !/ssh-copy-id|StrictHostKeyChecking|UserKnownHostsFile/.test(changed.message), 'a changed key: ask whoever runs the server before removing the old key, no command that skips the check', changed?.message)
+      ok(changed && /not the one this computer knows/.test(changed.message) && /somebody is between you and the server/.test(changed.message) && /Ask whoever runs the server/.test(changed.message) && /ssh-keygen -R "changedkey-host"/.test(changed.message) && !/ssh-copy-id|StrictHostKeyChecking|UserKnownHostsFile/.test(changed.message), 'a changed key: ask whoever runs the server before removing the old key, no command that skips the check', changed?.message)
     } finally {
       fs.rmSync(drop, { force: true })
     }
