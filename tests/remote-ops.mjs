@@ -812,7 +812,7 @@ try {
       await onH(box, () => rem(box, 'echo warm', { again: true }))
       const opens = () => fs.readFileSync(sshCmds, 'utf8').split('\n').filter((l) => l === `${box} exit 0`).length
       const opened0 = opens()
-      fs.writeFileSync(drop, JSON.stringify({ match: 'echo many', when: 'before', times: 8 }))
+      fs.writeFileSync(drop, JSON.stringify({ match: 'echo many', when: 'before', once: true }))
       const many8 = await Promise.all(Array.from({ length: 8 }, (_, k) => onH(box, () => rem(box, `echo many${k}`, { again: true })).then((r) => r.out.toString().trim(), (e) => e.message)))
       ok(many8.every((x, k) => x === `many${k}`) && opens() === opened0 + 1, 'eight reads dropped at once all answer, and the line is opened again once', JSON.stringify({ many8, reopened: opens() - opened0 }))
       fs.rmSync(drop)

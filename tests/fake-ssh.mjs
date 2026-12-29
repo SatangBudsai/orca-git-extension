@@ -6,6 +6,7 @@
 // "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git).
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync, execFileSync } from 'node:child_process'
 
 const argv = process.argv.slice(2)
@@ -50,9 +51,19 @@ if (dest === 'down-host') {
 // 255 as OpenSSH does. Each drop is noted in FAKE_SSH_DROP + '.log'.
 if (process.env.FAKE_SSH_DROP && fs.existsSync(process.env.FAKE_SSH_DROP)) {
   const d = JSON.parse(fs.readFileSync(process.env.FAKE_SSH_DROP, 'utf8'))
-  if (d.times > 0 && new RegExp(d.match).test(command)) {
-    d.times--
-    fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
+  // `once`: each distinct command line drops once, for commands sent at the same time (a marker file made with
+  // wx, never a count rewritten by several stand-ins at once)
+  const first = () => {
+    try {
+      fs.writeFileSync(`${process.env.FAKE_SSH_DROP}.${createHash('sha1').update(command).digest('hex')}`, '', { flag: 'wx' })
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (new RegExp(d.match).test(command) && (d.once ? first() : d.times > 0)) {
+    if (!d.once) d.times--
+    if (!d.once) fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
     fs.appendFileSync(process.env.FAKE_SSH_DROP + '.log', `${d.when} ${command}\n`)
     if (d.when === 'after') spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'ignore', 'ignore'], env: { ...process.env, HOME: process.env.FAKE_SSH_HOME || process.env.HOME } })
     process.stderr.write(d.when === 'after' ? `Connection to ${dest} closed by remote host.\n` : 'mux_client_request_session: read from master failed: Broken pipe\n')
