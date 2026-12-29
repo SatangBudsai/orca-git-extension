@@ -124,7 +124,7 @@ export function r9cDialog({ touch, cancelWords }) {
   if (sizes.length > 1) bad.push(`7 text fields in ${sizes.join(' and ')}: ${tf.map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 5).join('; ')}`)
   if (touch && tf.some((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5)) bad.push(`7 a text field under 16 px on touch (iOS zooms in): ${tf.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5).map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 4).join('; ')}`)
   // 10 (round 9e): no button's words wider than its inner box
-  const over = r9eFit(box)
+  const over = (typeof r9eFit === "function" ? r9eFit : window.__r9eFit)(d) // in the page it is window.__r9eFit
   if (over.length) bad.push(`10 words wider than the button: ${over.slice(0, 4).join('; ')}`)
   return bad
 }

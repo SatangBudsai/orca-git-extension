@@ -3172,6 +3172,12 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 .sheet .pipes .pipe-list .pipe-row > .mono { white-space: nowrap; }
 .sheet .pipes .pipe-list .pipe-row .pipe-main { min-width: 0; }
 .sheet .pipes .pipe-list .pipe-row .pipe-title, .sheet .pipes .pipe-list .pipe-row .pipe-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* round 9e, item 1 at 390: long words (Spanish, Japanese) drop the arrows and icons and may take two lines inside the box */
+@media (max-width: 420px) {
+  .cf-all > .cf-cur > span:has(svg), .cf-all > .cf-inc > span:has(svg),
+  .cf-hub .cf-file:not(.cf-ok) > .btn > span:has(svg) { display: none !important; }
+  .cf-all > .cf-cur, .cf-all > .cf-inc, .cf-hub .cf-file:not(.cf-ok) > .btn { white-space: normal; line-height: 1.15; text-align: center; padding-left: 4px; padding-right: 4px; }
+}
 
 </style>
   </head>

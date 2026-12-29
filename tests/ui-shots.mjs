@@ -372,6 +372,8 @@ try {
   const emptyRepo = process.env.EMPTY_REPO && path.join(code, 'new-app')
   if (emptyRepo) (mkdirSync(emptyRepo, { recursive: true }), execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: emptyRepo }), writeFileSync(path.join(emptyRepo, 'README.md'), '# new-app\n'))
   const REPO = (emptyRepo || repo).replace(/\\/g, '/')
+  // round 9e: the fit rule is called from the dialog rules inside the page
+  await page.evaluateOnNewDocument(`window.__r9eFit = ${r9eFit.toString()}`)
   await page.evaluateOnNewDocument((repoPath, theme, loc) => {
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.classList.add('dark')
