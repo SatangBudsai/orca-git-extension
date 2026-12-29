@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320, ui-r9d-gh, ui-r9d-scenes, ui-r9e-fit, ui-r9h, ui-r9i'
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320, ui-r9d-gh, ui-r9d-scenes, ui-r9e-fit, ui-r9h, ui-r9i, ui-r9j'
         required: false
         default: ''
       repeat:
@@ -70,12 +70,12 @@ jobs:
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           INPUT_MACHINES: ${{ github.event.inputs.machines }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1'
           # suite:machine pairs that run on that machine too, besides Windows (with the same repeat count)
           OTHER_OS: 'quick:linux quick:macos build:linux build:macos e2e:linux'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           case "${GITHUB_EVENT_NAME}:${INPUT_MACHINES:-windows+linux}" in
@@ -274,6 +274,14 @@ jobs:
               for lc in en es; do for sz in 1500x900 1024x768 390x844 320x700; do LOCALE=$lc LONG_JOB=1 SIZE=$sz ONLY=r9ilog run "ui-r9i-log-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9i-log-$lc-$sz"; done; done
               for sz in 1500x900 390x844; do SIZE=$sz ONLY=r9igraph run "ui-r9i-graph-$sz" node ui-shots.mjs .. "$shots/ui-r9i-graph-$sz"; done
               for sz in 390x844 320x700; do SIZE=$sz run "ui-r9i-plain-$sz" node ui-shots.mjs .. "$shots/ui-r9i-plain-$sz"; done
+              ;;
+            ui-r9j)
+              # round 9j: the focus after real mouse clicks and keys (15), the tour at 1024 (Approve and Merge at every
+              # scroll step, 1) and in Spanish on the phone, the date hint at rest at 320 (7); every picture also runs R9j
+              for sz in 1500x900 1024x700 390x844 320x700; do SIZE=$sz ONLY=r9jfocus run "ui-r9j-focus-$sz" node ui-shots.mjs .. "$shots/ui-r9j-focus-$sz"; done
+              SIZE=1024x700 ONLY=tour run ui-r9j-tour-1024 node ui-shots.mjs .. "$shots/ui-r9j-tour-1024"
+              LOCALE=es SIZE=390x844 ONLY=tour run ui-r9j-tour-es-390 node ui-shots.mjs .. "$shots/ui-r9j-tour-es-390"
+              SIZE=320x700 ONLY=r9igraph run ui-r9j-graph-320 node ui-shots.mjs .. "$shots/ui-r9j-graph-320"
               ;;
             ui-r9d-scenes)
               # round 9d: the set-ups that reach the rest (remotes, several repositories, a merge under way, the AI verdicts)

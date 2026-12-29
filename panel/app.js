@@ -13949,7 +13949,7 @@ function updateDateFloat() {
     }
   }
   // round 9j, item 7: only while the list scrolls (gone 1.2 s after), never on a fresh page
-  const show = first && main.scrollTop > ROW_H * 3 && updateDateFloat.scrolling
+  const show = first && first !== main.querySelector('.commit-row[data-time]') && main.scrollTop > ROW_H * 3 && updateDateFloat.scrolling
   chip.classList.toggle('on', !!show)
   if (show) chip.textContent = dayLabel(+first.dataset.time)
 }

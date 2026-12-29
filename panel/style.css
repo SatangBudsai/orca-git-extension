@@ -3283,7 +3283,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 /* Round 9j, item 13: each server's "Open …" link always under its line */
 .srv-line { flex-direction: column; align-items: center; gap: 2px; }
 /* Round 9j, item 14: an identity is a card like the others: a border on all four sides, its inner line as wide as the card */
-.idp, .idp.on { border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--surface-2) !important; }
+.idp, .idp.on { border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--surface) !important; }
 .idp.on { box-shadow: inset 3px 0 0 var(--success); }
 .idp-actions { margin: 0 -12px -4px; padding: 8px 12px 0; width: calc(100% + 24px); box-sizing: border-box; }
 /* Round 9j, item 8: a branch name in a conflict chip is text, not a count (.side-n was also hit by the count style):
