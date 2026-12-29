@@ -3197,19 +3197,21 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 /* round 9g, item 5: at 360 px and narrower the overview filter takes its own row, so a long placeholder (Japanese) is not cut */
 @media (max-width: 360px) { .rov-filterbar { flex-wrap: wrap !important; row-gap: 8px; } .rov-filterbar > .rov-search { flex: 1 1 100% !important; } }
 
+/* Round 9h, item 2: the edge is the accent pulled toward the text colour, so it stays above 3:1 on any fill of either theme */
+:root { --choice-edge: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 /* Round 9h, item 2: a choice shows itself by more than its fill: weight 600 and a 2 px accent edge (at least 3:1 in both
    themes), on every segmented control, filter, tab strip, tree and menu; the width is held at the bold width (app.js) */
 .segmented button.on, .segmented button[aria-pressed='true'], .segmented button[aria-selected='true'],
 .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on, .rov-nav-btn.on, .tm-chip.on, .density-btn.on, .rv-sel.on,
 .res-top .btn.on, .btn.rov-failed.on, .pill.on {
   font-weight: 600 !important;
-  box-shadow: inset 0 -2px 0 var(--accent) !important;
+  box-shadow: inset 0 -2px 0 var(--choice-edge) !important;
 }
 .side-item.on, .pal-item.on, .item.sel, .item.on, .menu [aria-checked='true'], .menu .on, .tree .sel, .rov-tile.on, .choice.on, .co-option.on, .dv-wrap.on {
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--choice-edge);
 }
-.choice.on, .co-option.on, .rov-tile.on { box-shadow: inset 3px 0 0 var(--accent); }
+.choice.on, .co-option.on, .rov-tile.on { box-shadow: inset 3px 0 0 var(--choice-edge); }
 @media (forced-colors: active) { .segmented button.on, .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on { box-shadow: none !important; outline: 2px solid Highlight; outline-offset: -2px; } }
 /* Round 9h, item 3: filters with no list under them are off */
 .rv-filters.off, .segmented.off { opacity: .45; pointer-events: none; }

@@ -1261,7 +1261,7 @@ try {
     const ok = (m) => console.log('CHECK ok', m)
     const SEL = '.segmented > button.on, .segmented > button[aria-pressed="true"], .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on, .rov-nav-btn.on, .tm-chip.on, .side-item.on, .pal-item.on, .item.sel, .rov-tile.on, .choice.on, .co-option.on'
     const probe = () => page.evaluate((SEL) => {
-      const rgb = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v[3] ?? 1] }
+      const rgb = (c) => { const k = c.match(/color\(srgb ([^)]+)\)/); if (k) { const v = k[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [v[0] * 255, v[1] * 255, v[2] * 255, v[3] ?? 1] } const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v[3] ?? 1] }
       const lum = ([r, g, b]) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
       const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
       const bgUnder = (el) => { let acc = null; for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c && c[3] > 0) { if (!acc) acc = c; else acc = acc.map((v, i) => (i < 3 ? v * acc[3] + c[i] * (1 - acc[3]) : 1)); if (acc[3] >= 1 || c[3] >= 1) { if (acc[3] < 1) acc = acc.map((v, i) => (i < 3 ? v * acc[3] + c[i] * (1 - acc[3]) : 1)); return acc } } } return acc || [255, 255, 255, 1] }
@@ -1272,7 +1272,7 @@ try {
         const name = `${el.className.split(' ')[0]} "${el.textContent.trim().slice(0, 18)}"`
         const bad = []
         if (+cs.fontWeight < 600) bad.push(`weight ${cs.fontWeight}`)
-        const sh = cs.boxShadow.match(/rgba?\([^)]+\)[^,]*inset|inset[^,]*rgba?\([^)]+\)/)
+        const sh = cs.boxShadow.match(/(rgba?|color)\([^)]+\)[^,]*inset|inset[^,]*(rgba?|color)\([^)]+\)/)
         const edge = sh ? rgb(sh[0]) : (parseFloat(cs.borderBottomWidth) >= 2 ? rgb(cs.borderBottomColor) : null)
         const under = bgUnder(el.parentElement || el)
         const fill = bgUnder(el)
