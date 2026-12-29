@@ -381,7 +381,6 @@
   "not published": "sin publicar",
   "Refreshed · no changes": "Actualizado · sin cambios",
   "Refreshed · updated": "Actualizado · con novedades",
-  "{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.": "{agent} está resolviendo los conflictos en una terminal nueva. Revisa su trabajo y pulsa Continuar.",
   "Pull (merge)": "Pull (fusión)",
   "Pull (rebase)": "Pull (rebase)",
   "Pulled with rebase": "Pull hecho con rebase",
@@ -1696,5 +1695,12 @@
   "1 more approval": "1 aprobación más",
   "{n} more approvals": "{n} aprobaciones más",
   "Needs 1 more approval": "Falta 1 aprobación",
-  "Needs {n} more approvals": "Faltan {n} aprobaciones"
+  "Needs {n} more approvals": "Faltan {n} aprobaciones",
+  "Opens your AI agent in a terminal to resolve every conflict": "Abre tu agente de IA en una terminal para resolver todos los conflictos",
+  "{agent} is resolving the conflicts in a new terminal. Review its work, then press {button}.": "{agent} está resolviendo los conflictos en una terminal nueva. Revisa su trabajo y pulsa {button}.",
+  "Resolve with AI": "Resolver con IA",
+  "Resolve the conflicts first": "Resuelve primero los conflictos",
+  "Finish with {button} in the banner above": "Termina con {button} en el aviso de arriba",
+  "Show the log of {job}": "Muestra el registro de {job}",
+  "Pipeline {name}": "Pipeline {name}"
 }

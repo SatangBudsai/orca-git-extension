@@ -381,7 +381,6 @@
   "not published": "未发布",
   "Refreshed · no changes": "已刷新 · 无更改",
   "Refreshed · updated": "已刷新 · 已更新",
-  "{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.": "{agent} 正在新终端中解决冲突。请检查其结果，然后点击“继续”。",
   "Pull (merge)": "拉取（合并）",
   "Pull (rebase)": "拉取（变基）",
   "Pulled with rebase": "已通过变基拉取",
@@ -1696,5 +1695,12 @@
   "1 more approval": "还需 1 个批准",
   "{n} more approvals": "还需 {n} 个批准",
   "Needs 1 more approval": "还需 1 个批准",
-  "Needs {n} more approvals": "还需 {n} 个批准"
+  "Needs {n} more approvals": "还需 {n} 个批准",
+  "Opens your AI agent in a terminal to resolve every conflict": "在终端中打开你的 AI 代理来解决所有冲突",
+  "{agent} is resolving the conflicts in a new terminal. Review its work, then press {button}.": "{agent} 正在新终端中解决冲突。检查它的工作后，按 {button}。",
+  "Resolve with AI": "使用 AI 解决",
+  "Resolve the conflicts first": "请先解决冲突",
+  "Finish with {button} in the banner above": "用上方横幅中的 {button} 完成",
+  "Show the log of {job}": "显示 {job} 的日志",
+  "Pipeline {name}": "流水线 {name}"
 }

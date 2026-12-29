@@ -3158,3 +3158,9 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
   .cf-all > .cf-inc { grid-row: 3 !important; }
   .view .segmented > button { padding-left: 6px; padding-right: 6px; white-space: normal; line-height: 1.15; text-align: center; }
 }
+/* round 9f, item 3: the sheet's short list of runs (badge, title, time, chevron) on one line at every width: the tab's
+   six-column table grid had pushed the chevron to a line of its own and broke the time */
+.sheet .pipes .pipe-list .pipe-row { grid-template-columns: auto minmax(0, 1fr) auto 16px !important; column-gap: 12px; }
+.sheet .pipes .pipe-list .pipe-row > .mono { white-space: nowrap; }
+.sheet .pipes .pipe-list .pipe-row .pipe-main { min-width: 0; }
+.sheet .pipes .pipe-list .pipe-row .pipe-title, .sheet .pipes .pipe-list .pipe-row .pipe-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

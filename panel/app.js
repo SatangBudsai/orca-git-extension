@@ -2777,7 +2777,8 @@ async function resolveWithAi(repo = state.repo) {
   setBusy(1)
   try {
     const r = await request('ai.resolve', { repo }, 30000)
-    toast(t('{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.', { agent: r.agent }), 'ok', 7000)
+    // the button that is really there: Commit merge in a merge, Continue otherwise
+    toast(t('{agent} is resolving the conflicts in a new terminal. Review its work, then press {button}.', { agent: r.agent, button: state.status?.state === 'merge' ? t('Commit merge') : t('Continue') }), 'ok', 7000)
   } catch (e) {
     toast(e.message, 'error')
   } finally {
@@ -2850,6 +2851,8 @@ function renderBanner() {
         'div',
         { class: 'row op-actions' },
         conflicts > 0 && h('button', { class: 'btn primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
+        // round 9f, item 1: the whole job handed to the AI agent in a terminal (the panel's AI resolve does one file at a time)
+        conflicts > 0 && h('button', { class: 'btn sm op-ai', title: t('Opens your AI agent in a terminal to resolve every conflict'), 'aria-label': t('Resolve with AI') + ': ' + t('Opens your AI agent in a terminal to resolve every conflict'), onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
         !conflicts && h('button', { class: 'btn sm primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
         st.state !== 'merge' && h('button', { class: 'btn sm', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
         h(
@@ -3405,6 +3408,7 @@ function closeSheet() {
   const prev = state.sheets[state.sheets.length - 1]
   if (prev) placeSheet(prev.el)
   syncDock()
+  if (gone?.prevFocus) focusOpener(gone.prevFocus)
 }
 // A press outside the open sheet closes it (the merge request page, pipelines, diffs), like a modal.
 // The docked commit details stay: the graph beside them is meant to be clicked while they are open.
@@ -5742,6 +5746,19 @@ async function viewChanges() {
   function updateCommitBtn() {
     const n = staged.length
     const nothing = !n && !unstaged.length && !state.amend
+    // round 9f, item 5: while a merge, rebase, cherry-pick or revert is under way the banner holds the next step, so this
+    // button stays "Commit" and waits (Push in the toolbar still works)
+    if (st.state) {
+      pushMode = null
+      commitBtn.classList.remove('push-mode'); commitMore.style.display = ''
+      const left = st.files.some((f) => f.conflict)
+      commitBtn.disabled = true; commitMore.disabled = true
+      commitBtn.title = left ? t('Resolve the conflicts first') : t('Finish with {button} in the banner above', { button: st.state === 'merge' ? t('Commit merge') : t('Continue') })
+      commitBtn.setAttribute('aria-label', t('Commit') + ': ' + commitBtn.title)
+      clear(commitBtn).append(icon('check', 13), t('Commit'))
+      return
+    }
+    commitBtn.removeAttribute('aria-label')
     pushMode = nothing && st.branch && !st.detached ? (!st.upstream ? 'publish' : st.ahead > 0 ? 'push' : null) : null
     commitBtn.classList.toggle('push-mode', !!pushMode)
     commitMore.style.display = pushMode ? 'none' : ''
@@ -11761,7 +11778,7 @@ async function viewPipelinesTab() {
       list.append(
         h(
           'button',
-          { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
+          { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project, fromTab: true }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
           // status, with how long it took and when
           h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, p.duration != null && [icon('history', 10), dur(p.duration), ' · '], ago(p.finished || p.at))),
           // what it ran on: the commit's message, the pipeline number, what started it
@@ -11794,7 +11811,9 @@ function pipesAheadOf({ branch, sha, openId, project } = {}, pressed = false) {
   if (openId != null) readAhead(pipeJobsKey(openId, project), () => call('pipelineJobs', { id: openId, project }), pressed)
   readAhead(pipesKey({ branch, sha, project }), () => call('pipelines', { branch, sha, project }), pressed)
 }
-async function openPipelines({ branch, sha, openId, jobId, project, run, runProject } = {}) {
+// round 9f, item 2: fromTab - opened over the Pipelines tab's own list: the sheet is the run (titled by it, no second
+// list, no "Pipelines ›"); its close or Back is the way back to the tab's list
+async function openPipelines({ branch, sha, openId, jobId, project, run, runProject, fromTab = false } = {}) {
   const body = h('div', { class: 'pipes' }, h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span')))
   let listBranch = null
   // the view on screen, for Detach: the list, a run or a job's log, with the project of the answer it came from
@@ -11865,7 +11884,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         }, () => {})
       }
       data = await withPreview(list, (value) => {
-        if (alive() && seq === showSeq && !showingJobs) drawList(value, true)
+        if (alive() && seq === showSeq && !showingJobs && !fromTab) drawList(value, true)
       })
     } catch (e) {
       if (seq !== showSeq) return
@@ -11889,6 +11908,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       if (!alive() || seq !== showSeq) return
       if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project }, jobsAsked)
     }
+    // the chip pressed over the tab: straight to the run whose state it shows (the newest for its commit)
+    if (fromTab && data.items.length) return showPipeline(data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || data.items[0], data)
     if (detach) detach.inert = false
     drawList(data, false)
   }
@@ -11921,6 +11942,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
   let showSeq = 0 // the newest draw of this sheet: an answer for an older one is dropped
   async function showPipeline(p, data, asked) {
     const seq = ++showSeq
+    if (fromTab) { const tt = sheet.el.querySelector('.sheet-title'); if (tt) tt.textContent = tt.title = t('Pipeline {name}', { name: p.name }) }
     clearTimeout(timer)
     const target = project || data.project
     Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
@@ -11985,8 +12007,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         'div',
         { class: 'history-bar pd-bar' },
         h('span', { class: 'pd-facts' },
-          h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
-          icon('right', 12),
+          !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
+          !fromTab && icon('right', 12),
           pipeBadge(p.state),
           h('b', null, p.name),
           h('span', { class: 'dim' }, [p.sha?.slice(0, 7), dur(p.duration)].filter(Boolean).join(' · '))),
@@ -12001,8 +12023,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
           'div',
           { class: 'pipe-failed' },
           icon('alert', 15),
-          h('div', { class: 'grow' }, h('b', null, failed.length === 1 ? t('{n} job failed', { n: failed.length }) : t('{n} jobs failed', { n: failed.length })), h('div', { class: 'dim' }, failed.map((j) => j.name).join(', '))),
-          h('button', { class: 'btn primary', onClick: () => showLog(p, failed[0], data) }, icon('alert', 12), t('Show the error'))
+          h('div', { class: 'grow' }, h('b', null, failed.length === 1 ? t('{n} job failed', { n: failed.length }) : t('{n} jobs failed', { n: failed.length }))),  // round 9f, item 4: the names stand on the job cards below, once
+          h('button', { class: 'btn primary', title: t('Show the log of {job}', { job: failed[0].name }), 'aria-label': t('Show the error') + ': ' + t('Show the log of {job}', { job: failed[0].name }), onClick: () => showLog(p, failed[0], data) }, icon('alert', 12), t('Show the error'))
         ),
       h(
         'div',
@@ -12125,8 +12147,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       h(
         'div',
         { class: 'history-bar pipe-crumbs' },
-        h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
-        icon('right', 12),
+        !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
+        !fromTab && icon('right', 12),
         h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, p.name),
         icon('right', 12),
         pipeBadge(j.state),
@@ -12185,7 +12207,7 @@ function ciBadge() {
   const ci = state.ci
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null
   const label = { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci.state]
-  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha }) }, ciIcon(ci.state), label)
+  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha, fromTab: state.tab === 'pipelines' }) }, ciIcon(ci.state), label)
 }
 /**
  * The branch row's lookup: the open merge requests of the checked-out branch, asked of the worker in the

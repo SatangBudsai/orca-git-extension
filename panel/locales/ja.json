@@ -381,7 +381,6 @@
   "not published": "未公開",
   "Refreshed · no changes": "更新しました · 変更なし",
   "Refreshed · updated": "更新しました · 変更あり",
-  "{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.": "{agent} が新しいターミナルで競合を解決しています。結果を確認してから「続行」を押してください。",
   "Pull (merge)": "プル (マージ)",
   "Pull (rebase)": "プル (リベース)",
   "Pulled with rebase": "リベースでプルしました",
@@ -1696,5 +1695,12 @@
   "1 more approval": "あと 1 件の承認",
   "{n} more approvals": "あと {n} 件の承認",
   "Needs 1 more approval": "承認があと 1 件必要",
-  "Needs {n} more approvals": "承認があと {n} 件必要"
+  "Needs {n} more approvals": "承認があと {n} 件必要",
+  "Opens your AI agent in a terminal to resolve every conflict": "AI エージェントをターミナルで開き、すべての競合を解決します",
+  "{agent} is resolving the conflicts in a new terminal. Review its work, then press {button}.": "{agent} が新しいターミナルで競合を解決しています。内容を確認してから {button} を押してください。",
+  "Resolve with AI": "AI で解決",
+  "Resolve the conflicts first": "先に競合を解決してください",
+  "Finish with {button} in the banner above": "上のバナーの {button} で完了します",
+  "Show the log of {job}": "{job} のログを表示",
+  "Pipeline {name}": "パイプライン {name}"
 }

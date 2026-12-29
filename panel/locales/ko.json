@@ -381,7 +381,6 @@
   "not published": "게시 안 됨",
   "Refreshed · no changes": "새로 고침 · 변경 없음",
   "Refreshed · updated": "새로 고침 · 업데이트됨",
-  "{agent} is resolving the conflicts in a new terminal. Review its work, then press Continue.": "{agent}이(가) 새 터미널에서 충돌을 해결하고 있습니다. 작업을 확인한 뒤 계속을 누르세요.",
   "Pull (merge)": "풀 (병합)",
   "Pull (rebase)": "풀 (리베이스)",
   "Pulled with rebase": "리베이스로 풀함",
@@ -1696,5 +1695,12 @@
   "1 more approval": "승인 1개 더",
   "{n} more approvals": "승인 {n}개 더",
   "Needs 1 more approval": "승인 1개 더 필요",
-  "Needs {n} more approvals": "승인 {n}개 더 필요"
+  "Needs {n} more approvals": "승인 {n}개 더 필요",
+  "Opens your AI agent in a terminal to resolve every conflict": "AI 에이전트를 터미널에서 열어 모든 충돌을 해결합니다",
+  "{agent} is resolving the conflicts in a new terminal. Review its work, then press {button}.": "{agent}이(가) 새 터미널에서 충돌을 해결하고 있습니다. 작업을 확인한 뒤 {button}을(를) 누르세요.",
+  "Resolve with AI": "AI로 해결",
+  "Resolve the conflicts first": "먼저 충돌을 해결하세요",
+  "Finish with {button} in the banner above": "위 배너의 {button}(으)로 마무리하세요",
+  "Show the log of {job}": "{job}의 로그 보기",
+  "Pipeline {name}": "파이프라인 {name}"
 }

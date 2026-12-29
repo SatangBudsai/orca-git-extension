@@ -546,7 +546,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -1227,6 +1227,114 @@ try {
       }
       if (bad.length) fail(`R9c-B4 ${tag}: ${bad.join('; ')}`); else ok(`R9c-B4 ${tag} ${JSON.stringify(L)}`)
     }
+  }
+  if (want('r9f')) {
+    // round 9f: Resolve with AI in the banner for every operation; one list of runs on the Pipelines tab; the short
+    // list on one line; the failed job named once; the Commit tab's button while an operation is under way
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const tag = `${VW}x${VH}`
+    const T = (...a) => { try { return execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
+    const refresh = async () => { await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1500) }
+    const shotF = (n) => page.screenshot({ path: path.join(OUT, `r9f-${n}-${tag}.png`) })
+    await page.evaluate(`window.__r9eFit = ${r9eFit.toString()}`)
+    // ---- 1 and 5: each operation with a conflict left, then with none
+    const home = { branch: T('rev-parse', '--abbrev-ref', 'HEAD'), sha: T('rev-parse', 'HEAD') }
+    const real = handlers['ai.resolve']
+    let asked = 0
+    handlers['ai.resolve'] = async () => (asked++, { agent: 'Claude Code' })
+    for (const op of ['merge', 'rebase', 'cherry-pick', 'revert']) {
+      T('checkout', '-q', '-f', home.branch); T('reset', '-q', '--hard', home.sha)
+      writeFileSync(path.join(repo, 'r9f.txt'), 'line\n'); T('add', 'r9f.txt'); T('commit', '-q', '-m', 'r9f base')
+      const base = T('rev-parse', 'HEAD')
+      T('checkout', '-q', '-b', 'r9f-b'); writeFileSync(path.join(repo, 'r9f.txt'), 'theirs\n'); T('commit', '-q', '-am', 'r9f theirs')
+      T('checkout', '-q', home.branch); writeFileSync(path.join(repo, 'r9f.txt'), 'ours\n'); T('commit', '-q', '-am', 'r9f ours')
+      if (op === 'merge') T('merge', 'r9f-b')
+      if (op === 'rebase') T('rebase', 'r9f-b')
+      if (op === 'cherry-pick') T('cherry-pick', 'r9f-b')
+      if (op === 'revert') { const ours = T('rev-parse', 'HEAD'); writeFileSync(path.join(repo, 'r9f.txt'), 'ours again\n'); T('commit', '-q', '-am', 'r9f again'); T('revert', '--no-edit', ours) }
+      await clickTab('Graph'); await refresh()
+      await until(() => page.$('.op-banner'), 'banner', 8000).catch(() => {})
+      const B = await page.evaluate(() => { const b = document.querySelector('.op-banner'); if (!b) return null; const ai = b.querySelector('.op-ai'); const btns = [...b.querySelectorAll('.op-actions button')].filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); return { ai: !!ai?.getClientRects().length, title: ai?.title || '', btns, wide: b.scrollWidth > b.clientWidth + 1, fit: window.__r9eFit(b) } })
+      const bad = []
+      if (!B) bad.push('no banner')
+      else {
+        if (!B.ai) bad.push(`no Resolve with AI (${B.btns.join(', ')})`)
+        else if (B.btns[1] !== 'Resolve with AI') bad.push(`Resolve with AI is not second: ${B.btns.join(', ')}`)
+        if (!/terminal/i.test(B.title)) bad.push(`its title does not say what it does: "${B.title}"`)
+        if (B.wide || B.fit.length) bad.push(`the banner does not fit: ${B.fit.join('; ') || 'wider than its box'}`)
+        const n0 = asked
+        await page.evaluate(() => document.querySelector('.op-banner .op-ai')?.click()); await sleep(900)
+        if (asked !== n0 + 1) bad.push('a press did not send ai.resolve')
+        const toastT = await page.evaluate(() => document.querySelector('#toasts')?.textContent || '')
+        const want = op === 'merge' ? 'Commit merge' : 'Continue'
+        if (!toastT.includes(`press ${want}`)) bad.push(`the toast names "${toastT.slice(0, 90)}", want "press ${want}"`)
+      }
+      await shotF(`banner-${op}`)
+      // 5: the Commit tab's big button waits while the operation is under way
+      await clickTab('Commit'); await sleep(900)
+      const C = await page.evaluate(() => { const b = document.querySelector('.commit-box .split > .btn.primary, .split > .btn.primary'); return b && { text: b.textContent.trim(), dis: b.disabled, title: b.title } })
+      if (!C || C.text !== 'Commit' || !C.dis || !/Resolve the conflicts first/.test(C.title)) bad.push(`Commit tab with conflicts left: ${JSON.stringify(C)}`)
+      await shotF(`commit-${op}-conflicts`)
+      // no conflict left: one clear next step
+      writeFileSync(path.join(repo, 'r9f.txt'), 'both\n'); T('add', 'r9f.txt'); await refresh()
+      const C2 = await page.evaluate(() => { const b = document.querySelector('.split > .btn.primary'); const ban = [...document.querySelectorAll('.op-banner .op-actions button')].filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); return b && { text: b.textContent.trim(), dis: b.disabled, title: b.title, ban } })
+      const next = op === 'merge' ? 'Commit merge' : 'Continue'
+      if (!C2 || C2.text !== 'Commit' || !C2.dis || !C2.title.includes(next) || C2.ban[0] !== next) bad.push(`no conflict left: ${JSON.stringify(C2)}`)
+      else console.log(`R9f-5 ${tag} ${op} resolved: banner ${C2.ban.join(' · ')}; Commit says "${C2.title}"`)
+      await shotF(`commit-${op}-resolved`)
+      for (const a of [['merge', '--abort'], ['rebase', '--abort'], ['cherry-pick', '--abort'], ['revert', '--abort']]) T(...a)
+      T('checkout', '-q', '-f', home.branch); T('reset', '-q', '--hard', home.sha); T('branch', '-D', 'r9f-b')
+      try { rmSync(path.join(repo, 'r9f.txt'), { force: true }) } catch {}
+      if (bad.length) fail(`R9f-1/5 ${tag} ${op}: ${bad.join(' | ')}`); else ok(`R9f-1/5 ${tag} ${op}: Resolve with AI second, sends ai.resolve, toast names ${next}; Commit waits`)
+    }
+    handlers['ai.resolve'] = real
+    await refresh()
+    // ---- 2 and 4: the Pipelines tab keeps one list
+    const listed = () => page.evaluate(() => { const names = [...document.querySelectorAll('.pipe-row')].filter((r) => r.getClientRects().length).map((r) => (r.querySelector('b')?.textContent || '').trim()); const twice = names.filter((n, i) => n && names.indexOf(n) !== i); const sh = document.querySelector('.sheet:last-of-type'); return { twice: [...new Set(twice)], crumbs: sh ? [...sh.querySelectorAll('.crumb')].map((c) => c.textContent.trim()) : [], title: sh?.querySelector('.sheet-title')?.textContent.trim() || '' } })
+    await clickTab('Pipelines'); await until(() => page.$$eval('.pipe-row', (r) => r.length >= 3), 'pipelines', 8000).catch(() => {})
+    const b2 = []
+    // a run from the tab's list, opened by the keyboard (focus comes back to its row)
+    await page.evaluate(() => [...document.querySelectorAll('.pipe-row')].find((r) => r.classList.contains('pr-failed'))?.focus()); await page.keyboard.press('Enter')
+    await until(() => page.$('.sheet .pd-bar'), 'run', 8000).catch(() => {}); await sleep(600)
+    let L2 = await listed()
+    if (L2.twice.length) b2.push(`after opening a run, listed twice: ${L2.twice.join(', ')}`)
+    if (L2.crumbs.includes('Pipelines')) b2.push('the run has a "Pipelines ›" link')
+    if (!/^Pipeline #\d+/.test(L2.title)) b2.push(`the sheet is titled "${L2.title}"`)
+    // 4: the failed job named once in its pane
+    const F4 = await page.evaluate(() => { const a = document.querySelector('.sheet .pipe-failed'); if (!a) return null; const s = a.querySelector('.btn.primary'); const jobs = [...document.querySelectorAll('.sheet .pipe-job-name')].map((j) => j.firstChild?.textContent.trim()); return { text: a.textContent, title: s?.title || '', aria: s?.getAttribute('aria-label') || '', jobs } })
+    if (!F4) fail(`R9f-4 ${tag}: no failed alert`)
+    else { const named = F4.jobs.filter((j) => j && F4.text.includes(j)); if (named.length || !F4.title.includes('unit tests') || !F4.aria.includes('unit tests')) fail(`R9f-4 ${tag}: alert names ${named.join(', ') || 'none'}; title "${F4.title}"`); else ok(`R9f-4 ${tag} the job named once; the button says "${F4.title}"`) }
+    await shotF('pipeline-run')
+    // a job's log: the link goes back to the run
+    await page.evaluate(() => document.querySelector('.sheet .pipe-job-name')?.closest('button, [role=button], .pipe-job')?.click()); await sleep(1500)
+    L2 = await listed()
+    if (L2.crumbs.includes('Pipelines') || !/^#\d+/.test(L2.crumbs[0] || '')) b2.push(`a job's log links ${L2.crumbs.join(' › ')}`)
+    if (L2.twice.length) b2.push(`after a log, listed twice: ${L2.twice.join(', ')}`)
+    await shotF('pipeline-log')
+    await page.keyboard.press('Escape'); await sleep(600)
+    if (await page.$('.sheet .pd-bar, .sheet .pipe-crumbs')) { await page.keyboard.press('Escape'); await sleep(600) }
+    const back = await page.evaluate(() => !!document.activeElement?.closest?.('.pipe-row'))
+    if (!back) b2.push('focus did not come back to the row')
+    // the CI chip pressed over the tab: straight to its run
+    await page.evaluate(() => document.querySelector('#branchLine .ci, header .ci')?.click()); await sleep(2500)
+    L2 = await listed()
+    const chipSheet = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); return sh ? { list: !!sh.querySelector('.pipe-list'), run: !!sh.querySelector('.pd-bar') } : null })
+    if (chipSheet && (chipSheet.list || !chipSheet.run)) b2.push(`the chip opened ${chipSheet.list ? 'a second list' : 'no run'}`)
+    if (L2.twice.length) b2.push(`after the chip, listed twice: ${L2.twice.join(', ')}`)
+    await shotF('pipeline-chip')
+    await page.keyboard.press('Escape'); await sleep(600)
+    if (b2.length) fail(`R9f-2 ${tag}: ${b2.join(' | ')}`); else ok(`R9f-2 ${tag} one list of runs: the run titled by itself, no Pipelines link, the chip to its run, focus back`)
+    // ---- 3: the short list from elsewhere, one line per row
+    await clickTab('Graph'); await sleep(600)
+    await page.evaluate(() => document.querySelector('#branchLine .ci, header .ci')?.click()); await until(() => page.$('.sheet .pipe-list .pipe-row'), 'short list', 8000).catch(() => {}); await sleep(800)
+    const R3 = await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-list .pipe-row')].map((r) => { const R = (e) => e.getBoundingClientRect(); const kids = [...r.children].filter((k) => k.getClientRects().length); const tops = kids.map((k) => R(k).top + R(k).height / 2); const spread = Math.max(...tops) - Math.min(...tops); const time = r.querySelector(':scope > .mono'); const lh = time ? parseFloat(getComputedStyle(time).lineHeight) || 16 : 16; return { spread: Math.round(spread), timeH: time ? Math.round(R(time).height) : 0, lh: Math.round(lh), right: kids.at(-1) ? Math.round(r.getBoundingClientRect().right - R(kids.at(-1)).right) : 99 } }))
+    const bad3 = R3.filter((x) => x.spread > 6 || x.timeH > x.lh * 1.5 || x.right > 20)
+    if (!R3.length) fail(`R9f-3 ${tag}: no short list`)
+    else if (bad3.length) fail(`R9f-3 ${tag}: rows not on one line: ${JSON.stringify(bad3.slice(0, 3))}`)
+    else ok(`R9f-3 ${tag} ${R3.length} rows, each on one line, the chevron at the right`)
+    await shotF('pipeline-short')
+    await page.keyboard.press('Escape'); await sleep(500)
   }
   if (want('alldialogs')) {
     // round 9c, rule A: every dialog, chooser, palette and popover the app can show, reached the way a person reaches
@@ -1995,7 +2103,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
