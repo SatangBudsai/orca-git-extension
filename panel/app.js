@@ -165,6 +165,7 @@ const ICONS = {
 function icon(name, size = 14) {
   const span = document.createElement('span')
   span.style.display = 'inline-flex'
+  span.dataset.i = name // round 9h, item 7: the size is set by where the icon sits (style.css), chevrons by their name
   span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`
   return span
 }
@@ -1049,7 +1050,12 @@ function gitNextStep(msg) {
         : /Your local changes .* would be overwritten|commit your changes or stash them/i.test(msg)
           ? t('Your uncommitted changes are in the way. Commit or stash them, then try again.')
           : ''
-  return next ? `${next}\n${msg.trim().split('\n').slice(-2).join('\n')}` : msg
+  if (!next) return msg
+  // round 9h, item 8: our words, once; Git's own text only on request (it says the same thing in Git's words)
+  const raw = maskLogin(msg.trim().split('\n').slice(-2).join('\n'))
+  return h('div', { class: 'git-next' },
+    h('div', null, next),
+    h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, h('summary', null, t("Git's message")), h('pre', null, raw)))
 }
 /** For a refused login (HTTP 401): the web page of that server, and how to replace the saved login (nothing is stored here). */
 function loginHelp(msg) {
@@ -10425,8 +10431,9 @@ async function viewReviews() {
           icon(shut ? 'right' : 'down', 11),
           g.group?.name ? h('span', { class: 'rv-repo-grp' }, g.group.name, ' ›') : null,
           h('span', { class: 'rv-repo-name' }, g.repo.split('/').pop()),
-          h('span', { class: 'rv-group-n' }, t('{n} open', { n: g.items.length })),
-          forYou ? h('span', { class: 'rv-repo-you' }, t('{n} for you', { n: forYou })) : null
+          // round 9h, item 8: one group only: its count is the segment's count again, so it goes
+          sorted.length > 1 && h('span', { class: 'rv-group-n' }, t('{n} open', { n: g.items.length })),
+          forYou && sorted.length > 1 ? h('span', { class: 'rv-repo-you' }, t('{n} for you', { n: forYou })) : null
         )
       )
       if (!shut) for (const it of g.items) list.append(reviewRow(it, { onSelect, filter }))

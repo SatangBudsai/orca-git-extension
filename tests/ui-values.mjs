@@ -35,3 +35,50 @@ export function scanValues(sets) {
   }
   return [...out.values()].sort((a, b) => b.n - a.n)
 }
+
+// Round 9h, item 7: one scale. Icons: 14 in buttons, tabs and the header; 12 inside chips, badges, rows and section
+// headings; 10 for small chevrons only; one size for empty states. Sidebar headings one height, segmented controls one
+// height, icon buttons at most two heights. Radii 4, 6, 8 or round. A new value fails.
+export const SCALE = {
+  icon: { control: [14], inner: [12], chevron: [10, 12, 14], empty: [28] },
+  sideHead: 1, // distinct heights allowed
+  segmented: 1,
+  iconBtn: 2,
+  radius: [0, 4, 6, 8]
+}
+export function scanScale(S) {
+  const out = []
+  const seen = new Map()
+  const nm = (e) => { const c = e.closest('[class]:not(span[style])') || e; return c.tagName.toLowerCase() + '.' + [...c.classList].slice(0, 2).join('.') }
+  const add = (k, e) => { if (seen.has(k)) return; seen.set(k, 1); out.push(k + ' (' + nm(e) + (e.parentElement ? ' in ' + nm(e.parentElement.closest('[class]') || e.parentElement) : '') + ')') }
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0.5 && r.height > 0.5 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && getComputedStyle(e).visibility !== 'hidden' }
+  const INNER = '.chip, .pill, .badge, .ref, .item, .pipe-row, .review-row, .rov-row, .commit-row, .section-head, .side-head, .rov-grp, .rov-chip, .tm-chip, .side-chip, .count, .status-letter, .ref-chip, .branch-chip, .ci, .toast, .banner, li, tr, .rv-search-wrap, .rov-search-wrap, .graph-search-wrap, .rov-foot, .rv-repo-head, .review-badges, .idp-title, .pc-ref, .pc-status, .pc-time, .commit-subject, .rov-cells, .dim'
+  for (const svg of document.querySelectorAll('svg')) {
+    if (!vis(svg) || svg.closest('.graph-svg, .graph, canvas, .dv, .avatar, .spark, .chart, .logo, .md-body, .pc-dot')) continue
+    if ([svg, svg.parentElement, svg.parentElement?.parentElement].some((x) => x && getComputedStyle(x).animationName !== 'none')) continue // a spinner turns: its box grows
+    const w = Math.round(svg.getBoundingClientRect().width)
+    if (svg.closest('.empty') && !svg.closest('button')) { if (!S.icon.empty.includes(w)) add(`empty-state icon ${w}`, svg); continue }
+    const isChevron = /^(down|up|left|right)$/.test(svg.parentElement?.dataset?.i || '')
+    if (isChevron) { if (!S.icon.chevron.includes(w)) add(`chevron ${w}`, svg); continue }
+    const inner = svg.closest(INNER) && !svg.closest('.icon-btn, .tab, header button, #toolbar button, .btn')
+    const want = inner ? S.icon.inner : S.icon.control
+    if (!want.includes(w)) add(`${inner ? 'inner' : 'control'} icon ${w} ${nm(svg.parentElement.parentElement || svg)}`, svg.parentElement.parentElement || svg)
+  }
+  const heights = (sel) => { const m = new Map(); for (const e of document.querySelectorAll(sel)) if (vis(e)) { const h = Math.round(e.getBoundingClientRect().height); if (!m.has(h)) m.set(h, e) } return m }
+  const sh = heights('#side .section-head, .side .section-head, #side .side-head')
+  if (sh.size > S.sideHead) add(`sidebar headings in ${sh.size} heights: ${[...sh.keys()].join(', ')}`, [...sh.values()][0])
+  const sg = heights('.segmented')
+  if (sg.size > S.segmented) add(`segmented controls in ${sg.size} heights: ${[...sg.keys()].join(', ')}`, [...sg.values()][0])
+  const ib = heights('.icon-btn')
+  if (ib.size > S.iconBtn) add(`icon buttons in ${ib.size} heights: ${[...ib.keys()].sort((a, b) => a - b).join(', ')}`, [...ib.values()][0])
+  for (const e of document.querySelectorAll('body *')) {
+    if (!vis(e) || e.closest('svg, .graph, .md-body, pre')) continue
+    const cs = getComputedStyle(e); const r = e.getBoundingClientRect()
+    for (const c of ['borderTopLeftRadius', 'borderBottomRightRadius']) {
+      const v = cs[c]; if (v.includes('%')) continue
+      const n = parseFloat(v) || 0; if (n >= Math.min(r.width, r.height) / 2 - 0.5 || n >= 99) continue
+      if (!S.radius.some((x) => Math.abs(x - n) < 0.05)) add(`radius ${n}`, e)
+    }
+  }
+  return out
+}

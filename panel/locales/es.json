@@ -1733,5 +1733,6 @@
   "project": "proyecto",
   "wiki": "wiki",
   "not signed in, or the login expired": "sin sesión iniciada, o la sesión caducó",
-  "cannot be reached": "no se puede contactar"
+  "cannot be reached": "no se puede contactar",
+  "Git's message": "Mensaje de Git"
 }

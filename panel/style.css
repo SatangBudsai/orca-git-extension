@@ -3234,3 +3234,26 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 @media (max-width: 900px) { .pc-head, .pipe-list .pipe-row { grid-template-columns: 110px 1fr 16px; } }
 body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, .side-panel .pipe-list .pipe-row { grid-template-columns: 110px 1fr 16px; }
 .pc-dot { flex: none; }
+
+/* Round 9h, item 7: one icon scale, by where the icon sits. 12 inside chips, badges, rows, fields and section headings;
+   14 in buttons, tabs, the header and the toolbar; 10 for the small chevrons; 28 for every empty state */
+.chip svg, .pill svg, .badge svg, .ref svg, .item svg, .pipe-row svg, .review-row svg, .rov-row svg, .commit-row svg, .section-head svg, .side-head svg, .rov-grp svg, .rov-chip svg, .tm-chip svg, .side-chip svg, .count svg, .status-letter svg, .ref-chip svg, .branch-chip svg, .ci svg, .toast svg, .banner svg, li svg, tr svg, .rv-search-wrap svg, .rov-search-wrap svg, .graph-search-wrap svg, .rov-foot svg, .rv-repo-head svg, .review-badges svg, .idp-title svg, .pc-ref svg, .pc-status svg, .pc-time svg, .commit-subject svg, .rov-cells svg, .dim svg { width: 12px !important; height: 12px !important; }
+[data-i] svg { width: 14px; height: 14px; }
+.icon-btn:not(#\9) svg, .tab:not(#\9) svg, header button:not(#\9) svg, #toolbar button:not(#\9) svg, .btn:not(#\9) svg { width: 14px !important; height: 14px !important; }
+[data-i='down'] svg, [data-i='up'] svg, [data-i='left'] svg, [data-i='right'] svg { width: 10px !important; height: 10px !important; }
+.tab [data-i] svg, .icon-btn > [data-i='down'] svg, .icon-btn > [data-i='up'] svg, .icon-btn > [data-i='left'] svg, .icon-btn > [data-i='right'] svg, .btn > [data-i='down'] svg { width: 14px !important; height: 14px !important; }
+.empty > span > svg, .empty > [data-i] svg { width: 28px !important; height: 28px !important; }
+/* Round 9h, item 7: two icon-button heights: the header and toolbar's control height, and 24 px everywhere else */
+@media (min-width: 821px) {
+  .icon-btn:not(:is(header, .toolbar, #toolbar) .icon-btn) { height: 24px !important; min-height: 24px !important; }
+  :is(header, .toolbar, #toolbar) .icon-btn { height: var(--control-h) !important; }
+  .side-head { height: 36px; min-height: 36px; box-sizing: border-box; padding-top: 4px !important; padding-bottom: 4px !important; }
+}
+@media (max-width: 820px) {
+  /* one segmented height on the phone: 40 px targets and the 1 px edge */
+  .segmented { box-sizing: border-box; height: 42px; padding: 0 !important; align-items: stretch; }
+  .segmented > button { min-height: 40px !important; height: 40px; }
+}
+.git-raw { margin-top: 4px; font-size: var(--text-xs); color: var(--text-muted); }
+.git-raw summary { cursor: pointer; }
+.git-raw pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }

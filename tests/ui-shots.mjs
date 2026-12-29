@@ -2,7 +2,7 @@
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
 import { githubFake, bitbucketFake } from './ui-forges.mjs'
-import { SETS, scanValues } from './ui-values.mjs'
+import { SETS, scanValues, SCALE, scanScale } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
@@ -551,7 +551,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -864,6 +864,9 @@ try {
       const msg = await page.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map((t) => t.innerText.trim()).join(' | '))
       if (!msg || /^(fatal|error)/i.test(msg)) sfail(`R7-gitfail: the fetch failure starts with git's raw words: "${msg.slice(0, 80)}"`)
       else console.log('CHECK ok R7-gitfail', msg.slice(0, 80))
+      // round 9h, item 8: the toast says it once (our words; Git's own text only on request)
+      const tw = (await page.evaluate(r9gTwice)).filter((x) => x.startsWith('toast'))
+      if (tw.length) sfail(`R9h-8 ${VW}x${VH}: ${tw.join('; ')}`); else console.log('CHECK ok R9h-8 the fetch toast says it once')
       await snap('fetch')
     } else {
       await snap('graph')
@@ -1274,6 +1277,21 @@ try {
       }
       if (bad.length) fail(`R9c-B4 ${tag}: ${bad.join('; ')}`); else ok(`R9c-B4 ${tag} ${JSON.stringify(L)}`)
     }
+  }
+  if (want('r9hscale')) {
+    // round 9h, item 7: one scale of icons, heights and radii on every tab, in a sheet and in a dialog
+    const all = new Map()
+    const look = async (where) => { for (const x of await page.evaluate(scanScale, SCALE)) if (!all.has(x)) all.set(x, where) }
+    for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+      if (tab === 'Repo Overview') await page.evaluate(() => document.querySelector('.tab-repos')?.click()); else await clickTab(tab).catch(() => {})
+      await sleep(900); await look(tab)
+    }
+    await clickTab('Graph'); await sleep(500)
+    await page.evaluate(() => document.querySelector('#main .commit-row[data-hash]')?.click()); await sleep(900); await look('commit sheet')
+    await page.keyboard.press('Escape'); await sleep(300)
+    const list = [...all].map(([k, w]) => `${w}: ${k}`)
+    if (list.length) (checkFails.push(`R9h-7 ${VW}x${VH}: ${list.length} values off the scale: ${list.slice(0, 30).join('; ')}`), console.log('CHECK FAIL R9h-7', VW, list.join('\n  ')))
+    else console.log(`CHECK ok R9h-7 ${VW}x${VH} icons, heights and radii on the one scale`)
   }
   if (want('r9hsel')) {
     // round 9h, item 2: every chosen segment, filter, tab, row, tree item and menu item shows its choice by weight 600 and an
@@ -2391,7 +2409,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel' || v === 'r9hscale') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

@@ -1733,5 +1733,6 @@
   "project": "项目",
   "wiki": "维基",
   "not signed in, or the login expired": "未登录，或登录已过期",
-  "cannot be reached": "无法连接"
+  "cannot be reached": "无法连接",
+  "Git's message": "Git 的消息"
 }

@@ -218,6 +218,30 @@ export function r9gTwice() {
       seen.set(text, (seen.get(text) || 0) + 1); (where[text] ||= []).push(el.className || el.tagName)
     }
     for (const [text, k] of seen) if (k > 1) out.push(`"${text.slice(0, 40)}" ×${k} in ${pane.id ? '#' + pane.id : pane.className.split(' ')[0]} (${where[text].join(' / ')})`)
+    // round 9h, item 8: the same number under the same label twice (a segment "Open 3" and a heading "All open 3")
+    const units = []
+    for (const el of pane.querySelectorAll('button, .section-head, .rv-repo-head, h2, h3, .pc-head, .rov-head')) {
+      if (!el.getClientRects().length || el.closest('.commit-row, .item, .pipe-row, .review-row, .rov-row, .menu, .sr-only, [aria-hidden=true]') || el.closest('.sheet, .overlay .dialog, #main') !== pane) continue
+      const r = el.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= innerHeight) continue
+      const txt = el.textContent.replace(/\s+/g, ' ').trim()
+      const m = txt.match(/^(\D*?)\s*(\d+)\s*(\D*)$/)
+      if (!m || txt.length > 40) continue
+      const words = (m[1] + ' ' + m[3]).toLowerCase().split(/[^\p{L}]+/u).filter((x) => x.length >= 3)
+      if (words.length) units.push({ n: m[2], words, txt, el })
+    }
+    for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {
+      const a = units[i], b = units[j]
+      if (a.n === b.n && a.el !== b.el && !a.el.contains(b.el) && !b.el.contains(a.el) && a.words.some((x) => b.words.includes(x))) out.push(`"${a.txt}" and "${b.txt}": the same count twice in ${pane.id ? '#' + pane.id : pane.className.split(' ')[0]}`)
+    }
+  }
+  // a toast says a thing once: no two of its visible lines with mostly the same words
+  for (const t of document.querySelectorAll('#toasts .toast')) {
+    const lines = t.innerText.split('\n').map((x) => x.trim()).filter((x) => x.length > 12)
+    const bag = (s) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter((x) => x.length >= 4))
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+      const A = bag(lines[i]), B = bag(lines[j]); const common = [...A].filter((x) => B.has(x))
+      if (common.length >= 2 && common.length / Math.min(A.size, B.size) >= 0.34) out.push(`toast says it twice: "${lines[i].slice(0, 50)}" / "${lines[j].slice(0, 50)}"`)
+    }
   }
   return out
 }

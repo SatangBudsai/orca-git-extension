@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320, ui-r9d-gh, ui-r9d-scenes, ui-r9e-fit'
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320, ui-r9d-gh, ui-r9d-scenes, ui-r9e-fit, ui-r9h'
         required: false
         default: ''
       repeat:
@@ -55,10 +55,10 @@ jobs:
           INPUT_SUITE: ${{ github.event.inputs.suite }}
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           if [ -n "${INPUT_SUITE:-}" ]; then
@@ -222,6 +222,13 @@ jobs:
             ui-r9e-fit)
               # rounds 9e and 9g: in all six languages at 390 and 320, no button's words wider than its box (R9e-fit), nothing off the screen or past its box (R6-inscreen, R7-past)
               for loc in en es ja ko th zh-CN; do for sz in 390x844 320x700; do CHECKS_ONLY='R9e|R6-inscreen|R7-past' LOCALE=$loc SIZE=$sz ONLY=tour run "ui-fit-$loc-$sz" node ui-shots.mjs .. "$shots/ui-fit-$loc-$sz"; done; done
+              ;;
+            ui-r9h)
+              # round 9h: the everyday tasks by keyboard alone (1), the chosen states (2), the Pipelines table (5) and one scale (7)
+              SIZE=1500x900 ONLY=r9hkb run ui-r9h-kb node ui-shots.mjs .. "$shots/ui-r9h-kb"
+              for th in dark light; do for sz in 1500x900 390x844; do THEME=$th SIZE=$sz ONLY=r9hsel run "ui-r9h-sel-$th-$sz" node ui-shots.mjs .. "$shots/ui-r9h-sel-$th-$sz"; done; done
+              for sz in 1024x768 1280x800 1500x900; do SIZE=$sz ONLY=pipelines run "ui-r9h-pipes-$sz" node ui-shots.mjs .. "$shots/ui-r9h-pipes-$sz"; done
+              for th in dark light; do for sz in 1500x900 1024x768 390x844; do THEME=$th SIZE=$sz ONLY=r9hscale run "ui-r9h-scale-$th-$sz" node ui-shots.mjs .. "$shots/ui-r9h-scale-$th-$sz"; done; done
               ;;
             ui-r9d-scenes)
               # round 9d: the set-ups that reach the rest (remotes, several repositories, a merge under way, the AI verdicts)
