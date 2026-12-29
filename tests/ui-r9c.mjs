@@ -43,6 +43,9 @@ export function r9cDialog({ touch, cancelWords }) {
       const w = (r.width >= 39.5 && free(r.width / 2 - 1.5, 0)) || free(19.75, 0)
       const hgt = (r.height >= 39.5 && free(0, r.height / 2 - 1.5)) || free(0, 19.75)
       if (!hits(cx, cy)) continue // covered by something else: not this rule's business
+      // passing under the dialog's own sticky footer while the body scrolls: a matter of scrolling, not of size
+      const sticky = [...d.querySelectorAll('.buttons')].find((f) => getComputedStyle(f).position === 'sticky' && !f.contains(e))
+      if (sticky && R(sticky).top < r.bottom && R(sticky).bottom > r.top) continue
       if (!w || !hgt) small.push(`${name(e)} ${Math.round(r.width)}x${Math.round(r.height)}`)
     }
     if (small.length) bad.push(`1 under 40x40 on touch: ${[...new Set(small)].slice(0, 8).join('; ')}${small.length > 8 ? ` (+${small.length - 8})` : ''}`)
