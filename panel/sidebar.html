@@ -3205,6 +3205,23 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 /* round 9g, item 5: at 360 px and narrower the overview filter takes its own row, so a long placeholder (Japanese) is not cut */
 @media (max-width: 360px) { .rov-filterbar { flex-wrap: wrap !important; row-gap: 8px; } .rov-filterbar > .rov-search { flex: 1 1 100% !important; } }
 
+/* Round 9h, item 2: a choice shows itself by more than its fill: weight 600 and a 2 px accent edge (at least 3:1 in both
+   themes), on every segmented control, filter, tab strip, tree and menu; the width is held at the bold width (app.js) */
+.segmented button.on, .segmented button[aria-pressed='true'], .segmented button[aria-selected='true'],
+.rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on, .rov-nav-btn.on, .tm-chip.on, .density-btn.on, .rv-sel.on,
+.res-top .btn.on, .btn.rov-failed.on, .pill.on {
+  font-weight: 600 !important;
+  box-shadow: inset 0 -2px 0 var(--accent) !important;
+}
+.side-item.on, .pal-item.on, .item.sel, .item.on, .menu [aria-checked='true'], .menu .on, .tree .sel, .rov-tile.on, .choice.on, .co-option.on, .dv-wrap.on {
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.choice.on, .co-option.on, .rov-tile.on { box-shadow: inset 3px 0 0 var(--accent); }
+@media (forced-colors: active) { .segmented button.on, .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on { box-shadow: none !important; outline: 2px solid Highlight; outline-offset: -2px; } }
+/* Round 9h, item 3: filters with no list under them are off */
+.rv-filters.off, .segmented.off { opacity: .45; pointer-events: none; }
+
 </style>
   </head>
   <body class="side-panel">
@@ -3847,6 +3864,7 @@ function watchToolbar() {
   fitToolbar()
 }
 if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToolbar) : watchToolbar()
+if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', () => kbInstall()) : setTimeout(() => kbInstall(), 0)
 
 /**
  * Every overlay and menu carries `dispose`: its own close (removes its key listeners, resolves its
@@ -8618,6 +8636,151 @@ fullTab(() => {
 })
 const changesDiffsOpening = new Set() // repository, kind and file of each tab being opened: a double click opens one
 
+// Round 9h item 1: a row button says which file it acts on ("Stage facets.ts")
+function nameRowButtons(actions, name) {
+  for (const b of actions || []) {
+    if (!b || b.nodeType !== 1) continue
+    const base = b.dataset.baseLabel || b.getAttribute('aria-label') || b.title || ''
+    if (!base || base.includes(name)) continue
+    b.dataset.baseLabel = base
+    b.setAttribute('aria-label', `${base} ${name}`)
+  }
+}
+
+// Round 9h item 1: every list row takes focus and opens with Enter or Space; ↑/↓ move inside its list; a control that a
+// redraw replaces or removes hands focus to the same row's next control, else the next row, else the list, never <body>.
+const KB_ROWS = '.item, .pipe-row, .rov-row, .mr-row, .reflog-row, .branch-row, .tag-row, .cmp-file'
+const kbKey = (el) => {
+  const row = el.closest(KB_ROWS)
+  if (!row) return null
+  const list = row.parentElement
+  const rows = list ? [...list.children].filter((x) => x.matches(KB_ROWS)) : []
+  const ctrls = [...row.querySelectorAll('button, [tabindex], a[href], input')]
+  return {
+    id: row.getAttribute('data-path') ? `${row.getAttribute('data-path')}|${row.getAttribute('data-staged')}` : row.title || row.textContent.slice(0, 80),
+    path: row.getAttribute('data-path'),
+    rowIdx: rows.indexOf(row),
+    ctrlIdx: el === row ? -1 : ctrls.indexOf(el),
+    list: list && (list.id ? '#' + list.id : list.className && typeof list.className === 'string' ? '.' + list.className.trim().split(/\s+/)[0] : null),
+    pane: el.closest('.sheet, .overlay .dialog, #main, #sidebar, .side, body')
+  }
+}
+let kbLast = null
+function kbVisible(el) {
+  if (!el || !el.isConnected || el.disabled) return false
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+}
+let kbOutside = null // the last control focused outside a dialog or sheet: where the focus goes back when one closes
+const KB_LAYER = '.overlay, .sheet, .menu'
+function kbTabbables(scope) {
+  return [...scope.querySelectorAll('button, a[href], input, textarea, select, [tabindex]')].filter((x) => x.tabIndex >= 0 && !x.disabled && kbVisible(x) && !x.closest('[inert], [aria-hidden="true"]'))
+}
+function kbRestore() {
+  const k = kbLast
+  if (document.activeElement && document.activeElement !== document.body) return
+  if (k?.pane && !k.pane.isConnected && kbOutside?.isConnected && kbVisible(kbOutside)) return kbOutside.focus()
+  if (!k) return
+  const rowsOf = (scope) => [...scope.querySelectorAll(KB_ROWS)].filter(kbVisible)
+  const scope = (k.pane && k.pane.isConnected ? k.pane : document)
+  let rows = rowsOf(scope)
+  if (k.list) { try { const l = scope.querySelector(k.list); if (l) rows = [...l.querySelectorAll(KB_ROWS)].filter(kbVisible) } catch {} }
+  const same = rows.find((r) => (r.getAttribute('data-path') ? `${r.getAttribute('data-path')}|${r.getAttribute('data-staged')}` : r.title || r.textContent.slice(0, 80)) === k.id)
+  let target = null
+  if (same) {
+    const ctrls = [...same.querySelectorAll('button, [tabindex], a[href], input')].filter(kbVisible)
+    target = k.ctrlIdx >= 0 ? ctrls[k.ctrlIdx] || ctrls[ctrls.length - 1] || same : same
+  }
+  // the file moved (staged, unstaged, discarded): its row in the other list, else the row now in its place
+  if (!target && k.path) target = rows.find((r) => r.getAttribute('data-path') === k.path)
+  if (!target && rows.length) target = rows[Math.min(Math.max(k.rowIdx, 0), rows.length - 1)]
+  if (!target) {
+    const any = [...scope.querySelectorAll('button, [tabindex="0"], a[href], input, textarea')].filter(kbVisible)
+    target = any[0]
+  }
+  if (target) {
+    if (!target.matches('button, a[href], input, textarea, select, [tabindex]')) target.tabIndex = 0
+    target.focus({ preventScroll: false })
+  }
+}
+// Round 9h, item 2: a choice is bold; each option keeps the width of its bold self, so choosing moves nothing
+const CHOICE = '.segmented > button, .rv-filter button, .mrd-tab, .folder-tab, .rov-chip, .rov-nav-btn, .tm-chip'
+function holdChoiceWidths(root) {
+  const els = root.querySelectorAll ? [...(root.matches?.(CHOICE) ? [root] : []), ...root.querySelectorAll(CHOICE)] : []
+  for (const b of els) {
+    const txt = b.textContent
+    if (b.dataset.boldFor === txt || !b.isConnected) continue
+    const w0 = b.style.fontWeight
+    b.style.minWidth = ''
+    b.style.fontWeight = '600'
+    const w = b.getBoundingClientRect().width
+    b.style.fontWeight = w0
+    if (w > 0) { b.style.minWidth = Math.ceil(w) + 'px'; b.dataset.boldFor = txt }
+  }
+}
+function kbInstall() {
+  if (window.__kbInstalled) return
+  window.__kbInstalled = true
+  const mark = (root) => {
+    for (const r of root.querySelectorAll ? root.querySelectorAll(KB_ROWS) : []) {
+      if (r.matches('button, a, input')) continue
+      // one Tab stop per list (roving): the list's first row, or the one last focused; a list that already manages its stops is left alone
+      if (!r.hasAttribute('tabindex')) {
+        const sib = [...(r.parentElement?.children || [])].filter((x) => x !== r && x.matches(KB_ROWS) && !x.matches('button, a, input'))
+        const managed = sib.some((x) => x.hasAttribute('tabindex') && !x.dataset.kbRove)
+        if (!managed) { r.dataset.kbRove = '1'; r.tabIndex = sib.some((x) => x.dataset.kbRove && x.tabIndex === 0) ? -1 : 0 }
+      }
+      if (!r.hasAttribute('role')) r.setAttribute('role', 'button')
+      if (!r.hasAttribute('aria-label')) {
+        const nm = r.querySelector('.file-name, .pipe-title, .ellipsis, .name, b')?.textContent?.trim() || r.title || ''
+        if (nm) r.setAttribute('aria-label', nm.slice(0, 120))
+      }
+    }
+  }
+  mark(document)
+  holdChoiceWidths(document)
+  new MutationObserver((ms) => {
+    for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches(KB_ROWS)) mark(n.parentElement || n); else mark(n); holdChoiceWidths(n.parentElement || n) }
+    for (const m of ms) if (m.target?.closest?.(CHOICE)) holdChoiceWidths(m.target.closest(CHOICE))
+    if (document.activeElement === document.body || !document.activeElement) queueMicrotask(() => setTimeout(kbRestore, 0))
+  }).observe(document.body, { childList: true, subtree: true })
+  // a control that turns disabled or goes away loses the focus without a key: put it back at once
+  document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(kbRestore, 20) })
+  document.addEventListener('focusin', (e) => {
+    const rv = e.target?.dataset?.kbRove ? e.target : null
+    if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
+    if (e.target && e.target !== document.body && !e.target.closest(KB_LAYER)) kbOutside = e.target
+    if (e.target && e.target !== document.body) kbLast = kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body') }
+  })
+  document.addEventListener('keydown', (e) => {
+    // Tab past the last control wraps to the first (in an open dialog, inside it), as VS Code does: never out to <body>
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const layers = [...document.querySelectorAll('.overlay')].filter(kbVisible)
+      const scope = layers[layers.length - 1] || document.body
+      const all = kbTabbables(scope)
+      if (all.length) {
+        const i = all.indexOf(document.activeElement)
+        const out = i < 0 ? !scope.contains(document.activeElement) || document.activeElement === document.body : e.shiftKey ? i === 0 : i === all.length - 1
+        if (out) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0]).focus(); return }
+      }
+    }
+    const row = e.target?.matches?.(KB_ROWS) ? e.target : null
+    if (!row || e.altKey || e.ctrlKey || e.metaKey) return
+    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); row.click() }
+  }, true)
+  document.addEventListener('keydown', (e) => {
+    const row = e.target?.matches?.(KB_ROWS) ? e.target : null
+    if (!row || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const rows = [...row.parentElement.querySelectorAll(':scope > ' + KB_ROWS.split(', ').join(', :scope > '))].filter(kbVisible)
+      const all = rows.length > 1 ? rows : [...(row.closest('.sheet, .overlay .dialog, #main, #sidebar') || document).querySelectorAll(KB_ROWS)].filter(kbVisible)
+      const i = all.indexOf(row)
+      const next = all[i + (e.key === 'ArrowDown' ? 1 : -1)]
+      if (next) { e.preventDefault(); next.focus() }
+    }
+  })
+}
+
 function fileRow(f, { staged, onClick, actions, depth }) {
   // Stage (+) and Unstage (−) stay on every row, muted; the rest wait for hover, focus or selection (always there with touch)
   for (const b of actions || []) if (b?.title === t('Stage') || b?.title === t('Unstage')) b.classList.add('fa-stage')
@@ -8633,7 +8796,7 @@ function fileRow(f, { staged, onClick, actions, depth }) {
     h('span', { class: 'file-name' }, name),
     dir && h('span', { class: 'file-dir grow' }, dir),
     !dir && h('span', { class: 'grow' }),
-    h('div', { class: 'hover-actions', onClick: (e) => e.stopPropagation() }, actions)
+    (nameRowButtons(actions, name), h('div', { class: 'hover-actions', onClick: (e) => e.stopPropagation() }, actions))
   )
 }
 
@@ -13258,6 +13421,8 @@ async function viewReviews() {
   )
   const where = null
   // GitLab-style tabs with counts: To review (waiting for me), Opened by me, All open
+  // round 9h, item 3: no list (every server failed, or none signed in and nothing came): no counts and no filters that have nothing to filter
+  const noList = !allItems.length && ((data.errors || []).length > 0 || (data.providers || []).some((p) => !p.signedIn))
   const seg = h(
     'div',
     { class: 'segmented rv-filter rv-tabs' },
@@ -13268,7 +13433,7 @@ async function viewReviews() {
       // All: every one this repository has, when GitLab told how many were merged (fetched when opened)
 
       const hot = k === 'todo' && pool.some(needsMe)
-      return h('button', { class: filter === k ? 'on' : '', title: k === 'todo' ? t('Every open merge request of the repositories you work in, and the ones asked of you anywhere, until merged') : t('Every merge request of this repository, open and merged'), onClick: () => ((state.reviewFilter = k), state.rvSel.clear(), renderView({ force: true })) }, l, h('span', { class: `rv-n ${hot ? 'hot' : ''}` }, String(n)))
+      return h('button', { class: filter === k ? 'on' : '', title: k === 'todo' ? t('Every open merge request of the repositories you work in, and the ones asked of you anywhere, until merged') : t('Every merge request of this repository, open and merged'), onClick: () => ((state.reviewFilter = k), state.rvSel.clear(), renderView({ force: true })) }, l, !noList && h('span', { class: `rv-n ${hot ? 'hot' : ''}` }, String(n)))
     })
   )
   root.append(
@@ -13281,7 +13446,7 @@ async function viewReviews() {
       filter === 'todo' &&
         h(
           'div',
-          { class: 'segmented rv-who' },
+          { class: `segmented rv-who${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
           [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
@@ -13316,7 +13481,7 @@ async function viewReviews() {
   root.append(
     h(
       'div',
-      { class: 'rv-filters' },
+      { class: `rv-filters${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
       (rvSelSlot = h('span', { class: 'rv-sel-slot' })),
       h('div', { class: 'rv-search-wrap' }, icon('search', 12), liveSlot(rvSearch)),
       pickSel('repo', t('All projects'), allRepos ? repos : []),
@@ -13395,7 +13560,7 @@ async function viewReviews() {
   if (openItems.length > 0) rvSelSlot?.append(h('label', { class: 'rov-pick-hit' }, selAll))
   // every host failed: no time of an update that did not happen, no heading over a list that is not there
   if (allFailed) root.querySelectorAll('.rv-updated').forEach((x) => x.remove())
-  if (!allFailed) root.append(
+  if (!allFailed && !(filter === 'todo' && who === 'all') && filter !== 'all') root.append(
     h(
       'div',
       { class: 'section-head rv-head' },

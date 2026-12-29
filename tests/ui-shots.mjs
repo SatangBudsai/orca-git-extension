@@ -551,7 +551,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -811,6 +811,26 @@ try {
       for (const x of await page.evaluate(r8Scan)) sfail(`${x.split(" ")[0]} ${VW}x${VH} ${THEME} · state ${tag} ${view}: ${x.slice(x.indexOf(" ") + 1)}`)
       if (process.env.EVAL_VIEW) console.log("EVAL_VIEW", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
       const at = `${VW}x${VH} ${THEME} · state ${tag} ${view}`
+      // round 9h, item 3: while a list loads or has failed, no count for it anywhere and no filter with nothing to filter
+      if (/^(loading|offline|signedout)$/.test(tag) && /^(mr|pipelines|overview)$/.test(view)) {
+        const c = await page.evaluate((view) => {
+          const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert]') }
+          const tabId = { mr: 'reviews', pipelines: 'pipelines' }[view]
+          const counts = []
+          const scope = document.querySelector('#main')
+          const cands = [...(scope?.querySelectorAll('.history-bar .segmented button, .rv-filter button, .section-head, .rov-chip, .rov-nav-btn, h2, h3') || [])]
+          if (tabId) cands.push(...document.querySelectorAll(`#tabs .tab[data-tab="${tabId}"]`))
+          for (const e of cands.filter(vis)) {
+            const n = [...e.querySelectorAll('.count, .rv-n, .tab-count, .n, .badge, .cnt')].filter(vis).map((x) => x.textContent.trim()).filter((x) => /^\d+\+?$/.test(x))
+            if (n.length) counts.push((e.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30))
+          }
+          const filters = view === 'overview' ? [] : [...(scope?.querySelectorAll('.rv-filters input, .rv-who button, .rv-filters select, .pipes-tab input[type=text], .pipes-tab .history-bar .segmented button:not(.on)') || [])].filter((e) => vis(e) && !e.disabled).map((e) => (e.getAttribute('aria-label') || e.placeholder || e.textContent || '').trim().slice(0, 24))
+          const listed = !!scope?.querySelector('.review-row, .pipe-row, .pp-row, .rov-row')
+          return { counts, filters, listed }
+        }, view)
+        if (!c.listed && (c.counts.length || c.filters.length)) sfail(`R9h-3 ${at}: nothing listed, yet ${[c.counts.length && 'counts: ' + c.counts.join(', '), c.filters.length && 'filters on: ' + c.filters.join(', ')].filter(Boolean).join('; ')}`)
+        else console.log(`CHECK ok R9h-3 ${at}`)
+      }
       for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
         if (list.length) sfail(`${id} ${at}: ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6})` : ''}`)
     }
@@ -1233,6 +1253,224 @@ try {
       }
       if (bad.length) fail(`R9c-B4 ${tag}: ${bad.join('; ')}`); else ok(`R9c-B4 ${tag} ${JSON.stringify(L)}`)
     }
+  }
+  if (want('r9hsel')) {
+    // round 9h, item 2: every chosen segment, filter, tab, row, tree item and menu item shows its choice by weight 600 and an
+    // edge of at least 3:1 against what it sits on, in both themes, and choosing it does not change its width
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const SEL = '.segmented > button.on, .segmented > button[aria-pressed="true"], .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on, .rov-nav-btn.on, .tm-chip.on, .side-item.on, .pal-item.on, .item.sel, .rov-tile.on, .choice.on, .co-option.on'
+    const probe = () => page.evaluate((SEL) => {
+      const rgb = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v[3] ?? 1] }
+      const lum = ([r, g, b]) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
+      const bgUnder = (el) => { let acc = null; for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c && c[3] > 0) { if (!acc) acc = c; else acc = acc.map((v, i) => (i < 3 ? v * acc[3] + c[i] * (1 - acc[3]) : 1)); if (acc[3] >= 1 || c[3] >= 1) { if (acc[3] < 1) acc = acc.map((v, i) => (i < 3 ? v * acc[3] + c[i] * (1 - acc[3]) : 1)); return acc } } } return acc || [255, 255, 255, 1] }
+      const out = []
+      for (const el of document.querySelectorAll(SEL)) {
+        const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) continue
+        const cs = getComputedStyle(el)
+        const name = `${el.className.split(' ')[0]} "${el.textContent.trim().slice(0, 18)}"`
+        const bad = []
+        if (+cs.fontWeight < 600) bad.push(`weight ${cs.fontWeight}`)
+        const sh = cs.boxShadow.match(/rgba?\([^)]+\)[^,]*inset|inset[^,]*rgba?\([^)]+\)/)
+        const edge = sh ? rgb(sh[0]) : (parseFloat(cs.borderBottomWidth) >= 2 ? rgb(cs.borderBottomColor) : null)
+        const under = bgUnder(el.parentElement || el)
+        const fill = bgUnder(el)
+        if (!edge) bad.push('no edge')
+        else { const k = Math.min(ratio(edge, fill), ratio(edge, under)); if (k < 3) bad.push(`edge ${k.toFixed(2)}:1`) }
+        // the width does not change with the choice
+        const w1 = r.width; el.classList.remove('on', 'sel'); const ap = el.getAttribute('aria-pressed'); if (ap) el.setAttribute('aria-pressed', 'false')
+        const w0 = el.getBoundingClientRect().width; el.classList.add(el.matches('.item') ? 'sel' : 'on'); if (ap) el.setAttribute('aria-pressed', ap)
+        if (Math.abs(w1 - w0) > 0.5) bad.push(`width ${w0.toFixed(1)} → ${w1.toFixed(1)}`)
+        if (bad.length) out.push(`${name}: ${bad.join(', ')}`)
+        else out.push('ok ' + name)
+      }
+      return out
+    }, SEL)
+    const faults = []; let seen = 0
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((th) => { document.documentElement.classList.toggle('light', th === 'light') }, theme)
+      for (const tab of ['Graph', 'Commit', 'MR / PR', 'Pipelines', 'Stash', 'Reflog', 'Settings']) {
+        await clickTab(tab).catch(() => {}); await sleep(700)
+        if (tab === 'Commit') await page.evaluate(() => document.querySelector('#changes .item, .changes-list .item')?.click()).catch(() => {})
+        for (const x of await probe()) { seen++; if (!x.startsWith('ok ')) faults.push(`${theme} ${tab}: ${x}`) }
+      }
+    }
+    if (faults.length) fail(`R9h-2 ${VW}x${VH}: ${faults.length} of ${seen} choices do not show themselves: ${[...new Set(faults)].slice(0, 20).join('; ')}`)
+    else ok(`R9h-2 ${VW}x${VH}: ${seen} choices in both themes, weight 600 and an edge of at least 3:1, width held`)
+    await page.evaluate(() => document.documentElement.classList.remove('light'))
+  }
+  if (want('r9hkb')) {
+    // round 9h, item 1: the everyday tasks by keyboard alone; after every key the focus is a real control on screen with a ring
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const T = (...a) => { try { return execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
+    const lost = []
+    const trail = []
+    let task = ''
+    const where = () => page.evaluate(() => {
+      const a = document.activeElement
+      if (!a || a === document.body || a === document.documentElement) return { bad: 'on <body>' }
+      const r = a.getBoundingClientRect()
+      const name = (a.getAttribute('aria-label') || a.title || a.textContent || a.className || '').trim().replace(/\s+/g, ' ').slice(0, 60)
+      if (r.width < 1 || r.height < 1) return { bad: 'not drawn', name }
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return { bad: 'off screen', name }
+      const cs = getComputedStyle(a)
+      const ring = (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 1) || /\dpx/.test(cs.boxShadow) || a.matches('input, textarea, select')
+      if (!ring) return { bad: 'no visible ring', name }
+      return { name, tag: a.tagName }
+    })
+    const key = async (k, { shift } = {}) => {
+      if (shift) await page.keyboard.down('Shift')
+      await page.keyboard.press(k)
+      if (shift) await page.keyboard.up('Shift')
+      await sleep(120)
+      const w = await where()
+      if (w.bad) lost.push(`${task}: after ${shift ? 'Shift+' : ''}${k} ${w.bad}${w.name ? ' (' + w.name + ')' : ''} [${trail.slice(-3).join(' > ')}]`)
+      trail.push(w.name || w.bad)
+      return w
+    }
+    // Tab (or Shift+Tab) until the focused control matches; every stop on the way is checked
+    const tabTo = async (pred, label, max = 160) => {
+      for (let i = 0; i < max; i++) {
+        const hit = await page.evaluate(pred)
+        if (hit) return true
+        await key('Tab')
+      }
+      lost.push(`${task}: Tab never reached ${label} [${[...new Set(trail.slice(-40))].join(' > ').slice(0, 600)}]`)
+      return false
+    }
+    const isBtn = (re) => new Function(`const a = document.activeElement; if (!a) return false; const n = (a.getAttribute('aria-label') || a.title || a.textContent || '').trim(); return ${re}.test(n)`)
+    const settleK = async (ms = 900) => { await sleep(ms); const w = await where(); if (w.bad) lost.push(`${task}: after the action ${w.bad}${w.name ? ' (' + w.name + ')' : ''}`) }
+    const done = []
+    const run = async (name, fn) => {
+      task = name
+      const before = lost.length
+      try { await fn() } catch (e) { lost.push(`${name}: ${e.message.slice(0, 120)}`) }
+      await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(200)
+      done.push(`${name}${lost.length > before ? ' ✗' : ''}`)
+    }
+    const goTab = async (id) => {
+      await page.evaluate(() => document.querySelector('#tabs .tab')?.focus())
+      for (let i = 0; i < 12; i++) {
+        if (await page.evaluate((x) => document.activeElement?.dataset?.tab === x, id)) break
+        await key('ArrowRight')
+      }
+      await key('Enter'); await sleep(800)
+    }
+    // 13. every tab by keyboard
+    await run('reach every tab', async () => {
+      const ids = await page.$$eval('#tabs .tab', (x) => x.map((e) => e.dataset.tab).filter(Boolean))
+      for (const id of ids) {
+        await goTab(id)
+        if (!(await page.evaluate((x) => document.querySelector(`#tabs .tab[data-tab="${x}"]`)?.getAttribute('aria-selected') === 'true' || document.querySelector(`#tabs .tab[data-tab="${x}"]`)?.classList.contains('active'), id))) lost.push(`reach every tab: ${id} not opened`)
+      }
+    })
+    // 1. stage one file and commit
+    writeFileSync(path.join(repo, 'kb-one.txt'), 'one\n'); writeFileSync(path.join(repo, 'kb-two.txt'), 'two\n')
+    await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1200)
+    await run('stage one file and commit', async () => {
+      await goTab('changes')
+      await tabTo(() => !!document.activeElement?.closest?.('.item[data-path="kb-one.txt"]'), 'the kb-one.txt row')
+      await tabTo(isBtn('/^Stage kb-one\\.txt$/'), 'Stage kb-one.txt', 12)
+      await key('Enter'); await settleK()
+      if (!T('diff', '--cached', '--name-only').includes('kb-one.txt')) lost.push('stage one file and commit: kb-one.txt not staged')
+      await tabTo(() => document.activeElement?.matches?.('textarea'), 'the message box')
+      await page.keyboard.type('kb: one file')
+      await key('Tab')
+      await tabTo(isBtn('/^Commit/'), 'Commit', 200)
+      await key('Enter'); await settleK(1500)
+      if (!/kb: one file/.test(T('log', '-1', '--format=%s'))) lost.push('stage one file and commit: no commit')
+    })
+    // 2. commit all and push
+    await run('commit all and push', async () => {
+      await goTab('changes')
+      await tabTo(() => document.activeElement?.matches?.('textarea'), 'the message box')
+      await page.keyboard.type('kb: all')
+      await key('Tab')
+      await tabTo(isBtn('/^Commit/'), 'Commit', 200)
+      await key('Enter'); await settleK(1200)
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stage all & commit/'), 'Stage all & commit', 20); await key('Enter'); await settleK(1500) }
+      if (!/kb: all/.test(T('log', '-1', '--format=%s'))) lost.push('commit all and push: no commit')
+      await page.evaluate(() => document.querySelector('#toolbar button')?.focus())
+      await tabTo(isBtn('/^Push/'), 'Push', 200)
+      await key('Enter'); await settleK(1500)
+    })
+    // 3. switch branch, 4. branch from an older commit
+    await run('switch branch', async () => {
+      await page.evaluate(() => (document.querySelector('#side .item[tabindex="0"]') || document.querySelector('#side .item'))?.focus())
+      await key('ArrowDown'); await key('Enter'); await settleK(1200)
+    })
+    await run('branch from an older commit', async () => {
+      await goTab('history')
+      await page.evaluate(() => document.querySelector('#main .commit-row[tabindex="0"]')?.focus())
+      await key('ArrowDown'); await key('ArrowDown')
+      await key('F10', { shift: true }); await sleep(300)
+      for (let i = 0; i < 30 && !(await page.evaluate(isBtn('/branch/i'))); i++) await key('ArrowDown')
+      await key('Escape')
+    })
+    await run('pull', async () => { await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Pull/'), 'Pull', 200); await key('Enter'); await settleK(1500) })
+    writeFileSync(path.join(repo, 'kb-stash.txt'), 'stash\n'); T('add', 'kb-stash.txt')
+    await run('stash and pop', async () => {
+      await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Stash/'), 'Stash', 200); await key('Enter'); await settleK(1200)
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stash/'), 'Stash in the dialog', 200); await key('Enter'); await settleK(1200) }
+      await goTab('stash')
+      await tabTo(() => !!document.activeElement?.closest?.('.item, .stash-row'), 'a stash row')
+      await tabTo(isBtn('/^(Pop|Apply and remove)/'), 'Pop', 200); await key('Enter'); await settleK(1200)
+    })
+    await run('set the Git name for this repository', async () => {
+      await goTab('settings')
+      await tabTo(isBtn('/^New profile/'), 'New profile')
+      await key('Enter'); await settleK(800)
+      await tabTo(() => document.activeElement?.matches?.('input') && /name/i.test((document.activeElement.getAttribute('aria-label') || '') + (document.activeElement.placeholder || '') + (document.activeElement.closest('label, .field')?.textContent || '')), 'the name box', 30)
+    })
+    await run('open another repository', async () => {
+      await page.evaluate(() => document.querySelector('header button, header select')?.focus())
+      await tabTo(isBtn('/repositor|acme-web/i'), 'the repository menu', 200); await key('Enter'); await settleK(600)
+    })
+    await run('find why a pipeline failed', async () => {
+      await goTab('pipelines')
+      await tabTo(() => !!document.activeElement?.closest?.('.pipe-row, .item'), 'a run row')
+      await key('Enter'); await settleK(1200)
+    })
+    await run('review a file in an MR', async () => {
+      await goTab('reviews')
+      await tabTo(isBtn('/^Open !\\d+$/'), 'Open !42', 200)
+      await key('Enter'); await settleK(1500)
+      await tabTo(isBtn('/^(Changes|Files)/'), 'the Changes tab of the MR', 200)
+      await key('Enter'); await settleK(1200)
+      await tabTo(() => !!document.activeElement?.closest?.('.sheet .item, .sheet .cmp-file, .sheet [data-path]') || /^Open src\//.test(document.activeElement?.getAttribute('aria-label') || document.activeElement?.title || ''), 'a file of the MR', 200)
+      await key('Enter'); await settleK(1000)
+    })
+    await run('approve and merge an MR', async () => {
+      await goTab('reviews')
+      await tabTo(() => !!document.activeElement?.closest?.('.mr-row, .item'), 'an MR row')
+      await key('Enter'); await settleK(1200)
+      await tabTo(isBtn('/^Approve/'), 'Approve', 200); await key('Enter'); await settleK(1000)
+      await tabTo(isBtn('/^Merge/'), 'Merge', 200); await key('Enter'); await settleK(1000)
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Merge/'), 'Merge in the dialog', 30); await key('Enter'); await settleK(1000) }
+    })
+    await run('resolve a conflict and finish the merge', async () => {
+      const home = T('rev-parse', '--abbrev-ref', 'HEAD')
+      writeFileSync(path.join(repo, 'kb-c.txt'), 'base\n'); T('add', 'kb-c.txt'); T('commit', '-q', '-m', 'kb c base')
+      T('checkout', '-q', '-b', 'kb-c'); writeFileSync(path.join(repo, 'kb-c.txt'), 'theirs\n'); T('commit', '-q', '-am', 'kb c theirs')
+      T('checkout', '-q', home); writeFileSync(path.join(repo, 'kb-c.txt'), 'ours\n'); T('commit', '-q', '-am', 'kb c ours'); T('merge', 'kb-c')
+      await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1500)
+      await goTab('changes')
+      await tabTo(() => !!document.activeElement?.closest?.('.item[data-path="kb-c.txt"]'), 'the conflicted row')
+      await tabTo(isBtn('/^Resolve kb-c/'), 'Resolve kb-c.txt', 12)
+      await key('Enter'); await settleK(1200)
+      await tabTo(isBtn('/(Accept|Take|Use|Keep).*(incoming|current|theirs|ours|both)|incoming|current/i'), 'a way to take one side', 120)
+      await key('Enter'); await settleK(1200)
+      if (await page.$('.overlay .dialog')) { await key('Enter'); await settleK(1000) }
+      await tabTo(() => { const a = document.activeElement; return !!a && !a.closest('#tabs, nav, header') && a.tagName === 'BUTTON' && /^(Commit merge|Commit|Continue)/.test((a.getAttribute('aria-label') || a.textContent || '').trim()) }, 'Commit the merge', 200); await key('Enter'); await settleK(1500)
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^(Commit|Continue)/'), 'Commit in the dialog', 30); await key('Enter'); await settleK(1500) }
+      if (T('rev-parse', '-q', '--verify', 'MERGE_HEAD')) lost.push(`resolve a conflict and finish the merge: the merge is still under way (${T('status', '--short').replace(/\n/g, ' ')}) [${trail.slice(-14).join(' > ')}]`)
+    })
+    console.log('R9h-kb tasks:', done.join(' | '))
+    const uniq = [...new Set(lost)]
+    if (uniq.length) fail(`R9h-1 ${VW}x${VH}: ${uniq.length} keyboard faults: ${uniq.slice(0, 25).join('; ')}`)
+    else ok(`R9h-1 ${VW}x${VH} ${done.length} tasks by keyboard, the focus always on a control on screen with a ring`)
   }
   if (want('r9f')) {
     // round 9f: Resolve with AI in the banner for every operation; one list of runs on the Pipelines tab; the short
@@ -2132,7 +2370,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
