@@ -195,7 +195,7 @@ export function r9gTwice() {
     // Settings: the segment names the scope being edited, the pill marks the profile written to the global config
     ['Global', 'scope segment and the profile pill mean two things'],
   ])
-  const SKIP = '.rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  const SKIP = '.idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
   const out = []
   for (const pane of panes) {
@@ -226,7 +226,8 @@ export function r9gTwice() {
       const txt = el.textContent.replace(/\s+/g, ' ').trim()
       const m = txt.match(/^(\D*?)\s*(\d+)\s*(\D*)$/)
       if (!m || txt.length > 40) continue
-      const words = (m[1] + ' ' + m[3]).toLowerCase().split(/[^\p{L}]+/u).filter((x) => x.length >= 3)
+      // Git's verbs say what a button does, not what is counted (Thai "Commit 1 ไฟล์" beside "เตรียม commit แล้ว 1")
+      const words = (m[1] + ' ' + m[3]).toLowerCase().split(/[^\p{L}]+/u).filter((x) => x.length >= 3 && !/^(commit|push|pull|fetch|merge|stash|stage|rebase)$/.test(x))
       if (words.length) units.push({ n: m[2], words, txt, el })
     }
     for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {

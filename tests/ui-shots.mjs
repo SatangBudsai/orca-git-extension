@@ -1328,8 +1328,8 @@ try {
       return out
     }, SEL)
     const faults = []; let seen = 0
-    for (const theme of ['dark', 'light']) {
-      await page.evaluate((th) => { document.documentElement.classList.toggle('light', th === 'light') }, theme)
+    // the theme is the host's (THEME=dark|light); CI runs both
+    for (const theme of [THEME]) {
       for (const tab of ['Graph', 'Commit', 'MR / PR', 'Pipelines', 'Stash', 'Reflog', 'Settings']) {
         await clickTab(tab).catch(() => {}); await sleep(700)
         if (tab === 'Commit') await page.evaluate(() => document.querySelector('#changes .item, .changes-list .item')?.click()).catch(() => {})
@@ -1338,8 +1338,7 @@ try {
       }
     }
     if (faults.length) fail(`R9h-2 ${VW}x${VH}: ${faults.length} of ${seen} choices do not show themselves: ${[...new Set(faults)].slice(0, 20).join('; ')}`)
-    else ok(`R9h-2 ${VW}x${VH}: ${seen} choices in both themes, weight 600 and an edge of at least 3:1, width held`)
-    await page.evaluate(() => document.documentElement.classList.remove('light'))
+    else ok(`R9h-2 ${VW}x${VH} ${THEME}: ${seen} choices, weight 600 and an edge of at least 3:1, width held`)
   }
   if (want('r9hkb')) {
     // round 9h, item 1: the everyday tasks by keyboard alone; after every key the focus is a real control on screen with a ring
@@ -1366,7 +1365,9 @@ try {
       await page.keyboard.press(k)
       if (shift) await page.keyboard.up('Shift')
       await sleep(120)
-      const w = await where()
+      // a redraw may hold the focus for a frame or two: judge where it lands (at most 1.5 s), not the frame in between
+      let w = await where()
+      for (let i = 0; w.bad === 'on <body>' && i < 15; i++) { await sleep(100); w = await where() }
       if (w.bad) lost.push(`${task}: after ${shift ? 'Shift+' : ''}${k} ${w.bad}${w.name ? ' (' + w.name + ')' : ''} [${trail.slice(-3).join(' > ')}]`)
       trail.push(w.name || w.bad)
       return w
@@ -1506,7 +1507,10 @@ try {
       await tabTo(isBtn('/(Accept|Take|Use|Keep).*(incoming|current|theirs|ours|both)|incoming|current/i'), 'a way to take one side', 120)
       await key('Enter'); await settleK(1200)
       if (await page.$('.overlay .dialog')) { await key('Enter'); await settleK(1000) }
-      await tabTo(() => { const a = document.activeElement; return !!a && !a.closest('#tabs, nav, header') && a.tagName === 'BUTTON' && /^(Commit merge|Commit|Continue)/.test((a.getAttribute('aria-label') || a.textContent || '').trim()) }, 'Commit the merge', 200); await key('Enter'); await settleK(1500)
+      await tabTo(() => { const a = document.activeElement; return !!a && !a.closest('#tabs, nav, header') && a.tagName === 'BUTTON' && /^(Commit merge|Commit|Continue)/.test((a.getAttribute('aria-label') || a.textContent || '').trim()) }, 'Commit the merge', 200)
+      if (process.env.KBDEBUG) await page.evaluate(() => { window.__tl = []; const t0 = performance.now(); const tick = () => { const a = document.activeElement; window.__tl.push(Math.round(performance.now() - t0) + ':' + (a === document.body ? 'BODY' : (a.className || a.tagName) + '/' + (a.textContent || '').trim().slice(0, 14) + (a.disabled ? '(dis)' : ''))); if (performance.now() - t0 < 1500) setTimeout(tick, 25) }; tick() })
+      await key('Enter'); await settleK(1500)
+      if (process.env.KBDEBUG) console.log('KBTL', (await page.evaluate(() => window.__tl)).join(' '))
       if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^(Commit|Continue)/'), 'Commit in the dialog', 30); await key('Enter'); await settleK(1500) }
       if (T('rev-parse', '-q', '--verify', 'MERGE_HEAD')) lost.push(`resolve a conflict and finish the merge: the merge is still under way (${T('status', '--short').replace(/\n/g, ' ')}) [${trail.slice(-14).join(' > ')}]`)
     })

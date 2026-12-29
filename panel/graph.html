@@ -8766,7 +8766,8 @@ const kbKey = (el) => {
     rowIdx: rows.indexOf(row),
     ctrlIdx: el === row ? -1 : ctrls.indexOf(el),
     list: list && (list.id ? '#' + list.id : list.className && typeof list.className === 'string' ? '.' + list.className.trim().split(/\s+/)[0] : null),
-    pane: el.closest('.sheet, .overlay .dialog, #main, #sidebar, .side, body')
+    pane: el.closest('.sheet, .overlay .dialog, #main, #sidebar, .side, body'),
+    paneId: el.closest('[id]:is(#main, #sidebar, #side), .sheet[id], .overlay[id]')?.id || null
   }
 }
 let kbLast = null
@@ -8782,11 +8783,15 @@ function kbTabbables(scope) {
 }
 function kbRestore() {
   const k = kbLast
-  if (document.activeElement && document.activeElement !== document.body) return
+  const a = document.activeElement
+  if (a && a !== document.body && !a.disabled && a.isConnected) return
+  // an open menu owns the focus (it closes when the focus leaves it)
+  if (document.querySelector('.menu')) return
   if (k?.pane && !k.pane.isConnected && kbOutside?.isConnected && kbVisible(kbOutside)) return kbOutside.focus()
   if (!k) return
   const rowsOf = (scope) => [...scope.querySelectorAll(KB_ROWS)].filter(kbVisible)
-  const scope = (k.pane && k.pane.isConnected ? k.pane : document)
+  // a pane drawn anew (the view redrawn) is found again by its id: the focus stays in the view it was in
+  const scope = k.pane && k.pane.isConnected ? k.pane : (k.paneId && document.getElementById(k.paneId)) || document
   let rows = rowsOf(scope)
   if (k.list) { try { const l = scope.querySelector(k.list); if (l) rows = [...l.querySelectorAll(KB_ROWS)].filter(kbVisible) } catch {} }
   const same = rows.find((r) => (r.getAttribute('data-path') ? `${r.getAttribute('data-path')}|${r.getAttribute('data-staged')}` : r.title || r.textContent.slice(0, 80)) === k.id)
@@ -8798,10 +8803,8 @@ function kbRestore() {
   // the file moved (staged, unstaged, discarded): its row in the other list, else the row now in its place
   if (!target && k.path) target = rows.find((r) => r.getAttribute('data-path') === k.path)
   if (!target && rows.length) target = rows[Math.min(Math.max(k.rowIdx, 0), rows.length - 1)]
-  if (!target) {
-    const any = [...scope.querySelectorAll('button, [tabindex="0"], a[href], input, textarea')].filter(kbVisible)
-    target = any[0]
-  }
+  // nothing left in that pane (it is being drawn anew): its first control, else the view's, else the page's
+  if (!target) target = kbTabbables(scope)[0] || kbTabbables(document.getElementById('main') || document.body)[0] || kbTabbables(document.body)[0]
   if (target) {
     if (!target.matches('button, a[href], input, textarea, select, [tabindex]')) target.tabIndex = 0
     target.focus({ preventScroll: false })
@@ -8846,15 +8849,24 @@ function kbInstall() {
   new MutationObserver((ms) => {
     for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches(KB_ROWS)) mark(n.parentElement || n); else mark(n); holdChoiceWidths(n.parentElement || n) }
     for (const m of ms) if (m.target?.closest?.(CHOICE)) holdChoiceWidths(m.target.closest(CHOICE))
-    if (document.activeElement === document.body || !document.activeElement) queueMicrotask(() => setTimeout(kbRestore, 0))
-  }).observe(document.body, { childList: true, subtree: true })
+    const a = document.activeElement
+    if (!a || a === document.body || a.disabled || !a.isConnected) { kbRestore(); setTimeout(kbRestore, 0); setTimeout(kbRestore, 60) }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'inert'] })
+  // for two seconds after a key, every frame: a focus that fell to <body> (a control hidden by a class, which
+  // no event reports) is put back before it is seen
+  let kbWatchTo = 0
+  const kbFrame = () => { if (document.activeElement === document.body || document.activeElement?.disabled) kbRestore(); if (performance.now() < kbWatchTo) requestAnimationFrame(kbFrame); else kbWatchTo = 0 }
+  const kbWatch = () => { const go = !kbWatchTo; kbWatchTo = performance.now() + 2000; if (go) requestAnimationFrame(kbFrame) }
+  document.addEventListener('keydown', kbWatch, true)
+  // a right press opens the row's menu without moving the focus onto the row (as before rows took focus)
+  document.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target.closest?.(KB_ROWS)) e.preventDefault() }, true)
   // a control that turns disabled or goes away loses the focus without a key: put it back at once
   document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(kbRestore, 20) })
   document.addEventListener('focusin', (e) => {
     const rv = e.target?.dataset?.kbRove ? e.target : null
     if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
     if (e.target && e.target !== document.body && !e.target.closest(KB_LAYER)) kbOutside = e.target
-    if (e.target && e.target !== document.body) kbLast = kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body') }
+    if (e.target && e.target !== document.body) kbLast = kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }
   })
   document.addEventListener('keydown', (e) => {
     // Tab past the last control wraps to the first (in an open dialog, inside it), as VS Code does: never out to <body>
@@ -13605,7 +13617,7 @@ async function viewReviews() {
       h(
         'div',
         { class: 'card setup-card' },
-        h('div', { class: 'row' }, icon('globe', 14), h('strong', null, t('Connect {host}', { host: p.host }))),
+        h('div', { class: 'row' }, icon('globe', 14), h('strong', { class: 'grow' }, t('Connect {host}', { host: p.host })), h('a', { href: `https://${p.host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${p.host}/`)) }, t('Open {host}', { host: p.host }))),
         p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
         p.http && httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))),
         h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host })) : p.provider === 'github' ? t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli })),
@@ -15139,14 +15151,16 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
       // round 9h, item 8: the bar copies the buttons only while none of the box's own buttons is on screen (never both)
       const bottom = Math.min(sr.bottom, br.top)
-      const anySeen = btns.some((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > sr.top + 4 && r.top < bottom - 4 })
-      const show = btns.length > 0 && !inView && !anySeen
+      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 4 && r.top < bottom - 4) })
+      const show = unseen.length > 0 && !inView
+      const key = unseen.map((b) => b.textContent.trim()).join('|')
+      if (state.dataset.k !== key) { clear(state); state.dataset.k = key }
       if (show && !state.childNodes.length) {
         const full = (row) => [...row.querySelectorAll('.mrw-merge-body > div:first-child, .grow')].slice(0, 1).map((n) => n.textContent.replace(/\s+/g, ' ').trim())[0] || [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')
         const last = rows.filter((row) => full(row)).slice(-1)[0]
         const text = last ? full(last) : ''
         const short = last?.dataset.short || text
-        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, mergeLongOf.has(short) ? [h('span', { class: 'mrd-long' }, mergeLongOf.get(short)), h('span', { class: 'mrd-short' }, short)] : short), h('span', { class: 'sr-only' }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, mergeLongOf.has(short) ? [h('span', { class: 'mrd-long' }, mergeLongOf.get(short)), h('span', { class: 'mrd-short' }, short)] : short), h('span', { class: 'sr-only' }, text), ...unseen.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
       }
       if (!show) clear(state)
       state.hidden = !show
@@ -16861,7 +16875,8 @@ $('#repoBtn').addEventListener('click', (e) => repoMenu(e.currentTarget))
 document.addEventListener('contextmenu', (e) => {
   if (e.defaultPrevented || e.target.closest('input, textarea, [contenteditable]')) return
   const row = e.target.closest('.item, .file-row, .side-item, .wt-row, .stash-row')
-  const more = row?.querySelector(`button[aria-label=${JSON.stringify(t('More'))}], button[aria-label=${JSON.stringify(t('Resolve'))}]`)
+  // a row button's label may carry its file (round 9h: "More facets.ts"): the plain name is kept in data-base-label
+  const more = row?.querySelector([t('More'), t('Resolve')].map((n) => `button[aria-label=${JSON.stringify(n)}], button[data-base-label=${JSON.stringify(n)}]`).join(', '))
   if (!more) return
   e.preventDefault()
   menuPoint = { x: e.clientX, y: e.clientY }

@@ -318,7 +318,7 @@ try {
     {
       const bb = detaches(full.calls).length
       const cb = full.calls.length
-      await full.page.evaluate((sel) => document.querySelector(sel).click(), `${row('n.txt', false)} .hover-actions button[aria-label="Stage"]`)
+      await full.page.evaluate((sel) => document.querySelector(sel).click(), `${row('n.txt', false)} .hover-actions button[aria-label^="Stage"]`)
       await until(() => full.calls.slice(cb).some((c) => c.n === 'git:stage'), 'stage request').catch(() => {})
       ok(detaches(full.calls).length === bb && full.calls.slice(cb).some((c) => c.n === 'git:stage'), 'the Stage button stages and opens no tab', full.calls.slice(cb).map((c) => c.n).join(', ') + ' | ' + (await full.page.evaluate(() => [...document.querySelectorAll('#main .item[data-path="n.txt"] button')].map((b) => b.getAttribute('aria-label') + '/' + b.title).join(','))))
       await until(() => g('status', '--porcelain', '--', 'n.txt').startsWith('A'), 'n.txt staged').catch(() => {})
@@ -328,9 +328,11 @@ try {
       const bb = detaches(full.calls).length
       // the reset above redraws the list: right click the row as it is drawn once that is done
       await until(() => full.page.$(row('n.txt', false)), 'n.txt back under Changes').catch(() => {})
+      if (process.env.DTDEBUG) await full.page.evaluate(() => { window.__tl = []; const t0 = performance.now(); new MutationObserver((ms) => { for (const m of ms) { for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('.menu') || n.matches('.item'))) window.__tl.push(Math.round(performance.now() - t0) + ' +' + n.className.slice(0, 20)); for (const n of m.removedNodes) if (n.nodeType === 1 && (n.matches('.menu') || n.matches('.item'))) window.__tl.push(Math.round(performance.now() - t0) + ' -' + n.className.slice(0, 20) + ' ' + new Error().stack.split('\n').slice(2, 6).join('|').replace(/http[^ ]*\//g, '')) } }).observe(document.body, { childList: true, subtree: true }) })
       await until(() => full.page.click(row('a.txt', false), { button: 'right' }).then(() => true, () => false), 'right click a.txt')
       await sleep(400)
-      ok(detaches(full.calls).length === bb && !!(await full.page.$('.menu')), 'a right click opens the file menu and no tab')
+      if (process.env.DTDEBUG) console.log('DTTL', (await full.page.evaluate(() => window.__tl)).join(' ;; '))
+      ok(detaches(full.calls).length === bb && !!(await full.page.$('.menu')), 'a right click opens the file menu and no tab', `${detaches(full.calls).length - bb} tabs, menu ${!!(await full.page.$('.menu'))}, focus ${await full.page.evaluate(() => (document.activeElement?.className || '') + ' ' + (document.activeElement?.textContent || '').slice(0, 30))}`)
       await full.page.keyboard.press('Escape')
     }
     // a redraw does not put the file opened in a tab back in the pane
