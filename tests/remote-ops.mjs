@@ -296,6 +296,97 @@ try {
       for (const n of ['bad-head', 'bad-config', 'gone']) ok(row(n)?.error, `a folder workspace where Git fails for another reason (${n}) keeps its row with the error`)
       ok(row('bot-home-old')?.error, 'a workspace without kind (an older host) keeps its row as before')
       ok(row('bot-home-wt')?.error, 'a worktree workspace with no repository keeps its row and error')
+
+      // the repository picker goes by the same rule (issue 51): repo.resolve marks such a folder plain
+      const mainRepo = at('main-repo')
+      fs.mkdirSync(mainRepo)
+      g(mainRepo, 'init', '-q', '-b', 'main')
+      g(mainRepo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+      g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-a', at('wt-a'))
+      g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-b', at('wt-b'))
+      fs.mkdirSync(path.join(mainRepo, 'sub'))
+      fs.mkdirSync(path.join(at('holder'), 'inner'), { recursive: true })
+      g(path.join(at('holder'), 'inner'), 'init', '-q')
+      const pick = [
+        ...folders.map((n) => ({ id: 'ws-' + n, kind: 'folder', name: n, path: at(n), hostId: 'local' })),
+        { id: 'ws-holder', kind: 'folder', name: 'holder', path: at('holder'), hostId: 'local' },
+        { id: 'ws-sub', kind: 'folder', name: 'sub', path: path.join(mainRepo, 'sub'), hostId: 'local' },
+        { id: 'ws-wta', kind: 'worktree', name: 'a', path: at('wt-a'), hostId: 'local' },
+        { id: 'ws-wtb', kind: 'worktree', name: 'b', path: at('wt-b'), hostId: 'local' }
+      ]
+      orca.host.call = (method, data) => (method === 'workspace.list' ? { workspaces: pick } : original(method, data))
+      await events['workspace.changed']({ context: null })
+      const plainOf = (list) => Object.fromEntries(list.filter((w) => w.id).map((w) => [w.id.slice(3), !!w.plain]))
+      const named = plainOf((await handlers['repo.resolve']({})).workspaces)
+      ok(named['bot-home'] === true && named.deep === true, 'the picker list marks a plain folder with no repository in it (a bot home) as plain', JSON.stringify(named))
+      ok(!named.holder, 'a plain folder with repositories inside stays in the picker', JSON.stringify(named))
+      ok(!named.wta && !named.wtb, 'two linked worktrees of one repository both stay in the picker', JSON.stringify(named))
+      ok(!named.sub, 'a folder workspace inside a checkout stays in the picker', JSON.stringify(named))
+      for (const n of ['bad-head', 'bad-config', 'gone']) ok(!named[n], `a folder where Git fails for another reason (${n}) stays in the picker`, JSON.stringify(named))
+      const inside = await handlers['repo.inside']({ path: at('holder') })
+      ok(inside.children.some((c) => c.name === 'inner'), 'choosing the folder with repositories inside still offers them', JSON.stringify(inside))
+      // the quick answer the panel draws the menu from knows it too, without waiting for names
+      const quick = plainOf((await handlers['repo.resolve']({ focusOnly: true })).workspaces)
+      ok(quick['bot-home'] === true && !quick.holder && !quick.wta && !quick.sub && !quick['bad-head'], 'the quick (focus-only) list carries the plain mark already known', JSON.stringify(quick))
+      // a folder that answers late (a drive that is away): the quick answer still comes in time, other calls meanwhile
+      {
+        let asked = 0
+        const late = path.resolve(at('bot-home')).toLowerCase()
+        worker.testHooks.plainStat = (p) => {
+          asked++
+          return path.resolve(p).toLowerCase() === late ? new Promise((r) => setTimeout(() => r(fs.promises.stat(p)), 1500)) : fs.promises.stat(p)
+        }
+        try {
+          const t0 = Date.now()
+          const other = handlers['repo.inside']({ path: at('holder') }).then(() => Date.now() - t0)
+          const slow = await handlers['repo.resolve']({ focusOnly: true })
+          const took = Date.now() - t0
+          ok(asked > 0, 'the quick answer asks the folders without blocking the worker (an asynchronous stat)', String(asked))
+          ok(took < 1000 && !slow.workspaces.find((w) => w.id === 'ws-bot-home')?.plain, 'a folder that answers late does not hold the quick answer: its row simply stays', String(took))
+          ok((await other) < 1000, 'other calls are answered while a folder is late', String(await other))
+          await new Promise((r) => setTimeout(r, 1700))
+        } finally {
+          worker.testHooks.plainStat = null
+        }
+      }
+      // the background pass leaves alone folders already judged and unchanged, even after the minute
+      {
+        const realNow = Date.now
+        let shift = 0
+        let looks = 0
+        Date.now = () => realNow() + shift
+        worker.testHooks.insideBetween = () => { looks++ }
+        try {
+          await handlers['repo.resolve']({ focusOnly: true })
+          await new Promise((r) => setTimeout(r, 500))
+          looks = 0
+          for (let i = 0; i < 3; i++) {
+            shift += 61_000
+            await events['workspace.changed']({ context: null })
+            await handlers['repo.resolve']({ focusOnly: true })
+            await new Promise((r) => setTimeout(r, 300))
+          }
+          ok(looks === 0, 'focus changes do not look through unchanged plain folders again each minute', String(looks))
+        } finally {
+          Date.now = realNow
+          worker.testHooks.insideBetween = null
+        }
+      }
+      // the focused plain folder: still followed, and still offered git init
+      focusedId = 'ws-bot-home'
+      await events['workspace.changed']({ context: { workspaceId: focusedId } })
+      const focus = await handlers['repo.resolve']({ focusOnly: true })
+      ok(path.resolve(focus.focused || '').toLowerCase() === path.resolve(at('bot-home')).toLowerCase(), 'a focused plain folder is still the focused workspace', JSON.stringify(focus.focused))
+      const here = await handlers['repo.inside']({ path: at('bot-home') })
+      ok(here.plain && here.isDir && !here.isRepo, 'a focused plain folder is still told plain (the git init message)', JSON.stringify(here))
+      // it becomes a repository: shown again at once, not after the minute the answers are kept
+      g(at('bot-home'), 'init', '-q')
+      fs.mkdirSync(path.join(at('deep'), 'cloned'))
+      g(path.join(at('deep'), 'cloned'), 'init', '-q')
+      const quick2 = plainOf((await handlers['repo.resolve']({ focusOnly: true })).workspaces)
+      ok(!quick2['bot-home'] && !quick2.deep, 'a folder made a repository (git init, a clone into it) is no longer plain in the quick list', JSON.stringify(quick2))
+      const named2 = plainOf((await handlers['repo.resolve']({})).workspaces)
+      ok(!named2['bot-home'] && !named2.deep, 'nor in the named list, without a restart', JSON.stringify(named2))
     } finally {
       orca.host.call = original
       fs.rmSync(F, { recursive: true, force: true })

@@ -4754,7 +4754,7 @@ async function repoMenu(anchor) {
       const names = new Map(workspaces.map((w) => [w.path, w]))
       state.workspaces = state.workspaces.map((w) => {
         const info = names.get(w.path)
-        return info && info.id === w.id ? { ...w, repoName: info.repoName, main: info.main, namedAt: Date.now() } : w
+        return info && info.id === w.id ? { ...w, repoName: info.repoName, main: info.main, plain: info.plain, namedAt: Date.now() } : w
       })
     }).catch(() => {}).finally(() => { repoMenu.naming = null })
   }
@@ -4790,7 +4790,8 @@ async function repoMenu(anchor) {
   }
 }
 repoMenu.draw = (anchor, rows) => {
-  const open = rows.filter((w) => w.kind === 'worktree' || w.kind === 'folder')
+  // a plain folder (no repository, none inside) has nothing to choose, unless it is the one open now
+  const open = rows.filter((w) => (w.kind === 'worktree' || w.kind === 'folder') && (!w.plain || (state.repo && sameRepoPath(state.repo, w.path))))
   const ws = [...open, ...state.serverRepos.filter((r) => !open.some((w) => sameRepoPath(w.path, r.path)))]
   const scanning = state.servers.some((x) => x.scanning && !x.hidden)
   const f = state.folder
