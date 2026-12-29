@@ -8289,9 +8289,9 @@ function fileMenu(anchor, f) {
     !f.untracked && { label: t('File history'), icon: 'history', onClick: () => fileHistory(f.path) },
     '-',
     { header: t('Add to .gitignore') },
-    { label: f.path, icon: 'x', onClick: () => run('ignore', { pattern: '/' + f.path }, { success: t('Added to .gitignore') }) },
+    { label: f.path, icon: 'x', onClick: () => run('ignore', { path: f.path }, { success: t('Added to .gitignore') }) },
     ext && { label: ext, icon: 'x', onClick: () => run('ignore', { pattern: ext }, { success: t('Added to .gitignore') }) },
-    dirname(f.path) && { label: dirname(f.path) + '/', icon: 'folder', onClick: () => run('ignore', { pattern: '/' + dirname(f.path) + '/' }, { success: t('Added to .gitignore') }) },
+    dirname(f.path) && { label: dirname(f.path) + '/', icon: 'folder', onClick: () => run('ignore', { path: dirname(f.path), folder: true }, { success: t('Added to .gitignore') }) },
     '-',
     { label: t('Copy path'), icon: 'copy', onClick: () => copy(f.path) }
   ])

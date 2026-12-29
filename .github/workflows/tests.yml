@@ -152,6 +152,7 @@ jobs:
               run ai-agents node ai-agents.mjs
               run ai-real-claude node ai-real-claude.mjs
               run program-paths node program-paths.mjs
+              run proc-stop node proc-stop.mjs
               run notify node notify.mjs
               run keep-last-list node keep-last-list.mjs
               run md node md.mjs

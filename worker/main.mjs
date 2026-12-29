@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { baseEnv, collect as collectProc, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
+import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
 
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
 const BASE_ENV = baseEnv()
@@ -149,6 +149,20 @@ function editorEnv(args) {
   }
   return env
 }
+/**
+ * Git commands that, when stopped, are stopped with what they started (on Windows the real git behind
+ * Git's cmd\git.exe, git-remote-https, ssh). Each was run as the worker runs it (GIT_OPTIONAL_LOCKS=0,
+ * LC_ALL=C) in a repository whose file times had changed, and wrote nothing in .git: no index refresh,
+ * no lock file. `diff` is not here: it refreshes .git/index even so. Any other git gets `kill()` only, as
+ * before: on Windows the real git goes on behind Git's cmd\git.exe and cleans up after itself, where a
+ * hard stop in the middle of a write would leave index.lock.
+ * The network ones are here too, because they hang on the network, not on a write. A hard stop of
+ * `fetch` can leave a temporary pack (.git/objects/pack/tmp_pack_*, which gc removes) and, only in the
+ * short moment it updates refs, a ref's .lock; `push` the same for the remote-tracking refs it updates
+ * at the end. That is still better than git and its git-remote-https or ssh going on for as long as the
+ * server holds them, with our answer waiting.
+ */
+const GIT_STOP_TREE = new Set(['status', 'log', 'rev-parse', 'for-each-ref', 'show', 'diff-tree', 'cat-file', 'ls-files', 'ls-tree', 'name-rev', 'blame', 'check-ignore', 'check-attr', 'merge-base', 'rev-list', 'describe', 'shortlog', 'count-objects', 'grep', 'ls-remote', 'fetch', 'push'])
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
 function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw } = {}) {
@@ -167,7 +181,7 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     ...editorEnv(args),
     ...env
   }
-  const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${sub}` } // keep answers well under the 1 MiB-ish budget after trimming
+  const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${sub}`, tree: !!host || GIT_STOP_TREE.has(sub) } // keep answers well under the 1 MiB-ish budget after trimming
   // On an SSH host: the same git command line, run there in the repository's folder.
   // A bare repository is used only when named with --git-dir: tracked files can form one in a subfolder
   // of an ordinary clone, and git started there would read its config. Git Control does not open bare
@@ -794,10 +808,19 @@ async function terminalWorktreesUncached() {
       return resolve({})
     }
     const out = []
-    const timer = setTimeout(() => child.kill(), 5000)
-    child.stdout.on('data', (d) => out.push(d))
-    child.on('error', () => resolve({}))
+    let settled = false
+    const giveUp = () => {
+      if (settled) return
+      settled = true // its output is still drained: never a closed pipe for what it started
+      resolve({})
+    }
+    // Orca's CLI: only the CLI itself is stopped (see runProc), never an Orca service it may have started
+    const timer = setTimeout(() => (child.kill(), setTimeout(giveUp, STOP_GRACE)), 5000)
+    child.stdout.on('data', (d) => settled || out.push(d))
+    child.on('error', () => ((settled = true), clearTimeout(timer), resolve({})))
     child.on('close', async () => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       const runtimes = await runtimesP
       const map = {}
@@ -1073,6 +1096,15 @@ function labelsOf(raw) {
   return { refs: full.map((r) => r.replace(/^(HEAD -> |tag: )?refs\/(?:heads|tags|remotes)\//, '$1')), remotes: remotes.length ? remotes : undefined }
 }
 
+/** A path as a .gitignore line that matches only itself: its wildcards, a leading ! or #, trailing spaces escaped. */
+const ignoreLiteral = (p) => p.replace(/[\\[*?!#]| (?= *$)/g, '\\$&')
+/**
+ * What a person types in the graph's search by file name, as a pathspec pattern: `*` and `?` stay
+ * wildcards, a `[` is only itself, so "[id]" finds pages/[id].tsx and not every name with an i or a d.
+ * A backslash means a folder (src\app), on every system: it becomes `/`.
+ */
+const fileSearchGlob = (q) => q.replace(/\\/g, '/').replace(/\[/g, '[[]')
+
 async function logUncached(repo, { all = false, limit = 200, skip = 0, search = '', mode = 'all', ref, file } = {}) {
   const args = [
     'log',
@@ -1088,13 +1120,17 @@ async function logUncached(repo, { all = false, limit = 200, skip = 0, search = 
   else if (q && mode === 'content') args.push(`-S${q}`)
   else if (q && mode === 'hash') args.push('--no-walk', req(q, 'hash'))
   else if (q && mode !== 'file') args.push(`--grep=${q}`, '-i', '--fixed-strings')
-  if (file) args.push('--follow')
+  // One file's history follows its renames: --follow takes exactly one pathspec, read literally so
+  // pages/[id].tsx is not a pattern matching pages/i.tsx. A name that is a folder now cannot be followed
+  // (that would list the folder's files too): then that file only, by onePath, without renames.
+  const folderNow = file && (await git(repo, ['cat-file', '-t', `HEAD:${String(file)}`]).catch(() => '')).trim() === 'tree'
+  if (file && !folderNow) args.push('--follow')
   // Stashes are listed in the Stash tab; in the graph their internal commits are only noise.
   if (all && mode !== 'hash') args.push(...ALL_REFS)
   else if (ref) args.push(req(ref, 'ref'))
   args.push('--')
-  if (file) args.push(String(file))
-  else if (q && mode === 'file') args.push(`*${q}*`)
+  if (file) args.push(...(folderNow ? onePath(String(file)) : [`:(literal)${file}`]))
+  else if (q && mode === 'file') args.push(`*${fileSearchGlob(q)}*`)
   let raw
   try {
     raw = await git(repo, args)
@@ -1139,7 +1175,7 @@ async function searchAll(repo, { all = false, limit = 200, skip = 0, search = ''
   const US = '\x1f'
   const scan = (extra, format, tail = []) =>
     git(repo, ['log', '--date-order', `--max-count=${short ? want * 4 : want}`, `--format=${format}`, ...extra, ...scope, '--', ...tail]).catch(() => '')
-  const glob = q.replace(/[*?[\]\\]/g, '\\$&') // the search text, literal, inside a pathspec pattern
+  const glob = q.replace(/[*?[]/g, '[$&]') // the search text, literal, inside a pathspec pattern (a backslash is a folder separator on Windows)
   // Files: a "*text*" pattern makes git diff every commit (seconds on a big history). Matching the
   // files that exist now and asking for their exact paths is ~10x faster; the pattern is kept for
   // small histories, where it also finds deleted files.
@@ -1569,7 +1605,9 @@ function glabHostArgs(name, args, env) {
   if (i < 0 || !String(args[i + 1] || '').includes(':')) return { args, env }
   return { args: [...args.slice(0, i), ...args.slice(i + 2)], env: { ...env, GITLAB_HOST: args[i + 1] } }
 }
-function runProc(name, args, { cwd, input, timeout = 60_000, env, raw = false, maxBytes = 0, localCwd = false } = {}) {
+// `tree`: stop what it started too (see stopProgram). Never for Orca's own CLI: it may have started the
+// Orca service that other windows and terminals live in, so only the CLI itself is stopped.
+export function runProc(name, args, { cwd, input, timeout = 60_000, env, raw = false, maxBytes = 0, localCwd = false, tree = name !== ORCA_BIN } = {}) {
   const bin = TOOL_BINS[name] || name
   ;({ args, env } = glabHostArgs(name, args, env))
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
@@ -1586,31 +1624,47 @@ function runProc(name, args, { cwd, input, timeout = 60_000, env, raw = false, m
     const err = []
     let outLen = 0
     let tooLarge = false
+    let stopped = false
+    let settled = false
+    // stop it and what it started; answer when its pipes close, or soon after even if something holds one open
+    const stop = () => {
+      if (stopped) return
+      stopped = true
+      if (tree) stopProgram(child)
+      else child.kill()
+      setTimeout(() => finish(child.exitCode), STOP_GRACE)
+    }
     const timer = setTimeout(() => {
       err.push(Buffer.from(`\n${name} timed out after ${Math.round(timeout / 1000)} s`))
-      child.kill()
+      stop()
     }, timeout)
     child.stdout.on('data', (d) => {
-      if (tooLarge) return
+      if (tooLarge || settled) return
       outLen += d.length
       if (maxBytes > 0 && outLen > maxBytes) {
         tooLarge = true
         out.length = 0
-        child.kill()
+        stop()
         return
       }
       out.push(d)
     })
-    child.stderr.on('data', (d) => err.push(d))
+    child.stderr.on('data', (d) => settled || err.push(d))
+    function finish(code) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (tree || !stopped) release(child) // kill() only: what it left running may still write; drained, never a closed pipe
+      const buf = tooLarge ? Buffer.alloc(0) : Buffer.concat(out)
+      resolve({ code, stdout: raw ? buf : buf.toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), ...(tooLarge ? { tooLarge: true } : {}) })
+    }
     child.on('error', (e) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       resolve({ code: -1, stdout: raw ? Buffer.alloc(0) : '', stderr: e.message })
     })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      const buf = tooLarge ? Buffer.alloc(0) : Buffer.concat(out)
-      resolve({ code, stdout: raw ? buf : buf.toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), ...(tooLarge ? { tooLarge: true } : {}) })
-    })
+    child.on('close', (code) => finish(code))
     child.stdin.on('error', () => {})
     child.stdin.end(input ?? '')
   })
@@ -6324,7 +6378,8 @@ const ops = {
     return git(r, args, { input: String(a.patch || '') })
   },
   ignore: async (r, a) => {
-    const line = String(a.pattern || '').trim()
+    // a path from the list (`path`, from the top; `folder` for its folder) is that one name, not a pattern
+    const line = a.path != null ? '/' + ignoreLiteral(String(a.path)) + (a.folder ? '/' : '') : String(a.pattern || '').trim()
     if (!line) throw new GitError('pattern is required')
     if (/[\r\n]/.test(line)) throw new GitError('one pattern per line, please')
     const file = hpath().join((await paths(r)).toplevel, '.gitignore')

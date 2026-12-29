@@ -93,9 +93,10 @@ export function baseEnv() {
 
 /**
  * Run a program and collect its output. Never rejects: { code, out (Buffer), err, killedFor, spawnError }.
- * `maxBytes` stops it when stdout grows past that size.
+ * `maxBytes` stops it when stdout grows past that size. A stopped program is stopped with what it started
+ * (see stopProgram), unless `tree` is false: then only the program itself, as `kill()` does.
  */
-export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, maxBytes = Infinity, what = bin } = {}) {
+export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, maxBytes = Infinity, what = bin, tree = true } = {}) {
   return new Promise((resolve) => {
     let child
     try {
@@ -109,25 +110,37 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
     let size = 0
     let killedFor = null
     let spawnError = null
+    let settled = false
     const stop = (why) => {
-      killedFor ||= why
-      child.kill()
+      if (killedFor) return
+      killedFor = why
+      if (tree) stopProgram(child)
+      else child.kill()
+      setTimeout(finish, STOP_GRACE) // a pipe held open by something that outlived it does not keep us waiting
     }
     const timer = setTimeout(() => stop(`${what} timed out after ${Math.round(timeout / 1000)} s`), timeout)
     const onAbort = () => stop(`${what} was cancelled`)
     signal?.addEventListener('abort', onAbort)
     child.stdout.on('data', (d) => {
+      if (settled) return // answered already: what still comes is read and dropped
       size += d.length
       if (size > maxBytes) stop(`${what} output too large`)
       else out.push(d)
     })
-    child.stderr.on('data', (d) => err.push(d))
+    child.stderr.on('data', (d) => settled || err.push(d))
     child.on('error', (e) => (spawnError = e))
-    child.on('close', (code) => {
+    function finish(code = child.exitCode) {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
+      // Stopped with its tree: nothing is left to write to these. Stopped with kill() only (a git that
+      // writes goes on in the background on Windows): its pipes stay open and are drained until it closes
+      // them, so it, or a hook that prints, never fails on a closed pipe in the middle of a write.
+      if (tree || !killedFor) release(child)
       resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), killedFor, spawnError })
-    })
+    }
+    child.on('close', (code) => finish(code))
     child.stdin.on('error', () => {}) // it may exit before reading its input
     if (input != null) child.stdin.end(input)
     else child.stdin.end()
@@ -225,6 +238,40 @@ export function spawnProgram(bin, args, opts = {}) {
     return spawn(systemExe('cmd.exe'), ['/d', '/s', '/c', `"${[full, ...args].map(cmdWord).join(' ')}"`], { ...opts, shell: false, windowsVerbatimArguments: true })
   return spawn(full, args, { ...opts, shell: false })
 }
+/** How long a stopped program's pipes may stay open before we answer without them. */
+export const STOP_GRACE = 1500
+/** Close our ends of a program's output pipes. */
+export function release(child) {
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+}
+/**
+ * Stop a program we started, and what it started. On Windows `kill()` ends only the process itself:
+ * a .cmd tool runs through cmd.exe, git runs git-remote-https or ssh, and those would go on (holding
+ * our pipes open). So the whole tree goes, by taskkill from System32, and only while our child is still
+ * running, so that a process number used again by now is never hit. `kill()` follows in any case.
+ * Elsewhere `kill()` (SIGTERM) as before: npm's tools are the program itself there, not a wrapper,
+ * and git cleans up after itself (its lock files, the helpers it started) on SIGTERM.
+ */
+export function stopProgram(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  const kill = () => {
+    try {
+      child.kill()
+    } catch {}
+  }
+  if (process.platform !== 'win32' || !child.pid) return kill()
+  let tk
+  try {
+    tk = spawn(systemExe('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', env: baseEnv() })
+  } catch {
+    return kill()
+  }
+  const late = setTimeout(kill, 3000)
+  const after = () => (clearTimeout(late), kill())
+  tk.on('error', after)
+  tk.on('exit', after)
+}
 const plain = (p) => /^[\w\-.:/\\~]+$/.test(p)
 /** Windows: the short (8.3) form of a path, when the volume keeps short names; else null. */
 function shortPath(full) {
@@ -237,14 +284,19 @@ function shortPath(full) {
     } catch {
       return resolve(null)
     }
-    const timer = setTimeout(() => child.kill(), 5000)
-    child.stdout.on('data', (d) => (out += d))
-    child.on('error', () => resolve(null))
-    child.on('close', () => {
+    let settled = false
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
-      const p = out.trim()
+      child.stdout.destroy()
+      const p = ok && out.trim()
       resolve(p && plain(p) && fs.existsSync(p) ? p : null)
-    })
+    }
+    const timer = setTimeout(() => (stopProgram(child), setTimeout(() => finish(false), STOP_GRACE)), 5000)
+    child.stdout.on('data', (d) => (out += d))
+    child.on('error', () => finish(false))
+    child.on('close', () => finish(true))
   })
 }
 /**

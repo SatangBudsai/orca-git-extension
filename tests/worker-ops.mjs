@@ -1111,6 +1111,59 @@ try {
     ok(!(s3 instanceof Error), 'a submodule still works', s3?.message)
   }
 
+  // ---------- a file name with [ ] * ? or a leading : or ! is that one name, never a pattern ----------
+  {
+    const dir = path.join(W, 'odd-names')
+    g(W, 'init', '-q', dir)
+    const git = (...a) => g(dir, ...a)
+    const put = (f, t) => (fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }), fs.writeFileSync(path.join(dir, f), t))
+    const save = (m, ...fl) => (fl.forEach((f) => put(f, m + '\n')), git('add', '-A'), git('commit', '-qm', m))
+    const hist = async (file) => (await handlers.git({ repo: dir, op: 'log', args: { file, limit: 50 } })).map((c) => c.subject)
+    const search = async (q) => (await handlers.git({ repo: dir, op: 'log', args: { search: q, mode: 'file', limit: 50 } })).map((c) => c.subject)
+    const win = process.platform === 'win32'
+    save('add both', 'pages/[id].tsx', 'pages/i.tsx', 'pages/d.tsx')
+    save('change i only', 'pages/i.tsx')
+    save('change id', 'pages/[id].tsx')
+    ok((await hist('pages/[id].tsx')).join() === 'change id,add both', 'history of pages/[id].tsx: its own commits only, not pages/i.tsx', (await hist('pages/[id].tsx')).join())
+    git('mv', 'pages/[id].tsx', 'pages/[slug].tsx')
+    git('commit', '-qm', 'rename to slug')
+    save('change slug', 'pages/[slug].tsx')
+    ok((await hist('pages/[slug].tsx')).join() === 'change slug,rename to slug,change id,add both', 'history of pages/[slug].tsx follows its rename from pages/[id].tsx', (await hist('pages/[slug].tsx')).join())
+    // odd names: spaces, quotes, a leading : or !, * and ? (not on Windows)
+    // Windows cannot hold " : * ? in a file name: those are committed straight to the index there
+    const odd = ['my file.txt', "it's \"q\".txt", ':colon.txt', '!bang.txt', 'star*.txt', 'what?.txt']
+    const saveIndexed = (m, f) => {
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: m + '\n', encoding: 'utf8' }).trim()
+      git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},${f}`)
+      git('commit', '-qm', m)
+    }
+    save('others', 'my-file.txt', 'colon.txt', 'bang.txt', 'starX.txt', 'whatX.txt')
+    for (const f of odd) {
+      if (win && /[":*?]/.test(f)) saveIndexed(`only ${f}`, f)
+      else save(`only ${f}`, f)
+      ok((await hist(f)).join() === `only ${f}`, `history of ${JSON.stringify(f)}: its own commit only`, (await hist(f)).join())
+    }
+    // a name that was a file and is a folder now: that file's commits, not the folder's
+    save('was a file', 'gone')
+    git('rm', '-q', 'gone'); git('commit', '-qm', 'remove file')
+    save('now a folder', 'gone/inside.txt')
+    ok((await hist('gone')).join() === 'remove file,was a file', 'history of a name that is a folder now: the file only', (await hist('gone')).join())
+    // the search by file name: "[id]" is those characters; * and ? stay wildcards
+    const s1 = await search('[id]')
+    ok(s1.includes('change id') && s1.includes('add both') && !s1.includes('change i only'), 'file search for [id] finds pages/[id].tsx, not every name with an i or a d', s1.join())
+    const s4 = await search('pages\\[id')
+    ok(s4.includes('change id') && !s4.includes('change i only'), 'file search: a backslash is a folder separator (pages\\[id)', s4.join())
+    const s2 = await search('pages/?.tsx')
+    ok(s2.includes('change i only') && !s2.includes('change slug'), 'file search keeps ? as one character', s2.join())
+    const s3 = await search('[s*g]')
+    ok(s3.includes('change slug') && !s3.includes('change i only'), 'file search keeps * as a wildcard, and [ as itself', s3.join())
+    // "Ignore this file" names that file only
+    put('pages/new[id].tsx', 'x'); put('pages/newi.tsx', 'x'); put('!new.txt', 'x'); put('#new.txt', 'x')
+    for (const p of ['pages/new[id].tsx', '!new.txt', '#new.txt']) await handlers.git({ repo: dir, op: 'ignore', args: { path: p } })
+    const left = git('status', '--porcelain', '-uall').split('\n').map((l) => l.slice(3))
+    ok(left.includes('pages/newi.tsx') && !left.some((l) => /new\[id\]|!new|#new/.test(l)), 'ignore by path: that file only, even with [ ], a leading ! or #', left.join())
+  }
+
   // ---------- a remote's project path with "." or ".." parts is not taken ----------
   for (const url of ['https://github.com/a/../../user/repos', 'git@gitlab.com:g/./p.git', 'https://h.example/g/..']) ok(worker.parseRemote(url) === null, `parseRemote refuses ${url}`)
   ok(worker.parseRemote('https://gitlab.com/g/sub.group/p..x.git')?.path === 'g/sub.group/p..x', 'parseRemote keeps dots inside names')
