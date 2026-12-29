@@ -1702,5 +1702,6 @@
   "Resolve the conflicts first": "先に競合を解決してください",
   "Finish with {button} in the banner above": "上のバナーの {button} で完了します",
   "Show the log of {job}": "{job} のログを表示",
-  "Pipeline {name}": "パイプライン {name}"
+  "Pipeline {name}": "パイプライン {name}",
+  "No conflicts left. Commit the merge to finish.": "競合は残っていません。マージをコミットして完了します。"
 }

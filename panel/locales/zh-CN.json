@@ -1702,5 +1702,6 @@
   "Resolve the conflicts first": "请先解决冲突",
   "Finish with {button} in the banner above": "用上方横幅中的 {button} 完成",
   "Show the log of {job}": "显示 {job} 的日志",
-  "Pipeline {name}": "流水线 {name}"
+  "Pipeline {name}": "流水线 {name}",
+  "No conflicts left. Commit the merge to finish.": "没有剩余冲突。提交合并以完成。"
 }

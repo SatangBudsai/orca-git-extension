@@ -602,6 +602,25 @@ function watchToasts() {
   }
 }
 if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToasts) : watchToasts()
+// round 9g, item 5: a toolbar whose words do not fit (Japanese at 320) shows the icons of Fetch, Pull, Push and Stash
+// instead of their words (the names stay in their titles and accessible names), so nothing runs off the screen
+function fitToolbar() {
+  const tb = document.getElementById('toolbar')
+  if (!tb || fitToolbar.busy) return
+  fitToolbar.busy = true
+  tb.classList.remove('tb-icons')
+  if (tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1) tb.classList.add('tb-icons')
+  fitToolbar.busy = false
+}
+function watchToolbar() {
+  const tb = document.getElementById('toolbar')
+  if (!tb || tb.dataset.fitWatched || typeof ResizeObserver !== 'function') return
+  tb.dataset.fitWatched = '1'
+  new ResizeObserver(() => fitToolbar()).observe(tb)
+  new MutationObserver(() => requestAnimationFrame(fitToolbar)).observe(tb, { childList: true, subtree: true, characterData: true })
+  fitToolbar()
+}
+if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToolbar) : watchToolbar()
 
 /**
  * Every overlay and menu carries `dispose`: its own close (removes its key listeners, resolves its
@@ -2844,7 +2863,7 @@ function renderBanner() {
       h(
         'div',
         { class: 'dim op-hint', style: { fontSize: '11px' } },
-        conflicts ? (st.state === 'merge' ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then commit the merge.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then commit the merge.', { n: conflicts })) : conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then continue.', { n: conflicts })) : t('No conflicts left. Continue to finish.')
+        conflicts ? (st.state === 'merge' ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then commit the merge.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then commit the merge.', { n: conflicts })) : conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then continue.', { n: conflicts })) : st.state === 'merge' ? t('No conflicts left. Commit the merge to finish.') : t('No conflicts left. Continue to finish.')
       ),
       // panel closed: the next step and Abort (AI and the rest live in the conflicts panel); panel open: no buttons here
       h(
@@ -11911,7 +11930,14 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       if (fromTab) return append(clear(body), [h('div', { class: 'empty pipe-gone' }, icon('alert', 28), h('div', null, notLoadedText('pipeline')))])
     }
     // the chip pressed over the tab: straight to the run whose state it shows (the newest for its commit)
-    if (fromTab && data.items.length) return showPipeline(data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || (sha && data.items.find((x) => x.sha && (x.sha.startsWith(sha) || sha.startsWith(x.sha)))) || data.items[0], data)
+    // round 9g, item 4: the chip opens the run whose state it shows: on its commit and in its state, even when a
+    // newer run exists on the same commit or branch
+    if (fromTab && data.items.length) {
+      const same = (x) => sha && x.sha && (x.sha.startsWith(sha) || sha.startsWith(x.sha))
+      const ciSt = state.ci?.sha && sha && state.ci.sha.startsWith(sha) ? state.ci.state : null
+      const pick = data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || data.items.find((x) => same(x) && (!ciSt || x.state === ciSt)) || data.items.find(same) || data.items[0]
+      return showPipeline(pick, data)
+    }
     if (detach) detach.inert = false
     drawList(data, false)
   }
@@ -11929,8 +11955,10 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                 'button',
                 { class: `pipe-row s-${p.state}`, onClick: () => showPipeline(p, data), _aim: (pressed) => readAhead(pipeJobsKey(p.id, target), () => call('pipelineJobs', { id: p.id, project: target }), pressed) },
                 pipeBadge(p.state),
-                h('div', { class: 'pipe-main' }, h('div', { class: 'pipe-title' }, h('b', null, p.name), p.title && h('span', { class: 'dim' }, p.title)), h('div', { class: 'dim pipe-meta' }, [p.branch, p.sha?.slice(0, 7), p.by && `@${p.by}`, p.event, ago(p.at)].filter(Boolean).join(' · '))),
-                h('span', { class: 'dim mono' }, dur(p.duration)),
+                // round 9g, item 3: the same parts as the tab's rows: the commit's title, then the number, the ref chip (!142 for a
+                // merge request) and the commit; the time and age stay whole, the ref takes the …
+                h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || p.name), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
+                h('span', { class: 'dim mono pipe-when', title: p.at ? new Date(p.at * 1000).toLocaleString(LANG) : '' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · ')),
                 icon('right', 13)
               )
             )
@@ -11941,10 +11969,19 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     else if (data.items.some((p) => p.state === 'running' || p.state === 'pending')) later(showList, 10000)
   }
 
+  // round 9g, item 1: the sheet's title names the run; in a job's log it is the way back: "Pipeline #318 › unit tests"
+  function setRunTitle(p, j, data) {
+    const tt = sheet.el.querySelector('.sheet-title')
+    if (!tt) return
+    const run = t('Pipeline {name}', { name: p.name })
+    tt.title = j ? `${run} › ${j.name}` : run
+    if (!j) return void (tt.textContent = run)
+    append(clear(tt), [h('button', { class: 'crumb sheet-title-crumb', onClick: () => showPipeline(p, data) }, run), icon('right', 12), h('span', { class: 'ellipsis' }, j.name)])
+  }
   let showSeq = 0 // the newest draw of this sheet: an answer for an older one is dropped
   async function showPipeline(p, data, asked) {
     const seq = ++showSeq
-    if (fromTab) { const tt = sheet.el.querySelector('.sheet-title'); if (tt) tt.textContent = tt.title = t('Pipeline {name}', { name: p.name }) }
+    if (fromTab) setRunTitle(p)
     clearTimeout(timer)
     const target = project || data.project
     Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
@@ -12012,7 +12049,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
           !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
           !fromTab && icon('right', 12),
           pipeBadge(p.state),
-          h('b', null, p.name),
+          !fromTab && h('b', null, p.name),
           h('span', { class: 'dim' }, [p.sha?.slice(0, 7), dur(p.duration)].filter(Boolean).join(' · '))),
         h('span', { class: 'pd-acts' },
         failed.length > 0 && data.caps?.retryFailed !== false && h('button', { class: 'btn sm', onClick: (e) => act('retryFailed', t('Retrying the failed jobs'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry failed')),
@@ -12059,6 +12096,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
 
   async function showLog(p, j, data) {
     const seq = ++showSeq
+    if (fromTab) setRunTitle(p, j, data)
     clearTimeout(timer)
     const target = project || data.project
     Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
@@ -12151,10 +12189,12 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         { class: 'history-bar pipe-crumbs' },
         !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
         !fromTab && icon('right', 12),
-        h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, p.name),
-        icon('right', 12),
+        // round 9g, item 1: opened from the tab, the title carries the way back and the job's name ("Pipeline #318 ›
+        // unit tests"); the bar keeps the job's state and its actions, nothing twice
+        !fromTab && h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, p.name),
+        !fromTab && icon('right', 12),
         pipeBadge(j.state),
-        h('b', null, j.name),
+        !fromTab && h('b', null, j.name),
         live && h('span', { class: 'pl-live' }, h('i'), t('live')),
         h('span', { class: 'grow' }),
         j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
@@ -12395,7 +12435,8 @@ function conflictSides(block) {
 }
 /** A long branch name shortened in the middle, so its start and its end both stay readable. */
 const midName = (name, max = 18) => (name && name.length > max ? `${name.slice(0, Math.ceil((max - 1) * 0.6))}…${name.slice(-Math.floor((max - 1) * 0.4))}` : name || '')
-const sideChip = (kind, name, max = 24) => h('span', { class: `side-chip ${kind}`, title: `${kind === 'current' ? t('Current') : t('Incoming')}: ${name}` }, h('span', { class: 'side-k' }, kind === 'current' ? t('Current') : t('Incoming')), h('span', { class: 'side-n mono' }, midName(name, max)))
+// round 9g, item 6: the full name for a screen reader and in the title, also where the word is hidden
+const sideChip = (kind, name, max = 24) => h('span', { class: `side-chip ${kind}`, role: 'img', 'aria-label': `${kind === 'current' ? t('Current') : t('Incoming')}: ${name}`, title: `${kind === 'current' ? t('Current') : t('Incoming')}: ${name}` }, h('span', { class: 'side-k' }, kind === 'current' ? t('Current') : t('Incoming')), h('span', { class: 'side-n mono' }, midName(name, max)))
 
 /* ---------- conflicts: the parts that need no choice ---------- */
 /** A file with conflict markers → plain text runs and blocks { ours, base, theirs, labels }. */

@@ -212,16 +212,16 @@ jobs:
               sz=$(case "$SUITE" in ui-r9c-1500) echo 1500x900 ;; ui-r9c-390) echo 390x844 ;; *) echo 320x700 ;; esac)
               PART=base SIZE=$sz ONLY=alldialogs run "ui-alldialogs-$sz" node ui-shots.mjs .. "$shots/ui-alldialogs-$sz"
               SIZE=$sz ONLY=r9cb run "ui-r9cb-$sz" node ui-shots.mjs .. "$shots/ui-r9cb-$sz"
-              SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"
+              R9G_NEWER=1 SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"
               ;;
             ui-r9d-gh)
               # round 9d: the same dialogs with GitHub's names (pull request, New pull request)
               FORGE=github PART=base SIZE=1500x900 ONLY=alldialogs run ui-alldialogs-gh node ui-shots.mjs .. "$shots/ui-alldialogs-gh"
-              for sz in 1280x800 1024x700; do SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"; done
+              for sz in 1280x800 1024x700; do R9G_NEWER=1 SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"; done
               ;;
             ui-r9e-fit)
-              # round 9e: in all six languages at 390 and 320, no button's words wider than its box (R9e-fit, every view of the tour)
-              for loc in en es ja ko th zh-CN; do for sz in 390x844 320x700; do CHECKS_ONLY=R9e LOCALE=$loc SIZE=$sz ONLY=tour run "ui-fit-$loc-$sz" node ui-shots.mjs .. "$shots/ui-fit-$loc-$sz"; done; done
+              # rounds 9e and 9g: in all six languages at 390 and 320, no button's words wider than its box (R9e-fit), nothing off the screen or past its box (R6-inscreen, R7-past)
+              for loc in en es ja ko th zh-CN; do for sz in 390x844 320x700; do CHECKS_ONLY='R9e|R6-inscreen|R7-past' LOCALE=$loc SIZE=$sz ONLY=tour run "ui-fit-$loc-$sz" node ui-shots.mjs .. "$shots/ui-fit-$loc-$sz"; done; done
               ;;
             ui-r9d-scenes)
               # round 9d: the set-ups that reach the rest (remotes, several repositories, a merge under way, the AI verdicts)

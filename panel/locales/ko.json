@@ -1702,5 +1702,6 @@
   "Resolve the conflicts first": "먼저 충돌을 해결하세요",
   "Finish with {button} in the banner above": "위 배너의 {button}(으)로 마무리하세요",
   "Show the log of {job}": "{job}의 로그 보기",
-  "Pipeline {name}": "파이프라인 {name}"
+  "Pipeline {name}": "파이프라인 {name}",
+  "No conflicts left. Commit the merge to finish.": "남은 충돌이 없습니다. 병합을 커밋해 마무리하세요."
 }

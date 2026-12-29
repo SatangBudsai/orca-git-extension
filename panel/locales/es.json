@@ -1702,5 +1702,6 @@
   "Resolve the conflicts first": "Resuelve primero los conflictos",
   "Finish with {button} in the banner above": "Termina con {button} en el aviso de arriba",
   "Show the log of {job}": "Muestra el registro de {job}",
-  "Pipeline {name}": "Pipeline {name}"
+  "Pipeline {name}": "Pipeline {name}",
+  "No conflicts left. Commit the merge to finish.": "No quedan conflictos. Confirma la fusión para terminar."
 }

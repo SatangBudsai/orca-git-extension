@@ -1702,5 +1702,6 @@
   "Resolve the conflicts first": "แก้จุดขัดแย้งก่อน",
   "Finish with {button} in the banner above": "ทำให้เสร็จด้วย {button} ในแถบด้านบน",
   "Show the log of {job}": "แสดง log ของ {job}",
-  "Pipeline {name}": "ไปป์ไลน์ {name}"
+  "Pipeline {name}": "ไปป์ไลน์ {name}",
+  "No conflicts left. Commit the merge to finish.": "ไม่มี Conflict แล้ว Commit merge เพื่อให้เสร็จ"
 }

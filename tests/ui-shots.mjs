@@ -6,7 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9cDialog, r9cRing, r9eFit } from './ui-r9c.mjs'
+import { r9cDialog, r9cRing, r9eFit, r9gTwice } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -151,6 +151,9 @@ try {
   const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
   // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
   const PIPES = [
+    // round 9g, item 4 (R9G_NEWER=1): a newer run on the checked-out commit in another state than the chip's (the chip
+    // shows the commit's last pipeline, #318 failed): the chip must still open #318
+    ...(process.env.R9G_NEWER ? [{ id: 326, status: 'success', ref: 'feature/search-filters', sha: head, source: 'web', at: 120, dur: 300, who: ['kit', 'Kit T.'], title: 'feat(search): price and brand filters (run again)' }] : []),
     { id: 324, status: 'running', ref: 'refs/merge-requests/142/head', sha: 'c52c11e9a8', source: 'merge_request_event', at: 240, who: ['mali', 'Mali K.'], title: 'feat(search): keep the chosen filters in the URL' },
     { id: 321, status: 'success', ref: 'v1.4.0', tag: true, sha: '024b47e1a2', source: 'push', at: 1500, dur: 346, who: ['kit', 'Kit T.'], title: 'chore(release): 1.4.0' },
     { id: 318, status: 'failed', ref: 'feature/search-filters', sha: head, source: 'push', at: 5000, dur: 412, who: ['kit', 'Kit T.'], title: 'feat(search): price and brand filters' },
@@ -591,8 +594,8 @@ try {
     let fcN = +(process.env.FC_START || 1)
     const fcKey = []
     const sizeTag = `${VW}x${VH} ${THEME}`
-    // CHECKS_ONLY=R9e: a job that guards one rule counts only its own faults (the others are printed as notes)
-    const fail = (m) => (process.env.CHECKS_ONLY && !m.startsWith(process.env.CHECKS_ONLY) ? console.log('NOTE', m) : (checkFails.push(m), console.log('CHECK FAIL', m)))
+    // CHECKS_ONLY=R9e|R6-inscreen (a list of rule names): a job that guards one rule counts only its own faults (the others are printed as notes)
+    const fail = (m) => (process.env.CHECKS_ONLY && !new RegExp(`^(${process.env.CHECKS_ONLY})`).test(m) ? console.log('NOTE', m) : (checkFails.push(m), console.log('CHECK FAIL', m)))
     const kinds = {} // kind → look → [views]
     const tabRowsSeen = {} // round 9: how the tab rows break → [views]
     const stop = async (view) => {
@@ -647,6 +650,7 @@ try {
         }
         if (pos === 'top') { const sz = await page.evaluate(r9Sizes); for (const [k, m] of Object.entries(sz)) for (const [v, who] of Object.entries(m)) ((sizesSeen[k] ||= {})[v] ||= []).push(view + ': ' + who.slice(0, 3).join(', ')); writeFileSync(path.join(OUT, 'sizes.json'), JSON.stringify(sizesSeen, null, 1)); const sf = r9SizeFaults(sz, await page.evaluate(r9Env)); if (sf.length) fail(`R9-sizes ${sizeTag} · ${view}: ${sf.slice(0, 5).join('; ')}${sf.length > 5 ? ` (+${sf.length - 5})` : ''}`) }
         if (pos === 'top') { const b9 = await page.evaluate(r9Bar); if (b9) { const why = []; if (b9.rows > 1) why.push(`the bar takes ${b9.rows} rows`); if (VW >= 1500 && b9.lost.length) why.push(`words dropped: ${b9.lost.join(', ')}`); if (VW >= 1500 && b9.docked && !b9.author && b9.w > 500) why.push(`Author hidden with details docked (rows ${b9.w} px wide)`); if (why.length) fail(`R9-bar ${sizeTag} · ${view}: ${why.join('; ')}`) } }
+        if (pos === 'top' && (VW >= 1500 || VW === 390)) { const tw = await page.evaluate(r9gTwice); if (tw.length) fail(`R9g-twice ${sizeTag} · ${view}: ${tw.slice(0, 6).join('; ')}`) }
         if (pos === 'top' && VW <= 820) { const fit = await page.evaluate(r9eFit, null); if (fit.length) fail(`R9e-fit ${sizeTag} · ${view}: ${fit.slice(0, 6).join('; ')}`) }
         if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
@@ -1257,6 +1261,10 @@ try {
       if (op === 'revert') { const ours = T('rev-parse', 'HEAD'); writeFileSync(path.join(repo, 'r9f.txt'), 'ours again\n'); T('commit', '-q', '-am', 'r9f again'); T('revert', '--no-edit', ours) }
       await clickTab('Graph'); await refresh()
       await until(() => page.$('.op-banner'), 'banner', 8000).catch(() => {})
+      // round 9g, item 6: both side chips say which is which in words, for a screen reader and on screen
+      const S6 = await page.evaluate(() => [...document.querySelectorAll('.op-banner .side-chip')].map((c) => ({ aria: c.getAttribute('aria-label') || '', title: c.title, word: !!c.querySelector('.side-k')?.getClientRects().length })))
+      if (S6.length !== 2 || !S6.every((c) => /^(Incoming|Current): ./.test(c.aria) && /^(Incoming|Current): ./.test(c.title) && c.word)) fail(`R9g-6 ${tag} ${op}: the side chips ${JSON.stringify(S6)}`)
+      else ok(`R9g-6 ${tag} ${op} chips say ${S6.map((c) => c.aria.split(':')[0]).join(' and ')}`)
       const B = await page.evaluate(() => { const b = document.querySelector('.op-banner'); if (!b) return null; const ai = b.querySelector('.op-ai'); const btns = [...b.querySelectorAll('.op-actions button')].filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); return { ai: !!ai?.getClientRects().length, title: ai?.title || '', btns, wide: b.scrollWidth > b.clientWidth + 1, fit: window.__r9eFit(b) } })
       const bad = []
       if (!B) bad.push('no banner')
@@ -1282,6 +1290,10 @@ try {
       writeFileSync(path.join(repo, 'r9f.txt'), 'both\n'); T('add', 'r9f.txt'); await refresh()
       const C2 = await page.evaluate(() => { const b = document.querySelector('.split > .btn.primary'); const ban = [...document.querySelectorAll('.op-banner .op-actions button')].filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); return b && { text: b.textContent.trim(), dis: b.disabled, title: b.title, ban } })
       const next = op === 'merge' ? 'Commit merge' : 'Continue'
+      // round 9g, item 2: the hint names the same step as the button
+      const hint = await page.evaluate(() => document.querySelector('.op-banner .op-hint')?.textContent.trim() || '')
+      const wantHint = op === 'merge' ? 'No conflicts left. Commit the merge to finish.' : 'No conflicts left. Continue to finish.'
+      if (hint !== wantHint) fail(`R9g-2 ${tag} ${op}: the banner says "${hint}", want "${wantHint}"`); else ok(`R9g-2 ${tag} ${op}: "${hint}"`)
       if (!C2 || C2.text !== 'Commit' || !C2.dis || !C2.title.includes(next) || C2.ban[0] !== next) bad.push(`no conflict left: ${JSON.stringify(C2)}`)
       else console.log(`R9f-5 ${tag} ${op} resolved: banner ${C2.ban.join(' · ')}; Commit says "${C2.title}"`)
       await shotF(`commit-${op}-resolved`)
@@ -1300,6 +1312,9 @@ try {
     await page.evaluate(() => [...document.querySelectorAll('.pipe-row')].find((r) => r.classList.contains('pr-failed'))?.focus()); await page.keyboard.press('Enter')
     await until(() => page.$('.sheet .pd-bar'), 'run', 8000).catch(() => {}); await sleep(600)
     let L2 = await listed()
+    // round 9g, item 1: the number once: in the title, not again in the bar
+    const facts1 = await page.evaluate(() => document.querySelector('.sheet .pd-facts')?.textContent || '')
+    if (/#\d+/.test(facts1)) fail(`R9g-1 ${tag}: the run's bar repeats its number: "${facts1.trim().slice(0, 60)}"`); else ok(`R9g-1 ${tag} the run's bar: "${facts1.trim().slice(0, 50)}"`)
     if (L2.twice.length) b2.push(`after opening a run, listed twice: ${L2.twice.join(', ')}`)
     if (L2.crumbs.includes('Pipelines')) b2.push('the run has a "Pipelines ›" link')
     if (!/^Pipeline #\d+/.test(L2.title)) b2.push(`the sheet is titled "${L2.title}"`)
@@ -1311,7 +1326,11 @@ try {
     // a job's log: the link goes back to the run
     await page.evaluate(() => document.querySelector('.sheet .pipe-job-name')?.closest('button, [role=button], .pipe-job')?.click()); await sleep(1500)
     L2 = await listed()
-    if (L2.crumbs.includes('Pipelines') || !/^#\d+/.test(L2.crumbs[0] || '')) b2.push(`a job's log links ${L2.crumbs.join(' › ')}`)
+    // round 9g, item 1: in a log the title is the way back ("Pipeline #318 › job"); the bar holds neither again
+    const log1 = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); const tt = sh?.querySelector('.sheet-title'); const bar = sh?.querySelector('.pipe-crumbs'); const job = tt?.querySelector('.ellipsis')?.textContent.trim() || ''; return { title: tt?.textContent.replace(/\s+/g, ' ').trim() || '', link: tt?.querySelector('.sheet-title-crumb')?.textContent.trim() || '', bar: bar?.textContent || '', job } })
+    if (!/^Pipeline #\d+/.test(log1.link) || !log1.job || /#\d+/.test(log1.bar) || log1.bar.includes(log1.job)) fail(`R9g-1 ${tag}: the log's title "${log1.title}" (link "${log1.link}"), bar "${log1.bar.trim().slice(0, 60)}"`)
+    else ok(`R9g-1 ${tag} the log's title "${log1.title}", nothing twice in the bar`)
+    if (L2.crumbs.includes('Pipelines') || !/^Pipeline #\d+/.test(log1.link)) b2.push(`a job's log links ${L2.crumbs.join(' › ')}`)
     if (L2.twice.length) b2.push(`after a log, listed twice: ${L2.twice.join(', ')}`)
     await shotF('pipeline-log')
     await page.keyboard.press('Escape'); await sleep(600)
@@ -1323,6 +1342,9 @@ try {
     L2 = await listed()
     const chipSheet = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); return sh ? { list: !!sh.querySelector('.pipe-list'), run: !!sh.querySelector('.pd-bar') } : null })
     if (chipSheet && (chipSheet.list || !chipSheet.run)) b2.push(`the chip opened ${chipSheet.list ? 'a second list' : 'no run'}`)
+    // round 9g, item 4: the chip's state is the state of the run it opened, at every width
+    const st4 = await page.evaluate(() => ({ chip: [...(document.querySelector('#branchLine .ci, header .ci')?.classList || [])].find((c) => /^ci-/.test(c)), run: [...(document.querySelector('.sheet:last-of-type .pd-facts .pipe-state')?.classList || [])].find((c) => /^ci-/.test(c)), title: document.querySelector('.sheet:last-of-type .sheet-title')?.textContent.trim() }))
+    if (!st4.chip || st4.chip !== st4.run) fail(`R9g-4 ${tag}: the chip shows ${st4.chip}, the sheet it opened (${st4.title}) is ${st4.run}`); else ok(`R9g-4 ${tag} the chip and its run are both ${st4.chip} (${st4.title})`)
     const chipRun = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type .pd-facts'); const head = document.querySelector('#branchLine .ci, header .ci')?.title || ''; const m = head.match(/for ([0-9a-f]{7})/); return { facts: sh?.textContent || '', sha: m?.[1] || '' } })
     if (chipRun.sha && !chipRun.facts.includes(chipRun.sha)) b2.push(`the chip for ${chipRun.sha} opened another commit's run (${chipRun.facts.slice(0, 40)})`)
     if (L2.twice.length) b2.push(`after the chip, listed twice: ${L2.twice.join(', ')}`)
@@ -1333,6 +1355,9 @@ try {
     await clickTab('Graph'); await sleep(600)
     await page.evaluate(() => document.querySelector('#branchLine .ci, header .ci')?.click()); await until(() => page.$('.sheet .pipe-list .pipe-row'), 'short list', 8000).catch(() => {}); await sleep(800)
     const R3 = await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-list .pipe-row')].map((r) => { const R = (e) => e.getBoundingClientRect(); const kids = [...r.children].filter((k) => k.getClientRects().length); const tops = kids.map((k) => R(k).top + R(k).height / 2); const spread = Math.max(...tops) - Math.min(...tops); const time = r.querySelector(':scope > .mono'); const lh = time ? parseFloat(getComputedStyle(time).lineHeight) || 16 : 16; return { spread: Math.round(spread), timeH: time ? Math.round(R(time).height) : 0, lh: Math.round(lh), right: kids.at(-1) ? Math.round(r.getBoundingClientRect().right - R(kids.at(-1)).right) : 99 } }))
+    // round 9g, item 3: a merge request's run says !142, the age is whole, the branch takes the …
+    const R3b = await page.evaluate(() => { const rows = [...document.querySelectorAll('.sheet .pipe-list .pipe-row')]; const txt = rows.map((r) => r.textContent).join(' | '); const when = rows.map((r) => r.querySelector('.pipe-when')).filter(Boolean); return { refs: /refs\/merge-requests/.test(txt), mr: /!\d+/.test(txt), age: when.length === rows.length && when.every((w) => w.scrollWidth <= w.clientWidth + 1 && /ago|now/.test(w.textContent)), cut: rows.flatMap((r) => [...r.querySelectorAll('.pipe-meta > *')]).filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis' && !e.querySelector('.ellipsis')).length } })
+    if (R3b.refs || !R3b.mr || !R3b.age || R3b.cut) fail(`R9g-3 ${tag}: short list ${JSON.stringify(R3b)}`); else ok(`R9g-3 ${tag} short list: !142, the age whole, nothing cut without …`)
     const bad3 = R3.filter((x) => x.spread > 6 || x.timeH > x.lh * 1.5 || x.right > 20)
     if (!R3.length) fail(`R9f-3 ${tag}: no short list`)
     else if (bad3.length) fail(`R9f-3 ${tag}: rows not on one line: ${JSON.stringify(bad3.slice(0, 3))}`)

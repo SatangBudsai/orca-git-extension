@@ -186,3 +186,38 @@ export function r9cRing() {
   }
   return null
 }
+
+// round 9g, item 8: in one pane (a sheet, the main view with its head, a dialog) no two visible texts of three
+// characters or more are the same. List rows, table cells, chips on commits and menus are left out: a list repeats by
+// nature. ALLOW holds the words that may stand twice, each with its reason. Self-contained: it runs in the page.
+export function r9gTwice() {
+  const ALLOW = new Map([
+    // Settings: the segment names the scope being edited, the pill marks the profile written to the global config
+    ['Global', 'scope segment and the profile pill mean two things'],
+  ])
+  const SKIP = '.commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
+  const out = []
+  for (const pane of panes) {
+    const seen = new Map(), where = {}
+    const w = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode()); ) {
+      const text = n.textContent.replace(/\s+/g, ' ').trim()
+      if (text.length < 3 || /^[\d\s.,:·•/%+-]+$/.test(text)) continue
+      const el = n.parentElement
+      if (!el || el.closest(SKIP)) continue
+      // a nested pane is judged on its own
+      if (el.closest('.sheet, .overlay .dialog, #main') !== pane) continue
+      if (!el.getClientRects().length) continue
+      // only what is on screen: a copy scrolled out of view is not seen twice
+      { const r = el.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue
+        for (let p = el.parentElement; p && p !== pane.parentElement; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(ps.overflowY + ps.overflowX)) { const q = p.getBoundingClientRect(); if (r.bottom <= q.top || r.top >= q.bottom) { r.out = 1; break } } }
+        if (r.out) continue }
+      const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') continue
+      if (ALLOW.has(text)) continue
+      seen.set(text, (seen.get(text) || 0) + 1); (where[text] ||= []).push(el.className || el.tagName)
+    }
+    for (const [text, k] of seen) if (k > 1) out.push(`"${text.slice(0, 40)}" ×${k} in ${pane.id ? '#' + pane.id : pane.className.split(' ')[0]} (${where[text].join(' / ')})`)
+  }
+  return out
+}
