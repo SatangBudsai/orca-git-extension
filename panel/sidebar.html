@@ -8876,7 +8876,7 @@ function kbInstall() {
   // a right press opens the row's menu without moving the focus onto the row (as before rows took focus)
   document.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target.closest?.(KB_ROWS)) e.preventDefault() }, true)
   // a control that turns disabled or goes away loses the focus without a key: put it back at once
-  document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(kbRestore, 20) })
+  document.addEventListener('focusout', (e) => { const el = e.target; if (!e.relatedTarget) setTimeout(() => { if (!el.isConnected || el.disabled || !kbVisible(el)) kbRestore() }, 20) }) // a plain blur leaves focus where the person put it
   document.addEventListener('focusin', (e) => {
     const rv = e.target?.dataset?.kbRove ? e.target : null
     if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
