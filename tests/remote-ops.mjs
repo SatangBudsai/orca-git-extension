@@ -26,6 +26,11 @@ process.env.FAKE_SSH_LOG = sshLog
 process.env.FAKE_SSH_HOME = path.join(W, 'home')
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
+// while this file exists, the stand-in drops the line under the commands it names (see fake-ssh.mjs)
+process.env.FAKE_SSH_DROP = path.join(W, 'drop.json')
+// every command line the stand-in got, after its destination
+const sshCmds = path.join(W, 'ssh-cmds.log')
+process.env.FAKE_SSH_CMDS = sshCmds
 // the server's login shell: its profile prints a greeting and adds a folder to PATH; its rc file, read only
 // by an interactive shell (-i), adds another, as nvm and `pnpm setup` do. Each login is noted in
 // FAKE_SHELL_LOG, and with FAKE_NO_LOGIN_PATH it answers nothing (a shell that takes no such flags).
@@ -768,6 +773,107 @@ try {
   const before = dests().filter((d) => d === 'down-host').length
   const e2 = await op('status', {}, down).then(() => null, (e) => e)
   ok(e2 && dests().filter((d) => d === 'down-host').length === before, 'unreachable host fails fast without dialing again')
+  // the line drops under a command (FAKE_SSH_DROP in fake-ssh.mjs): a read is sent once more on a new connection
+  // and answers; a write never is, as it may have been done before the answer was lost
+  {
+    const drop = process.env.FAKE_SSH_DROP
+    const dropLog = drop + '.log'
+    const dropped = () => (fs.existsSync(dropLog) ? fs.readFileSync(dropLog, 'utf8').split('\n').filter(Boolean) : [])
+    try {
+      // a shared connection dead after the computer slept: the first status after waking fails before it runs
+      fs.writeFileSync(drop, JSON.stringify({ match: "'status'", when: 'before', times: 1 }))
+      const woke = await op('status').then((x) => x, (e) => e)
+      ok(woke.branch === 'main' && dropped().length === 1, 'a status whose connection dropped is sent again and answers', woke.message || JSON.stringify(dropped()))
+      // the server goes away for good in the middle: two tries, then the error, never a loop; a dropped line,
+      // not a host to set up
+      fs.writeFileSync(drop, JSON.stringify({ match: "'status'", when: 'before', times: 5 }))
+      const gone = await op('status').then(() => null, (e) => e)
+      ok(gone && /^The connection to tgt-1 dropped \(.*\)\. Try again\.$/.test(gone.message) && dropped().length === 3, 'a status that drops again says the connection dropped, after one more try', gone?.message || JSON.stringify(dropped()))
+      fs.rmSync(drop)
+      // the file helpers' reads too: each sent again on a dropped line
+      const { fsx, onHost: onH, remote: rem } = await import(pathToFileURL(path.resolve(ROOT, '../worker/hosts.mjs')).href)
+      const before = dropped().length
+      const f = sp(path.join(repo, 'a.txt'))
+      const reads = []
+      for (const [match, read] of [['test -e', () => fsx.exists(f)], ['cat --', () => fsx.read(f, 'utf8')], ['wc -c', () => fsx.size(f)], ['echo link', () => fsx.kind(sp(repo))]]) {
+        fs.writeFileSync(drop, JSON.stringify({ match, when: 'before', times: 1 }))
+        reads.push(await onH(HOST, read).catch((e) => e.message))
+      }
+      ok(Array.isArray(reads) && reads[0] === true && reads[1] === fs.readFileSync(path.join(repo, 'a.txt'), 'utf8') && reads[3] === 'dir' && dropped().length === before + 4, 'exists, read, size and kind are sent again on a dropped line', reads.message || JSON.stringify(reads))
+      fs.rmSync(drop)
+      // a file the worker writes there: never sent twice, and the message says it may be done
+      fs.writeFileSync(drop, JSON.stringify({ match: 'cat > ', when: 'after', times: 5 }))
+      const wrote = await onH(HOST, () => fsx.write(sp(path.join(repo, 'wrote.txt')), 'w\n')).then(() => null, (e) => e)
+      ok(wrote && /may already have been made/.test(wrote.message) && fs.readFileSync(path.join(repo, 'wrote.txt'), 'utf8') === 'w\n' && dropped().filter((l) => /cat > /.test(l)).length === 1, 'a file write whose answer was lost is sent once, and says it may be done', wrote?.message)
+      fs.rmSync(drop)
+      fs.rmSync(path.join(repo, 'wrote.txt'))
+      // many reads at once after waking, every first try dropped: all answer, and the line is opened again once
+      const box = 'wake-box'
+      await onH(box, () => rem(box, 'echo warm', { again: true }))
+      const opens = () => fs.readFileSync(sshCmds, 'utf8').split('\n').filter((l) => l === `${box} exit 0`).length
+      const opened0 = opens()
+      fs.writeFileSync(drop, JSON.stringify({ match: 'echo many', when: 'before', once: true }))
+      const many8 = await Promise.all(Array.from({ length: 8 }, (_, k) => onH(box, () => rem(box, `echo many${k}`, { again: true })).then((r) => r.out.toString().trim(), (e) => e.message)))
+      ok(many8.every((x, k) => x === `many${k}`) && opens() === opened0 + 1, 'eight reads dropped at once all answer, and the line is opened again once', JSON.stringify({ many8, reopened: opens() - opened0 }))
+      fs.rmSync(drop)
+      // a commit done there whose answer was lost: an error, and the commit made once
+      const n = +g(repo, 'rev-list', '--count', 'HEAD')
+      write('dropped.txt', 'x\n')
+      g(repo, 'add', 'dropped.txt')
+      fs.writeFileSync(drop, JSON.stringify({ match: "'commit'", when: 'after', times: 5 }))
+      const lost = await op('commit', { message: 'made once' }).then(() => null, (e) => e)
+      ok(lost && +g(repo, 'rev-list', '--count', 'HEAD') === n + 1 && dropped().filter((l) => /'commit'/.test(l)).length === 1, 'a commit whose answer was lost is made once and never sent again', lost?.message || JSON.stringify(dropped()))
+      ok(lost && /^The connection to tgt-1 dropped while the change was being made \(.*\)\. The change may already have been made there: refresh and look before you do it again\.$/.test(lost.message) && !/Could not reach|ssh-copy-id|To fix it/.test(lost.message), 'that commit says the connection dropped and it may be done, with no setup steps', lost?.message)
+      // one poll of the panel on a line that drops under every git command's first try: answers, never "change"
+      const markers = () => { for (const n of fs.readdirSync(path.dirname(drop))) if (n.startsWith(path.basename(drop) + '.') && /\.[0-9a-f]{40}$/.test(n)) fs.rmSync(path.join(path.dirname(drop), n)) }
+      const everyGit = (when) => (markers(), fs.writeFileSync(drop, JSON.stringify({ match: 'safe.bareRepository', when, once: true })))
+      write('poll.txt', 'p\n')
+      g(repo, 'stash', 'push', '-u', '-m', 'poll')
+      write('a.txt', 'changed\n')
+      everyGit('before')
+      const pollDrops = dropped().length
+      const polled = {}
+      for (const [o, a] of [['status', {}], ['refs', {}], ['log', { limit: 10 }], ['diff', { file: 'a.txt' }], ['stashList', {}], ['stashShow', { ref: 'stash@{0}' }], ['worktrees', {}], ['remotes', {}], ['configList', {}], ['reflog', {}], ['submodules', {}], ['undoInfo', {}], ['blame', { file: 'a.txt' }]])
+        polled[o] = await op(o, a).then(() => 'ok', (e) => e.message)
+      ok(Object.values(polled).every((v) => v === 'ok') && dropped().length - pollDrops >= 13, 'one panel poll on a dropped line answers every read, never "change"', JSON.stringify(polled))
+      g(repo, 'checkout', '--', 'a.txt')
+      g(repo, 'stash', 'drop')
+      // each writing op whose answer is lost: an error that says it may be done (a resend would have answered)
+      everyGit('after')
+      write('w1.txt', 'w\n')
+      const writes = [['stage', { files: ['w1.txt'] }], ['unstage', { files: ['w1.txt'] }], ['stage', { files: ['w1.txt'] }], ['commit', { message: 'w' }], ['branchCreate', { name: 'wb' }], ['branchRename', { from: 'wb', to: 'wb2' }], ['checkout', { ref: 'wb2' }], ['checkout', { ref: 'main' }], ['branchDelete', { name: 'wb2' }], ['tagCreate', { name: 'wt' }], ['tagDelete', { name: 'wt' }], ['configSet', { key: 'x.y', value: '1' }], ['configUnset', { key: 'x.y' }], ['remoteAdd', { name: 'wr', url: '/nowhere' }], ['remoteSetUrl', { name: 'wr', url: '/elsewhere' }], ['remoteRemove', { name: 'wr' }], ['reset', { hash: 'HEAD~1', mode: 'soft' }], ['worktreePrune', {}]]
+      const said = []
+      for (const [o, a] of writes) {
+        markers()
+        said.push([o, await op(o, a).then(() => 'answered', (e) => (/may already have been made/.test(e.message) ? 'once' : e.message))])
+      }
+      fs.rmSync(drop)
+      markers()
+      ok(said.every(([, v]) => v === 'once'), 'each writing op whose answer is lost says so, and is not sent again', JSON.stringify(said.filter(([, v]) => v !== 'once')))
+      g(repo, 'reset', '-q', 'HEAD')
+      fs.rmSync(path.join(repo, 'w1.txt'), { force: true })
+      // the line sorting, by the whole line
+      const gitReadsOnly = worker.gitReadsOnly || (() => null) // an older worker has none: a FAIL, not a crash
+      const readL = [['diff', '--no-color'], ['stash', 'list'], ['stash', 'show', '-p', 'stash@{0}'], ['worktree', 'list', '--porcelain'], ['config', '--get', 'a.b'], ['config', '--local', '--list', '-z'], ['remote'], ['remote', '-v'], ['remote', 'get-url', 'origin'], ['branch', '--show-current'], ['branch', '--merged', 'refs/heads/main', '--format=%(refname:strip=2)'], ['reflog', '-n', '300'], ['symbolic-ref', '-q', '--short', 'HEAD'], ['submodule', 'status', '--recursive'], ['tag', '--list'], ['hash-object', '--stdin'], ['merge-file', '-p', 'a', 'b', 'c'], ['format-patch', '-1', '--stdout', 'HEAD'], ['-c', 'core.editor=true', 'status']]
+      const writesL = [['stash', 'push'], ['stash', 'pop'], ['worktree', 'prune'], ['config', '--local', 'a.b', '1'], ['config', '--unset-all', 'a.b'], ['config', '--get', 'a.b', '--unset'], ['remote', 'add', 'x', 'y'], ['branch', '-D', 'x'], ['branch', 'x', 'HEAD'], ['branch', '--merged', 'main', '-d', 'x'], ['reflog', 'expire'], ['symbolic-ref', 'HEAD', 'refs/heads/x'], ['submodule', 'update'], ['tag', 'x'], ['tag', '-d', 'x'], ['hash-object', '-w', '--stdin'], ['merge-file', 'a', 'b', 'c'], ['format-patch', '-1', 'HEAD'], ['commit', '-m', 'x'], ['fetch'], ['push'], ['credential', 'fill']]
+      ok(readL.every((a) => gitReadsOnly(a)) && writesL.every((a) => !gitReadsOnly(a)), 'git lines are sorted into reads and writes by the whole line', JSON.stringify({ notRead: readL.filter((a) => !gitReadsOnly(a)), notWrite: writesL.filter((a) => gitReadsOnly(a)) }))
+      // a host that refused keeps its pause while many reads are sent to it
+      const downs = () => dests().filter((d) => d === 'down-host').length
+      const d0 = downs()
+      await Promise.all(Array.from({ length: 4 }, () => onH('down-host', () => rem('down-host', 'echo x', { again: true })).catch(() => {})))
+      ok(downs() - d0 <= 1, 'reads to a refused host do not dial it again during its pause', String(downs() - d0))
+      // host keys: a new server, and one whose key changed; never a step that skips the check
+      const newKey = await onH('newkey-host', () => rem('newkey-host', 'echo x')).then(() => null, (e) => e)
+      ok(newKey && /does not know the server's key yet/.test(newKey.message) && /run: ssh newkey-host 'git --version'/.test(newKey.message) && /fingerprint/.test(newKey.message) && !/ssh-copy-id|StrictHostKeyChecking|BatchMode/.test(newKey.message), 'a new server: check the fingerprint once in a terminal, no ssh-copy-id', newKey?.message)
+      // an alias on another port: the name known_hosts holds, as ssh says it, never the alias
+      const aliased = await onH('changed-alias', () => rem('changed-alias', 'echo x')).then(() => null, (e) => e)
+      ok(aliased && /ssh-keygen -R "\[build\.example\.com\]:2222"/.test(aliased.message) && !/-R "?changed-alias/.test(aliased.message), 'a changed key behind an alias with a port names the key as known_hosts holds it', aliased?.message)
+      const changed = await onH('changedkey-host', () => rem('changedkey-host', 'echo x')).then(() => null, (e) => e)
+      ok(changed && /not the one this computer knows/.test(changed.message) && /somebody is between you and the server/.test(changed.message) && /Ask whoever runs the server/.test(changed.message) && /ssh-keygen -R "changedkey-host"/.test(changed.message) && !/ssh-copy-id|StrictHostKeyChecking|UserKnownHostsFile/.test(changed.message), 'a changed key: ask whoever runs the server before removing the old key, no command that skips the check', changed?.message)
+    } finally {
+      fs.rmSync(drop, { force: true })
+    }
+  }
   // a repository Git refuses to read there (here a broken config; also another owner) is not a plain folder with one inside
   const refused = path.join(W, '.refused')
   for (const d of [refused, path.join(refused, 'sub')]) g(W, 'init', '-q', d)

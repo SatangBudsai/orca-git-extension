@@ -743,10 +743,11 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
   let more = 0
   let all0 = false
   let active = -1
-  let dismissed = false // Esc closed it: items that arrive later do not open it again
+  let dismissed = false // Esc or a choice closed it: items that arrive later do not open it again
   items.refresh = () => (!list.hidden || (document.activeElement === input && !dismissed)) && show(all0)
   const pick = (it) => {
     input.value = it.value
+    dismissed = true
     hide()
     input.dispatchEvent(new Event('input'))
   }

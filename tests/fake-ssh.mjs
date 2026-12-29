@@ -6,6 +6,7 @@
 // "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git).
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync, execFileSync } from 'node:child_process'
 
 const argv = process.argv.slice(2)
@@ -29,9 +30,50 @@ while (i < argv.length) {
 const dest = argv[i]
 const command = argv.slice(i + 1).join(' ')
 if (process.env.FAKE_SSH_LOG) fs.appendFileSync(process.env.FAKE_SSH_LOG, dest + '\n')
+// FAKE_SSH_CMDS: each command line too, after its destination
+if (process.env.FAKE_SSH_CMDS) fs.appendFileSync(process.env.FAKE_SSH_CMDS, `${dest} ${command}\n`)
+// a server whose key this computer does not know yet, and one whose key changed (as OpenSSH says it in BatchMode)
+if (dest === 'newkey-host') {
+  process.stderr.write('No ED25519 host key is known for newkey-host and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
+// an alias whose server listens on another port: known_hosts has it as [build.example.com]:2222
+if (dest === 'changed-alias') {
+  process.stderr.write('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nHost key for [build.example.com]:2222 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
+if (dest === 'changedkey-host') {
+  process.stderr.write('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key for changedkey-host has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
 if (dest === 'down-host') {
   process.stderr.write('ssh: connect to host down-host port 22: Connection refused\n')
   process.exit(255)
+}
+// FAKE_SSH_DROP names a file { match, when, times }: the next `times` commands whose line matches `match` (a
+// regex) lose the connection, before they start ("before": nothing runs there, as with a dead shared connection
+// after sleep) or after they ran ("after": the command did its work there, its answer never came). ssh then exits
+// 255 as OpenSSH does. Each drop is noted in FAKE_SSH_DROP + '.log'.
+if (process.env.FAKE_SSH_DROP && fs.existsSync(process.env.FAKE_SSH_DROP)) {
+  const d = JSON.parse(fs.readFileSync(process.env.FAKE_SSH_DROP, 'utf8'))
+  // `once`: each distinct command line drops once, for commands sent at the same time (a marker file made with
+  // wx, never a count rewritten by several stand-ins at once)
+  const first = () => {
+    try {
+      fs.writeFileSync(`${process.env.FAKE_SSH_DROP}.${createHash('sha1').update(command).digest('hex')}`, '', { flag: 'wx' })
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (new RegExp(d.match).test(command) && (d.once ? first() : d.times > 0)) {
+    if (!d.once) d.times--
+    if (!d.once) fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
+    fs.appendFileSync(process.env.FAKE_SSH_DROP + '.log', `${d.when} ${command}\n`)
+    if (d.when === 'after') spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'ignore', 'ignore'], env: { ...process.env, HOME: process.env.FAKE_SSH_HOME || process.env.HOME } })
+    process.stderr.write(d.when === 'after' ? `Connection to ${dest} closed by remote host.\n` : 'mux_client_request_session: read from master failed: Broken pipe\n')
+    process.exit(255)
+  }
 }
 // FAKE_SSH_HOMES ({ dest: home }): each server its own home; any other one refuses the key
 const homes = process.env.FAKE_SSH_HOMES ? JSON.parse(process.env.FAKE_SSH_HOMES) : null

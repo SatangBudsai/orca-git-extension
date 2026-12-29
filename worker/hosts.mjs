@@ -555,8 +555,18 @@ const unless = (p, signal) =>
 
 function unreachable(dest, why) {
   const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
+  // the name known_hosts holds the key under, as ssh says it ("[build.example.com]:2222" for another port), not
+  // our alias; ours only when ssh names none. Only host characters, brackets, colon and digits go in the line
+  const said = (why || '').match(/Host key for (\S+) has changed/)?.[1]
+  const plainName = (n) => (n && /^[\w.\-[\]:]+$/.test(n) ? n : null)
+  const bare = plainName(said) || plainName(dest.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, ''))
+  // a host key that is not the known one: never a step that skips the check
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(why || ''))
+    return new HostError(`Could not reach ${dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key${bare ? ` with: ssh-keygen -R "${bare}"` : ' from ~/.ssh/known_hosts'}\nThen try again: the next connection asks you to check the new key.`)
+  if (/host key verification failed/i.test(why || ''))
+    return new HostError(`Could not reach ${dest} over SSH: this computer does not know the server's key yet (${detail}).\n\nTo fix it:\n1. In a terminal on this computer, run: ssh ${dest} 'git --version'\n2. It shows the server's key fingerprint. Compare it with the one whoever runs the server gives you, and answer yes only when they match.\n3. Then try again.`)
   // what to do, step by step: shown only here, when a server cannot be reached
-  const auth = /permission denied|publickey|password|host key verification/i.test(detail)
+  const auth = /permission denied|publickey|password/i.test(detail)
   const net = /could not resolve|timed out|timeout|no route|refused|unreachable|no answer/i.test(detail)
   // an address (10.0.4.17, build.example.com) goes in HostName as is; a bare name is already an alias
   const host = dest.replace(/^.*@/, '').replace(/^ssh:\/\//, '')
@@ -571,6 +581,19 @@ function unreachable(dest, why) {
     'Then try again.'
   ]
   return new HostError(`Could not reach ${dest} over SSH (${detail}).\n\nTo fix it:\n${steps.map((t, k) => `${k + 1}. ${t}`).join('\n')}`)
+}
+
+/**
+ * The connection was open and dropped under a command: not a host to set up. A write (no `again`) may have
+ * been done there before its answer was lost.
+ */
+function dropped(dest, why, write) {
+  const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
+  return new HostError(
+    write
+      ? `The connection to ${dest} dropped while the change was being made (${detail}). The change may already have been made there: refresh and look before you do it again.`
+      : `The connection to ${dest} dropped (${detail}). Try again.`
+  )
 }
 
 // The first command to a host opens the shared connection; the rest wait for it instead of racing
@@ -609,24 +632,35 @@ function loginPath(dest) {
   return p
 }
 
-/** Run a shell command line on `host`; resolves like `collect`. */
+/**
+ * Run a shell command line on `host`; resolves like `collect`. With `again` (a read, which changes nothing
+ * there) a connection that drops under the command (ssh exits 255: a shared connection dead after the
+ * computer slept, a network that blinked) is opened again and the command sent once more, instead of an error
+ * for a host that answers. A write is never sent twice: it may have been done before the line dropped.
+ */
 export async function remote(host, cmd, opts = {}) {
-  const { signal } = opts
+  const { signal, again, ...rest } = opts
   if (signal?.aborted) throw cancelled()
   const dest = sshDestination(await unless(resolveDestination(host), signal))
-  await unless(connect(dest), signal)
-  const lp = await unless(loginPath(dest), signal)
-  const release = await slot(dest, signal)
-  try {
-    if (signal?.aborted) throw cancelled()
-    const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], opts)
-    if (r.code === 255 && !r.killedFor && !r.capped) {
-      connecting.delete(dest) // the connection dropped: open it again next time
-      throw unreachable(dest, r.err)
+  for (let tries = again ? 2 : 1; ; ) {
+    const line = connect(dest)
+    await unless(line, signal)
+    const lp = await unless(loginPath(dest), signal)
+    const release = await slot(dest, signal)
+    try {
+      if (signal?.aborted) throw cancelled()
+      const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], { ...rest, signal })
+      if (r.code === 255 && !r.killedFor && !r.capped) {
+        // the connection this command used dropped: opened again next time. Only that one: another command may
+        // have opened a new one already, and a host that refused keeps its pause
+        if (connecting.get(dest) === line) connecting.delete(dest)
+        if (--tries > 0) continue
+        throw dropped(dest, r.err, !again)
+      }
+      return r
+    } finally {
+      release()
     }
-    return r
-  } finally {
-    release()
   }
 }
 
@@ -655,12 +689,12 @@ const symlinkRefused = (p) => new HostError(`${p} is a symbolic link; Git Contro
 export const fsx = {
   async exists(p) {
     if (!currentHost()) return fs.existsSync(p)
-    return (await remote(currentHost(), sh('test -e "$1"', p))).code === 0
+    return (await remote(currentHost(), sh('test -e "$1"', p), { again: true })).code === 0
   },
   /** Names in a folder; [] when it does not exist. */
   async readdir(p) {
     if (!currentHost()) return fs.existsSync(p) ? fs.readdirSync(p) : []
-    const out = await remoteOk(sh('[ -d "$1" ] || exit 0; cd "$1" && for f in * .[!.]* ..?*; do [ -e "$f" ] || [ -L "$f" ] && printf "%s\\0" "$f"; done; exit 0', p))
+    const out = await remoteOk(sh('[ -d "$1" ] || exit 0; cd "$1" && for f in * .[!.]* ..?*; do [ -e "$f" ] || [ -L "$f" ] && printf "%s\\0" "$f"; done; exit 0', p), { again: true })
     return out.toString('utf8').split('\0').filter(Boolean)
   },
   /** File size in bytes. */
@@ -670,7 +704,7 @@ export const fsx = {
       if (!st.isFile()) throw notFound(p)
       return st.size
     }
-    const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; wc -c < "$1"', p))
+    const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; wc -c < "$1"', p), { again: true })
     if (r.code === 3) throw notFound(p)
     if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not stat ${p}`)
     const n = Number(r.out.toString('utf8').trim())
@@ -680,7 +714,7 @@ export const fsx = {
   /** File contents: a string with `encoding`, else a Buffer. */
   async read(p, encoding) {
     if (!currentHost()) return fs.readFileSync(p, encoding)
-    const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; cat -- "$1"', p), { maxBytes: 64 * 1024 * 1024 })
+    const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; cat -- "$1"', p), { maxBytes: 64 * 1024 * 1024, again: true })
     if (r.code === 3) throw notFound(p)
     if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not read ${p}`)
     return encoding ? r.out.toString(encoding) : r.out
@@ -733,7 +767,7 @@ export const fsx = {
       '[ -n "$r" ] || r=$p',
       'printf "%s%s" "${r%/}" "$rest"'
     ].join('\n')
-    const out = (await remoteOk(sh(script, p))).toString('utf8')
+    const out = (await remoteOk(sh(script, p), { again: true })).toString('utf8')
     return out || '/'
   },
   /** Set a file's modification time to now; never through a link, never creating the file. */
@@ -759,7 +793,7 @@ export const fsx = {
       }
       return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'
     }
-    const out = await remoteOk(sh('if [ -L "$1" ]; then echo link; elif [ -d "$1" ]; then echo dir; elif [ -f "$1" ]; then echo file; elif [ -e "$1" ]; then echo other; fi; exit 0', p))
+    const out = await remoteOk(sh('if [ -L "$1" ]; then echo link; elif [ -d "$1" ]; then echo dir; elif [ -f "$1" ]; then echo file; elif [ -e "$1" ]; then echo other; fi; exit 0', p), { again: true })
     return out.toString('utf8').trim() || null
   },
   /**
@@ -776,7 +810,7 @@ export const fsx = {
           return false
         }
       })
-    const out = await remoteOk(sh('cd "$1" || exit 3; shift; for p in "$@"; do if [ -d "$p" ] && [ ! -L "$p" ]; then printf "%s\\0" "$p"; fi; done; exit 0', top, ...names))
+    const out = await remoteOk(sh('cd "$1" || exit 3; shift; for p in "$@"; do if [ -d "$p" ] && [ ! -L "$p" ]; then printf "%s\\0" "$p"; fi; done; exit 0', top, ...names), { again: true })
     return out.toString('utf8').split('\0').filter(Boolean)
   },
   /**
@@ -839,7 +873,7 @@ export async function branchesOf(dirs, budget = 10_000) {
     for (let i = 0; i < dirs.length && !stop.signal.aborted; i += 50) {
       const part = dirs.slice(i, i + 50)
       const asked = part.filter((d) => !d.includes('\n'))
-      const out = await remoteOk(sh('while IFS= read -r d; do printf "%s\\0" "$(git -c safe.bareRepository=explicit -C "$d" branch --show-current 2>/dev/null)"; done'), { input: asked.map((d) => d + '\n').join(''), timeout: budget, signal: stop.signal }).then((b) => b.toString('utf8').split('\0'), () => null)
+      const out = await remoteOk(sh('while IFS= read -r d; do printf "%s\\0" "$(git -c safe.bareRepository=explicit -C "$d" branch --show-current 2>/dev/null)"; done'), { input: asked.map((d) => d + '\n').join(''), timeout: budget, signal: stop.signal, again: true }).then((b) => b.toString('utf8').split('\0'), () => null)
       // a server that fails a command (or runs out of time) is not asked again: the rest get no branch, and what a
       // stopped command still printed is not taken
       if (!out || stop.signal.aborted) break
@@ -872,7 +906,7 @@ export async function findRepos(roots, depth = 4) {
     'done | head -n 2000',
     'exit 0'
   ].join('\n')
-  const r = await remote(host, sh(script, String(Math.max(1, Math.min(8, +depth || 4))), ...roots), { timeout: 60_000 })
+  const r = await remote(host, sh(script, String(Math.max(1, Math.min(8, +depth || 4))), ...roots), { timeout: 60_000, again: true })
   if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not list repositories (exit ${r.code})`)
   const dirs = new Set()
   for (const line of r.out.toString('utf8').split('\n')) if (line.endsWith('/.git')) dirs.add(line.slice(0, -5))
