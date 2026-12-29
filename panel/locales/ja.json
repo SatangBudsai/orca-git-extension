@@ -1731,5 +1731,7 @@
   "label": "ラベル",
   "milestone": "マイルストーン",
   "project": "プロジェクト",
-  "wiki": "Wiki"
+  "wiki": "Wiki",
+  "not signed in, or the login expired": "サインインしていないか、ログインの期限が切れています",
+  "cannot be reached": "接続できません"
 }

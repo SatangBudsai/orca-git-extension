@@ -1731,5 +1731,7 @@
   "label": "etiqueta",
   "milestone": "hito",
   "project": "proyecto",
-  "wiki": "wiki"
+  "wiki": "wiki",
+  "not signed in, or the login expired": "sin sesión iniciada, o la sesión caducó",
+  "cannot be reached": "no se puede contactar"
 }

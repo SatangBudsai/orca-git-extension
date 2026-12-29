@@ -3215,3 +3215,15 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 @media (forced-colors: active) { .segmented button.on, .rv-filter button.on, .mrd-tab.on, .folder-tab.on, .rov-chip.on { box-shadow: none !important; outline: 2px solid Highlight; outline-offset: -2px; } }
 /* Round 9h, item 3: filters with no list under them are off */
 .rv-filters.off, .segmented.off { opacity: .45; pointer-events: none; }
+/* Round 9h, item 4: one line and one link per failing server */
+.srv-problems { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 560px; }
+.srv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.srv-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: center; color: var(--text-muted); text-align: center; }
+.srv-what { overflow-wrap: anywhere; }
+.srv-open { white-space: nowrap; }
+.srv-how { text-align: center; }
+@media (max-width: 820px) { .srv-line { justify-content: flex-start; text-align: start; flex-direction: column; gap: 2px; } .srv-problems { align-items: stretch; } .srv-problems > .btn { align-self: center; } }
+.srv-short { display: none; }
+@media (max-width: 820px) { .srv-what { display: none; } .srv-short { display: inline; } }
+/* nothing to filter: the search row goes (the segments stay, dimmed) */
+.rv-filters.off { display: none !important; }

@@ -1059,6 +1059,25 @@ function loginHelp(msg) {
     h('a', { href: `https://${host}/`, class: 'linkish', onClick: (e) => (e.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })),
     h('span', { class: 'dim' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')))
 }
+// Round 9h, item 4: every failing server once: its line and its own "Open …" link, the repository's own server first;
+// then how to sign in again (once, when a login was refused) and one Try again
+const hostOfError = (msg) => (String(msg).match(/^(\S+?)(?::| refused| is | did | could| answered| returned| timed)/) || String(msg).match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i) || [])[1] || ''
+function serverProblems(errors, ownHost, retry) {
+  const own = String(ownHost || '').toLowerCase()
+  const list = [...new Set(errors || [])].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
+  const refused = list.some((e) => /refused the saved Git login/.test(e))
+  return h('div', { class: 'srv-problems' },
+    h('ul', { class: 'srv-list' }, list.map((e) => {
+      const host = hostOfError(e)
+      return h('li', { class: 'srv-line' },
+        h('span', { class: 'srv-what' }, e),
+        // the phone: the server and what is wrong in a few words (the whole text in its title)
+        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', /refused the saved Git login/.test(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
+        host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
+    })),
+    refused && h('div', { class: 'dim srv-how' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')),
+    retry && h('button', { class: 'btn primary', onClick: retry }, icon('refresh', 14), t('Try again')))
+}
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   const t0 = Date.now()
   setBusy(1)
@@ -10327,7 +10346,7 @@ async function viewReviews() {
   )
   // nothing came back because every server failed: say so, not "nothing open"
   if (allFailed)
-    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), ...data.errors.map((e) => h('div', { class: 'dim' }, e)), loginHelp(data.errors[0]), h('button', { class: 'btn primary', onClick: retryReviews }, icon('refresh', 12), t('Try again'))))
+    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), serverProblems(data.errors, data.repoHost, retryReviews)))
   else if (!items.length && (data.errors || []).length)
     root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
   else if (!items.length)
@@ -11913,7 +11932,7 @@ async function viewPipelinesTab() {
     if (c?.error && !pipesLoading) {
       const again = () => (pipesCache.delete(repo), renderView({ force: true }))
       // round 9, item 1: one message and one Try again
-      root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), c.http ? httpNotice(c.http, again) : h('div', { class: 'dim' }, c.error), !c.http && loginHelp(c.error), h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again'))))
+      root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), c.http ? httpNotice(c.http, again) : serverProblems([c.error], null, again), c.http && h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again'))))
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))

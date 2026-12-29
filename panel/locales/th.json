@@ -1731,5 +1731,7 @@
   "label": "ป้ายกำกับ",
   "milestone": "ไมล์สโตน",
   "project": "โปรเจกต์",
-  "wiki": "วิกิ"
+  "wiki": "วิกิ",
+  "not signed in, or the login expired": "ยังไม่ได้ลงชื่อเข้าใช้ หรือการลงชื่อหมดอายุ",
+  "cannot be reached": "ติดต่อไม่ได้"
 }

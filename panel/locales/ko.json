@@ -1731,5 +1731,7 @@
   "label": "레이블",
   "milestone": "마일스톤",
   "project": "프로젝트",
-  "wiki": "위키"
+  "wiki": "위키",
+  "not signed in, or the login expired": "로그인하지 않았거나 로그인이 만료되었습니다",
+  "cannot be reached": "연결할 수 없습니다"
 }

@@ -1731,5 +1731,7 @@
   "label": "标签",
   "milestone": "里程碑",
   "project": "项目",
-  "wiki": "维基"
+  "wiki": "维基",
+  "not signed in, or the login expired": "未登录，或登录已过期",
+  "cannot be reached": "无法连接"
 }

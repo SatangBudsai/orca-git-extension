@@ -831,6 +831,27 @@ try {
         if (!c.listed && (c.counts.length || c.filters.length)) sfail(`R9h-3 ${at}: nothing listed, yet ${[c.counts.length && 'counts: ' + c.counts.join(', '), c.filters.length && 'filters on: ' + c.filters.join(', ')].filter(Boolean).join('; ')}`)
         else console.log(`CHECK ok R9h-3 ${at}`)
       }
+      // round 9h, item 4: signed out: one line and one "Open …" link per failing server, the repository's own server first,
+      // how to sign in said once, one Try again
+      if (tag === 'signedout' && /^(mr|pipelines)$/.test(view)) {
+        const p = await page.evaluate(() => {
+          const m = document.querySelector('#main')
+          const vis = (e) => e.getClientRects().length > 0
+          const links = [...m.querySelectorAll('a')].filter(vis).map((a) => a.textContent.trim()).filter((x) => /^Open \S+\.\S+/.test(x))
+          const text = m.innerText
+          return { links, how: (text.match(/To replace the saved login/g) || []).length, tries: [...m.querySelectorAll('button')].filter((b) => vis(b) && /Try again/.test(b.textContent)).length, hosts: [...new Set((text.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(test|com|org)\b/g) || []))] }
+        })
+        const bad = []
+        if (!p.links.length) bad.push('no Open link')
+        else if (p.links[0] !== 'Open gitlab.example.test') bad.push(`the first link is "${p.links[0]}"`)
+        if (new Set(p.links).size !== p.links.length) bad.push(`a link twice: ${p.links.join(', ')}`)
+        const failing = p.hosts.filter((x) => !/^(example\.test)$/.test(x))
+        for (const host of failing) if (!p.links.includes(`Open ${host}`)) bad.push(`no link for ${host}`)
+        if (p.how > 1) bad.push(`how to sign in said ${p.how} times`)
+        if (p.tries !== 1) bad.push(`${p.tries} Try again buttons`)
+        if (bad.length) sfail(`R9h-4 ${at}: ${bad.join('; ')} (links: ${p.links.join(', ')})`)
+        else console.log(`CHECK ok R9h-4 ${at}: ${p.links.join(', ')}`)
+      }
       for (const [id, list] of [['R6-inscreen', r6.outside], ['R6-cut', r6.cut], ['R6-covered', r6.covered], ['R7-overlap', r7.overlap], ['R7-past', r7.past], ['R7-drawing', r7.drawing], ['R7-count', r7.count], ['R7-msg', r7.msg]])
         if (list.length) sfail(`${id} ${at}: ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6})` : ''}`)
     }
