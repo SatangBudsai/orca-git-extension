@@ -8849,9 +8849,18 @@ function kbInstall() {
   }
   mark(document)
   holdChoiceWidths(document)
+  // the rows and choices are marked once a frame, in one pass over what is new (a 20,000-line diff adds 20,000 nodes:
+  // nothing per node here)
+  let kbDirty = 0
+  const kbPass = () => {
+    kbDirty = 0
+    const lists = new Set()
+    for (const r of document.querySelectorAll(KB_ROWS.split(', ').map((s) => s + ':not([data-kb])').join(', '))) { r.dataset.kb = '1'; lists.add(r.parentElement || r) }
+    for (const l of lists) mark(l)
+    holdChoiceWidths(document)
+  }
   new MutationObserver((ms) => {
-    for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches(KB_ROWS)) mark(n.parentElement || n); else mark(n); holdChoiceWidths(n.parentElement || n) }
-    for (const m of ms) if (m.target?.closest?.(CHOICE)) holdChoiceWidths(m.target.closest(CHOICE))
+    if (!kbDirty) kbDirty = requestAnimationFrame(kbPass)
     const a = document.activeElement
     if (!a || a === document.body || a.disabled || !a.isConnected) { kbRestore(); setTimeout(kbRestore, 0); setTimeout(kbRestore, 60) }
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'inert'] })
