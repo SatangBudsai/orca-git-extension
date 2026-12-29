@@ -3237,12 +3237,12 @@ body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, 
 
 /* Round 9h, item 7: one icon scale, by where the icon sits. 12 inside chips, badges, rows, fields and section headings;
    14 in buttons, tabs, the header and the toolbar; 10 for the small chevrons; 28 for every empty state */
-.chip svg, .pill svg, .badge svg, .ref svg, .item svg, .pipe-row svg, .review-row svg, .rov-row svg, .commit-row svg, .section-head svg, .side-head svg, .rov-grp svg, .rov-chip svg, .tm-chip svg, .side-chip svg, .count svg, .status-letter svg, .ref-chip svg, .branch-chip svg, .ci svg, .toast svg, .banner svg, li svg, tr svg, .rv-search-wrap svg, .rov-search-wrap svg, .graph-search-wrap svg, .rov-foot svg, .rv-repo-head svg, .review-badges svg, .idp-title svg, .pc-ref svg, .pc-status svg, .pc-time svg, .commit-subject svg, .rov-cells svg, .dim svg { width: 12px !important; height: 12px !important; }
+.chip [data-i] > svg, .pill [data-i] > svg, .badge [data-i] > svg, .ref [data-i] > svg, .item [data-i] > svg, .pipe-row [data-i] > svg, .review-row [data-i] > svg, .rov-row [data-i] > svg, .commit-row [data-i] > svg, .section-head [data-i] > svg, .side-head [data-i] > svg, .rov-grp [data-i] > svg, .rov-chip [data-i] > svg, .tm-chip [data-i] > svg, .side-chip [data-i] > svg, .count [data-i] > svg, .status-letter [data-i] > svg, .ref-chip [data-i] > svg, .branch-chip [data-i] > svg, .ci [data-i] > svg, .toast [data-i] > svg, .banner [data-i] > svg, li [data-i] > svg, tr [data-i] > svg, .rv-search-wrap [data-i] > svg, .rov-search-wrap [data-i] > svg, .graph-search-wrap [data-i] > svg, .rov-foot [data-i] > svg, .rv-repo-head [data-i] > svg, .review-badges [data-i] > svg, .idp-title [data-i] > svg, .pc-ref [data-i] > svg, .pc-status [data-i] > svg, .pc-time [data-i] > svg, .commit-subject [data-i] > svg, .rov-cells [data-i] > svg, .dim [data-i] > svg { width: 12px !important; height: 12px !important; }
 [data-i] svg { width: 14px; height: 14px; }
-.icon-btn:not(#\9) svg, .tab:not(#\9) svg, header button:not(#\9) svg, #toolbar button:not(#\9) svg, .btn:not(#\9) svg { width: 14px !important; height: 14px !important; }
+.icon-btn:not(#\9) [data-i] > svg, .tab:not(#\9) [data-i] > svg, header button:not(#\9) [data-i] > svg, #toolbar button:not(#\9) [data-i] > svg, .btn:not(#\9) [data-i] > svg { width: 14px !important; height: 14px !important; }
 [data-i='down'] svg, [data-i='up'] svg, [data-i='left'] svg, [data-i='right'] svg { width: 10px !important; height: 10px !important; }
 .tab [data-i] svg, .icon-btn > [data-i='down'] svg, .icon-btn > [data-i='up'] svg, .icon-btn > [data-i='left'] svg, .icon-btn > [data-i='right'] svg, .btn > [data-i='down'] svg { width: 14px !important; height: 14px !important; }
-.empty > span > svg, .empty > [data-i] svg { width: 28px !important; height: 28px !important; }
+.empty > [data-i] > svg { width: 28px !important; height: 28px !important; }
 /* Round 9h, item 7: two icon-button heights: the header and toolbar's control height, and 24 px everywhere else */
 @media (min-width: 821px) {
   .icon-btn:not(:is(header, .toolbar, #toolbar) .icon-btn) { height: 24px !important; min-height: 24px !important; }
@@ -3260,3 +3260,15 @@ body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, 
 .setup-card .row { flex-wrap: wrap; row-gap: 4px; }
 .setup-card .row > .grow { min-width: 0; overflow-wrap: anywhere; }
 .dv-cut-note { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: var(--text-sm); color: var(--text-muted); background: color-mix(in srgb, var(--warning) 10%, transparent); border-bottom: 1px solid var(--border); }
+
+/* Round 9i, item 3: a job's log has one head from both doors; nothing lies on another, the name wraps whole */
+.history-bar.pipe-jobhead { flex-wrap: wrap !important; row-gap: 6px; height: auto !important; min-height: 0; }
+.pipe-jobhead > .pj-way, .pipe-jobhead > .pj-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.pipe-jobhead > .pj-name { flex: 1 1 auto; }
+.pipe-jobhead .pj-job { overflow-wrap: break-word; min-width: 0; flex: 1 1 auto; }
+.pipe-jobhead > .pj-name { min-width: min(100%, 220px); }
+.pipe-jobhead > .btn { flex: none; }
+@media (max-width: 600px) {
+  .pipe-jobhead > .pj-way, .pipe-jobhead > .pj-name { flex: 1 1 100%; }
+  .pipe-jobhead > .grow { display: none; }
+}

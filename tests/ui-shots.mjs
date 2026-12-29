@@ -7,7 +7,7 @@ import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9cDialog, r9cRing, r9eFit, r9gTwice } from './ui-r9c.mjs'
+import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -255,7 +255,7 @@ try {
         return send([
           { id: 9001, name: 'install', stage: 'build', status: 'success', duration: 41, web_url: 'https://x/j/9001' },
           { id: 9003, name: 'build', stage: 'build', status: 'success', duration: 96, web_url: 'https://x/j/9003' },
-          { id: 9002, name: 'unit tests', stage: 'test', status: 'failed', duration: 128, web_url: 'https://x/j/9002' },
+          { id: 9002, name: process.env.LONG_JOB ? 'unit tests on node 22 with coverage for every package in the workspace' : 'unit tests', stage: 'test', status: 'failed', duration: 128, web_url: 'https://x/j/9002' },
           { id: 9004, name: 'lint', stage: 'test', status: 'success', duration: 37, web_url: 'https://x/j/9004' },
           { id: 9005, name: 'deploy preview', stage: 'deploy', status: 'skipped', duration: null, web_url: 'https://x/j/9005' }
         ])
@@ -351,6 +351,21 @@ try {
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage()
   const pageErrors = []
+  // Round 9i, items 1, 2 and 4: every picture is checked for leaked values, a graph drawn at the wrong size and an
+  // empty or error block whose parts stand on different lines
+  const shotRaw = page.screenshot.bind(page)
+  const shotSeen = new Set()
+  page.screenshot = async (o = {}) => {
+    try {
+      const name = path.basename(o.path || 'shot')
+      for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis]]) {
+        const got = await page.evaluate(fn)
+        for (const g of got) { const m = `${tag} ${name}: ${g}`; if (!shotSeen.has(m)) { shotSeen.add(m); checkFails.push(m); console.log('CHECK FAIL', m) } }
+        if (!got.length && process.env.R9I_OK) console.log('CHECK ok', tag, name)
+      }
+    } catch {}
+    return shotRaw(o)
+  }
   page.on('pageerror', (e) => pageErrors.push(String(e.message)) && console.log('PAGEERROR', String(e.message).slice(0, 300), String(e.stack || '').split('\n').slice(1, 5).join(' / ').slice(0, 500)))
   if (process.env.DEBUG_CONSOLE) page.on('console', (m) => console.log('CONSOLE', m.text().slice(0, 300)))
   // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
@@ -2224,7 +2239,7 @@ try {
       return { first: Math.round(first), small }
     })
     {
-      if (phone.first > 276) fail(`R5-6. phone: the graph starts at ${phone.first} px (no lower than 276)`); else ok(`R5-6. graph starts at ${phone.first} px`)
+      const lim56 = VW <= 340 ? 315 : 276 /* round 9i, item 5: at 320 px the tabs take one row more, the same limit as R9-first */; if (phone.first > lim56) fail(`R5-6. phone: the graph starts at ${phone.first} px (no lower than ${lim56})`); else ok(`R5-6. graph starts at ${phone.first} px`)
       if (phone.small.length) fail('R5-6. phone targets under 40 px: ' + phone.small.slice(0, 8).join(', ')); else ok('R5-6. 40 px targets')
     }
   }
@@ -2438,7 +2453,7 @@ try {
 
   if (want('graph')) {
     await clickText('.commit-row', 'Merge branch')
-    await until(() => page.$eval('.sheet.dock', (e) => e.textContent.includes('payment')).catch(() => false), 'docked details')
+    await until(() => page.evaluate(() => [...document.querySelectorAll('.sheet, .inline-body')].some((e) => e.textContent.includes('payment'))), 'commit details') // docked from 1000 px, inline or a sheet below (round 9i, item 5)
     await shot('graph')
     await page.keyboard.press('Escape')
   }
@@ -2490,6 +2505,54 @@ try {
     await until(() => page.$('.pipe-log .pl.cur').then(Boolean), 'error line')
     await shot('pipeline')
     await page.keyboard.press('Escape')
+  }
+  if (want('r9ilog')) {
+    // round 9i, item 3: a failed job's log from both doors (the CI chip, the Pipelines tab) has one head, and nothing on
+    // it lies on another or is cut. The tour never opened a job's log, and the 'pipeline' picture ran no scan
+    const scan = async (door) => {
+      await until(() => page.$('.pipe-log .pl').then(Boolean), 'job log ' + door)
+      await sleep(500)
+      const r7 = await page.evaluate(r7Scan)
+      const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
+      const head = await page.evaluate(() => {
+        const bar = document.querySelector('.sheet:last-of-type .pipe-jobhead') || document.querySelector('.pipe-jobhead')
+        if (!bar) return { missing: true }
+        const parts = [...bar.querySelectorAll(':scope > *, :scope > * > button, :scope > * > b, :scope > * > .pill, :scope > * > [class*=badge]')].filter((e) => e.getBoundingClientRect().width > 0)
+        const bad = []
+        const bb = bar.getBoundingClientRect()
+        const leaf = parts.filter((e) => !parts.some((o) => o !== e && e.contains(o)))
+        for (let i = 0; i < leaf.length; i++) for (let j = i + 1; j < leaf.length; j++) { const a = leaf[i].getBoundingClientRect(); const b = leaf[j].getBoundingClientRect(); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) bad.push(`"${leaf[i].textContent.trim().slice(0, 16)}" on "${leaf[j].textContent.trim().slice(0, 16)}"`) }
+        for (const e of leaf) { const r = e.getBoundingClientRect(); if (r.right > Math.min(bb.right, innerWidth) + 1 || r.left < bb.left - 1) bad.push(`"${e.textContent.trim().slice(0, 16)}" past the edge`); if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis') bad.push(`"${e.textContent.trim().slice(0, 16)}" cut`) }
+        const job = bar.querySelector('.pj-job'); const st = bar.querySelector('.pj-name > :first-child')
+        if (!job || job.scrollWidth > job.clientWidth + 1) bad.push('job name not whole')
+        if (!st || !st.getBoundingClientRect().width) bad.push('job state not shown')
+        return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (bar.querySelector('.pj-way')?.textContent.replace(/^Pipelines/, '') || '') }
+      })
+      const sheetBar = await page.evaluate(() => [...document.querySelectorAll('.sheet .history-bar')].filter((e) => e.getBoundingClientRect().width).length)
+      const all = [...(head.missing ? ['no job head'] : head.bad), ...r7.overlap.map((x) => 'overlap ' + x), ...r7.past.map((x) => 'past ' + x), ...r6.cut.map((x) => 'cut ' + x)]
+      await page.screenshot({ path: path.join(OUT, `r9i-log-${door}-${VW}.png`) })
+      if (all.length) (checkFails.push(`R9i-3 ${VW}x${VH} ${door}: ${all.slice(0, 8).join('; ')}`), console.log('CHECK FAIL R9i-3', VW, door, all.slice(0, 8).join('; ')))
+      else console.log(`CHECK ok R9i-3 ${VW}x${VH} ${door}: the job's head whole, nothing on another or cut`)
+      return { sig: head.sig, bars: sheetBar }
+    }
+    await clickText('.tab', 'Graph')
+    await until(() => page.$('.ci.ci-failed').then(Boolean), 'CI badge')
+    await page.$eval('.ci.ci-failed', (b) => b.click())
+    await until(() => page.$$eval('.pipe-row', (r) => r.length >= 2), 'pipelines')
+    await clickText('.pipe-row', '#318')
+    await until(() => page.$('.pipe-failed').then(Boolean), 'failed jobs')
+    await clickText('.pipe-failed .btn', 'Show the error')
+    const a = await scan('chip')
+    for (let i = 0; i < 4 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) }
+    await clickText('.tab', 'Pipelines')
+    await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines tab')
+    await clickText('.pipe-list .pipe-row', '#318')
+    await until(() => page.$('.pipe-failed').then(Boolean), 'failed jobs (tab)')
+    await clickText('.pipe-failed .btn', 'Show the error')
+    const b = await scan('tab')
+    if (a.sig.split('|')[0] !== b.sig.split('|')[0] || a.sig.split('|')[1] !== b.sig.split('|')[1]) (checkFails.push(`R9i-3 ${VW}x${VH}: two heads: chip ${a.sig}, tab ${b.sig}`), console.log('CHECK FAIL R9i-3 two heads', a.sig, '/', b.sig))
+    else console.log(`CHECK ok R9i-3 ${VW}x${VH} one head from both doors`)
+    for (let i = 0; i < 4 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) }
   }
   if (want('pipelines')) {
     await clickText('.tab', 'Pipelines')

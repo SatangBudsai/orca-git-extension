@@ -248,3 +248,76 @@ export function r9gTwice() {
   }
   return out
 }
+
+// Round 9i, item 2: no visible text is a leaked value (false, true, null, undefined, NaN, [object Object]); code, logs
+// and commit text are left out
+export function r9iBare() {
+  const skip = 'pre, code, .mono, .pl, .log, .dv, .diff, .blame, .commit-subject, .subject, .msg, .commit-msg, .md, textarea, input, script, style, .git-raw, [contenteditable]'
+  const out = []
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    const s = n.nodeValue.trim()
+    if (!s) continue
+    const el = n.parentElement
+    if (!el || el.closest(skip)) continue
+    if (!/^(false|true|null|undefined|NaN|\[object Object\])$/.test(s) && !/undefined|\[object /.test(s)) continue
+    const r = el.getBoundingClientRect(); const cs = getComputedStyle(el)
+    if (!r.width || !r.height || cs.visibility === 'hidden' || el.closest('[hidden], [aria-hidden="true"]')) continue
+    out.push(`"${s.slice(0, 40)}" in ${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}`)
+  }
+  return out
+}
+
+// Round 9i, item 1: every visible graph drawing is the size app.js gives it, as high as its row, its dot inside, and the
+// drawing of one row meets the next with no gap
+export function r9iGraph() {
+  const out = []
+  const svgs = [...document.querySelectorAll('svg.graph')].filter((s) => { const r = s.getBoundingClientRect(); return r.width && r.height && r.bottom > 0 && r.top < innerHeight })
+  const rowOf = (s) => s.closest('.commit-row, .row, .hist-row, [class*="row"]') || s.parentElement
+  for (const s of svgs) {
+    const r = s.getBoundingClientRect(); const wa = +s.getAttribute('width'); const ha = +s.getAttribute('height')
+    if (Math.abs(r.width - wa) > 0.6 || Math.abs(r.height - ha) > 0.6) out.push(`graph ${r.width.toFixed(1)}x${r.height.toFixed(1)}, given ${wa}x${ha}`)
+    const row = rowOf(s).getBoundingClientRect()
+    if (Math.abs(row.height - r.height) > 1.5) out.push(`graph ${r.height.toFixed(1)} high in a ${row.height.toFixed(1)} row`)
+    const dot = [...s.querySelectorAll('circle')].pop()
+    if (!dot) out.push('graph without a dot')
+    else { const d = dot.getBoundingClientRect(); const cx = d.left + d.width / 2; const cy = d.top + d.height / 2; if (!d.width || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) out.push('graph dot outside its box') }
+  }
+  const byParent = new Map()
+  for (const s of svgs) { const p = rowOf(s).parentElement; byParent.set(p, [...(byParent.get(p) || []), s]) }
+  for (const list of byParent.values()) {
+    list.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1].getBoundingClientRect(); const b = list[i].getBoundingClientRect()
+      const ra = rowOf(list[i - 1]).getBoundingClientRect(); const rb = rowOf(list[i]).getBoundingClientRect()
+      if (rb.top - ra.bottom > 1) continue // something stands between the two rows (an open commit)
+      if (b.top - a.bottom > 1) out.push(`graph gap of ${(b.top - a.bottom).toFixed(1)} px between rows`)
+    }
+  }
+  return [...new Set(out)].slice(0, 8)
+}
+
+// Round 9i, item 4: every part of an empty or error block shares one centre line (centred text) or one left edge
+export function r9iAxis() {
+  const out = []
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' }
+  for (const box of document.querySelectorAll('.empty')) {
+    if (!vis(box) || box.closest('[hidden]')) continue
+    const parts = [...box.children].filter(vis)
+    if (parts.length < 2) continue
+    // the line of each part is what is drawn: its text or its own children, not its full width
+    const ink = (e) => {
+      const rg = document.createRange(); rg.selectNodeContents(e); const rs = [...rg.getClientRects()].filter((x) => x.width > 0)
+      if (!rs.length) return e.getBoundingClientRect()
+      const l = Math.min(...rs.map((x) => x.left)); const rr = Math.max(...rs.map((x) => x.right)); return { left: l, right: rr }
+    }
+    const boxes = parts.map((e) => [e, ink(e)])
+    const centres = boxes.map(([, r]) => (r.left + r.right) / 2); const lefts = boxes.map(([, r]) => r.left)
+    const spread = (a) => Math.max(...a) - Math.min(...a)
+    if (spread(centres) > 2 && spread(lefts) > 2) {
+      const name = (box.textContent || '').trim().slice(0, 30)
+      out.push(`"${name}": centres ${centres.map((c) => c.toFixed(0)).join('/')}, lefts ${lefts.map((c) => c.toFixed(0)).join('/')}`)
+    }
+  }
+  return out
+}

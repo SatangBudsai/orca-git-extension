@@ -4088,7 +4088,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
       totals
     ),
     // 0.29.3: a diff over the limit (8 MB) comes cut: said in words above it, not only by the "…" after the counts
-    textCut && h('div', { class: 'dv-cut-note', role: 'note' }, icon('alert', 12), h('span', null, t('This diff is too large to show whole: the end is cut. Open the file to see all of it.'))),
+    ...(textCut ? [h('div', { class: 'dv-cut-note', role: 'note' }, icon('alert', 12), h('span', null, t('This diff is too large to show whole: the end is cut. Open the file to see all of it.')))] : []), // native append: a false would be written as text
     body
   )
   const cell = (ln, side, f) => {
@@ -12348,7 +12348,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
 
   async function showLog(p, j, data) {
     const seq = ++showSeq
-    if (fromTab) setRunTitle(p, j, data)
+    if (fromTab) setRunTitle(p) // round 9i, item 3: the job's head is in the body, the same from both doors
     clearTimeout(timer)
     const target = project || data.project
     Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
@@ -12438,16 +12438,18 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         { class: 'pipe-top' },
       h(
         'div',
-        { class: 'history-bar pipe-crumbs' },
-        !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
-        !fromTab && icon('right', 12),
-        // round 9g, item 1: opened from the tab, the title carries the way back and the job's name ("Pipeline #318 ›
-        // unit tests"); the bar keeps the job's state and its actions, nothing twice
-        !fromTab && h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, p.name),
-        !fromTab && icon('right', 12),
-        pipeBadge(j.state),
-        !fromTab && h('b', null, j.name),
-        live && h('span', { class: 'pl-live' }, h('i'), t('live')),
+        { class: 'history-bar pipe-crumbs pipe-jobhead' },
+        // round 9i, item 3: one head for a job's log from the CI chip and from the Pipelines tab: the way back to the
+        // run, then the job's state and its whole name, then its actions (on a phone on a row of their own)
+        h(
+          'span',
+          { class: 'pj-way' },
+          !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
+          !fromTab && icon('right', 12),
+          h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, t('Pipeline {name}', { name: p.name })),
+          icon('right', 12)
+        ),
+        h('span', { class: 'pj-name' }, pipeBadge(j.state), h('b', { class: 'pj-job', title: j.name }, j.name), live && h('span', { class: 'pl-live' }, h('i'), t('live'))),
         h('span', { class: 'grow' }),
         j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
         false && h('button', { class: 'btn sm', title: t('Jump to the first error line'), onClick: () => pre.querySelector('.pl.bad')?.scrollIntoView({ block: 'center' }) }, icon('alert', 12), errors > 1 ? t('{n} error lines', { n: errors }) : t('{n} error line', { n: errors })),
