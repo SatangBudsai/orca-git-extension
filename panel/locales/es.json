@@ -1694,5 +1694,7 @@
   "Show the changes in {file}": "Ver los cambios de {file}",
   "The AI suggests this": "La IA sugiere esto",
   "1 more approval": "1 aprobación más",
-  "{n} more approvals": "{n} aprobaciones más"
+  "{n} more approvals": "{n} aprobaciones más",
+  "Needs 1 more approval": "Falta 1 aprobación",
+  "Needs {n} more approvals": "Faltan {n} aprobaciones"
 }

@@ -1694,5 +1694,7 @@
   "Show the changes in {file}": "ดูการเปลี่ยนแปลงใน {file}",
   "The AI suggests this": "AI แนะนำตัวเลือกนี้",
   "1 more approval": "อนุมัติอีก 1",
-  "{n} more approvals": "อนุมัติอีก {n}"
+  "{n} more approvals": "อนุมัติอีก {n}",
+  "Needs 1 more approval": "ต้องอนุมัติอีก 1 คน",
+  "Needs {n} more approvals": "ต้องอนุมัติอีก {n} คน"
 }

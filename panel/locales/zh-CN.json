@@ -1694,5 +1694,7 @@
   "Show the changes in {file}": "查看 {file} 的更改",
   "The AI suggests this": "AI 建议这样做",
   "1 more approval": "还需 1 个批准",
-  "{n} more approvals": "还需 {n} 个批准"
+  "{n} more approvals": "还需 {n} 个批准",
+  "Needs 1 more approval": "还需 1 个批准",
+  "Needs {n} more approvals": "还需 {n} 个批准"
 }

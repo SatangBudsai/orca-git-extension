@@ -6,7 +6,7 @@ import { SETS, scanValues } from './ui-values.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9cDialog, r9cRing } from './ui-r9c.mjs'
+import { r9cDialog, r9cRing, r9eFit } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -589,7 +589,8 @@ try {
     let fcN = +(process.env.FC_START || 1)
     const fcKey = []
     const sizeTag = `${VW}x${VH} ${THEME}`
-    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    // CHECKS_ONLY=R9e: a job that guards one rule counts only its own faults (the others are printed as notes)
+    const fail = (m) => (process.env.CHECKS_ONLY && !m.startsWith(process.env.CHECKS_ONLY) ? console.log('NOTE', m) : (checkFails.push(m), console.log('CHECK FAIL', m)))
     const kinds = {} // kind → look → [views]
     const tabRowsSeen = {} // round 9: how the tab rows break → [views]
     const stop = async (view) => {
@@ -644,6 +645,7 @@ try {
         }
         if (pos === 'top') { const sz = await page.evaluate(r9Sizes); for (const [k, m] of Object.entries(sz)) for (const [v, who] of Object.entries(m)) ((sizesSeen[k] ||= {})[v] ||= []).push(view + ': ' + who.slice(0, 3).join(', ')); writeFileSync(path.join(OUT, 'sizes.json'), JSON.stringify(sizesSeen, null, 1)); const sf = r9SizeFaults(sz, await page.evaluate(r9Env)); if (sf.length) fail(`R9-sizes ${sizeTag} · ${view}: ${sf.slice(0, 5).join('; ')}${sf.length > 5 ? ` (+${sf.length - 5})` : ''}`) }
         if (pos === 'top') { const b9 = await page.evaluate(r9Bar); if (b9) { const why = []; if (b9.rows > 1) why.push(`the bar takes ${b9.rows} rows`); if (VW >= 1500 && b9.lost.length) why.push(`words dropped: ${b9.lost.join(', ')}`); if (VW >= 1500 && b9.docked && !b9.author && b9.w > 500) why.push(`Author hidden with details docked (rows ${b9.w} px wide)`); if (why.length) fail(`R9-bar ${sizeTag} · ${view}: ${why.join('; ')}`) } }
+        if (pos === 'top' && VW <= 820) { const fit = await page.evaluate(r9eFit, null); if (fit.length) fail(`R9e-fit ${sizeTag} · ${view}: ${fit.slice(0, 6).join('; ')}`) }
         if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
@@ -1127,6 +1129,15 @@ try {
       await sleep(600); await fakeToast(); await sleep(400)
       const o3 = await overlaps('.mrd-bar'); if (o3) bad.push('merge request bar: ' + o3)
       await dropToast()
+      // round 9e, item 2: on the phone the state, Approve and Merge on the first row, the four actions together on the
+      // second, and the fuller "Needs 1 more approval" there
+      if (touch) {
+        await page.evaluate(() => { const s = document.querySelector('.mrd-scroll, .mrd-body, .sheet-body'); if (s) s.scrollTop = 0 }); await sleep(800)
+        const L = await page.evaluate(() => { const st = document.querySelector('.mrd-bar-state'); if (!st || !st.getClientRects().length) return null; const R = (e) => e.getBoundingClientRect(); const acts = [...document.querySelectorAll('.mrd-bar > .btn')].filter((b) => b.getClientRects().length); return { stB: R(st).bottom, tops: [...new Set(acts.map((b) => Math.round(R(b).top)))], above: acts.filter((b) => R(b).top < R(st).bottom - 1).map((b) => b.textContent.trim()), text: st.querySelector('.mrd-bar-t')?.innerText.trim() } })
+        if (!L) fail(`R9e-bar ${tag}: no state in the merge request bar`)
+        else if (L.tops.length > (VW <= 340 ? 2 : 1) || L.above.length || !/^Needs /.test(L.text)) fail(`R9e-bar ${tag}: actions on ${L.tops.length} rows, beside the state: ${L.above.join(', ') || 'none'}; reason "${L.text}"`)
+        else ok(`R9e-bar ${tag} state row, then the four actions; "${L.text}"`)
+      }
       // item 5: the bar's reason on one line where there is room
       if (!touch) {
         await page.evaluate(() => { const s = document.querySelector('.mrd-scroll, .mrd-body, .sheet-body'); if (s) s.scrollTop = s.scrollHeight }); await sleep(800)
@@ -1190,6 +1201,7 @@ try {
       await until(() => page.$('.op-banner'), 'conflict banner', 8000).catch(() => {})
       await until(async () => (await page.$('.cf-hub .cf-file')) || (await page.evaluate(() => void (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click()), false), 'conflict panel', 10000).catch(() => {})
       await sleep(800)
+      await page.evaluate(`window.__r9eFit = ${r9eFit.toString()}`)
       const L = await page.evaluate(() => {
         const R = (e) => e?.getBoundingClientRect()
         const k = document.querySelector('.cf-all-k'), cur = document.querySelector('.cf-all .cf-cur'), inc = document.querySelector('.cf-all .cf-inc')
@@ -1197,7 +1209,8 @@ try {
         const tops = [...new Set(bs.map((b) => Math.round(R(b).top)))]
         const lh = k ? parseFloat(getComputedStyle(k).lineHeight) || 20 : 0
         const lone = f ? [...f.children].filter((e) => e.getClientRects().length && R(e).bottom <= R(f.querySelector('.cf-name')).top + 1).map((e) => e.className || e.tagName) : []
-        return { lone, k: k && Math.round(R(k).height), lh, curTop: cur && Math.round(R(cur).top), incTop: inc && Math.round(R(inc).top), kBottom: k && Math.round(R(k).bottom), rows: tops.length, perRow: tops.map((t) => bs.filter((b) => Math.round(R(b).top) === t).length), widths: bs.map((b) => Math.round(R(b).width)) }
+        const fit = (typeof window.__r9eFit === 'function' ? window.__r9eFit(document.querySelector('.cf-all')) : null)
+        return { fit, lone, k: k && Math.round(R(k).height), lh, curTop: cur && Math.round(R(cur).top), incTop: inc && Math.round(R(inc).top), kBottom: k && Math.round(R(k).bottom), rows: tops.length, perRow: tops.map((t) => bs.filter((b) => Math.round(R(b).top) === t).length), widths: bs.map((b) => Math.round(R(b).width)) }
       })
       shot && (await page.screenshot({ path: path.join(OUT, `r9cb-conflicts-${tag}.png`) }))
       const bad = []
@@ -1205,7 +1218,9 @@ try {
       else {
         if (L.k > L.lh * 1.5) bad.push(`"Whole merge" wraps (${L.k} px)`)
         if (L.lone.length) bad.push(`something sits alone above the file name (${L.lone})`)
-        if (L.curTop !== L.incTop) bad.push(`the Accept buttons are not side by side (${L.curTop} / ${L.incTop})`)
+        // round 9e, item 1: at 320 they stand one above the other, and their words fit inside
+        if (L.fit && L.fit.length) bad.push(`words wider than the button: ${L.fit.join('; ')}`)
+        if (VW > 360 && L.curTop !== L.incTop) bad.push(`the Accept buttons are not side by side above 360 px (${L.curTop} / ${L.incTop})`)
         if (!(L.curTop > L.kBottom - 2)) bad.push('the Accept buttons are not under the title')
         if (VW >= 380 && L.rows !== 1) bad.push(`a file's actions take ${L.rows} rows at ${VW}`)
         if (VW < 380 && !(L.rows === 2 && L.perRow.every((n) => n === 2))) bad.push(`a file's actions are not two rows of two at ${VW} (${L.perRow})`)

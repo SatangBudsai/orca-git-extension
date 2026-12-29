@@ -6259,12 +6259,18 @@ function mergeReason(reason) {
   return words[reason] || reason
 }
 /** Round 7, item 6: the reason in a few words, for the bottom bar (the whole reason is its tooltip and accessible name). */
+const mergeLongOf = new Map()
 function mergeShort(m) {
   if (m.autoSet) return t('Merges when the pipeline passes')
   if (m.ready) return t('Ready to merge')
   const more = /^Needs approval \((\d+) more\)$/.exec(m.reason || '')
   // round 9d, item 5: few words, one line beside Approve (the whole reason is the tooltip)
-  if (more) return +more[1] === 1 ? t('1 more approval') : t('{n} more approvals', { n: more[1] })
+  if (more) {
+    const short = +more[1] === 1 ? t('1 more approval') : t('{n} more approvals', { n: more[1] })
+    // round 9e: the phone has room for the fuller words (the bar shows them there)
+    mergeLongOf.set(short, +more[1] === 1 ? t('Needs 1 more approval') : t('Needs {n} more approvals', { n: more[1] }))
+    return short
+  }
   const words = {
     'Mark it as ready first: it is a draft': t('Still a draft'),
     'Needs approval': t('Needs approval'),
@@ -11604,7 +11610,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
         const last = rows.filter((row) => full(row)).slice(-1)[0]
         const text = last ? full(last) : ''
         const short = last?.dataset.short || text
-        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, short), h('span', { class: 'sr-only' }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
+        state.append(h('span', { class: 'mrd-bar-t ellipsis', title: text, 'aria-hidden': 'true' }, mergeLongOf.has(short) ? [h('span', { class: 'mrd-long' }, mergeLongOf.get(short)), h('span', { class: 'mrd-short' }, short)] : short), h('span', { class: 'sr-only' }, text), ...btns.map((b) => h('button', { class: 'btn' + (b.classList.contains('primary') ? ' primary' : ''), disabled: b.disabled, title: b.title || null, onClick: () => b.click() }, b.textContent.trim())))
       }
       if (!show) clear(state)
       state.hidden = !show

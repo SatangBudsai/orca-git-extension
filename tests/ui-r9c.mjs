@@ -123,7 +123,39 @@ export function r9cDialog({ touch, cancelWords }) {
   const sizes = [...new Set(tf.map((e) => getComputedStyle(e).fontSize))]
   if (sizes.length > 1) bad.push(`7 text fields in ${sizes.join(' and ')}: ${tf.map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 5).join('; ')}`)
   if (touch && tf.some((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5)) bad.push(`7 a text field under 16 px on touch (iOS zooms in): ${tf.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 15.5).map((e) => `${name(e)} ${getComputedStyle(e).fontSize}`).slice(0, 4).join('; ')}`)
+  // 10 (round 9e): no button's words wider than its inner box
+  const over = r9eFit(box)
+  if (over.length) bad.push(`10 words wider than the button: ${over.slice(0, 4).join('; ')}`)
   return bad
+}
+
+// round 9e: a visible button whose words run past its inner box (its padding), unless they end with … on purpose.
+// Self-contained: it runs in the page.
+export function r9eFit(root) {
+  const out = []
+  for (const b of (root || document).querySelectorAll('button, .btn, [role=button], [role=tab]')) {
+    if (!b.getClientRects().length || b.closest('[hidden], .sr-only')) continue
+    const cs = getComputedStyle(b), r = b.getBoundingClientRect()
+    if (r.width < 8 || cs.visibility === 'hidden') continue
+    // only a box you can see has an inside: a border or a fill (a link-style button has none)
+    const fill = !/rgba\(\d+, \d+, \d+, 0\)|transparent/.test(cs.backgroundColor)
+    if (!fill && !(parseFloat(cs.borderLeftWidth) > 0 && cs.borderLeftStyle !== 'none' && !/rgba\(\d+, \d+, \d+, 0\)|transparent/.test(cs.borderLeftColor))) continue
+    const inL = r.left + parseFloat(cs.borderLeftWidth) + Math.max(0, parseFloat(cs.paddingLeft) - 2)
+    const inR = r.right - parseFloat(cs.borderRightWidth) - Math.max(0, parseFloat(cs.paddingRight) - 2)
+    const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
+    let n, bad = false
+    while ((n = w.nextNode()) && !bad) {
+      if (!n.textContent.trim()) continue
+      const el = n.parentElement, ecs = getComputedStyle(el)
+      let clip = false; for (let p = el; p && p !== b; p = p.parentElement) if (getComputedStyle(p).overflow !== 'visible') { clip = true; break }
+      if (clip) continue
+      if (ecs.textOverflow === 'ellipsis' || el.closest('.ellipsis') || ecs.display === 'none' || ecs.visibility === 'hidden') continue
+      const rg = document.createRange(); rg.selectNodeContents(n)
+      for (const q of rg.getClientRects()) if (q.width && (q.left < inL - 0.5 || q.right > inR + 0.5)) { bad = true; break }
+    }
+    if (bad) out.push(`"${(b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28)}" ${Math.round(r.width)} px`)
+  }
+  return out
 }
 
 // 3: the focus ring of the focused element is drawn whole: its outline (width + offset) fits inside every ancestor that

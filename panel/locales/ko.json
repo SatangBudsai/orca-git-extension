@@ -1694,5 +1694,7 @@
   "Show the changes in {file}": "{file}의 변경 보기",
   "The AI suggests this": "AI가 추천합니다",
   "1 more approval": "승인 1개 더",
-  "{n} more approvals": "승인 {n}개 더"
+  "{n} more approvals": "승인 {n}개 더",
+  "Needs 1 more approval": "승인 1개 더 필요",
+  "Needs {n} more approvals": "승인 {n}개 더 필요"
 }

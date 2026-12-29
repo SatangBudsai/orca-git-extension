@@ -1694,5 +1694,7 @@
   "Show the changes in {file}": "{file} の変更を表示",
   "The AI suggests this": "AI のおすすめ",
   "1 more approval": "あと 1 件の承認",
-  "{n} more approvals": "あと {n} 件の承認"
+  "{n} more approvals": "あと {n} 件の承認",
+  "Needs 1 more approval": "承認があと 1 件必要",
+  "Needs {n} more approvals": "承認があと {n} 件必要"
 }
