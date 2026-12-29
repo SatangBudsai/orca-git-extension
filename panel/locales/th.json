@@ -1734,5 +1734,6 @@
   "wiki": "วิกิ",
   "not signed in, or the login expired": "ยังไม่ได้ลงชื่อเข้าใช้ หรือการลงชื่อหมดอายุ",
   "cannot be reached": "ติดต่อไม่ได้",
-  "Git's message": "ข้อความจาก Git"
+  "Git's message": "ข้อความจาก Git",
+  "Lines": "บรรทัด"
 }

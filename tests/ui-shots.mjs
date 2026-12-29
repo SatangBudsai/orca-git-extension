@@ -1285,6 +1285,7 @@ try {
     for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
       if (tab === 'Repo Overview') await page.evaluate(() => document.querySelector('.tab-repos')?.click()); else await clickTab(tab).catch(() => {})
       await sleep(900); await look(tab)
+      if (/^(Repo Overview|MR \/ PR|Graph)$/.test(tab)) await page.screenshot({ path: path.join(OUT, `r9h-7-${tab.replace(/\W+/g, '')}-${VW}x${VH}-${THEME}.png`) })
     }
     await clickTab('Graph'); await sleep(500)
     await page.evaluate(() => document.querySelector('#main .commit-row[data-hash]')?.click()); await sleep(900); await look('commit sheet')
@@ -1333,6 +1334,7 @@ try {
         await clickTab(tab).catch(() => {}); await sleep(700)
         if (tab === 'Commit') await page.evaluate(() => document.querySelector('#changes .item, .changes-list .item')?.click()).catch(() => {})
         for (const x of await probe()) { seen++; if (!x.startsWith('ok ')) faults.push(`${theme} ${tab}: ${x}`) }
+        if (/^(MR \/ PR|Commit|Pipelines)$/.test(tab)) await page.screenshot({ path: path.join(OUT, `r9h-2-${tab.replace(/\W+/g, '')}-${VW}x${VH}-${theme}.png`) })
       }
     }
     if (faults.length) fail(`R9h-2 ${VW}x${VH}: ${faults.length} of ${seen} choices do not show themselves: ${[...new Set(faults)].slice(0, 20).join('; ')}`)
@@ -1413,6 +1415,7 @@ try {
       await tabTo(() => !!document.activeElement?.closest?.('.item[data-path="kb-one.txt"]'), 'the kb-one.txt row')
       await tabTo(isBtn('/^Stage kb-one\\.txt$/'), 'Stage kb-one.txt', 12)
       await key('Enter'); await settleK()
+      await page.screenshot({ path: path.join(OUT, `r9h-1-after-stage-${VW}x${VH}-${THEME}.png`) })
       if (!T('diff', '--cached', '--name-only').includes('kb-one.txt')) lost.push('stage one file and commit: kb-one.txt not staged')
       await tabTo(() => document.activeElement?.matches?.('textarea'), 'the message box')
       await page.keyboard.type('kb: one file')
@@ -1470,6 +1473,7 @@ try {
     await run('find why a pipeline failed', async () => {
       await goTab('pipelines')
       await tabTo(() => !!document.activeElement?.closest?.('.pipe-row, .item'), 'a run row')
+      await page.screenshot({ path: path.join(OUT, `r9h-1-row-focus-${VW}x${VH}-${THEME}.png`) })
       await key('Enter'); await settleK(1200)
     })
     await run('review a file in an MR', async () => {

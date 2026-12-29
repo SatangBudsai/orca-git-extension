@@ -1420,7 +1420,8 @@ try {
     await until(() => f2.page.$$eval('#main .pipe-row', (r) => r.length === 2), 'two rows')
     // a branchless run: the tab gets its commit, and a tab from it loads
     await f2.page.evaluate(() => document.querySelectorAll('#main .pipe-row')[1].click())
-    await until(() => body(f2.page).then((t) => t.includes('#11') && t.includes('lint')), 'branchless run')
+    // round 9g: the run's number is in the sheet's title only
+    await until(() => f2.page.evaluate(() => document.querySelector('.sheet')?.innerText || '').then((t) => t.includes('#11') && t.includes('lint')), 'branchless run')
     const dn = () => f2.calls.filter((c) => c.n === 'tab.detach').length
     let n0 = dn()
     await f2.page.click('.sheet .detach-btn')

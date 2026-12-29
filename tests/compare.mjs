@@ -4639,7 +4639,8 @@ try {
     await until(() => shows(job, 'Job 1'), 'preview of jobs')
     check(await locked(job) && await locked('.sheet .history-bar .btn'), 'preview locks jobs and retry')
     gates.pipelines.release()
-    await until(() => shows('.sheet .history-bar', 'Run 2'), 'fresh list with older jobs')
+    // round 9g: a run opened from the tab names itself once, in the sheet's title
+    await until(() => shows('.sheet', 'Run 2'), 'fresh list with older jobs')
     check(await locked(job), 'fresh list alone cannot unlock older jobs')
     gates.pipelineJobs.release()
     await until(() => shows(job, 'Job 2'), 'fresh jobs')

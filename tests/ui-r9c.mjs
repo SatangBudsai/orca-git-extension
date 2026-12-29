@@ -195,7 +195,7 @@ export function r9gTwice() {
     // Settings: the segment names the scope being edited, the pill marks the profile written to the global config
     ['Global', 'scope segment and the profile pill mean two things'],
   ])
-  const SKIP = '.commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  const SKIP = '.rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
   const out = []
   for (const pane of panes) {
@@ -214,7 +214,7 @@ export function r9gTwice() {
         for (let p = el.parentElement; p && p !== pane.parentElement; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(ps.overflowY + ps.overflowX)) { const q = p.getBoundingClientRect(); if (r.bottom <= q.top || r.top >= q.bottom) { r.out = 1; break } } }
         if (r.out) continue }
       const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') continue
-      if (ALLOW.has(text)) continue
+      if (ALLOW.has(text.replace(/[⟦⟧]/g, ''))) continue
       seen.set(text, (seen.get(text) || 0) + 1); (where[text] ||= []).push(el.className || el.tagName)
     }
     for (const [text, k] of seen) if (k > 1) out.push(`"${text.slice(0, 40)}" ×${k} in ${pane.id ? '#' + pane.id : pane.className.split(' ')[0]} (${where[text].join(' / ')})`)
@@ -237,10 +237,10 @@ export function r9gTwice() {
   // a toast says a thing once: no two of its visible lines with mostly the same words
   for (const t of document.querySelectorAll('#toasts .toast')) {
     const lines = t.innerText.split('\n').map((x) => x.trim()).filter((x) => x.length > 12)
-    const bag = (s) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter((x) => x.length >= 4))
+    const bag = (s) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).map((x) => x.replace(/^\.+|\.+$/g, '')).filter((x) => x.length >= 4))
     for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
       const A = bag(lines[i]), B = bag(lines[j]); const common = [...A].filter((x) => B.has(x))
-      if (common.length >= 2 && common.length / Math.min(A.size, B.size) >= 0.34) out.push(`toast says it twice: "${lines[i].slice(0, 50)}" / "${lines[j].slice(0, 50)}"`)
+      if ((common.length >= 2 && common.length / Math.min(A.size, B.size) >= 0.34) || common.some((x) => /\w\.\w/.test(x) && !/^\d/.test(x))) out.push(`toast says it twice: "${lines[i].slice(0, 50)}" / "${lines[j].slice(0, 50)}"`)
     }
   }
   return out

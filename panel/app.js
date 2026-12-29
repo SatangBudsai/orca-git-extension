@@ -11686,9 +11686,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // Bitbucket has no assignees
       it.provider !== 'bitbucket' && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Assignees')), d.assignees.length ? d.assignees.map((a) => person(a)) : h('div', { class: 'dim' }, t('None'))),
       d.labels.length > 0 && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Labels')), h('div', { class: 'mrd-labels' }, d.labels.map((l) => h('span', { class: 'pill role' }, l)))),
-      // the number of files is on the Changes tab; the lines added and removed are nowhere else
+      // the number of files is on the Changes tab; the lines added and removed under their own name (round 9h, item 8: not a second "Changes")
       d.stats.add != null &&
-        h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Changes')), h('div', { class: 'mono' }, d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
+        h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Lines')), h('div', { class: 'mono' }, d.stats.add != null && [h('span', { class: 'a' }, `+${d.stats.add}`), ' ', h('span', { class: 'd' }, `−${d.stats.del}`)]))
     )
     return h('div', { class: 'mrd-overview' }, left, side, activity)
   }
@@ -11843,7 +11843,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
       const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
       const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
-      const show = btns.length > 0 && !inView
+      // round 9h, item 8: the bar copies the buttons only while none of the box's own buttons is on screen (never both)
+      const bottom = Math.min(sr.bottom, br.top)
+      const anySeen = btns.some((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > sr.top + 4 && r.top < bottom - 4 })
+      const show = btns.length > 0 && !inView && !anySeen
       if (show && !state.childNodes.length) {
         const full = (row) => [...row.querySelectorAll('.mrw-merge-body > div:first-child, .grow')].slice(0, 1).map((n) => n.textContent.replace(/\s+/g, ' ').trim())[0] || [...row.childNodes].filter((n) => n.nodeName !== 'BUTTON' && !n.querySelector?.('button')).map((n) => n.textContent.trim()).filter(Boolean).join(' ')
         const last = rows.filter((row) => full(row)).slice(-1)[0]
