@@ -215,6 +215,10 @@ try {
             { body: 'Tests pass locally; waiting for the pipeline.', author: { username: 'mali' }, created_at: iso(3300) },
             { body: 'Looks good to me after the last change.', author: { username: 'kit' }, created_at: iso(2400) }
           ])
+        // round 9d: the request's changes (the AI review and the Changes tab read them)
+        const fakeChanges = [{ old_path: 'src/search/facets.ts', new_path: 'src/search/facets.ts', diff: '@@ -1,3 +1,4 @@\n export const facets = [\n-  "brand",\n+  "brand",\n+  "price",\n ]\n' }]
+        if (sub === '/changes') return send({ ...mrJson(m), description: 'Filters', changes: fakeChanges, overflow: false, diff_refs: { head_sha: head } })
+        if (sub === '/diffs') return send(fakeChanges)
         if (sub === '/commits')
           return send([
             { id: head, title: 'feat(search): keep the chosen filters in the URL', author_name: 'Mali K.', created_at: iso(5400) },
@@ -1356,13 +1360,13 @@ try {
       await settle(); await closeSheets(); await restore()
       if (await prep().then(() => true, async (e) => (console.log('SCENE note', name, e.message), await page.screenshot({ path: path.join(OUT, `scene-fail-${slug(name)}.png`) }), false))) {
         const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
-        console.log('SCENE', name, labels.length, 'buttons')
+        console.log('SCENE', name, labels.length, 'buttons', process.env.SCENE ? JSON.stringify(labels) : '')
         for (const w of [...new Set(labels)]) {
           if (SKIP.test(w) && !(opts.allow && opts.allow.test(w))) continue
           await settle(); await closeSheets(); await restore()
           if (!(await prep().then(() => true, () => false))) continue
           const okp = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return true }, scope, w)
-          if (!okp) continue
+          if (!okp) { process.env.SCENE && console.log('SCENE note', name, 'not found again:', w); continue }
           await sleep(400)
           await until(() => page.evaluate(() => !!document.querySelector('.overlay, .menu')), 'opened', 3000).catch(() => {})
           await sleep(300)
@@ -1395,7 +1399,7 @@ try {
     await one('Commit with nothing staged', async () => { git('reset', '-q'); await tabGo('Commit')(); await page.click('.commit-box textarea'); await page.keyboard.type('a message'); await page.evaluate(() => document.querySelector('.commit-box .split-caret, .commit-box .btn-caret, .commit-box button[aria-haspopup]')?.click()); await sleep(400); await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((b) => /staged/i.test(b.textContent))?.click()) })
     // a second worktree with changes of its own: removing it asks; switching to its branch says where it is open
     const wtDir = path.join(path.dirname(repo), 'r9c-worktree')
-    await one('Remove a worktree with changes', async () => { git('worktree', 'add', '-q', '-b', 'r9c-wt', wtDir); writeFileSync(path.join(wtDir, 'half-done.txt'), 'not yet\n'); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await tabGo('Worktrees')(); await sleep(1500); await page.evaluate(() => { const card = [...document.querySelectorAll('[data-wt]')].find((c) => c.dataset.wt.replace(/\\/g, '/').endsWith('r9c-worktree')); const b = card && [...card.querySelectorAll('button')].find((x) => /^Remove/.test((x.getAttribute('aria-label') || x.title || x.textContent).trim())); b?.click() }) })
+    await one('Remove a worktree with changes', async () => { git('worktree', 'add', '-q', '-b', 'r9c-wt', wtDir); writeFileSync(path.join(wtDir, 'half-done.txt'), 'not yet\n'); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await tabGo('Worktrees')(); await sleep(1500); await page.evaluate(() => { const card = [...document.querySelectorAll('[data-wt]')].find((c) => c.dataset.wt.replace(/\\/g, '/').endsWith('r9c-worktree')); const b = card && ([...card.querySelectorAll('button')].find((x) => /^Remove/.test((x.getAttribute('aria-label') || x.title || x.textContent).trim())) || [...card.querySelectorAll('button')].at(-1)); b?.click() }); await sleep(500); await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((x) => /^Remove/.test(x.textContent.trim()))?.click()) })
     await one('Switch to a branch open in another worktree', async () => { await palette(); await page.keyboard.type('Switch branch'); await sleep(300); await page.keyboard.press('Enter'); await sleep(700); await page.evaluate(() => [...document.querySelectorAll('.combo-list [role=option], .combo-list .combo-item, .menu button')].find((x) => /r9c-wt/.test(x.textContent))?.click()) })
     try { git('worktree', 'remove', '--force', wtDir); git('branch', '-q', '-D', 'r9c-wt') } catch {}
     // a running pipeline: Cancel pipeline
@@ -1419,8 +1423,8 @@ try {
     }
     for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answer) + '))\n')
     // a merge under way (shared-ui): its banner, the conflicts view and the resolver; last, as it leaves this repository
-    await crawlButtons('Merge under way', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await until(async () => (await page.$('.cf-hub')) || (await page.evaluate(() => void (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click()), false), 'conflicts', 8000) }, '.op-banner, .cf-hub', { allow: /^Abort|^Resolve|^Accept|^Keep/ })
-    await crawlButtons('Resolver', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await page.evaluate(() => (document.querySelector('.op-banner .btn.primary'))?.click()); await until(() => page.$('.cf-file .cf-name'), 'conflicts', 8000); await page.evaluate(() => document.querySelector('.cf-file .cf-name')?.click()); await sleep(1500) }, '.sheet:last-of-type', { allow: /^Save|^Mark|^Accept|^Keep/ })
+    await crawlButtons('Resolver', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await page.evaluate(() => (document.querySelector('.op-banner .btn.primary'))?.click()); await until(() => page.$('.cf-file .cf-name'), 'conflicts', 8000); await page.evaluate(() => document.querySelector('.cf-file .cf-name')?.click()); await sleep(1500) }, '.sheet:last-of-type', { allow: /^Save|^Mark|^AI merges/ })
+    await crawlButtons('Merge under way', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await until(async () => (await page.$('.cf-hub')) || (await page.evaluate(() => void (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click()), false), 'conflicts', 8000) }, '.op-banner, .sheet:last-of-type', { allow: /^Abort|^AI merges|^Let AI|^Resolve$/ })
     await settle(); await closeSheets()
     // what the code can open, by its title, against what the run opened
     const src = readFileSync(path.join(PLUGIN, 'panel', 'app.js'), 'utf8')
