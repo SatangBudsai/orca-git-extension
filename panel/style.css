@@ -3257,3 +3257,5 @@ body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, 
 .git-raw { margin-top: 4px; font-size: var(--text-xs); color: var(--text-muted); }
 .git-raw summary { cursor: pointer; }
 .git-raw pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
+.setup-card .row { flex-wrap: wrap; row-gap: 4px; }
+.setup-card .row > .grow { min-width: 0; overflow-wrap: anywhere; }

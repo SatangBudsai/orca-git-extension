@@ -1067,18 +1067,19 @@ function loginHelp(msg) {
 }
 // Round 9h, item 4: every failing server once: its line and its own "Open …" link, the repository's own server first;
 // then how to sign in again (once, when a login was refused) and one Try again
-const hostOfError = (msg) => (String(msg).match(/^(\S+?)(?::| refused| is | did | could| answered| returned| timed)/) || String(msg).match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i) || [])[1] || ''
+// the server an error is about: the first word that looks like a host name (with a dot, maybe a port)
+const hostOfError = (msg) => (String(msg).match(/\b((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d+)?)\b/i) || [])[1] || ''
 function serverProblems(errors, ownHost, retry) {
   const own = String(ownHost || '').toLowerCase()
   const list = [...new Set(errors || [])].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
-  const refused = list.some((e) => /refused the saved Git login/.test(e))
+  const refused = list.some((e) => /refused the saved Git login|no saved Git login/.test(e))
   return h('div', { class: 'srv-problems' },
     h('ul', { class: 'srv-list' }, list.map((e) => {
       const host = hostOfError(e)
       return h('li', { class: 'srv-line' },
         h('span', { class: 'srv-what' }, e),
         // the phone: the server and what is wrong in a few words (the whole text in its title)
-        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', /refused the saved Git login/.test(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
+        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', /refused the saved Git login|no saved Git login/.test(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
         host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
     })),
     refused && h('div', { class: 'dim srv-how' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')),
@@ -5487,17 +5488,22 @@ const KB_LAYER = '.overlay, .sheet, .menu'
 function kbTabbables(scope) {
   return [...scope.querySelectorAll('button, a[href], input, textarea, select, [tabindex]')].filter((x) => x.tabIndex >= 0 && !x.disabled && kbVisible(x) && !x.closest('[inert], [aria-hidden="true"]'))
 }
-function kbRestore() {
+function kbRestore(late) {
   const k = kbLast
   const a = document.activeElement
   if (a && a !== document.body && !a.disabled && a.isConnected) return
-  // an open menu owns the focus (it closes when the focus leaves it)
-  if (document.querySelector('.menu')) return
-  if (k?.pane && !k.pane.isConnected && kbOutside?.isConnected && kbVisible(kbOutside)) return kbOutside.focus()
+  // an open menu or dialog owns the focus; a dialog that closed gives it back to its opener itself (focusOpener)
+  if ([...document.querySelectorAll('.menu, .overlay')].some(kbVisible)) return
+  // a dialog, sheet, palette or popover that closed gives the focus back itself (focusOpener, within 450 ms): only if it
+  // has not after half a second, the focus goes to the view
+  if (!late && ((k?.pane && !k.pane.isConnected && k.pane.matches?.('.overlay .dialog, .dialog, .sheet')) || (k?.layer && !k.layer.isConnected))) {
+    if (!kbRestore.late) kbRestore.late = setTimeout(() => ((kbRestore.late = 0), kbRestore(true)), 500)
+    return
+  }
   if (!k) return
   const rowsOf = (scope) => [...scope.querySelectorAll(KB_ROWS)].filter(kbVisible)
   // a pane drawn anew (the view redrawn) is found again by its id: the focus stays in the view it was in
-  const scope = k.pane && k.pane.isConnected ? k.pane : (k.paneId && document.getElementById(k.paneId)) || document
+  const scope = k.pane && k.pane.isConnected ? k.pane : (k.paneId && document.getElementById(k.paneId)) || (late && document.getElementById('main')) || document
   let rows = rowsOf(scope)
   if (k.list) { try { const l = scope.querySelector(k.list); if (l) rows = [...l.querySelectorAll(KB_ROWS)].filter(kbVisible) } catch {} }
   const same = rows.find((r) => (r.getAttribute('data-path') ? `${r.getAttribute('data-path')}|${r.getAttribute('data-staged')}` : r.title || r.textContent.slice(0, 80)) === k.id)
@@ -5533,6 +5539,8 @@ function holdChoiceWidths(root) {
 }
 function kbInstall() {
   if (window.__kbInstalled) return
+  // for the tests: what the focus keeper knows
+  window.__kbState = () => ({ last: kbLast && { id: kbLast.id, pane: kbLast.pane?.className || kbLast.pane?.tagName, paneOn: !!kbLast.pane?.isConnected, paneId: kbLast.paneId, layer: kbLast.layer?.className || null, layerOn: !!kbLast.layer?.isConnected }, layers: [...document.querySelectorAll('.menu, .overlay')].filter(kbVisible).map((x) => x.className) })
   window.__kbInstalled = true
   const mark = (root) => {
     for (const r of root.querySelectorAll ? root.querySelectorAll(KB_ROWS) : []) {
@@ -5572,7 +5580,7 @@ function kbInstall() {
     const rv = e.target?.dataset?.kbRove ? e.target : null
     if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
     if (e.target && e.target !== document.body && !e.target.closest(KB_LAYER)) kbOutside = e.target
-    if (e.target && e.target !== document.body) kbLast = kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }
+    if (e.target && e.target !== document.body) kbLast = Object.assign(kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }, { layer: e.target.closest('[role=dialog], [role=listbox], [aria-modal], .overlay, .menu, .pal, .palette, .combo-list, .popover') })
   })
   document.addEventListener('keydown', (e) => {
     // Tab past the last control wraps to the first (in an open dialog, inside it), as VS Code does: never out to <body>

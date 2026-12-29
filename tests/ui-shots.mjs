@@ -1368,6 +1368,7 @@ try {
       // a redraw may hold the focus for a frame or two: judge where it lands (at most 1.5 s), not the frame in between
       let w = await where()
       for (let i = 0; w.bad === 'on <body>' && i < 15; i++) { await sleep(100); w = await where() }
+      if (w.bad && process.env.KBDEBUG) console.log('KBSTATE', task, k, JSON.stringify(await page.evaluate(() => window.__kbState?.())))
       if (w.bad) lost.push(`${task}: after ${shift ? 'Shift+' : ''}${k} ${w.bad}${w.name ? ' (' + w.name + ')' : ''} [${trail.slice(-3).join(' > ')}]`)
       trail.push(w.name || w.bad)
       return w

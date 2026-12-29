@@ -214,6 +214,8 @@ export function r9gTwice() {
         for (let p = el.parentElement; p && p !== pane.parentElement; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(ps.overflowY + ps.overflowX)) { const q = p.getBoundingClientRect(); if (r.bottom <= q.top || r.top >= q.bottom) { r.out = 1; break } } }
         if (r.out) continue }
       const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') continue
+      // covered (a sticky bar over it): not seen
+      { const r = el.getBoundingClientRect(); const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1); const top = document.elementFromPoint(x, y); if (top && top !== el && !el.contains(top) && !top.contains(el)) continue }
       if (ALLOW.has(text.replace(/[⟦⟧]/g, ''))) continue
       seen.set(text, (seen.get(text) || 0) + 1); (where[text] ||= []).push(el.className || el.tagName)
     }
