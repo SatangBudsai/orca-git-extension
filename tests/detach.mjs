@@ -1320,15 +1320,14 @@ try {
     await until(() => full.page.$('#main .pipe-row'), 'pipelines tab rows')
     await full.page.click('#main .pipe-row')
     await until(() => body(full.page).then((t) => t.includes('build') && t.includes('lint')), 'run open')
-    await clickIn(full.page, '.sheet .crumb', 'Pipelines')
-    await until(() => full.page.$('.sheet .pipe-list .pipe-row'), 'list of main')
-    ok(await visible(full.page, '.sheet .detach-btn'), 'the pipelines sheet of branch main shows Detach in the full tab (R11)')
+    // round 9f: a run opened from the tab is the sheet (the list is the tab's own): Detach sends that run
+    ok(await visible(full.page, '.sheet .detach-btn'), 'a run of branch main shows Detach in the full tab (R11)')
     const d0 = full.calls.filter((c) => c.n === 'tab.detach').length
     await full.page.click('.sheet .detach-btn').catch(() => {})
     await until(() => full.calls.filter((c) => c.n === 'tab.detach').length > d0, 'detach sent', 4000)
     await until(async () => !(await full.page.$('.sheet')), 'the sheet closes', 4000)
     const sentL = full.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
-    ok(sentL?.label === 'Pipelines main' && sentL.sheet.kind === 'pipelines' && sentL.sheet.branch === 'main' && sentL.sheet.pipelineId == null && sentL.sheet.project?.path === 'g/p' && !(await full.page.$('.sheet')) && !!(await full.page.$('#main .pipe-row')), 'Detach sends "Pipelines main" and the sheet closes, leaving the Pipelines tab (R11-S1)', JSON.stringify(sentL))
+    ok(sentL?.label === 'Pipelines main' && sentL.sheet.kind === 'pipelines' && sentL.sheet.branch === 'main' && sentL.sheet.pipelineId == 7 && sentL.sheet.project?.path === 'g/p' && !(await full.page.$('.sheet')) && !!(await full.page.$('#main .pipe-row')), 'Detach sends "Pipelines main" and the sheet closes, leaving the Pipelines tab (R11-S1)', JSON.stringify(sentL))
 
     // R15-S1: Detach while a job's log is open
     await full.page.click('#main .pipe-row')
@@ -1437,9 +1436,7 @@ try {
     await f2.page.click('#main .pipe-row')
     await until(() => body(f2.page).then((t) => t.includes('lint')), 'run 7')
     projNow = { provider: 'github', host: 'github.example', path: 'o/r' }
-    await clickIn(f2.page, '.sheet .crumb', 'Pipelines')
-    await until(() => f2.page.$('.sheet .pipe-list .pipe-row'), 'refreshed list')
-    await f2.page.click('.sheet .pipe-list .pipe-row')
+    await f2.page.$eval('#toolbar [data-op="refresh"]', (b) => b.click()) // round 9f: no list behind the run; Refresh reads it again
     await until(() => body(f2.page).then((t) => t.includes('lint')), 'run 7 of project B')
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')
@@ -1447,20 +1444,23 @@ try {
     const sentP = f2.calls.filter((c) => c.n === 'tab.detach').at(-1)?.input
     ok(sentP?.sheet?.project?.path === 'o/r' && sentP.sheet.pipelineId == 7, 'after a refresh against another project, Detach sends the project of the view on screen', JSON.stringify(sentP?.sheet))
     projNow = PROJ
+    // round 9f: Refresh re-read the tab's list too; read it again from the project put back
+    await f2.page.evaluate(() => document.querySelector('.sheet .sheet-close')?.click())
+    await f2.page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
+    await sleep(1500)
     // a Detach answered late does not close the run opened meanwhile
     await until(() => clickIn(f2.page, '#tabs .tab', 'Pipelines'), 'Pipelines tab 4')
     await until(() => f2.page.$('#main .pipe-row'), 'rows 4')
     await f2.page.click('#main .pipe-row')
     await until(() => body(f2.page).then((t) => t.includes('lint')), 'run 7 again')
-    await clickIn(f2.page, '.sheet .crumb', 'Pipelines')
-    await until(() => f2.page.$('.sheet .pipe-list .pipe-row'), 'list for late detach')
+    // round 9f: the run is the sheet; a job's log opened meanwhile is the view the late answer must leave alone
     f2.slow.set('tab.detach', 1500)
     await f2.page.click('.sheet .detach-btn')
     await sleep(100)
-    await f2.page.click('.sheet .pipe-list .pipe-row')
+    await clickIn(f2.page, '.sheet .pipe-job', 'build')
     await sleep(2200)
     f2.slow.delete('tab.detach')
-    ok(!!(await f2.page.$('.sheet')) && (await body(f2.page)).includes('lint'), 'a Detach answered late leaves the run opened meanwhile on screen')
+    ok(!!(await f2.page.$('.sheet')) && (await body(f2.page)).includes('log of job 9'), 'a Detach answered late leaves the log opened meanwhile on screen')
     await f2.page.evaluate(() => document.querySelector('.sheet .sheet-close')?.click())
     // Detach while the list is still loading: the tab is opened all the same
     holdList = 1500
@@ -1468,7 +1468,6 @@ try {
     await until(() => f2.page.$('#main .pipe-row'), 'rows 5', 6000)
     await f2.page.click('#main .pipe-row')
     await until(() => body(f2.page).then((t) => t.includes('lint')), 'run 7 once more')
-    await clickIn(f2.page, '.sheet .crumb', 'Pipelines')
     await sleep(100)
     n0 = dn()
     await f2.page.click('.sheet .detach-btn')

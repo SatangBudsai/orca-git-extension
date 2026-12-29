@@ -11907,6 +11907,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       }
       if (!alive() || seq !== showSeq) return
       if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project }, jobsAsked)
+      // round 9f: a run opened from the tab has no list behind it: it says the run is gone (not another run)
+      if (fromTab) return append(clear(body), [h('div', { class: 'empty pipe-gone' }, icon('alert', 28), h('div', null, notLoadedText('pipeline')))])
     }
     // the chip pressed over the tab: straight to the run whose state it shows (the newest for its commit)
     if (fromTab && data.items.length) return showPipeline(data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || (sha && data.items.find((x) => x.sha && (x.sha.startsWith(sha) || sha.startsWith(x.sha)))) || data.items[0], data)

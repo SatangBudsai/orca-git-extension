@@ -4632,8 +4632,9 @@ try {
     await until(() => pipes.pipelines.length === 1 && pipes.pipelineJobs.length === 1, 'run and jobs started ahead')
     await sleep(1150)
     await click(run)
-    await until(async () => pipes.pipelines.length === 2 && pipes.pipelineJobs.length === 2 && await shows('.sheet .pipe-row', 'Run 1'), 'preview of pipeline list')
-    check(await locked('.sheet .pipe-row') && await locked('.sheet .history-bar .btn'), 'list preview locks run selection and actions')
+    // round 9f: a run opened from the tab's list shows no second list, not even as a preview
+    await until(() => pipes.pipelines.length === 2 && pipes.pipelineJobs.length === 2, 'run and jobs read')
+    check(!(await page.$('.sheet .pipe-row')), 'a run opened from the tab shows no second list')
     aheadJobs.release()
     await until(() => shows(job, 'Job 1'), 'preview of jobs')
     check(await locked(job) && await locked('.sheet .history-bar .btn'), 'preview locks jobs and retry')
@@ -4665,9 +4666,8 @@ try {
     await press(job)
     await until(() => pipes.jobLog.length === 3, 'log ahead for second project')
     current = project('group/three')
-    await click('.sheet .crumb')
-    await until(() => shows('.sheet .pipe-row', current.path), 'same run in refreshed list')
-    await click('.sheet .pipe-row')
+    // round 9f: the run has no list behind it; Refresh reads it again from the project now
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => shows(job, 'Job 5'), 'third project jobs')
     await click(job)
     await until(() => shows('.sheet .pl', 'Log 4'), 'third project reads its own log')
@@ -4691,12 +4691,10 @@ try {
     await startPreview()
     await until(async () => await shows(job, 'Job 1') && await locked(job), 'run preview before going back')
     current = project('group/four')
-    await click('.sheet .crumb')
-    await until(() => shows('.sheet .pipe-row', current.path), 'breadcrumb shows the new project list')
+    // round 9f: no list to go back to: Refresh during the preview reads the run again from the new project
+    await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     gates.pipelines.release()
     await finishReads()
-    check(!await page.$(job) && !await locked('.sheet .pipe-row'), 'late original list cannot reopen the previewed run')
-    await click('.sheet .pipe-row')
     await until(() => shows(job, 'Job 3'), 'same id opened from the new project')
     check(!await locked(job) && eq(pipes.pipelineJobs, [project('group/three'), project('group/three'), current]), 'only the new project supplies actionable jobs')
     await closeSheetsAll()
@@ -4707,10 +4705,11 @@ try {
     aheadJobs = hold()
     missing = true
     await startPreview()
-    await until(async () => await shows('.sheet .pipe-row', 'Replacement run') && !await locked('.sheet .pipe-row'), 'fresh list after missing run')
+    // round 9f: a run opened from the tab has no list behind it: the sheet says it is gone, and shows no other run
+    await until(() => page.$('.sheet .pipe-gone'), 'the missing run is said to be gone')
     aheadJobs.release()
     await finishReads()
-    check(!await page.$(job) && await shows('.sheet .pipe-row', 'Replacement run') && !await locked('.sheet .pipe-row'), 'late jobs preview leaves the fresh list usable')
+    check(!await page.$(job) && !!(await page.$('.sheet .pipe-gone')) && !(await page.$('.sheet .pipe-row')), 'a late jobs preview does not bring back the missing run')
     await closeSheetsAll()
 
     const failedFull = hold()
