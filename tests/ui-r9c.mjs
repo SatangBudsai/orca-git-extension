@@ -252,7 +252,7 @@ export function r9gTwice() {
 // Round 9i, item 2: no visible text is a leaked value (false, true, null, undefined, NaN, [object Object]); code, logs
 // and commit text are left out
 export function r9iBare() {
-  const skip = 'pre, code, .mono, .pl, .log, .dv, .diff, .blame, .commit-subject, .subject, .msg, .commit-msg, .md, textarea, input, script, style, .git-raw, [contenteditable]'
+  const skip = 'pre, code, .mono, .pl, .log, .dv .c, .dv .n, .dv-lines, .blame, .commit-subject, .subject, .msg, .commit-msg, .md, textarea, input, script, style, .git-raw, [contenteditable]'
   const out = []
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let n = w.nextNode(); n; n = w.nextNode()) {
