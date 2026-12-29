@@ -1672,7 +1672,7 @@ try {
     L2 = await listed()
     // round 9i, item 3 (replaces 9g item 1): a log has one head from both doors, in the body: the way back to the run
     // ("Pipeline #318 ›"), the job's state and its name once; from the tab no "Pipelines ›" link
-    const log1 = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); const bar = sh?.querySelector('.pipe-jobhead'); const way = bar?.querySelector('.pj-way'); const job = bar?.querySelector('.pj-job')?.textContent.trim() || ''; const crumbs = [...(way?.querySelectorAll('.crumb') || [])].map((c) => c.textContent.trim()); const txt = bar?.textContent || ''; return { crumbs, job, times: job ? txt.split(job).length - 1 : 0, title: sh?.querySelector('.sheet-title')?.textContent.trim() || '' } })
+    const log1 = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); const bar = sh?.querySelector('.pipe-jobhead'); const way = sh?.querySelector('.sheet-title'); const job = bar?.querySelector('.pj-job')?.textContent.trim() || ''; const crumbs = [...(way?.querySelectorAll('.crumb') || [])].map((c) => c.textContent.trim()); const txt = bar?.textContent || ''; return { crumbs, job, times: job ? txt.split(job).length - 1 : 0, title: sh?.querySelector('.sheet-title')?.textContent.trim() || '' } })
     if (!log1.crumbs.length || !/^Pipeline #\d+/.test(log1.crumbs.at(-1)) || log1.crumbs.includes('Pipelines') || !log1.job || log1.times !== 1) fail(`R9g-1 ${tag}: the log's head: way back ${log1.crumbs.join(' › ') || 'none'}, job "${log1.job}" ${log1.times}x`)
     else ok(`R9g-1 ${tag} the log's head: ${log1.crumbs.join(' › ')} › ${log1.job}, the job once`)
     if (L2.twice.length) b2.push(`after a log, listed twice: ${L2.twice.join(', ')}`)
@@ -2552,8 +2552,15 @@ try {
         const job = bar.querySelector('.pj-job'); const st = bar.querySelector('.pj-name > :first-child')
         if (!job || job.scrollWidth > job.clientWidth + 1) bad.push('job name not whole')
         if (!st || !st.getBoundingClientRect().width) bad.push('job state not shown')
-        return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (bar.querySelector('.pj-way')?.textContent.replace(/^.*?(?=#)/, '') || '') }
+        return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (document.querySelector('.sheet:last-of-type .sheet-title')?.textContent.replace(/^.*?(?=#)/, '') || '') }
       })
+      // round 9j, item 6: the log's first line high enough on a phone
+      const geo = await page.evaluate(() => { const r = (s) => { const e = document.querySelector('.sheet:last-of-type ' + s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)] }; return { title: r('.sheet-head, .sheet-title'), head: r('.pipe-jobhead'), bar: r('.pipe-logbar'), log: r('.pipe-log') } })
+      console.log('LOGGEO', VW, door, JSON.stringify(geo))
+      const lim6 = VW === 390 && VH === 844 ? 440 : VW === 320 && VH === 700 ? 520 : null
+      const logAt = geo.log ? Math.max(geo.log[0], geo.bar?.[1] || 0) : 9999 // the first line shown, below the pinned bars
+      if (lim6 && logAt > lim6) (checkFails.push(`R9j-6 ${VW}x${VH} ${door}: the log starts at ${logAt} px (no lower than ${lim6})`), console.log('CHECK FAIL R9j-6', VW, door, logAt))
+      else if (lim6) console.log(`CHECK ok R9j-6 ${VW}x${VH} ${door}: the log starts at ${logAt} px`)
       const sheetBar = await page.evaluate(() => [...document.querySelectorAll('.sheet .history-bar')].filter((e) => e.getBoundingClientRect().width).length)
       const all = [...(head.missing ? ['no job head'] : head.bad), ...r7.overlap.map((x) => 'overlap ' + x), ...r7.past.map((x) => 'past ' + x), ...r6.cut.map((x) => 'cut ' + x)]
       await page.screenshot({ path: path.join(OUT, `r9i-log-${door}-${VW}.png`) })

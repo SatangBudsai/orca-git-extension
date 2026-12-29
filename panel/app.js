@@ -3470,6 +3470,17 @@ function openSheet(title, body, actions = []) {
   placeSheet(el)
   syncDock()
 }
+// Round 9j, item 10: the row whose item is open in a sheet is marked as the commit list marks its open commit (ground,
+// 2 px edge, aria-current), apart from the ticks for bulk actions
+function syncOpenRows() {
+  const keys = new Set(state.sheets.map((s) => s.openKey).filter(Boolean))
+  for (const r of document.querySelectorAll('[data-open-key]')) {
+    const on = keys.has(r.dataset.openKey)
+    if (r.classList.contains('is-open') !== on) r.classList.toggle('is-open', on)
+    if (on) r.setAttribute('aria-current', 'true')
+    else if (r.hasAttribute('aria-current')) r.removeAttribute('aria-current')
+  }
+}
 function closeSheet() {
   if (state.sheets[state.sheets.length - 1]?.base) return
   const gone = state.sheets.pop()
@@ -5570,6 +5581,7 @@ function kbInstall() {
   let kbDirty = 0
   const kbPass = () => {
     kbDirty = 0
+    syncOpenRows()
     const lists = new Set()
     for (const r of document.querySelectorAll(KB_ROWS.split(', ').map((s) => s + ':not([data-kb])').join(', '))) { r.dataset.kb = '1'; lists.add(r.parentElement || r) }
     for (const l of lists) mark(l)
@@ -10817,7 +10829,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
   const done = !isOpenMr(it)
   const row = h(
     'div',
-    { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
+    { class: `review-row ${state.rvSel.has(it.url) ? 'sel' : ''} ${done ? 'rv-done' : ''}`, 'data-url': it.url, 'data-open-key': 'mr:' + it.url, role: 'button', tabindex: 0, title: t('Open {ref}', { ref: mrRef(it) }), onClick: show, _aim: (pressed) => readAhead(mrDetailKey(it), () => mrDetailRead(it), pressed), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show()) },
     // round 9, item 3: the box sits in a label so a finger has 40 x 40 (the label stops the row opening)
     done ? h('span', { class: 'rv-check-gap' }) : h('label', { class: 'rov-pick-hit', onClick: (e) => e.stopPropagation() }, check),
     h('span', { class: 'review-icon', title: it.state === 'merged' ? t('Merged') : it.state === 'closed' ? t('Closed') : t('Open|one') }, icon('merge', done ? 13 : 15)),
@@ -11435,6 +11447,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     detachBtn(() => mrDesc(it, 'mrDetail'), () => state.sheets.at(-1) === sheet && closeSheet())
   ])
   const sheet = state.sheets[state.sheets.length - 1]
+  sheet.openKey = 'mr:' + it.url // round 9j, item 10
   sheet.el.classList.add('wide-sheet', 'mr-detail')
   viewReloadSet('mr-page', sheet.el, () => reread('manual'))
   placeSheet(sheet.el)
@@ -11876,11 +11889,11 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const rows = [...body.querySelectorAll('.mrw .mrw-row')].filter((row) => row.querySelector('.mrw-approve, .mrw-merge-btn'))
       const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
       const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
-      const inView = rows.length && rows.every((row) => { const r = row.getBoundingClientRect(); return r.top >= sr.top && r.bottom <= Math.min(sr.bottom, br.top) + 0.5 })
       // round 9h, item 8: the bar copies the buttons only while none of the box's own buttons is on screen (never both)
       const bottom = Math.min(sr.bottom, br.top)
-      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 4 && r.top < bottom - 4) })
-      const show = unseen.length > 0 && !inView
+      // round 9j, item 1: a button counts as seen only when it is wholly visible above the bar; until then the bar shows it
+      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.top >= sr.top - 0.5 && r.bottom <= bottom + 0.5) })
+      const show = unseen.length > 0
       const key = unseen.map((b) => b.textContent.trim()).join('|')
       if (state.dataset.k !== key) { clear(state); state.dataset.k = key }
       if (show && !state.childNodes.length) {
@@ -12050,7 +12063,7 @@ async function viewPipelinesTab() {
       list.append(
         h(
           'button',
-          { class: `pipe-row pr-${p.state}`, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project, fromTab: true }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
+          { class: `pipe-row pr-${p.state}`, 'data-open-key': 'pipe:' + p.id, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project, fromTab: true }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
           // status, with how long it took and when
           h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, p.duration != null && [icon('history', 10), dur(p.duration), ' · '], ago(p.finished || p.at))),
           // what it ran on: the commit's message, the pipeline number, what started it
@@ -12131,6 +12144,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
   }
   viewReloadSet('pipeline-sheet', sheet.el, () => showList())
   async function showList() {
+    sheet.openKey = null
+    plainRunTitle()
     const seq = ++showSeq
     clearTimeout(timer) // the view left behind sets no more reads
     let data
@@ -12223,6 +12238,25 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
   }
 
   // round 9g, item 1: the sheet's title names the run; in a job's log it is the way back: "Pipeline #318 › unit tests"
+  // round 9j, item 6: a job's log carries its way back in the title bar: "Pipelines › Pipeline #318" from the chip,
+  // "Pipeline #318" from the tab, each part a link back; the title the sheet had comes back when the log is left
+  let plainTitle = null
+  function setLogTitle(p, data) {
+    const tt = sheet.el.querySelector('.sheet-title')
+    if (!tt) return
+    if (plainTitle == null) plainTitle = tt.textContent
+    const run = t('Pipeline {name}', { name: p.name })
+    tt.title = (fromTab ? '' : t('Pipelines') + ' › ') + run
+    append(clear(tt), [
+      !fromTab && h('button', { class: 'crumb sheet-title-crumb', onClick: showList }, t('Pipelines')),
+      !fromTab && icon('right', 12),
+      h('button', { class: 'crumb sheet-title-crumb', onClick: () => showPipeline(p, data) }, run)
+    ])
+  }
+  function plainRunTitle() {
+    const tt = sheet.el.querySelector('.sheet-title')
+    if (tt && plainTitle != null && !fromTab) { tt.textContent = plainTitle; tt.title = plainTitle }
+  }
   function setRunTitle(p, j, data) {
     const tt = sheet.el.querySelector('.sheet-title')
     if (!tt) return
@@ -12235,8 +12269,10 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
   async function showPipeline(p, data, asked) {
     const seq = ++showSeq
     if (fromTab) setRunTitle(p)
+    else plainRunTitle()
     clearTimeout(timer)
     const target = project || data.project
+    sheet.openKey = 'pipe:' + p.id // round 9j, item 10
     Object.assign(onScreen, { pipelineId: p.id, jobId: null, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
     const key = pipeJobsKey(p.id, target)
     const read = asked?.key === key ? asked : readNow(key, () => call('pipelineJobs', { id: p.id, project: target }))
@@ -12349,9 +12385,10 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
 
   async function showLog(p, j, data) {
     const seq = ++showSeq
-    if (fromTab) setRunTitle(p) // round 9i, item 3: the job's head is in the body, the same from both doors
+    setLogTitle(p, data) // round 9j, item 6: the way back in the title bar, from both doors
     clearTimeout(timer)
     const target = project || data.project
+    sheet.openKey = 'pipe:' + p.id
     Object.assign(onScreen, { pipelineId: p.id, jobId: j.id, runBranch: p.branch || null, runSha: p.sha || null, project: target || null })
     append(clear(body), [h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span'))])
     const logKey = jobLogKey(j.id, target)
@@ -12440,16 +12477,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       h(
         'div',
         { class: 'history-bar pipe-crumbs pipe-jobhead' },
-        // round 9i, item 3: one head for a job's log from the CI chip and from the Pipelines tab: the way back to the
-        // run, then the job's state and its whole name, then its actions (on a phone on a row of their own)
-        h(
-          'span',
-          { class: 'pj-way' },
-          !fromTab && h('button', { class: 'crumb', onClick: showList }, t('Pipelines')),
-          !fromTab && icon('right', 12),
-          h('button', { class: 'crumb', onClick: () => showPipeline(p, data) }, t('Pipeline {name}', { name: p.name })),
-          icon('right', 12)
-        ),
+        // round 9i, item 3 and 9j, item 6: one head for a job's log from both doors; the way back is in the sheet's
+        // title bar (setLogTitle), here the job's state and its whole name, then its actions
         h('span', { class: 'pj-name' }, pipeBadge(j.state), h('b', { class: 'pj-job', title: j.name }, j.name), live && h('span', { class: 'pl-live' }, h('i'), t('live'))),
         h('span', { class: 'grow' }),
         j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
@@ -12464,9 +12493,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
           ? h('div', { class: 'pl-errnav' }, icon('alert', 13), h('b', null, errors === 1 ? t('{n} error line', { n: errors }) : t('{n} error lines', { n: errors })), h('button', { class: 'icon-btn', title: t('Previous error'), onClick: () => goErr(-1) }, icon('left', 13)), counter, h('button', { class: 'icon-btn', title: t('Next error'), onClick: () => goErr(1) }, icon('right', 13)), h('label', { class: 'check' }, onlyErr, t('Errors only')))
           : h('div', { class: 'pl-errnav ok' }, icon('check', 13), live ? t('No errors so far') : t('No error lines found')),
         h('span', { class: 'grow' }),
-        find,
-        found,
-        h('label', { class: 'check' }, wrap, t('Wrap'))
+        h('div', { class: 'pl-findrow' }, find, found, h('label', { class: 'check' }, wrap, t('Wrap')))
       )
       ),
       r.truncated && h('div', { class: 'dim pipe-note' }, t('Showing the last part of a long log.')),
@@ -13890,13 +13917,18 @@ function updateDateFloat() {
       break
     }
   }
-  const show = first && main.scrollTop > ROW_H * 3
+  // round 9j, item 7: only while the list scrolls (gone 1.2 s after), never on a fresh page
+  const show = first && main.scrollTop > ROW_H * 3 && updateDateFloat.scrolling
   chip.classList.toggle('on', !!show)
   if (show) chip.textContent = dayLabel(+first.dataset.time)
 }
+updateDateFloat.scrolling = false
 $('#main')?.addEventListener(
   'scroll',
   () => {
+    updateDateFloat.scrolling = true
+    clearTimeout(updateDateFloat.quiet)
+    updateDateFloat.quiet = setTimeout(() => ((updateDateFloat.scrolling = false), updateDateFloat()), 1200)
     if (dateTick) return
     dateTick = requestAnimationFrame(() => ((dateTick = 0), updateDateFloat()))
   },
