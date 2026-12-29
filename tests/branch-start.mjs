@@ -316,6 +316,31 @@ try {
   ok(at('while-slow') === c1, 'slow refs: created from the typed branch')
 
   await until(() => page.$eval('.branch-chip', (b) => !b.disabled), 'the refs read after the slow part')
+  // 5b. the refs arrive after a choice: the list stays shut, Create works, the choice stays (Enter and a click)
+  for (const how of ['enter', 'click']) {
+    refsMode = { delay: 2500 }
+    git(repo, 'branch', `marker-late-${how}`)
+    refsAsked = 0
+    await page.$eval('[title="Refresh"]', (b) => b.click())
+    await until(async () => refsAsked > 0 || (await page.$eval('[title="Refresh"]', (b) => b.click()), await sleep(700), refsAsked > 0), 'the refs read again')
+    await until(() => page.$eval('.branch-chip', (b) => b.disabled), 'the panel waits for the refs (actions on refs off)')
+    await openDialog()
+    await setName(`late-${how}`)
+    await page.focus(START)
+    await page.keyboard.press('ArrowDown')
+    if (how === 'enter') await until(async () => (await listed()).length > 0, 'list'), await page.keyboard.press('Enter')
+    else await pick('HEAD')
+    await until(() => page.$eval('.branch-chip', (b) => !b.disabled), 'the late refs')
+    await sleep(500)
+    ok(!(await listOpen()) && (await value()) === 'HEAD', `late refs after a choice (${how}): the list stays shut, HEAD kept`, `${await listOpen()} ${await value()}`)
+    refsMode = null
+    await page.click('.dialog button[type=submit]')
+    await until(() => !!git(repo, 'branch', '--list', `late-${how}`), `branch late-${how}`, 5000).catch(() => {})
+    ok(!!git(repo, 'branch', '--list', `late-${how}`) && at(`late-${how}`) === git(repo, 'rev-parse', 'HEAD'), `late refs after a choice (${how}): Create makes the branch at HEAD`)
+    if (await dialogOpen()) await page.keyboard.press('Escape'), await page.keyboard.press('Escape'), await page.keyboard.press('Escape')
+    await until(async () => !(await dialogOpen()), 'dialog closed')
+  }
+
   // 6. failing refs (read while the dialog is open, then refused): HEAD only, a typed ref still works
   refsMode = { delay: 1000, fail: true }
   git(repo, 'branch', 'marker-2')
