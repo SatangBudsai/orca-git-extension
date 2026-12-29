@@ -579,8 +579,6 @@
   "GitLab is still checking whether it can be merged": "GitLab ยังตรวจอยู่ว่า Merge ได้หรือไม่",
   "Merges when the pipeline passes": "Merge เมื่อ Pipeline ผ่าน",
   "Ready to merge": "พร้อม Merge",
-  "Needs 1 more approval": "ต้องอนุมัติอีก 1 คน",
-  "Needs {n} more approvals": "ต้องอนุมัติอีก {n} คน",
   "Still a draft": "ยังเป็นฉบับร่าง",
   "Has conflicts": "มี Conflict",
   "Needs a rebase": "ต้อง Rebase",
@@ -601,8 +599,6 @@
   "Remote branch {branch}, not on this computer": "Remote Branch {branch} ไม่มีในเครื่องนี้",
   "Branch {branch}": "Branch {branch}",
   "Detached HEAD (checked out)": "Detached HEAD (Checkout อยู่)",
-  "1 more label": "อีก 1 ป้าย",
-  "{n} more labels": "อีก {n} ป้าย",
   "The checked-out commit is not in the loaded history (try All branches).": "Commit ที่ Checkout อยู่ไม่อยู่ในประวัติที่โหลด (ลองเลือก “ทุก Branch”)",
   "Load more": "โหลดเพิ่ม",
   "Stop": "หยุด",
@@ -1689,5 +1685,14 @@
   "Move through the graph": "เลื่อนในกราฟ",
   "Open the commit": "เปิด Commit",
   "The language was changed in another window.": "มีการเปลี่ยนภาษาในหน้าต่างอื่น",
-  "Dialog": "กล่องโต้ตอบ"
+  "Dialog": "กล่องโต้ตอบ",
+  "No commit is removed and nothing changes: {branch} is already here.": "ไม่มี Commit ใดถูกลบและไม่มีอะไรเปลี่ยน: {branch} อยู่ตรงนี้อยู่แล้ว",
+  "No commit is removed, but every uncommitted change in your files is thrown away.": "ไม่มี Commit ใดถูกลบ แต่การเปลี่ยนแปลงที่ยังไม่ Commit ในไฟล์ทั้งหมดจะถูกทิ้ง",
+  "No commit is removed: staged changes are unstaged, your files stay as they are.": "ไม่มี Commit ใดถูกลบ: สิ่งที่ Stage ไว้จะถูกยกเลิก Stage ไฟล์ของคุณยังคงเดิม",
+  "1 more branch or tag on this commit": "อีก 1 Branch หรือ Tag บน Commit นี้",
+  "{n} more branches and tags on this commit": "อีก {n} Branch และ Tag บน Commit นี้",
+  "Show the changes in {file}": "ดูการเปลี่ยนแปลงใน {file}",
+  "The AI suggests this": "AI แนะนำตัวเลือกนี้",
+  "1 more approval": "อนุมัติอีก 1",
+  "{n} more approvals": "อนุมัติอีก {n}"
 }

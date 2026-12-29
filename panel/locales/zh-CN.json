@@ -579,8 +579,6 @@
   "GitLab is still checking whether it can be merged": "GitLab 仍在检查能否合并",
   "Merges when the pipeline passes": "流水线通过后合并",
   "Ready to merge": "可以合并",
-  "Needs 1 more approval": "还需 1 个批准",
-  "Needs {n} more approvals": "还需 {n} 个批准",
   "Still a draft": "仍是草稿",
   "Has conflicts": "有冲突",
   "Needs a rebase": "需要变基",
@@ -601,8 +599,6 @@
   "Remote branch {branch}, not on this computer": "远程分支 {branch}，不在此计算机上",
   "Branch {branch}": "分支 {branch}",
   "Detached HEAD (checked out)": "分离 HEAD（已签出）",
-  "1 more label": "还有 1 个标签",
-  "{n} more labels": "还有 {n} 个标签",
   "The checked-out commit is not in the loaded history (try All branches).": "已签出的提交不在已加载的历史记录中（请尝试“所有分支”）。",
   "Load more": "加载更多",
   "Stop": "停止",
@@ -1689,5 +1685,14 @@
   "Move through the graph": "在图中移动",
   "Open the commit": "打开提交",
   "The language was changed in another window.": "已在另一个窗口中更改语言。",
-  "Dialog": "对话框"
+  "Dialog": "对话框",
+  "No commit is removed and nothing changes: {branch} is already here.": "不会移除任何提交，也不会有变化：{branch} 已经在这里。",
+  "No commit is removed, but every uncommitted change in your files is thrown away.": "不会移除任何提交，但文件中所有未提交的更改都会被丢弃。",
+  "No commit is removed: staged changes are unstaged, your files stay as they are.": "不会移除任何提交：已暂存的更改会取消暂存，文件保持不变。",
+  "1 more branch or tag on this commit": "此提交上还有 1 个分支或标签",
+  "{n} more branches and tags on this commit": "此提交上还有 {n} 个分支和标签",
+  "Show the changes in {file}": "查看 {file} 的更改",
+  "The AI suggests this": "AI 建议这样做",
+  "1 more approval": "还需 1 个批准",
+  "{n} more approvals": "还需 {n} 个批准"
 }

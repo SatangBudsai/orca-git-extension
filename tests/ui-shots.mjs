@@ -1012,7 +1012,8 @@ try {
     const ok = (m) => console.log('CHECK ok', m)
     const touch = VW <= 820
     const tag = `${VW}x${VH}`
-    const esc = async () => { for (let i = 0; i < 3 && (await page.$('.overlay, .menu')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    const esc = async () => { for (let i = 0; i < 6 && (await page.$('.overlay, .menu')); i++) { await page.keyboard.press('Escape'); await sleep(250) } if (await page.$('.menu')) { await page.mouse.click(2, VH - 2); await sleep(300) } }
+    const closeSheetsAll = async () => { for (let i = 0; i < 4 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
     // B1: New branch from a commit: the short hash, the commit's title beside it; created from the full hash
     if (!touch) {
       await clickTab('Graph'); await until(() => page.$('.commit-row[data-hash]'), 'graph rows')
@@ -1054,11 +1055,17 @@ try {
     }
     // B3: the toolbar keeps its Stash button on the Stash tab: no hole, nothing moves
     {
-      const bar = () => page.evaluate(() => [...document.querySelectorAll('#toolbar button')].filter((b) => b.getClientRects().length).map((b) => `${b.dataset.op || b.textContent.trim()}@${Math.round(b.getBoundingClientRect().left)}:${getComputedStyle(b).visibility}`).join(' '))
+      // round 9d, item 9: on the Stash tab the toolbar's Stash (the tab's own button twice) and one divider are hidden
+      // but keep their place: every other button stays where it was
+      const bar = () => page.evaluate(() => [...document.querySelectorAll('#toolbar > button, #toolbar > .tb-sep')].filter((b) => b.getClientRects().length).map((b) => ({ k: b.dataset.op || (b.matches('.tb-sep') ? 'sep' : b.textContent.trim()), x: Math.round(b.getBoundingClientRect().left), v: getComputedStyle(b).visibility })))
       await clickTab('Graph'); await sleep(800); const g = await bar()
       await clickTab('Stash'); await sleep(800); const st = await bar()
-      if (g !== st) fail(`R9c-B3 ${tag}: the toolbar changes on the Stash tab\n  Graph ${g}\n  Stash ${st}`)
-      else ok(`R9c-B3 ${tag} toolbar the same`)
+      const moved = g.length !== st.length || g.some((b, i) => b.x !== st[i].x || b.k !== st[i].k)
+      const hiddenG = g.filter((b) => b.v === 'hidden').length
+      const hid = st.filter((b) => b.v === 'hidden').map((b) => b.k)
+      const seps = st.filter((b) => b.k === 'sep' && b.v !== 'hidden').length, sepsG = g.filter((b) => b.k === 'sep').length
+      if (moved || hiddenG || !hid.includes('stash') || (sepsG && seps !== sepsG - 1)) fail(`R9c-B3 ${tag}: on the Stash tab want the toolbar's Stash and one divider hidden in place\n  Graph ${JSON.stringify(g)}\n  Stash ${JSON.stringify(st)}`)
+      else ok(`R9c-B3 ${tag} Stash and one divider hidden in place`)
     }
     // B5: keyboard hints hidden with a touch screen and no mouse
     if (touch) {
@@ -1089,6 +1096,88 @@ try {
       if (found.size) fail(`R9c-B6 ${tag}: "repo" in the words: ${[...found].slice(0, 8).join(' | ')}`)
       else ok(`R9c-B6 ${tag} only Repo Overview`)
     }
+    // ---- round 9d ----
+    // item 1: a toast never lies over an open dialog, menu or bottom bar (it goes to the top; the dialog moves down)
+    {
+      const fakeToast = () => page.evaluate(() => { const el = document.createElement('div'); el.className = 'toast ok r9d-toast'; el.innerHTML = '<div class="grow">Approved 1 merge request</div>'; document.querySelector('#toasts').append(el) })
+      const dropToast = () => page.evaluate(() => document.querySelectorAll('.r9d-toast').forEach((e) => e.remove()))
+      const overlaps = (sel) => page.evaluate((sel) => { const t = document.querySelector('.r9d-toast')?.getBoundingClientRect(); const o = [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length).at(-1)?.getBoundingClientRect(); if (!t || !o) return 'missing ' + (t ? sel : 'toast'); return t.left < o.right && t.right > o.left && t.top < o.bottom && t.bottom > o.top ? `toast ${Math.round(t.top)}-${Math.round(t.bottom)} over ${sel} ${Math.round(o.top)}-${Math.round(o.bottom)}` : '' }, sel)
+      const bad = []
+      await clickTab('Graph'); await sleep(600)
+      // a dialog (Drop stash's kind: a confirm with Cancel and the main button)
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus()); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await sleep(400)
+      await page.keyboard.type('Undo the last'); await sleep(300); await page.keyboard.press('Enter')
+      await until(() => page.$('.overlay .dialog'), 'a confirm dialog', 4000).catch(() => {})
+      await fakeToast(); await sleep(500)
+      const o1 = await overlaps('.overlay .dialog'); if (o1) bad.push('dialog: ' + o1)
+      await dropToast(); await esc()
+      // a menu
+      await page.evaluate(() => { const r = document.querySelector('.commit-row[data-hash]'); const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + b.height / 2 })) })
+      await until(() => page.$('.menu'), 'menu', 4000).catch(() => {})
+      await fakeToast(); await sleep(400)
+      const o2 = await overlaps('.menu'); if (o2 && !/^missing/.test(o2)) bad.push('menu: ' + o2)
+      await dropToast(); await esc()
+      // the merge request page's bottom bar
+      await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000).catch(() => {})
+      await clickText('.review-row', 'price, brand and stock').catch(() => {}); await until(() => page.$('.mrd-bar'), 'mr bar', 8000).catch(() => {})
+      await sleep(600); await fakeToast(); await sleep(400)
+      const o3 = await overlaps('.mrd-bar'); if (o3) bad.push('merge request bar: ' + o3)
+      await dropToast()
+      // item 5: the bar's reason on one line where there is room
+      if (!touch) {
+        await page.evaluate(() => { const s = document.querySelector('.mrd-scroll, .mrd-body, .sheet-body'); if (s) s.scrollTop = s.scrollHeight }); await sleep(800)
+        const one = await page.evaluate(() => { const e = document.querySelector('.mrd-bar-t'); if (!e || !e.getClientRects().length) return null; const lh = parseFloat(getComputedStyle(e).lineHeight) || 18; return { h: e.getBoundingClientRect().height, lh, cut: e.scrollWidth > e.clientWidth + 1, text: e.textContent } })
+        if (one && (one.h > one.lh * 1.5 || one.cut)) fail(`R9d-5 ${tag}: the merge request bar's "${one.text}" ${one.cut ? 'is cut' : 'wraps'} (${Math.round(one.h)} px)`)
+        else ok(`R9d-5 ${tag} bar reason on one line ${one ? one.text : '(bar state not shown)'}`)
+      }
+      await closeSheetsAll()
+      if (bad.length) fail(`R9d-1 ${tag}: ${bad.join('; ')}`); else ok(`R9d-1 ${tag} toasts clear of dialogs, menus and bars`)
+    }
+    // item 2: no visible text holds a full hash outside the commit details and Copy (views, reflog, palette, menus)
+    {
+      const long = new Set()
+      const scan = async (where) => { for (const x of await page.evaluate(() => { const out = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/\b[0-9a-f]{40}\b/i.test(n.textContent) && n.parentElement.getClientRects().length && !n.parentElement.closest('dd.mono, .copy-value')) out.push(n.textContent.trim().slice(0, 70)); return out })) long.add(`${where}: ${x}`) }
+      for (const tb of ['Graph', 'Commit', 'Stash', 'Reflog', 'Worktrees']) { await clickTab(tb).catch(() => {}); await sleep(800); await scan(tb) }
+      await clickTab('Graph'); await sleep(600)
+      for (const i of [0, 2, 4]) {
+        await page.evaluate((i) => { const r = [...document.querySelectorAll('.commit-row[data-hash]')][i]; if (!r) return; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + b.height / 2 })) }, i)
+        await sleep(500); await scan(`commit menu ${i}`)
+        await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((b) => /^More/.test(b.textContent.trim()))?.click()); await sleep(400); await scan(`commit menu ${i} › More`)
+        await esc()
+      }
+      if (long.size) fail(`R9d-2 ${tag}: a full 40-character hash where a person reads it: ${[...long].slice(0, 5).join(' | ')}`)
+      else ok(`R9d-2 ${tag} short hashes only`)
+    }
+    // item 8: Reset to the commit you are on says what really happens
+    {
+      await clickTab('Graph'); await sleep(600)
+      // Reflog's newest entry is the commit you are on: its Reset here (097)
+      await clickTab('Reflog'); await sleep(1200)
+      const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('#main button')].find((x) => /^Reset here/.test((x.getAttribute('aria-label') || x.title || x.textContent).trim())); b?.click(); return !!b })
+      if (opened) {
+        await until(() => page.$('.choice-dialog'), 'reset dialog', 4000).catch(() => {})
+        const what = await page.evaluate(() => document.querySelector('.choice-what')?.textContent.trim() || '')
+        if (/\b0 commits leave|get the commits back/.test(what)) fail(`R9d-8 ${tag}: Reset to the commit you are on says "${what}"`)
+        else ok(`R9d-8 ${tag} ${what.slice(0, 70)}`)
+        await esc()
+      } else fail(`R9d-8 ${tag}: no Reset here in Reflog`)
+    }
+    // first-click notes: the details' file rows are buttons the keyboard reaches; Revert stands on the commit where it fits
+    if (!touch) {
+      await clickTab('Graph'); await sleep(600)
+      await page.evaluate(() => [...document.querySelectorAll('.commit-row[data-hash]')][4]?.click()); await until(() => page.$('.actions-wrap'), 'details', 6000).catch(() => {}); await sleep(600)
+      const fc = await page.evaluate(() => { const rows = [...document.querySelectorAll('.item[role=button][aria-label^="Show the changes in"]')]; const rv = document.querySelector('.actions-wrap > .cd-revert'); return { rows: rows.length, tab: rows.every((r) => r.tabIndex === 0), revert: !!rv?.getClientRects().length } })
+      const wantRevert = VW >= 1280
+      if (!fc.rows || !fc.tab || fc.revert !== wantRevert) fail(`R9d-fc ${tag}: details file rows ${fc.rows} (tab stops ${fc.tab}), Revert on the commit ${fc.revert}, want ${wantRevert}`)
+      else ok(`R9d-fc ${tag} file rows are buttons; Revert ${fc.revert ? 'on the commit' : 'in More'}`)
+      if (fc.revert) {
+        await page.evaluate(() => [...document.querySelectorAll('.actions-wrap > button')].find((b) => /^More/.test(b.textContent.trim()))?.click()); await sleep(600)
+        const twice = await page.evaluate(() => [...document.querySelectorAll('.menu button')].some((b) => /^Revert/.test(b.textContent.trim())))
+        if (twice) fail(`R9d-fc ${tag}: Revert both on the commit and in More`)
+        await esc()
+      }
+      await closeSheetsAll()
+    }
     // B4: conflicts on the phone: Whole merge on one line, the two Accept buttons side by side; a file's actions on one
     // row at 390, two even rows at 320
     if (touch) {
@@ -1103,13 +1192,15 @@ try {
         const f = document.querySelector('.cf-hub .cf-file'); const bs = f ? [...f.querySelectorAll(':scope > .btn')] : []
         const tops = [...new Set(bs.map((b) => Math.round(R(b).top)))]
         const lh = k ? parseFloat(getComputedStyle(k).lineHeight) || 20 : 0
-        return { k: k && Math.round(R(k).height), lh, curTop: cur && Math.round(R(cur).top), incTop: inc && Math.round(R(inc).top), kBottom: k && Math.round(R(k).bottom), rows: tops.length, perRow: tops.map((t) => bs.filter((b) => Math.round(R(b).top) === t).length), widths: bs.map((b) => Math.round(R(b).width)) }
+        const lone = f ? [...f.children].filter((e) => e.getClientRects().length && R(e).bottom <= R(f.querySelector('.cf-name')).top + 1).map((e) => e.className || e.tagName) : []
+        return { lone, k: k && Math.round(R(k).height), lh, curTop: cur && Math.round(R(cur).top), incTop: inc && Math.round(R(inc).top), kBottom: k && Math.round(R(k).bottom), rows: tops.length, perRow: tops.map((t) => bs.filter((b) => Math.round(R(b).top) === t).length), widths: bs.map((b) => Math.round(R(b).width)) }
       })
       shot && (await page.screenshot({ path: path.join(OUT, `r9cb-conflicts-${tag}.png`) }))
       const bad = []
       if (!L.k) bad.push('no conflicts view')
       else {
         if (L.k > L.lh * 1.5) bad.push(`"Whole merge" wraps (${L.k} px)`)
+        if (L.lone.length) bad.push(`something sits alone above the file name (${L.lone})`)
         if (L.curTop !== L.incTop) bad.push(`the Accept buttons are not side by side (${L.curTop} / ${L.incTop})`)
         if (!(L.curTop > L.kBottom - 2)) bad.push('the Accept buttons are not under the title')
         if (VW >= 380 && L.rows !== 1) bad.push(`a file's actions take ${L.rows} rows at ${VW}`)
@@ -1129,7 +1220,7 @@ try {
     const cancelWords = await page.evaluate(() => [window.__t?.('Cancel'), window.__t?.('Close')].filter(Boolean)).catch(() => [])
     const CANCEL = cancelWords.length ? cancelWords : ['Cancel', 'Close', 'Don’t change', "Don't change", 'Go back']
     // acts at once and changes the repository or a server, with no dialog by design: not pressed
-    const SKIP = /^(Fetch|Pull|Push( tag| \{|$)|Stage|Unstage|Refresh|Copy|Cherry-pick|Revert without|Cherry-pick without|Pop$|Apply$|Apply and|Approve$|Approve \{|Merge now|Retry|Load more|Stop|Wrap|Unified|Split|Previous|Next|Back|Select|Clear|Swap|Show (only|all|the|with|base|more)|Hide|Mark (good|bad|as resolved|resolved)|Lock|Unlock|Accept|Use this|Keep|Save|Generate|Regenerate|Start review|Review again|Write with AI|Explain|Open|View here|Switch Orca|Set global|Use for|Assign to me|Add me|Check again|Try again|Undo$|Prune$|Fetch & prune|Garbage collect|Update all|Clean untracked|Abort$|Continue$|Skip$|Commit|Amend|Empty commit|Stage all|Unstage all|Rescan|Search again|Show in the menu|Hide from the menu|English|ไทย|Español|日本語|한국어|中文)/
+    const SKIP = /^(Fetch|Pull|Push( tag| \{|$)|Stage|Unstage|Refresh|Copy|Cherry-pick|Revert without|Cherry-pick without|Pop$|Apply$|Apply and|Approve$|Approve \{|Merge now|Retry|Load more|Stop|Wrap|Unified|Split|Previous|Next|Back|Select|Clear|Swap|Show (only|all|the|with|base|more)|Hide|Mark (good|bad|as resolved|resolved)|Lock|Unlock|Accept|Use this|Keep|Save|Generate|Regenerate|Start review|Review again|Write with AI|Explain|Open( in| link| file|$)|View here|Switch Orca|Set global|Use for|Assign to me|Add me|Check again|Try again|Undo$|Prune$|Fetch & prune|Garbage collect|Update all|Clean untracked|Abort$|Continue$|Skip$|Commit|Amend|Empty commit|Stage all|Unstage all|Rescan|Search again|Show in the menu|Hide from the menu|English|ไทย|Español|日本語|한국어|中文)/
     const seen = new Map() // title -> where
     const menusSeen = new Set()
     let shotN = 0
@@ -1142,7 +1233,15 @@ try {
     })
     const settle = async (n = 3) => { for (let i = 0; i < n; i++) { if (!(await page.$('.overlay, .menu'))) break; await page.keyboard.press('Escape'); await sleep(250) } if (await page.$('.overlay, .menu')) { await page.evaluate((words) => { const ov = [...document.querySelectorAll('.overlay')].at(-1); const b = ov && [...ov.querySelectorAll('button')].reverse().find((x) => words.includes(x.textContent.trim()) || x.getAttribute('aria-label') === 'Close'); b ? b.click() : document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) }, CANCEL); await sleep(300) } if (await page.$('.overlay')) console.log('CRAWL note: left open', await page.evaluate(() => document.querySelector('.overlay').innerText.slice(0, 60))) }
     const closeSheets = async () => { for (let i = 0; i < 3 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
-    const check = async (kind, title, where) => {
+    // a native dialog would stop the page: dismissed and counted as a fault
+    page.on('dialog', (d) => { fail(`R9c-native ${tag}: a browser dialog opened: ${d.message().slice(0, 80)}`); d.dismiss().catch(() => {}) })
+    // no single check may hold the run: 90 s, then a fault and on
+    const check = (kind, title, where) => {
+      let timer
+      const late = new Promise((r) => (timer = setTimeout(() => (fail(`R9c-${kind} ${tag} · ${title} (${where}): the check did not finish in 90 s`), r('')), 90000)))
+      return Promise.race([check0(kind, title, where), late]).finally(() => clearTimeout(timer))
+    }
+    const check0 = async (kind, title, where) => {
       // measured at rest: a dialog opens with a short scale animation
       await page.evaluate(async () => { for (let i = 0; i < 20; i++) { const run = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity); if (!run.length) break; await Promise.race([Promise.all(run.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 300))]) } })
       const bad = await page.evaluate(r9cDialog, { touch, cancelWords: CANCEL })
@@ -1232,10 +1331,11 @@ try {
       ['commit tab: file', tabGo('Commit'), () => ctx('#main .item[data-path]', '')],
       ['overview row', async () => { await tabGo('Repo Overview')(); await until(() => page.$('.rov-row-more'), 'overview rows', 8000) }, () => press('.rov-row-more')]
     ]
-    for (const [where, before, open] of SOURCES) await crawlMenu(where, before, open)
+    const PART = process.env.PART || 'all' // base: menus, palette and views; scenes: the round 9d set-ups
+    if (PART !== 'scenes') for (const [where, before, open] of SOURCES) await crawlMenu(where, before, open)
     // the buttons of every view that open something
     const VIEWS = [['MR page', '.mr-detail'], ['Commit', '#main'], ['Stash', '#main'], ['Worktrees', '#main'], ['Settings', '#main'], ['Repo Overview', '#main'], ['MR / PR', '#main'], ['Pipelines', '#main'], ['Reflog', '#main'], ['Graph', 'header, #side']]
-    for (const [tabName, scope] of VIEWS) {
+    for (const [tabName, scope] of PART === 'scenes' ? [] : VIEWS) {
       await settle(); await closeSheets(); await restore(); await tabGo(tabName)()
       const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu, nav#tabs, #toolbar, #branchLine')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
       for (const w of [...new Set(labels)]) {
@@ -1249,6 +1349,78 @@ try {
         else if (!ov && (await page.$('.menu'))) { const key = `${tabName} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
       }
     }
+    // ---- round 9d: the scenes that reach the rest (each puts the temp repository back first) ----
+    // a press inside a part of the page, then whatever it opens is checked like everything else
+    const crawlButtons = async (name, prep, scope, opts = {}) => {
+      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name))) return
+      await settle(); await closeSheets(); await restore()
+      if (await prep().then(() => true, async (e) => (console.log('SCENE note', name, e.message), await page.screenshot({ path: path.join(OUT, `scene-fail-${slug(name)}.png`) }), false))) {
+        const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
+        console.log('SCENE', name, labels.length, 'buttons')
+        for (const w of [...new Set(labels)]) {
+          if (SKIP.test(w) && !(opts.allow && opts.allow.test(w))) continue
+          await settle(); await closeSheets(); await restore()
+          if (!(await prep().then(() => true, () => false))) continue
+          const okp = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return true }, scope, w)
+          if (!okp) continue
+          await sleep(400)
+          await until(() => page.evaluate(() => !!document.querySelector('.overlay, .menu')), 'opened', 3000).catch(() => {})
+          await sleep(300)
+          const ov = await overlayInfo()
+          if (ov && !seen.has(ov.title)) { seen.set(ov.title, `${name} › ${w}`); console.log('DIALOG', ov.title, '<-', name, '›', w); await check(ov.palette ? 'palette' : 'dialog', ov.title, `${name} › ${w}`) }
+          else if (!ov && (await page.$('.menu'))) { const key = `${name} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
+        }
+      }
+    }
+    const one = async (name, open) => {
+      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name))) return
+      await settle(); await closeSheets(); await restore()
+      await open().catch((e) => console.log('SCENE note', name, e.message))
+      await until(() => page.$('.overlay'), name, 6000).catch(() => {})
+      await sleep(400)
+      const ov = await overlayInfo()
+      if (ov && !seen.has(ov.title)) { seen.set(ov.title, name); console.log('DIALOG', ov.title, '<-', name); await check('dialog', ov.title, name) }
+      else if (!ov) { console.log('SCENE note', name, 'opened nothing'); await page.screenshot({ path: path.join(OUT, `scene-nothing-${slug(name)}.png`) }) }
+    }
+    const pick = (n) => page.evaluate((n) => { const ps = [...document.querySelectorAll('.rov-row .rov-pick:not(:disabled)')]; for (const p of ps.slice(0, n)) if (!p.checked) p.click() }, n)
+    // Settings for this repository: remotes, its own entries
+    await crawlButtons('Settings (this repository)', async () => { await tabGo('Settings')(); await page.evaluate(() => [...document.querySelectorAll('#main .segmented button, #main button')].find((b) => b.textContent.trim() === 'This repository')?.click()); await sleep(800) }, '#main')
+    // Repo Overview with two repositories ticked: Switch all, Pull all, Push all, New branch in several, Tag
+    await crawlButtons('Repo Overview (two ticked)', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await pick(2); await until(() => page.$('.rov-selbar button:not(:disabled)'), 'selection bar', 4000) }, '.rov-selbar', { allow: /^(Pull|Push|Fetch)/ })
+    // a diff's own buttons: discard this hunk and the like
+    await crawlButtons('Diff of a changed file', async () => { await tabGo('Commit')(); await page.evaluate(() => document.querySelector('#main .item[data-path]')?.click()); await until(() => page.$('.diff-pane .dv, .dv'), 'diff', 6000) }, '.diff-pane, .dv')
+    // a commit with a secret in a staged file: Before you commit
+    await one('Commit with a secret staged', async () => { writeFileSync(path.join(repo, '.env'), 'API_TOKEN=fake-test-value\n'); git('add', '.env'); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await tabGo('Commit')(); await sleep(1200); await page.click('.commit-box textarea'); await page.keyboard.type('add the deploy settings'); await page.evaluate(() => [...document.querySelectorAll('#main .btn.primary, #main .commit-box .btn')].find((b) => /^Commit/.test(b.textContent.trim()) && !b.disabled)?.click()) })
+    // nothing staged, Commit staged pressed from the keyboard
+    await one('Commit with nothing staged', async () => { git('reset', '-q'); await tabGo('Commit')(); await page.click('.commit-box textarea'); await page.keyboard.type('a message'); await page.evaluate(() => document.querySelector('.commit-box .split-caret, .commit-box .btn-caret, .commit-box button[aria-haspopup]')?.click()); await sleep(400); await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((b) => /staged/i.test(b.textContent))?.click()) })
+    // a second worktree with changes of its own: removing it asks; switching to its branch says where it is open
+    const wtDir = path.join(path.dirname(repo), 'r9c-worktree')
+    await one('Remove a worktree with changes', async () => { git('worktree', 'add', '-q', '-b', 'r9c-wt', wtDir); writeFileSync(path.join(wtDir, 'half-done.txt'), 'not yet\n'); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await tabGo('Worktrees')(); await sleep(1500); await page.evaluate(() => { const card = [...document.querySelectorAll('[data-wt]')].find((c) => c.dataset.wt.replace(/\\/g, '/').endsWith('r9c-worktree')); const b = card && [...card.querySelectorAll('button')].find((x) => /^Remove/.test((x.getAttribute('aria-label') || x.title || x.textContent).trim())); b?.click() }) })
+    await one('Switch to a branch open in another worktree', async () => { await palette(); await page.keyboard.type('Switch branch'); await sleep(300); await page.keyboard.press('Enter'); await sleep(700); await page.evaluate(() => [...document.querySelectorAll('.combo-list [role=option], .combo-list .combo-item, .menu button')].find((x) => /r9c-wt/.test(x.textContent))?.click()) })
+    try { git('worktree', 'remove', '--force', wtDir); git('branch', '-q', '-D', 'r9c-wt') } catch {}
+    // a running pipeline: Cancel pipeline
+    await crawlButtons('A running pipeline', async () => { await tabGo('Pipelines')(); await until(() => page.$('.pipe-row'), 'pipelines', 8000); await page.evaluate(() => [...document.querySelectorAll('.pipe-row')].find((r) => /Running/i.test(r.textContent))?.click()); await until(() => page.$('.sheet'), 'pipeline sheet', 6000) }, '.sheet', { allow: /^(Cancel|Stop)/ })
+    // the merge request page: Merge now asks; a line of its Changes takes a comment
+    await crawlButtons('Merge request page (merge)', async () => { await tabGo('MR page')() }, '.mr-detail, .mrd-bar', { allow: /^Merge now|^Merge$/ })
+    await crawlButtons('Merge request changes', async () => { await tabGo('MR page')(); await page.evaluate(() => [...document.querySelectorAll('.mrd-tabs button, .mr-detail [role=tab]')].find((b) => /^Changes/.test(b.textContent.trim()))?.click()); await sleep(1200); await page.evaluate(() => document.querySelector('.mr-detail .cmp-file, .mr-detail .dv-file, .mr-detail [data-path]')?.click()); await sleep(1500) }, '.sheet:last-of-type .dv, .sheet:last-of-type .diff-pane, .dv')
+    // the AI's verdict marks one of Comment / Request changes / Approve: the footer rule holds then too
+    for (const [verdict, words] of PART === 'base' || (process.env.SCENE && !/AI/.test(process.env.SCENE)) ? [] : [['changes', 'Request changes'], ['comment', 'Comment'], ['approve', 'Approve']]) {
+      const answerV = `Verdict: ${words.toLowerCase()}\n\n## Summary\nThe filters work; ${verdict === 'changes' ? 'one guard is missing' : 'nothing blocks it'}.\n`
+      for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
+      await settle(); await closeSheets(); await restore()
+      await tabGo('MR page')()
+      await page.evaluate(() => [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((b) => /^AI review/.test(b.textContent.trim()))?.click())
+      await until(() => page.$('.ai-review-dialog'), 'AI review', 6000).catch(() => {})
+      await page.evaluate(() => [...document.querySelectorAll('.ai-review-dialog button')].find((b) => /^Start review/.test(b.textContent.trim()))?.click())
+      await until(() => page.evaluate(() => !!document.querySelector('.ai-review-dialog .ai-result')?.value.trim() && ![...document.querySelectorAll('.ai-review-dialog button')].some((b) => /^Stop/.test(b.textContent.trim()))), 'review done', 20000).catch(async () => (console.log('SCENE note: the review did not finish'), await page.screenshot({ path: path.join(OUT, `scene-review-${verdict}.png`) })))
+      await sleep(500)
+      const key = `AI review, verdict ${verdict}`
+      seen.set(key, 'MR page › AI review › Start review'); console.log('DIALOG', key); await check('dialog', key, 'MR page › AI review › Start review')
+    }
+    for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answer) + '))\n')
+    // a merge under way (shared-ui): its banner, the conflicts view and the resolver; last, as it leaves this repository
+    await crawlButtons('Merge under way', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await until(async () => (await page.$('.cf-hub')) || (await page.evaluate(() => void (document.querySelector('.op-banner .btn.primary') || [...document.querySelectorAll('.op-banner button')].find((b) => /Resolve/.test(b.textContent)))?.click()), false), 'conflicts', 8000) }, '.op-banner, .cf-hub', { allow: /^Abort|^Resolve|^Accept|^Keep/ })
+    await crawlButtons('Resolver', async () => { await tabGo('Repo Overview')(); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview rows', 20000); await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click()); await until(() => page.$('.op-banner'), 'merge banner', 8000); await page.evaluate(() => (document.querySelector('.op-banner .btn.primary'))?.click()); await until(() => page.$('.cf-file .cf-name'), 'conflicts', 8000); await page.evaluate(() => document.querySelector('.cf-file .cf-name')?.click()); await sleep(1500) }, '.sheet:last-of-type', { allow: /^Save|^Mark|^Accept|^Keep/ })
     await settle(); await closeSheets()
     // what the code can open, by its title, against what the run opened
     const src = readFileSync(path.join(PLUGIN, 'panel', 'app.js'), 'utf8')

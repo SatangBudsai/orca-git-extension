@@ -579,8 +579,6 @@
   "GitLab is still checking whether it can be merged": "GitLab がマージできるか確認中です",
   "Merges when the pipeline passes": "パイプライン成功後にマージ",
   "Ready to merge": "マージ可能",
-  "Needs 1 more approval": "承認があと 1 件必要",
-  "Needs {n} more approvals": "承認があと {n} 件必要",
   "Still a draft": "まだドラフト",
   "Has conflicts": "競合あり",
   "Needs a rebase": "リベースが必要",
@@ -601,8 +599,6 @@
   "Remote branch {branch}, not on this computer": "リモートブランチ {branch} (このコンピューターにはありません)",
   "Branch {branch}": "ブランチ {branch}",
   "Detached HEAD (checked out)": "デタッチ HEAD (チェックアウト中)",
-  "1 more label": "ほか 1 件のラベル",
-  "{n} more labels": "ほか {n} 件のラベル",
   "The checked-out commit is not in the loaded history (try All branches).": "チェックアウト中のコミットは読み込まれた履歴にありません (「すべてのブランチ」を試してください)。",
   "Load more": "さらに読み込む",
   "Stop": "停止",
@@ -1689,5 +1685,14 @@
   "Move through the graph": "グラフ内を移動",
   "Open the commit": "コミットを開く",
   "The language was changed in another window.": "別のウィンドウで言語が変更されました。",
-  "Dialog": "ダイアログ"
+  "Dialog": "ダイアログ",
+  "No commit is removed and nothing changes: {branch} is already here.": "コミットは消えず、何も変わりません：{branch} はすでにここにあります。",
+  "No commit is removed, but every uncommitted change in your files is thrown away.": "コミットは消えませんが、ファイルの未コミットの変更はすべて破棄されます。",
+  "No commit is removed: staged changes are unstaged, your files stay as they are.": "コミットは消えません：ステージした変更はステージから外れ、ファイルはそのままです。",
+  "1 more branch or tag on this commit": "このコミットにブランチまたはタグがあと 1 つ",
+  "{n} more branches and tags on this commit": "このコミットにブランチとタグがあと {n} 個",
+  "Show the changes in {file}": "{file} の変更を表示",
+  "The AI suggests this": "AI のおすすめ",
+  "1 more approval": "あと 1 件の承認",
+  "{n} more approvals": "あと {n} 件の承認"
 }

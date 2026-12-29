@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320'
+        description: 'One suite (empty = all): quick, build, e2e, zoom, mobile, sidebar, detach, diff-tabs, bitbucket, compare, servers-ui, branch-start, screenshots, ui-checks, ui-r9, ui-r9c-1500, ui-r9c-390, ui-r9c-320, ui-r9d-gh, ui-r9d-scenes'
         required: false
         default: ''
       repeat:
@@ -55,10 +55,10 @@ jobs:
           INPUT_SUITE: ${{ github.event.inputs.suite }}
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           if [ -n "${INPUT_SUITE:-}" ]; then
@@ -209,8 +209,16 @@ jobs:
               # round 9c: every dialog, chooser, palette and popover by the same eight rules (one size a job: each takes
               # about 20 minutes), then the single faults of B
               sz=$(case "$SUITE" in ui-r9c-1500) echo 1500x900 ;; ui-r9c-390) echo 390x844 ;; *) echo 320x700 ;; esac)
-              SIZE=$sz ONLY=alldialogs run "ui-alldialogs-$sz" node ui-shots.mjs .. "$shots/ui-alldialogs-$sz"
+              PART=base SIZE=$sz ONLY=alldialogs run "ui-alldialogs-$sz" node ui-shots.mjs .. "$shots/ui-alldialogs-$sz"
               SIZE=$sz ONLY=r9cb run "ui-r9cb-$sz" node ui-shots.mjs .. "$shots/ui-r9cb-$sz"
+              ;;
+            ui-r9d-gh)
+              # round 9d: the same dialogs with GitHub's names (pull request, New pull request)
+              FORGE=github PART=base SIZE=1500x900 ONLY=alldialogs run ui-alldialogs-gh node ui-shots.mjs .. "$shots/ui-alldialogs-gh"
+              ;;
+            ui-r9d-scenes)
+              # round 9d: the set-ups that reach the rest (remotes, several repositories, a merge under way, the AI verdicts)
+              for sz in 1500x900 390x844 320x700; do PART=scenes SIZE=$sz ONLY=alldialogs run "ui-scenes-$sz" node ui-shots.mjs .. "$shots/ui-scenes-$sz"; done
               ;;
             *)
               echo "::error::unknown suite"; exit 1 ;;

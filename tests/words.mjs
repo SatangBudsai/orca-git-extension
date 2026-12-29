@@ -18,7 +18,7 @@ for (const [one, many] of [
   ["t('{n} commit behind'", "t('{n} commits behind'"],
   ["t('{n} commit ahead'", "t('{n} commits ahead'"],
   ["t('{n} hidden line'", "t('{n} hidden lines'"],
-  ["t('1 more label')", "t('{n} more labels'"]
+  ["t('1 more branch or tag on this commit')", "t('{n} more branches and tags on this commit'"]
 ]) check(src.includes(one) && src.includes(many), `singular beside ${many}`)
 check(/vars\.n === 1 && DICT\[s \+ '\|one'\]/.test(src), "t() reads '|one' for a count of one")
 

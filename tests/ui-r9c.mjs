@@ -26,6 +26,8 @@ export function r9cDialog({ touch, cancelWords }) {
   const m = touch ? 8 : 16
   if (ov) {
     if (db.top < m - 0.5 || db.left < (touch ? 0 : m) - 0.5 || db.right > innerWidth - (touch ? 0 : m) + 0.5 || db.bottom > innerHeight - m + 0.5) bad.push(`8 the box reaches the window's edge (${Math.round(db.left)},${Math.round(db.top)} to ${Math.round(db.right)},${Math.round(db.bottom)} in ${innerWidth}x${innerHeight}; want ${m} px all round)`)
+    // round 9d, item 7: one margin for every dialog on the phone
+    if (touch && !d.matches('.palette') && (Math.abs(db.left - 8) > 1.5 || Math.abs(innerWidth - db.right - 8) > 1.5)) bad.push(`8 the sides are ${Math.round(db.left)} and ${Math.round(innerWidth - db.right)} px, want 8 like every dialog`)
     const foot = d.querySelector(':scope .buttons, :scope .pal-foot')
     if (foot && vis(foot) && R(foot).bottom > innerHeight - m + 0.5) bad.push(`8 the footer is at the window's edge (${Math.round(R(foot).bottom)} of ${innerHeight})`)
   }
@@ -49,6 +51,15 @@ export function r9cDialog({ touch, cancelWords }) {
       if (!w || !hgt) small.push(`${name(e)} ${Math.round(r.width)}x${Math.round(r.height)}`)
     }
     if (small.length) bad.push(`1 under 40x40 on touch: ${[...new Set(small)].slice(0, 8).join('; ')}${small.length > 8 ? ` (+${small.length - 8})` : ''}`)
+  }
+
+  // 9 (round 9d, item 2): a person reads the short hash; 40 hex characters only in the commit details and Copy
+  {
+    const long = []
+    const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode());) if (/\b[0-9a-f]{40}\b/i.test(n.textContent) && n.parentElement.getClientRects().length && !n.parentElement.closest('dd.mono, .copy-value')) long.push(n.textContent.trim().slice(0, 60))
+    for (const e of d.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) { const v = e.getAttribute(a) || ''; if (/\b[0-9a-f]{40}\b/i.test(v) && !/^Copy/.test(v)) long.push(`${a}: ${v.slice(0, 60)}`) }
+    if (long.length) bad.push(`9 a full 40-character hash where a person reads: ${[...new Set(long)].slice(0, 3).join(' | ')}`)
   }
 
   // 2: footer order
@@ -127,6 +138,10 @@ export function r9cRing() {
   if (!spread) return null
   const r = a.getBoundingClientRect()
   const want = { l: r.left - spread + 0.5, t: r.top - spread + 0.5, r: r.right + spread - 0.5, b: r.bottom + spread - 0.5 }
+  // round 9d, item 4: not behind its dialog's kept footer either
+  const dlg = a.closest('.dialog')
+  const foot = dlg && [...dlg.querySelectorAll('.buttons')].find((f) => getComputedStyle(f).position === 'sticky' && !f.contains(a))
+  if (foot) { const f = foot.getBoundingClientRect(); if (f.top < want.b && f.bottom > want.t) return `${(a.getAttribute('aria-label') || a.textContent || a.tagName).trim().slice(0, 24)}: ring behind the kept footer` }
   for (let p = a.parentElement; p; p = p.parentElement) {
     const s = getComputedStyle(p)
     if (!/(auto|scroll|hidden|clip)/.test(s.overflowX + s.overflowY)) continue

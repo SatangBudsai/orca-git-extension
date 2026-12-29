@@ -579,8 +579,6 @@
   "GitLab is still checking whether it can be merged": "GitLab이 아직 병합 가능 여부를 확인하고 있습니다",
   "Merges when the pipeline passes": "파이프라인 통과 시 병합",
   "Ready to merge": "병합 가능",
-  "Needs 1 more approval": "승인 1개 더 필요",
-  "Needs {n} more approvals": "승인 {n}개 더 필요",
   "Still a draft": "아직 초안",
   "Has conflicts": "충돌 있음",
   "Needs a rebase": "리베이스 필요",
@@ -601,8 +599,6 @@
   "Remote branch {branch}, not on this computer": "원격 브랜치 {branch}, 이 컴퓨터에는 없음",
   "Branch {branch}": "브랜치 {branch}",
   "Detached HEAD (checked out)": "분리된 HEAD (체크아웃됨)",
-  "1 more label": "라벨 1개 더",
-  "{n} more labels": "라벨 {n}개 더",
   "The checked-out commit is not in the loaded history (try All branches).": "체크아웃된 커밋이 불러온 기록에 없습니다 (모든 브랜치로 시도해 보세요).",
   "Load more": "더 불러오기",
   "Stop": "중지",
@@ -1689,5 +1685,14 @@
   "Move through the graph": "그래프에서 이동",
   "Open the commit": "커밋 열기",
   "The language was changed in another window.": "다른 창에서 언어가 변경되었습니다.",
-  "Dialog": "대화 상자"
+  "Dialog": "대화 상자",
+  "No commit is removed and nothing changes: {branch} is already here.": "커밋은 사라지지 않고 아무것도 바뀌지 않습니다: {branch}은(는) 이미 여기에 있습니다.",
+  "No commit is removed, but every uncommitted change in your files is thrown away.": "커밋은 사라지지 않지만 파일의 커밋하지 않은 변경은 모두 버려집니다.",
+  "No commit is removed: staged changes are unstaged, your files stay as they are.": "커밋은 사라지지 않습니다: 스테이징한 변경은 스테이징이 풀리고 파일은 그대로입니다.",
+  "1 more branch or tag on this commit": "이 커밋에 브랜치 또는 태그 1개 더",
+  "{n} more branches and tags on this commit": "이 커밋에 브랜치와 태그 {n}개 더",
+  "Show the changes in {file}": "{file}의 변경 보기",
+  "The AI suggests this": "AI가 추천합니다",
+  "1 more approval": "승인 1개 더",
+  "{n} more approvals": "승인 {n}개 더"
 }

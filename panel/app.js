@@ -73,7 +73,8 @@ function t(s, vars) {
   // round 9, item 7: a count of one reads the key's singular form where a language has one ('{n} selected|one')
   if (vars && vars.n === 1 && DICT[s + '|one']) out = DICT[s + '|one']
   if (LANG === 'qps') out = `⟦${out}⟧`
-  if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
+  // round 9d, item 2: a person reads a commit by its short hash; the full one stays in Copy, the details and git
+  if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]).replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/gi, '$1') : m))
   return out
 }
 // every loading placeholder says so in words (item 23 of round 6): the CSS shows this text above the grey bars
@@ -119,6 +120,8 @@ const ICONS = {
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
   undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  // discard (as VS Code draws it, unlike Undo): a full turn back, for throwing away changes in files
+  discard: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -585,8 +588,20 @@ function toast(msg, kind = 'ok', ms, action) {
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
   $('#toasts').append(el)
+  watchToasts()
   setTimeout(() => el.remove(), ms ?? (kind === 'error' ? 9000 : 2600))
 }
+// round 9d, item 1: an open dialog or menu keeps clear of the toasts (they move to the top while it is open); watched
+// from the start, so any toast counts, even the first
+function watchToasts() {
+  const box = $('#toasts')
+  if (box && !box.dataset.watched && typeof ResizeObserver === 'function') {
+    box.dataset.watched = '1'
+    new ResizeObserver(() => document.documentElement.style.setProperty('--toasts-h', box.childElementCount ? `${box.offsetHeight + 8}px` : '0px')).observe(box)
+    new MutationObserver(() => !box.childElementCount && document.documentElement.style.setProperty('--toasts-h', '0px')).observe(box, { childList: true })
+  }
+}
+if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToasts) : watchToasts()
 
 /**
  * Every overlay and menu carries `dispose`: its own close (removes its key listeners, resolves its
@@ -614,7 +629,7 @@ function mountOverlay(overlay, dispose, stack = false) {
   // taller than the window: the dialog scrolls and keeps its footer (only then, so a short dialog's lists are never cut)
   const box = overlay.querySelector(':scope > .dialog')
   if (box && typeof ResizeObserver === 'function') {
-    const fit = () => (overlay.isConnected ? box.classList.toggle('fit-scroll', box.scrollHeight > box.clientHeight + 1 || box.offsetHeight >= parseFloat(getComputedStyle(box).maxHeight) - 1) : (ro.disconnect(), removeEventListener('resize', fit)))
+    const fit = () => (overlay.isConnected ? (box.classList.toggle('fit-scroll', box.scrollHeight > box.clientHeight + 1 || box.offsetHeight >= parseFloat(getComputedStyle(box).maxHeight) - 1), (box.style.scrollPaddingBottom = box.classList.contains('fit-scroll') ? `${([...box.querySelectorAll('.buttons')].at(-1)?.offsetHeight || 0) + 12}px` : '')) : (ro.disconnect(), removeEventListener('resize', fit)))
     const ro = new ResizeObserver(fit)
     ro.observe(box)
     // the box stops at its height limit: what grows inside it (a notice that comes later) is watched too
@@ -1858,7 +1873,7 @@ async function tagManyModal(repos, onDone) {
             sel,
             row.error
               ? h('span', { class: 'bad' }, icon('alert', 11), row.error)
-              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${row.hash}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, row.fetchError ? t('not fetched (as last fetched) · ') : '', fallback ? t('no {branch} here · ', { branch: top }) : '', `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`)
+              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, row.fetchError ? t('not fetched (as last fetched) · ') : '', fallback ? t('no {branch} here · ', { branch: top }) : '', `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`)
           ),
           h('span', { class: 'tm-latest mono' }, row.latest || h('span', { class: 'dim' }, t('none yet'))),
           h('span', { class: 'tm-new' }, done ? h('span', { class: 'pill tm-already', title: t('That commit already has {tag}: nothing to do', { tag: row.already[0] }) }, icon('check', 10), t('Already {tag}', { tag: row.already[0] })) : row.error ? h('span', { class: 'dim' }, '–') : [h('span', { class: 'tm-arrow dim' }, '→'), name])
@@ -5227,7 +5242,7 @@ function diffFromSpec(spec) {
   const actions = staged
     ? [iconBtn('minus', t('Unstage file'), () => run('unstage', { files: [file], single: true }).then(reload), { disabled: true })]
     : [
-        iconBtn('undo', t('Discard file'), async () => {
+        iconBtn('discard', t('Discard file'), async () => {
           await discard([{ path: file, untracked }])
           reload()
         }, { disabled: true }), // off until the file's state is read
@@ -5413,7 +5428,7 @@ async function openChangesDiff(f, event, staged = false) {
     () => call('diff', { file: f.path, staged, untracked: f.untracked }),
     staged
       ? [iconBtn('minus', t('Unstage file'), () => (closeSheet(), run('unstage', { files: [f.path], single: true })))]
-      : [iconBtn('undo', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
+      : [iconBtn('discard', t('Discard file'), () => discard([f], true)), iconBtn('plus', t('Stage file'), () => (closeSheet(), run('stage', { files: [f.path], single: true })))],
     staged ? HUNK_UNSTAGE : f.untracked ? undefined : HUNK_STAGE,
     staged ? { old: 'HEAD', new: ':' } : { old: f.untracked ? null : ':', new: '' },
     { ref: staged ? ':' : '', spec: sheet, fileNav }
@@ -5897,7 +5912,7 @@ async function viewChanges() {
 
   if (unstaged.length) {
     root.append(
-      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, viewToggle('changes'), iconBtn('undo', t('Discard all changes'), () => discard(unstaged)), iconBtn('plus', t('Stage all'), () => run('stage', { files: paths(unstaged) }))))
+      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, viewToggle('changes'), iconBtn('discard', t('Discard all changes'), () => discard(unstaged)), iconBtn('plus', t('Stage all'), () => run('stage', { files: paths(unstaged) }))))
     )
     fileList(
       'changes',
@@ -5908,11 +5923,11 @@ async function viewChanges() {
           onClick: (e) => openChangesDiff(f, e),
           actions: [
             iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)),
-            iconBtn('undo', t('Discard changes'), () => discard([f])),
+            iconBtn('discard', t('Discard changes'), () => discard([f])),
             iconBtn('plus', t('Stage'), () => run('stage', { files: [f.path], single: true }))
           ]
         }),
-      (inside) => [iconBtn('undo', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
+      (inside) => [iconBtn('discard', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
     )
   }
   return finish(t('Select a file to see its changes'))
@@ -6241,7 +6256,8 @@ function mergeShort(m) {
   if (m.autoSet) return t('Merges when the pipeline passes')
   if (m.ready) return t('Ready to merge')
   const more = /^Needs approval \((\d+) more\)$/.exec(m.reason || '')
-  if (more) return +more[1] === 1 ? t('Needs 1 more approval') : t('Needs {n} more approvals', { n: more[1] })
+  // round 9d, item 5: few words, one line beside Approve (the whole reason is the tooltip)
+  if (more) return +more[1] === 1 ? t('1 more approval') : t('{n} more approvals', { n: more[1] })
   const words = {
     'Mark it as ready first: it is a draft': t('Still a draft'),
     'Needs approval': t('Needs approval'),
@@ -6343,8 +6359,8 @@ function refPills(refs, lane, { collapse = false } = {}) {
   // In a list row, three or more labels are the first one and "+N"; the button opens the rest, each still a working label.
   if (collapse && out.length > 2) {
     const rest = out.splice(1)
-    const pop = h('span', { class: 'ref-more-pop', hidden: true, role: 'group', 'aria-label': (rest.length === 1 ? t('1 more label') : t('{n} more labels', { n: rest.length })) }, rest)
-    const b = h('button', { type: 'button', class: 'ref ref-more', title: rest.map((x) => x.textContent).join('\n'), 'aria-label': (rest.length === 1 ? t('1 more label') : t('{n} more labels', { n: rest.length })), 'aria-expanded': 'false', onClick: (e) => {
+    const pop = h('span', { class: 'ref-more-pop', hidden: true, role: 'group', 'aria-label': (rest.length === 1 ? t('1 more branch or tag on this commit') : t('{n} more branches and tags on this commit', { n: rest.length })) }, rest)
+    const b = h('button', { type: 'button', class: 'ref ref-more', title: [(rest.length === 1 ? t('1 more branch or tag on this commit') : t('{n} more branches and tags on this commit', { n: rest.length })), ...rest.map((x) => x.textContent)].join('\n'), 'aria-label': (rest.length === 1 ? t('1 more branch or tag on this commit') : t('{n} more branches and tags on this commit', { n: rest.length })), 'aria-expanded': 'false', onClick: (e) => {
       e.stopPropagation()
       const open = pop.hidden
       document.querySelectorAll('.ref-more-pop:not([hidden])').forEach((p) => { p.hidden = true; p.previousSibling?.setAttribute('aria-expanded', 'false') })
@@ -6848,6 +6864,7 @@ function commitBody(c, { inline = false } = {}) {
           const other = labelsOf(c).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && !matchesBranch(r, cur))
           return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn sm', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
         })(),
+        h('button', { class: 'btn sm cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert')),
         h('button', { class: 'btn sm', onClick: async (e) => {
               const at = e.currentTarget
               let now = c
@@ -6860,7 +6877,8 @@ function commitBody(c, { inline = false } = {}) {
                 setRefs(refs)
                 now = { ...c, refs: fresh && refs ? fresh.refs || [] : undefined, remotes: fresh?.remotes } // unread now: no branches, and HEAD from the status
               }
-              commitMenu(at, now)
+              // round 9d: Revert stands in the row where it fits, and is then not in More as well
+              commitMenu(at, now, undefined, { noRevert: !!at.parentElement.querySelector('.cd-revert')?.getClientRects().length })
             } }, icon('more', 12), t('More'))
       )
     )
@@ -6875,7 +6893,7 @@ function commitBody(c, { inline = false } = {}) {
     filesBox.append(
       h(
         'div',
-        { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, _aim: (pressed) => allowAhead(pressed) && commitFileDiffAt(c.hash, f.path).catch(() => {}), onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
+        { class: 'item', role: 'button', tabindex: 0, 'aria-label': t('Show the changes in {file}', { file: f.path }), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && !e.repeat && (e.preventDefault(), e.currentTarget.click()), title: f.orig ? `${f.orig} → ${f.path}` : f.path, _aim: (pressed) => allowAhead(pressed) && commitFileDiffAt(c.hash, f.path).catch(() => {}), onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
         h('span', { class: `status-letter s-${f.status}` }, f.status),
         h('span', { class: 'file-name' }, basename(f.path)),
         h('span', { class: 'file-dir grow' }, dirname(f.path)),
@@ -6923,7 +6941,12 @@ const commitContextMenu = repoAction(async (e, c) => {
  * Everything Git Extensions offers on a revision, grouped the same way: checkout and new refs, the
  * actions on the current branch, the branches and tags at this commit, inspecting, and copying.
  */
-function commitMenu(anchor, c, clicked) {
+/** Revert a commit after asking: from the commit menu, or the details' own Revert button where it fits. */
+async function revertCommit(c) {
+  const isMerge = (c.parents?.length ?? 0) > 1
+  if (await confirmBox(t('Revert {hash}?', { hash: c.hash.slice(0, 7) }), t('A new commit that undoes it will be created.'), t('Revert'))) run('revert', { hash: c.hash, mainline: isMerge }, { success: t('Reverted') })
+}
+function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
   if (!DETACHED && !refsReady) return
   const cur = state.status?.branch || 'HEAD'
   const short = c.hash.slice(0, 7)
@@ -6995,7 +7018,7 @@ function commitMenu(anchor, c, clicked) {
     ...withAiReview(mrItem(local, remote, cur)),
     !isHead && { label: pickRef ? t('Rebase {branch} onto {onto}…', { branch: nm(cur), onto: nm(pickRef) }) : t('Rebase {branch} onto this…', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(pickRef || local[0] || c.hash) },
     !isHead && { label: t('Cherry-pick'), icon: 'commit', onClick: () => run('cherryPick', { hash: c.hash, mainline: isMerge }, { success: t('Cherry-picked') }) },
-    { label: t('Revert…'), icon: 'undo', onClick: async () => (await confirmBox(t('Revert {hash}?', { hash: short }), t('A new commit that undoes it will be created.'), t('Revert'))) && run('revert', { hash: c.hash, mainline: isMerge }, { success: t('Reverted') }) },
+    !noRevert && { label: t('Revert…'), icon: 'undo', onClick: () => revertCommit(c) },
     !isHead && { label: t('Reset {branch} to here…', { branch: cur }), icon: 'undo', onClick: () => resetTo(c.hash) },
     branchItems.length && '-',
     branchItems.length === 1 ? branchItems[0] : branchItems.length && { label: t('Branches and tags here'), icon: 'branch', items: branchItems },
@@ -9313,7 +9336,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
    Merge requests: one button pushes the branch and opens the MR/PR
    ========================================================================= */
 /** A branch name short enough for a menu line: the middle gives way, both ends stay readable. */
-const nm = (b, max = 30) => (b.length > max ? b.slice(0, Math.ceil(max / 2) - 1) + '…' + b.slice(-Math.floor(max / 2) + 1) : b)
+const nm = (b, max = 30) => ((b = /^[0-9a-f]{40}$/i.test(b) ? b.slice(0, 7) : b), b.length > max ? b.slice(0, Math.ceil(max / 2) - 1) + '…' + b.slice(-Math.floor(max / 2) + 1) : b)
 /** Merge in menus, always written source → target, the way git and GitLab say it. */
 const mergeLabel = (src, dst) => t('Merge {source} → {target}', { source: nm(src), target: nm(dst) })
 /** Merge request with another branch, in either direction, each written source → target. */
@@ -10643,7 +10666,10 @@ async function aiReviewModal(it) {
     const has = !on && !!result.value.trim()
     for (const [k, b] of Object.entries(postBtns)) {
       b.disabled = !has
-      b.classList.toggle('primary', has && k === verdict)
+      // round 9d: the AI's suggestion is outlined, not made the main button: the footer keeps its one order
+      // (Comment, Request changes | Close, Approve), so nothing jumps and Close stays beside the last button
+      b.classList.toggle('suggested', has && k === verdict)
+      b.title = has && k === verdict ? t('The AI suggests this') : ''
     }
     verdictEl.className = `pill verdict-${verdict}`
     verdictEl.textContent = has ? { approve: t('AI suggests: Approve'), changes: t('AI suggests: Request changes'), comment: t('AI suggests: Comment') }[verdict] : ''
@@ -12468,7 +12494,7 @@ const resetTo = repoAction(async (hash, mode = 'mixed') => {
       go.className = `btn ${pick === 'hard' ? 'danger' : 'primary'}`
       clear(what).append(
         icon(pick === 'hard' ? 'alert' : 'undo', 13),
-        h('span', null, leaving != null ? (leaving === 1 ? t('{n} commit leaves {branch}.', { n: leaving, branch: cur }) : t('{n} commits leave {branch}.', { n: leaving, branch: cur })) : t('{branch} moves to {ref}.', { branch: cur, ref: short }), ' ', pick === 'hard' ? t('Uncommitted changes cannot be recovered; the commits can, from Reflog.') : t('You can get the commits back with Undo or from Reflog.'))
+        h('span', null, leaving === 0 ? (pick === 'soft' ? t('No commit is removed and nothing changes: {branch} is already here.', { branch: cur }) : pick === 'hard' ? t('No commit is removed, but every uncommitted change in your files is thrown away.') : t('No commit is removed: staged changes are unstaged, your files stay as they are.')) : leaving != null ? (leaving === 1 ? t('{n} commit leaves {branch}.', { n: leaving, branch: cur }) : t('{n} commits leave {branch}.', { n: leaving, branch: cur })) : t('{branch} moves to {ref}.', { branch: cur, ref: short }), leaving !== 0 && ' ', leaving !== 0 && (pick === 'hard' ? t('Uncommitted changes cannot be recovered; the commits can, from Reflog.') : t('You can get the commits back with Undo or from Reflog.')))
       )
     }
     draw()
