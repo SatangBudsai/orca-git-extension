@@ -133,8 +133,8 @@ export function r9cRing() {
   if (!a || a === document.body) return null
   const cs = getComputedStyle(a)
   if (!a.matches(':focus-visible')) return null
-  const ring = (cs.outlineStyle !== 'none' ? parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset)) : 0) || 0
-  const spread = Math.max(ring, (cs.boxShadow.match(/0px 0px 0px (\d+(\.\d+)?)px/) || [0, 0])[1] * 1)
+  const ring = (cs.outlineStyle !== 'none' ? Math.max(0, parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset)) : 0) || 0 // an outline drawn inside (negative offset) is cut by nothing
+  const spread = Math.max(ring, ((cs.boxShadow.split(/,(?![^(]*\))/).filter((x) => !/inset/.test(x)).join(',')).match(/0px 0px 0px (\d+(\.\d+)?)px/) || [0, 0])[1] * 1)
   if (!spread) return null
   const r = a.getBoundingClientRect()
   const want = { l: r.left - spread + 0.5, t: r.top - spread + 0.5, r: r.right + spread - 0.5, b: r.bottom + spread - 0.5 }

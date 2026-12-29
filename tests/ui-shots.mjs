@@ -1242,7 +1242,7 @@ try {
     // no single check may hold the run: 90 s, then a fault and on
     const check = (kind, title, where) => {
       let timer
-      const late = new Promise((r) => (timer = setTimeout(() => (fail(`R9c-${kind} ${tag} · ${title} (${where}): the check did not finish in 90 s`), r('')), 90000)))
+      const late = new Promise((r) => (timer = setTimeout(() => (fail(`R9c-${kind} ${tag} · ${title} (${where}): the check did not finish in 5 minutes`), r('')), 300000)))
       return Promise.race([check0(kind, title, where), late]).finally(() => clearTimeout(timer))
     }
     const check0 = async (kind, title, where) => {

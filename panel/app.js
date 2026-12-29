@@ -630,6 +630,13 @@ function mountOverlay(overlay, dispose, stack = false) {
   const box = overlay.querySelector(':scope > .dialog')
   if (box && typeof ResizeObserver === 'function') {
     const fit = () => (overlay.isConnected ? (box.classList.toggle('fit-scroll', box.scrollHeight > box.clientHeight + 1 || box.offsetHeight >= parseFloat(getComputedStyle(box).maxHeight) - 1), (box.style.scrollPaddingBottom = box.classList.contains('fit-scroll') ? `${([...box.querySelectorAll('.buttons')].at(-1)?.offsetHeight || 0) + 12}px` : '')) : (ro.disconnect(), removeEventListener('resize', fit)))
+    // round 9d, item 4: a control reached by Tab comes into view above the kept footer (scroll-padding alone missed it)
+    box.addEventListener('focusin', (e) => {
+      const foot = box.classList.contains('fit-scroll') && [...box.querySelectorAll('.buttons')].at(-1)
+      if (!foot || foot.contains(e.target)) return
+      const over = e.target.getBoundingClientRect().bottom + 6 - foot.getBoundingClientRect().top
+      if (over > 0) box.scrollTop += over
+    })
     const ro = new ResizeObserver(fit)
     ro.observe(box)
     // the box stops at its height limit: what grows inside it (a notice that comes later) is watched too
