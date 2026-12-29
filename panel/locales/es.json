@@ -1735,5 +1735,6 @@
   "not signed in, or the login expired": "sin sesión iniciada, o la sesión caducó",
   "cannot be reached": "no se puede contactar",
   "Git's message": "Mensaje de Git",
-  "Lines": "Líneas"
+  "Lines": "Líneas",
+  "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "Este diff es demasiado grande para mostrarlo entero: el final está cortado. Abre el archivo para verlo todo."
 }

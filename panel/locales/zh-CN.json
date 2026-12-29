@@ -1735,5 +1735,6 @@
   "not signed in, or the login expired": "未登录，或登录已过期",
   "cannot be reached": "无法连接",
   "Git's message": "Git 的消息",
-  "Lines": "行"
+  "Lines": "行",
+  "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "此差异太大，无法完整显示：末尾已截断。打开文件查看全部内容。"
 }

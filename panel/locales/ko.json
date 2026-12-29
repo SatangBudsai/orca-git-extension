@@ -1735,5 +1735,6 @@
   "not signed in, or the login expired": "로그인하지 않았거나 로그인이 만료되었습니다",
   "cannot be reached": "연결할 수 없습니다",
   "Git's message": "Git 메시지",
-  "Lines": "줄"
+  "Lines": "줄",
+  "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "이 diff는 너무 커서 전부 표시할 수 없습니다. 끝부분이 잘렸습니다. 전체를 보려면 파일을 여세요."
 }

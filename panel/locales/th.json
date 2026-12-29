@@ -1735,5 +1735,6 @@
   "not signed in, or the login expired": "ยังไม่ได้ลงชื่อเข้าใช้ หรือการลงชื่อหมดอายุ",
   "cannot be reached": "ติดต่อไม่ได้",
   "Git's message": "ข้อความจาก Git",
-  "Lines": "บรรทัด"
+  "Lines": "บรรทัด",
+  "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "diff นี้ใหญ่เกินกว่าจะแสดงทั้งหมด: ส่วนท้ายถูกตัดออก เปิดไฟล์เพื่อดูทั้งหมด"
 }

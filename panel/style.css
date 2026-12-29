@@ -3259,3 +3259,4 @@ body.compact .pc-head, body.compact .pipe-list .pipe-row, .side-panel .pc-head, 
 .git-raw pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
 .setup-card .row { flex-wrap: wrap; row-gap: 4px; }
 .setup-card .row > .grow { min-width: 0; overflow-wrap: anywhere; }
+.dv-cut-note { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: var(--text-sm); color: var(--text-muted); background: color-mix(in srgb, var(--warning) 10%, transparent); border-bottom: 1px solid var(--border); }

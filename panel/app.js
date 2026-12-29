@@ -4087,6 +4087,8 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
       openSlot,
       totals
     ),
+    // 0.29.3: a diff over the limit (8 MB) comes cut: said in words above it, not only by the "…" after the counts
+    textCut && h('div', { class: 'dv-cut-note', role: 'note' }, icon('alert', 12), h('span', null, t('This diff is too large to show whole: the end is cut. Open the file to see all of it.'))),
     body
   )
   const cell = (ln, side, f) => {
