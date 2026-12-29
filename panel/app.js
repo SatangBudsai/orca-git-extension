@@ -11909,7 +11909,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       if (one?.item) return showPipeline(one.item, { ...data, caps: one.caps || data.caps, project: one.project || data.project }, jobsAsked)
     }
     // the chip pressed over the tab: straight to the run whose state it shows (the newest for its commit)
-    if (fromTab && data.items.length) return showPipeline(data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || data.items[0], data)
+    if (fromTab && data.items.length) return showPipeline(data.items.find((x) => String(x.id) === String(onScreen.pipelineId ?? openId)) || (sha && data.items.find((x) => x.sha && (x.sha.startsWith(sha) || sha.startsWith(x.sha)))) || data.items[0], data)
     if (detach) detach.inert = false
     drawList(data, false)
   }

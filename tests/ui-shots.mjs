@@ -1323,6 +1323,8 @@ try {
     L2 = await listed()
     const chipSheet = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); return sh ? { list: !!sh.querySelector('.pipe-list'), run: !!sh.querySelector('.pd-bar') } : null })
     if (chipSheet && (chipSheet.list || !chipSheet.run)) b2.push(`the chip opened ${chipSheet.list ? 'a second list' : 'no run'}`)
+    const chipRun = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type .pd-facts'); const head = document.querySelector('#branchLine .ci, header .ci')?.title || ''; const m = head.match(/for ([0-9a-f]{7})/); return { facts: sh?.textContent || '', sha: m?.[1] || '' } })
+    if (chipRun.sha && !chipRun.facts.includes(chipRun.sha)) b2.push(`the chip for ${chipRun.sha} opened another commit's run (${chipRun.facts.slice(0, 40)})`)
     if (L2.twice.length) b2.push(`after the chip, listed twice: ${L2.twice.join(', ')}`)
     await shotF('pipeline-chip')
     await page.keyboard.press('Escape'); await sleep(600)
