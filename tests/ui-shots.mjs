@@ -1667,11 +1667,11 @@ try {
     // a job's log: the link goes back to the run
     await page.evaluate(() => document.querySelector('.sheet .pipe-job-name')?.closest('button, [role=button], .pipe-job')?.click()); await sleep(1500)
     L2 = await listed()
-    // round 9g, item 1: in a log the title is the way back ("Pipeline #318 › job"); the bar holds neither again
-    const log1 = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); const tt = sh?.querySelector('.sheet-title'); const bar = sh?.querySelector('.pipe-crumbs'); const job = tt?.querySelector('.ellipsis')?.textContent.trim() || ''; return { title: tt?.textContent.replace(/\s+/g, ' ').trim() || '', link: tt?.querySelector('.sheet-title-crumb')?.textContent.trim() || '', bar: bar?.textContent || '', job } })
-    if (!/^Pipeline #\d+/.test(log1.link) || !log1.job || /#\d+/.test(log1.bar) || log1.bar.includes(log1.job)) fail(`R9g-1 ${tag}: the log's title "${log1.title}" (link "${log1.link}"), bar "${log1.bar.trim().slice(0, 60)}"`)
-    else ok(`R9g-1 ${tag} the log's title "${log1.title}", nothing twice in the bar`)
-    if (L2.crumbs.includes('Pipelines') || !/^Pipeline #\d+/.test(log1.link)) b2.push(`a job's log links ${L2.crumbs.join(' › ')}`)
+    // round 9i, item 3 (replaces 9g item 1): a log has one head from both doors, in the body: the way back to the run
+    // ("Pipeline #318 ›"), the job's state and its name once; from the tab no "Pipelines ›" link
+    const log1 = await page.evaluate(() => { const sh = document.querySelector('.sheet:last-of-type'); const bar = sh?.querySelector('.pipe-jobhead'); const way = bar?.querySelector('.pj-way'); const job = bar?.querySelector('.pj-job')?.textContent.trim() || ''; const crumbs = [...(way?.querySelectorAll('.crumb') || [])].map((c) => c.textContent.trim()); const txt = bar?.textContent || ''; return { crumbs, job, times: job ? txt.split(job).length - 1 : 0, title: sh?.querySelector('.sheet-title')?.textContent.trim() || '' } })
+    if (!log1.crumbs.length || !/^Pipeline #\d+/.test(log1.crumbs.at(-1)) || log1.crumbs.includes('Pipelines') || !log1.job || log1.times !== 1) fail(`R9g-1 ${tag}: the log's head: way back ${log1.crumbs.join(' › ') || 'none'}, job "${log1.job}" ${log1.times}x`)
+    else ok(`R9g-1 ${tag} the log's head: ${log1.crumbs.join(' › ')} › ${log1.job}, the job once`)
     if (L2.twice.length) b2.push(`after a log, listed twice: ${L2.twice.join(', ')}`)
     await shotF('pipeline-log')
     await page.keyboard.press('Escape'); await sleep(600)

@@ -1345,7 +1345,7 @@ try {
     const jt = await openPage({ doc: tabDoc({ kind: 'pipelines', branch: 'main', pipelineId: 7, jobId: 9, project: PROJ }), stubs: pipeStubs })
     await until(() => body(jt.page).then((t) => t.includes('log of job 9')), 'tab log', 6000)
     const jtText = await body(jt.page)
-    const backOk = await clickIn(jt.page, '.sheet .crumb', '#7')
+    const backOk = await clickIn(jt.page, '.sheet .crumb', 'Pipeline #7') // round 9i: the crumb names the run in words
     await until(() => body(jt.page).then((t) => t.includes('lint')), 'back to run', 4000)
     ok(jtText.includes('log of job 9') && backOk && (await body(jt.page)).includes('lint'), 'a tab from a job log shows that log, and Back opens its run (R15-S1)', jtText.slice(0, 160))
     const pipeCalls = jt.calls.filter((c) => PIPE_OPS.includes(c.n))
@@ -1359,7 +1359,7 @@ try {
     await until(() => body(lt.page).then((t) => t.includes('database locked')), 'long log', 6000)
     await sleep(400)
     const crumbAt = await lt.page.evaluate(() => {
-      const c = [...document.querySelectorAll('.sheet .crumb')].find((x) => x.textContent.trim() === '#7')
+      const c = [...document.querySelectorAll('.sheet .crumb')].find((x) => x.textContent.trim() === 'Pipeline #7')
       const r = c?.getBoundingClientRect()
       const at = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
       return { scrolled: document.querySelector('.sheet .sheet-body').scrollTop, x: r && r.left + r.width / 2, y: r && r.top + r.height / 2, onTop: !!at && c.contains(at) }
