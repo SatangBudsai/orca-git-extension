@@ -48,6 +48,17 @@ commit('a.txt', '1\n', 'one')
 commit('a.txt', '2\n', 'two')
 try {
   {
+    // two windows on one repository: one shows a linked worktree, the other removes it. The next status there
+    // says the folder is gone, never that git is missing
+    const wt = path.join(W, 'wt-gone')
+    g(repo, 'worktree', 'add', '-q', '-b', 'gone-branch', wt)
+    const shown = await handlers.git({ repo: wt, op: 'status', args: {} })
+    g(repo, 'worktree', 'remove', '--force', wt)
+    const after = await handlers.git({ repo: wt, op: 'status', args: {} }).then(() => null, (e) => e)
+    ok(shown.branch === 'gone-branch' && after && /cannot change to .*wt-gone.*No such file or directory/.test(after.message) && !/not found on PATH/.test(after.message), 'a worktree removed from another window: status says the folder is gone, not that git is missing', after?.message)
+    g(repo, 'branch', '-D', 'gone-branch')
+  }
+  {
     // a branch and a tag of one name: Git lists the branch as heads/x, and each action still takes the branch
     const dir = path.join(W, 'clash')
     const far = path.join(W, 'clash-far.git')

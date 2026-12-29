@@ -164,6 +164,8 @@ function editorEnv(args) {
  * server holds them, with our answer waiting.
  */
 const GIT_STOP_TREE = new Set(['status', 'log', 'rev-parse', 'for-each-ref', 'show', 'diff-tree', 'cat-file', 'ls-files', 'ls-tree', 'name-rev', 'blame', 'check-ignore', 'check-attr', 'merge-base', 'rev-list', 'describe', 'shortlog', 'count-objects', 'grep', 'ls-remote', 'fetch', 'push'])
+/** The ones of those that only read: safe to send again when the line to a server drops under them (not fetch, push). */
+const GIT_READS = new Set([...GIT_STOP_TREE].filter((c) => c !== 'fetch' && c !== 'push'))
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
 function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
@@ -190,7 +192,7 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   // are found through their .git file and still work. An older git ignores the setting.
   const argv = ['-c', 'safe.bareRepository=explicit', ...args]
   const run = host
-    ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), opts)
+    ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: GIT_READS.has(sub) }) // a read may be sent again on a dropped line
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
   if (!host) {
     localGits++
@@ -199,6 +201,8 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   return run.then((r) => {
     // everyday reads (status, log, refs…) would bury the commands people ran; keep the ones that change things
     if (!QUIET_GIT.has(sub)) logCmd(args, r.code, Date.now() - t0, host)
+    // ENOENT is also a folder that is gone (a worktree or clone removed from another window): said as git says it
+    if (r.spawnError?.code === 'ENOENT' && cwd && !existsSync(cwd)) throw new GitError(`fatal: cannot change to '${cwd}': No such file or directory`)
     if (r.spawnError) throw new GitError(r.spawnError.code === 'ENOENT' ? 'git was not found on PATH' : r.spawnError.message)
     if (r.killedFor) throw new GitError(r.killedFor)
     // upTo (a diff only shown, never applied): what came before the limit, to its last whole line

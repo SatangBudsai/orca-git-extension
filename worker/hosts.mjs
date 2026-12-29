@@ -609,24 +609,32 @@ function loginPath(dest) {
   return p
 }
 
-/** Run a shell command line on `host`; resolves like `collect`. */
+/**
+ * Run a shell command line on `host`; resolves like `collect`. With `again` (a read, which changes nothing
+ * there) a connection that drops under the command (ssh exits 255: a shared connection dead after the
+ * computer slept, a network that blinked) is opened again and the command sent once more, instead of an error
+ * for a host that answers. A write is never sent twice: it may have been done before the line dropped.
+ */
 export async function remote(host, cmd, opts = {}) {
-  const { signal } = opts
+  const { signal, again, ...rest } = opts
   if (signal?.aborted) throw cancelled()
   const dest = sshDestination(await unless(resolveDestination(host), signal))
-  await unless(connect(dest), signal)
-  const lp = await unless(loginPath(dest), signal)
-  const release = await slot(dest, signal)
-  try {
-    if (signal?.aborted) throw cancelled()
-    const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], opts)
-    if (r.code === 255 && !r.killedFor && !r.capped) {
-      connecting.delete(dest) // the connection dropped: open it again next time
-      throw unreachable(dest, r.err)
+  for (let tries = again ? 2 : 1; ; ) {
+    await unless(connect(dest), signal)
+    const lp = await unless(loginPath(dest), signal)
+    const release = await slot(dest, signal)
+    try {
+      if (signal?.aborted) throw cancelled()
+      const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], { ...rest, signal })
+      if (r.code === 255 && !r.killedFor && !r.capped) {
+        connecting.delete(dest) // the connection dropped: open it again
+        if (--tries > 0) continue
+        throw unreachable(dest, r.err)
+      }
+      return r
+    } finally {
+      release()
     }
-    return r
-  } finally {
-    release()
   }
 }
 

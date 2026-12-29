@@ -33,6 +33,21 @@ if (dest === 'down-host') {
   process.stderr.write('ssh: connect to host down-host port 22: Connection refused\n')
   process.exit(255)
 }
+// FAKE_SSH_DROP names a file { match, when, times }: the next `times` commands whose line matches `match` (a
+// regex) lose the connection, before they start ("before": nothing runs there, as with a dead shared connection
+// after sleep) or after they ran ("after": the command did its work there, its answer never came). ssh then exits
+// 255 as OpenSSH does. Each drop is noted in FAKE_SSH_DROP + '.log'.
+if (process.env.FAKE_SSH_DROP && fs.existsSync(process.env.FAKE_SSH_DROP)) {
+  const d = JSON.parse(fs.readFileSync(process.env.FAKE_SSH_DROP, 'utf8'))
+  if (d.times > 0 && new RegExp(d.match).test(command)) {
+    d.times--
+    fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
+    fs.appendFileSync(process.env.FAKE_SSH_DROP + '.log', `${d.when} ${command}\n`)
+    if (d.when === 'after') spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'ignore', 'ignore'], env: { ...process.env, HOME: process.env.FAKE_SSH_HOME || process.env.HOME } })
+    process.stderr.write(d.when === 'after' ? `Connection to ${dest} closed by remote host.\n` : 'mux_client_request_session: read from master failed: Broken pipe\n')
+    process.exit(255)
+  }
+}
 // FAKE_SSH_HOMES ({ dest: home }): each server its own home; any other one refuses the key
 const homes = process.env.FAKE_SSH_HOMES ? JSON.parse(process.env.FAKE_SSH_HOMES) : null
 if (homes && !homes[dest]) {

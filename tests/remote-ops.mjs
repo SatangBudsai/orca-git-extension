@@ -26,6 +26,8 @@ process.env.FAKE_SSH_LOG = sshLog
 process.env.FAKE_SSH_HOME = path.join(W, 'home')
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
+// while this file exists, the stand-in drops the line under the commands it names (see fake-ssh.mjs)
+process.env.FAKE_SSH_DROP = path.join(W, 'drop.json')
 // the server's login shell: its profile prints a greeting and adds a folder to PATH; its rc file, read only
 // by an interactive shell (-i), adds another, as nvm and `pnpm setup` do. Each login is noted in
 // FAKE_SHELL_LOG, and with FAKE_NO_LOGIN_PATH it answers nothing (a shell that takes no such flags).
@@ -768,6 +770,33 @@ try {
   const before = dests().filter((d) => d === 'down-host').length
   const e2 = await op('status', {}, down).then(() => null, (e) => e)
   ok(e2 && dests().filter((d) => d === 'down-host').length === before, 'unreachable host fails fast without dialing again')
+  // the line drops under a command (FAKE_SSH_DROP in fake-ssh.mjs): a read is sent once more on a new connection
+  // and answers; a write never is, as it may have been done before the answer was lost
+  {
+    const drop = process.env.FAKE_SSH_DROP
+    const dropLog = drop + '.log'
+    const dropped = () => (fs.existsSync(dropLog) ? fs.readFileSync(dropLog, 'utf8').split('\n').filter(Boolean) : [])
+    try {
+      // a shared connection dead after the computer slept: the first status after waking fails before it runs
+      fs.writeFileSync(drop, JSON.stringify({ match: "'status'", when: 'before', times: 1 }))
+      const woke = await op('status').then((x) => x, (e) => e)
+      ok(woke.branch === 'main' && dropped().length === 1, 'a status whose connection dropped is sent again and answers', woke.message || JSON.stringify(dropped()))
+      // the server goes away for good in the middle: two tries, then the error, never a loop
+      fs.writeFileSync(drop, JSON.stringify({ match: "'status'", when: 'before', times: 5 }))
+      const gone = await op('status').then(() => null, (e) => e)
+      ok(gone && /Could not reach/.test(gone.message) && dropped().length === 3, 'a status that drops again gives the error after one more try', gone?.message || JSON.stringify(dropped()))
+      fs.rmSync(drop)
+      // a commit done there whose answer was lost: an error, and the commit made once
+      const n = +g(repo, 'rev-list', '--count', 'HEAD')
+      write('dropped.txt', 'x\n')
+      g(repo, 'add', 'dropped.txt')
+      fs.writeFileSync(drop, JSON.stringify({ match: "'commit'", when: 'after', times: 5 }))
+      const lost = await op('commit', { message: 'made once' }).then(() => null, (e) => e)
+      ok(lost && +g(repo, 'rev-list', '--count', 'HEAD') === n + 1 && dropped().filter((l) => /'commit'/.test(l)).length === 1, 'a commit whose answer was lost is made once and never sent again', lost?.message || JSON.stringify(dropped()))
+    } finally {
+      fs.rmSync(drop, { force: true })
+    }
+  }
   // a repository Git refuses to read there (here a broken config; also another owner) is not a plain folder with one inside
   const refused = path.join(W, '.refused')
   for (const d of [refused, path.join(refused, 'sub')]) g(W, 'init', '-q', d)
