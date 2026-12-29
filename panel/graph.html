@@ -8793,6 +8793,8 @@ function kbRestore(late) {
   if (a && a !== document.body && !a.disabled && a.isConnected) return
   // an open menu or dialog owns the focus; a dialog that closed gives it back to its opener itself (focusOpener)
   if ([...document.querySelectorAll('.menu, .overlay')].some(kbVisible)) return
+  // a plain blur (the control is still there and usable) leaves the focus where the person put it
+  if (k?.el && k.el.isConnected && !k.el.disabled && !k.el.closest('[inert]') && kbVisible(k.el)) return
   // a dialog, sheet, palette or popover that closed gives the focus back itself (focusOpener, within 450 ms): only if it
   // has not after half a second, the focus goes to the view
   if (!late && ((k?.pane && !k.pane.isConnected && k.pane.matches?.('.overlay .dialog, .dialog, .sheet')) || (k?.layer && !k.layer.isConnected))) {
@@ -8888,7 +8890,7 @@ function kbInstall() {
     const rv = e.target?.dataset?.kbRove ? e.target : null
     if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
     if (e.target && e.target !== document.body && !e.target.closest(KB_LAYER)) kbOutside = e.target
-    if (e.target && e.target !== document.body) kbLast = Object.assign(kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }, { layer: e.target.closest('[role=dialog], [role=listbox], [aria-modal], .overlay, .menu, .pal, .palette, .combo-list, .popover') })
+    if (e.target && e.target !== document.body) kbLast = Object.assign(kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }, { el: e.target, layer: e.target.closest('[role=dialog], [role=listbox], [aria-modal], .overlay, .menu, .pal, .palette, .combo-list, .popover') })
   })
   document.addEventListener('keydown', (e) => {
     // Tab past the last control wraps to the first (in an open dialog, inside it), as VS Code does: never out to <body>
