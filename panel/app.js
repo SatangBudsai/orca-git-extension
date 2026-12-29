@@ -11688,7 +11688,18 @@ const pipeBadge = (st) => h('span', { class: `ci ci-${st} pipe-state` }, ciIcon(
    Pipelines tab: the latest runs of every branch in one place
    ========================================================================= */
 let pipesTimer = null
-const PIPE_SRC = { push: t('push'), merge_request_event: t('merge request'), pull_request: t('pull request'), schedule: t('schedule'), web: t('run by hand'), api: 'API', trigger: t('trigger'), pipeline: t('downstream'), parent_pipeline: t('child'), workflow_dispatch: t('run by hand'), chat: t('chat'), external: t('external') }
+// round 9h, item 6: every source GitLab, GitHub and Bitbucket can send, in words (an unknown one stays as sent)
+const PIPE_SRC = {
+  push: t('push'), web: t('run by hand'), api: 'API', trigger: t('trigger'), schedule: t('schedule'), external: t('external'), chat: t('chat'),
+  webide: t('web IDE'), pipeline: t('downstream'), parent_pipeline: t('child'), merge_request_event: t('merge request'),
+  external_pull_request_event: t('external pull request'), ondemand_dast_scan: t('security scan'), ondemand_dast_validation: t('security scan'),
+  security_orchestration_policy: t('security policy'), container_registry_push: t('image pushed'), duo_workflow: t('AI workflow'),
+  pull_request: t('pull request'), pull_request_target: t('pull request'), pull_request_review: t('review'), pull_request_review_comment: t('review'),
+  workflow_dispatch: t('run by hand'), repository_dispatch: t('dispatch'), workflow_run: t('after another workflow'), workflow_call: t('called by a workflow'),
+  release: t('release'), merge_group: t('merge queue'), issue_comment: t('comment'), issues: t('issue'), check_run: t('check'), check_suite: t('check'),
+  deployment: t('deployment'), deployment_status: t('deployment'), create: t('branch or tag created'), delete: t('branch or tag deleted'),
+  page_build: t('pages'), status: t('status'), registry_package: t('package'), discussion: t('discussion'), fork: t('fork'), watch: t('star'), label: t('label'), milestone: t('milestone'), project: t('project'), gollum: t('wiki')
+}
 /** A pipeline's ref the way GitLab shows it: a merge request as !N, a tag with its icon, else the branch. */
 function refChip(p) {
   if (p.pr) return h('span', { class: 'ref pc-mr', title: t('Pull request #{n} from {branch}', { n: p.pr, branch: p.branch }) }, icon('pr', 10), h('span', { class: 'ref-t' }, `#${p.pr}`))

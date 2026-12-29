@@ -37,5 +37,24 @@ for (const f of readdirSync(path.join(root, 'panel', 'locales')).filter((f) => f
   const miss = [...src.matchAll(/t\('([^']+\|one)'\)/g)].map((m) => m[1]).filter((k) => !j[k])
   check(!miss.length, `${f}: singular forms present${miss.length ? ' (missing ' + miss[0] + ')' : ''}`)
 }
+// round 9h, item 6: every pipeline source GitLab, GitHub and Bitbucket can send is in words in all five languages
+{
+  const i = src.indexOf('const PIPE_SRC = {')
+  const block = src.slice(i, src.indexOf('\n}', i))
+  const keys = [...new Set([...block.matchAll(/t\('([^']+)'\)/g)].map((m) => m[1]))]
+  check(i >= 0 && keys.length >= 30, `pipeline sources cover GitLab, GitHub and Bitbucket (${keys.length} words)`)
+  for (const l of ['th', 'es', 'ja', 'ko', 'zh-CN']) {
+    const d = loc(l)
+    const SAME = { es: ['wiki'] } // a Spanish word too (RAE)
+    const raw = keys.filter((k) => !d[k] || (d[k] === k && !(SAME[l] || []).includes(k)))
+    check(!raw.length, `${l}: every pipeline source in words${raw.length ? ' (left: ' + raw.slice(0, 4).join(', ') + ')' : ''}`)
+  }
+  const es9 = loc('es')
+  const bare = Object.values(es9).filter((v) => /\bmerge\b/i.test(v))
+  check(!bare.length, `es: one word for merge (fusión/fusionar)${bare.length ? ' (left: ' + bare[0] + ')' : ''}`)
+  const mr = Object.values(es9).filter((v) => /solicitud(es)? de (combinación|integración|merge)/i.test(v))
+  check(!mr.length, `es: merge request is always solicitud de fusión${mr.length ? ' (left: ' + mr[0] + ')' : ''}`)
+  check(loc('th').Global === 'ทั้งเครื่อง', 'th: Global is ทั้งเครื่อง')
+}
 console.log(bad ? `${bad} failed` : 'all passed')
 process.exit(bad ? 1 : 0)
