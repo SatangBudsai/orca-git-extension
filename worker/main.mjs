@@ -783,7 +783,7 @@ async function serverAdd({ dest, roots }) {
   const d = sshDestination(String(dest || '').trim()) // validates
   const targets = await sshTargets()
   if (targets.some((t) => t.id === d || t.name.toLowerCase() === d.toLowerCase())) throw new GitError(`${d} is already a server (from Orca)`)
-  const r = await onHost(d, () => remote(d, 'git --version'))
+  const r = await onHost(d, () => remote(d, 'git --version', { again: true }))
   if (r.code !== 0) throw new GitError(`${d} answers over ssh, but git is not installed there (${r.err || `exit ${r.code}`})`)
   await serverUpdate(d, { add: true, roots: roots ?? DEFAULT_ROOTS })
   const server = (await serverList()).find((x) => x.id === d)

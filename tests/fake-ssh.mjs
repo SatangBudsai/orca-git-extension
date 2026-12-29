@@ -29,6 +29,17 @@ while (i < argv.length) {
 const dest = argv[i]
 const command = argv.slice(i + 1).join(' ')
 if (process.env.FAKE_SSH_LOG) fs.appendFileSync(process.env.FAKE_SSH_LOG, dest + '\n')
+// FAKE_SSH_CMDS: each command line too, after its destination
+if (process.env.FAKE_SSH_CMDS) fs.appendFileSync(process.env.FAKE_SSH_CMDS, `${dest} ${command}\n`)
+// a server whose key this computer does not know yet, and one whose key changed (as OpenSSH says it in BatchMode)
+if (dest === 'newkey-host') {
+  process.stderr.write('No ED25519 host key is known for newkey-host and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
+if (dest === 'changedkey-host') {
+  process.stderr.write('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key for changedkey-host has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
+  process.exit(255)
+}
 if (dest === 'down-host') {
   process.stderr.write('ssh: connect to host down-host port 22: Connection refused\n')
   process.exit(255)
