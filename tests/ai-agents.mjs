@@ -315,6 +315,22 @@ try {
   }
   delete process.env.GIT_CONTROL_AI_BIN_DIR
   for (const f of ['.claude', '.mcp.json']) fs.rmSync(path.join(AI_PARENT, f), { recursive: true })
+  // a diff over git's 8 MB limit: the agent gets its first part, as it gets the first part of any long diff
+  {
+    process.env.GIT_CONTROL_AI_BIN_DIR = mjsDir
+    fs.writeFileSync(path.join(repo, 'big.txt'), 'a long line of a large file, staged for the message\n'.repeat(200_000)) // ~10 MB
+    g(repo, 'add', 'big.txt')
+    fresh()
+    const c = await said(handlers['ai.commitMessage']({ repo, agent: 'claude', scope: 'staged' }))
+    ok(!c.error && runs().length === 1, 'commit message for a staged change over 8 MB: the agent is asked', JSON.stringify(c).slice(0, 200))
+    g(repo, 'commit', '-q', '-m', 'big')
+    const big = g(repo, 'rev-parse', 'HEAD')
+    fresh()
+    const e = await said(handlers['ai.explain']({ repo, hash: big, agent: 'claude' }))
+    ok(!e.error && runs().length === 1, 'explaining a commit over 8 MB: the agent is asked', JSON.stringify(e).slice(0, 200))
+    g(repo, 'reset', '-q', '--hard', 'HEAD~1')
+    delete process.env.GIT_CONTROL_AI_BIN_DIR
+  }
   // not signed in is not an old version: no retry
   fs.writeFileSync(FAIL, '')
   for (const agent of ['claude', 'codex']) {

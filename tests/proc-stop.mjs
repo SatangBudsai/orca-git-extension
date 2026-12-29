@@ -8,7 +8,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import http from 'node:http'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 const systemExe = (exe) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', exe)
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
@@ -138,7 +139,7 @@ const t = setInterval(() => {
     const [svc, cliPid] = fs.readFileSync(pf6, 'utf8').split(' ').map(Number)
     pids.push(cliPid)
     ok(ms11 < 5000 && /timed out after 3 s/.test(r11.stderr), `Orca's CLI past its limit: answers in time (${ms11} ms)`, r11.stderr)
-    await new Promise((r) => setTimeout(r, 1000))
+    await new Promise((r) => setTimeout(r, 1000)) // a while after the CLI was stopped: the program it started must not have been stopped with it
     ok(alive(svc), `Orca's CLI: the program it started (pid ${svc}) is still running`)
     try { process.kill(svc) } catch {}
 
@@ -147,11 +148,13 @@ const t = setInterval(() => {
     await new Promise((r) => srv.on('listening', r))
     const url = `http://127.0.0.1:${srv.address().port}/x`
     // our git processes, by the address only this test uses: Git's cmd\git.exe, the real git, git-remote-http
-    const ours = () => execFileSync(systemExe('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*${url}*' } | % { $_.ProcessId }`], { encoding: 'utf8', windowsHide: true }).split(/\s+/).filter(Boolean).map(Number).filter((p) => p !== process.pid)
+    // asked asynchronously: a synchronous wait here would hold back the worker's own timer and count in its time
+    const ours = async () => (await promisify(execFile)(systemExe('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*${url}*' } | % { $_.ProcessId }`], { encoding: 'utf8', windowsHide: true })).stdout.split(/\s+/).filter(Boolean).map(Number).filter((p) => p !== process.pid)
     t0 = Date.now()
     const gitRun = hosts.collect('git', ['ls-remote', url], { timeout: 4000, what: 'git ls-remote', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
-    await new Promise((r) => setTimeout(r, 1200))
-    const below = ours()
+    // until git has started its helper, read before git's 4 s limit stops them
+    let below = await ours()
+    for (const end = t0 + 3500; below.length < 2 && Date.now() < end; below = await ours()) await new Promise((r) => setTimeout(r, 100))
     const r9 = await gitRun
     const ms9 = Date.now() - t0
     srv.close()
@@ -160,6 +163,77 @@ const t = setInterval(() => {
     ok(ms9 < 6000 && r9.killedFor === 'git ls-remote timed out after 4 s', `git waiting on the network answers soon after its limit (${ms9} ms)`, JSON.stringify(r9.killedFor))
     ok(below.length >= 2, 'git had started its helper (seen in the process list)', below.join())
     ok(await until(() => below.every((p) => !alive(p)), 2000), `what git started is gone (${below.join(', ')})`, below.filter(alive).join())
+  }
+
+  if (!win) {
+    // Linux and macOS: stopProgram sends SIGTERM to git alone. git must take its helper (git-remote-http)
+    // down with it, and a git stopped while it writes must not leave its .lock behind.
+    const srv = http.createServer(() => {}).listen(0, '127.0.0.1')
+    await new Promise((r) => srv.on('listening', r))
+    const url = `http://127.0.0.1:${srv.address().port}/x`
+    const ours = async () => (await promisify(execFile)('ps', ['-A', '-o', 'pid=,command='], { encoding: 'utf8' })).stdout.split('\n').filter((l) => l.includes(url)).map((l) => +l.trim().split(/\s+/)[0]).filter((p) => p && p !== process.pid)
+    let t0 = Date.now()
+    const gitRun = hosts.collect('git', ['ls-remote', url], { timeout: 4000, what: 'git ls-remote', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    // until git has started its helper, read before git's 4 s limit stops them
+    let below = await ours()
+    for (const end = t0 + 3500; below.length < 2 && Date.now() < end; below = await ours()) await new Promise((r) => setTimeout(r, 100))
+    const r9 = await gitRun
+    const ms9 = Date.now() - t0
+    srv.close()
+    pids.push(...below)
+    console.log(`  git ls-remote: answered in ${ms9} ms; started ${below.length} processes below it`)
+    ok(ms9 < 6000 && r9.killedFor === 'git ls-remote timed out after 4 s', `git waiting on the network answers soon after its limit (${ms9} ms)`, JSON.stringify(r9.killedFor))
+    ok(below.length >= 2, 'git had started its helper (seen in the process list)', below.join())
+    ok(await until(() => below.every((p) => !alive(p)), 2000), `what git started is gone (${below.join(', ')})`, below.filter(alive).join())
+
+    // a commit stopped while its hook runs: no index.lock is left, so the next commit works
+    const repo = path.join(W, 'repo')
+    fs.mkdirSync(repo)
+    const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' })
+    g('init', '-q')
+    g('config', 'user.name', 'T')
+    g('config', 'user.email', 't@e')
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n')
+    g('add', 'a.txt')
+    const hook = path.join(repo, '.git', 'hooks', 'pre-commit')
+    fs.writeFileSync(hook, `#!/bin/sh\necho $$ > '${path.join(W, 'hook-pid')}'\nsleep 10\n`, { mode: 0o755 })
+    t0 = Date.now()
+    const rc = await hosts.collect('git', ['commit', '-qm', 'one'], { cwd: repo, timeout: 1500, what: 'git commit', tree: false })
+    const msc = Date.now() - t0
+    const hookPid = +fs.readFileSync(path.join(W, 'hook-pid'), 'utf8')
+    pids.push(hookPid)
+    ok(/^git commit timed out/.test(rc.killedFor || ''), `a commit past its limit answers (${msc} ms)`, JSON.stringify(rc.killedFor))
+    ok(await until(() => !fs.existsSync(path.join(repo, '.git', 'index.lock')), 2000), 'git took its index.lock away when stopped')
+    // the hook git started is not ours to wait for, but note whether it outlives git
+    console.log(`  the pre-commit hook (pid ${hookPid}) ${alive(hookPid) ? 'was still running after git stopped (it ends on its own)' : 'stopped with git'}`)
+    fs.rmSync(hook)
+    g('commit', '-qm', 'one')
+    ok(g('log', '--format=%s').trim() === 'one', 'the next commit works')
+
+    // the worker ends while a tool it started (in a group of its own) sleeps: the tool must go too.
+    // (a) SIGTERM to the worker, and it still ends by that signal; (c) its IPC channel and stdin closed
+    const sleeper = path.join(W, 'sleeper.mjs')
+    fs.writeFileSync(sleeper, `import fs from 'node:fs'\nfs.writeFileSync(process.argv[2], String(process.pid))\nsetTimeout(() => {}, 20000)\n`)
+    const host = path.join(W, 'worker-host.mjs')
+    fs.writeFileSync(host, `import { pathToFileURL } from 'node:url'
+const mod = await import(pathToFileURL(${JSON.stringify(path.resolve(ROOT, '../worker/main.mjs'))}).href)
+mod.default({ panels: { handle() {}, post() {} }, commands: { register() {} }, events: { on() {} }, log() {}, host: { has: () => false, async call() { return {} } } })
+mod.runProc(${JSON.stringify(sleeper)}, [process.argv[2]], { timeout: 30000 })
+`)
+    for (const how of ['SIGTERM', 'disconnect']) {
+      const pf = path.join(W, 'tool-' + how)
+      const w = spawn(process.execPath, [host, pf], { stdio: ['pipe', 'ignore', 'inherit', 'ipc'] })
+      const ended = new Promise((r) => w.on('exit', (code, sig) => r(sig || code)))
+      await until(() => fs.existsSync(pf) && fs.readFileSync(pf, 'utf8'), 10000)
+      const tool = +fs.readFileSync(pf, 'utf8')
+      pids.push(tool, w.pid)
+      if (how === 'SIGTERM') w.kill('SIGTERM')
+      else (w.stdin.end(), w.disconnect())
+      await until(() => !alive(tool), 10000)
+      ok(!alive(tool), `worker ended by ${how}: the tool it was running (pid ${tool}) is gone`)
+      if (how === 'SIGTERM') ok((await ended) === 'SIGTERM', 'the worker still ends by SIGTERM itself', String(await ended))
+      else w.kill('SIGKILL')
+    }
   }
 
   // plain programs still work as before

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-keeplast-'))
@@ -15,7 +16,7 @@ process.env.GIT_CONFIG_GLOBAL = gcfg
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
 process.env.GITX_API_KIND = 'github'
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => fs.existsSync(path.join(d, b)))).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 
 const posts = []
 let searches = []

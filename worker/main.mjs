@@ -2,6 +2,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import fsp from 'node:fs/promises'
+import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
 import path from 'node:path'
 import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
@@ -165,7 +166,7 @@ function editorEnv(args) {
 const GIT_STOP_TREE = new Set(['status', 'log', 'rev-parse', 'for-each-ref', 'show', 'diff-tree', 'cat-file', 'ls-files', 'ls-tree', 'name-rev', 'blame', 'check-ignore', 'check-attr', 'merge-base', 'rev-list', 'describe', 'shortlog', 'count-objects', 'grep', 'ls-remote', 'fetch', 'push'])
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
-function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw } = {}) {
+function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
   const t0 = Date.now()
   const sub = gitSub(args)
   const host = currentHost()
@@ -181,7 +182,7 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     ...editorEnv(args),
     ...env
   }
-  const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${sub}`, tree: !!host || GIT_STOP_TREE.has(sub) } // keep answers well under the 1 MiB-ish budget after trimming
+  const opts = { input, timeout, signal, maxBytes: 8 * 1024 * 1024, what: `git ${sub}`, tree: !!host || GIT_STOP_TREE.has(sub), keepFirst: !!upTo } // keep answers well under the 1 MiB-ish budget after trimming
   // On an SSH host: the same git command line, run there in the repository's folder.
   // A bare repository is used only when named with --git-dir: tracked files can form one in a subfolder
   // of an ordinary clone, and git started there would read its config. Git Control does not open bare
@@ -191,17 +192,26 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   const run = host
     ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), opts)
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
+  if (!host) {
+    localGits++
+    run.finally(() => localGits--).catch(() => {})
+  }
   return run.then((r) => {
     // everyday reads (status, log, refs…) would bury the commands people ran; keep the ones that change things
     if (!QUIET_GIT.has(sub)) logCmd(args, r.code, Date.now() - t0, host)
     if (r.spawnError) throw new GitError(r.spawnError.code === 'ENOENT' ? 'git was not found on PATH' : r.spawnError.message)
     if (r.killedFor) throw new GitError(r.killedFor)
+    // upTo (a diff only shown, never applied): what came before the limit, to its last whole line
+    if (r.capped) return trunc(new StringDecoder('utf8').write(r.out), Infinity, true) // the decoder holds back a character cut in two
     if (host && r.code === 127 && !r.out.length) throw new GitError(`git was not found on ${host} (${r.err || 'command not found'})`)
     if (okCodes.includes(r.code)) return raw ? r.out : r.out.toString('utf8')
     const stdout = r.out.toString('utf8')
     throw new GitError(r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
   })
 }
+
+/** Git commands of ours running on this machine now: the commit-graph write waits for none. */
+let localGits = 0
 
 const net = { timeout: NET_TIMEOUT }
 const req = (v, name) => {
@@ -220,8 +230,19 @@ const files = (list) => {
   if (!Array.isArray(list) || !list.length) throw new GitError('no files given')
   return list.map(String)
 }
-const trunc = (s, max = 400_000) =>
-  s.length > max ? s.slice(0, max) + '\n… (truncated)' : s
+/**
+ * At most `max` characters, ending in the mark the panel looks for; `cut` says the text was cut already.
+ * Cut after a whole line when that keeps at least half; otherwise (a minified file: one long line) inside
+ * the line, never between the two halves of a character.
+ */
+const trunc = (s, max = 400_000, cut = s.length > max) => {
+  if (!cut && s.length <= max) return s
+  let head = s.slice(0, max)
+  const nl = head.lastIndexOf('\n')
+  if (nl >= head.length / 2) head = head.slice(0, nl)
+  else if (/[\ud800-\udbff]$/.test(head)) head = head.slice(0, -1)
+  return head + '\n… (truncated)'
+}
 
 // ---------- repository ----------
 
@@ -909,14 +930,15 @@ async function diff(repo, { file, staged, untracked, context = 3 }) {
   const f = String(file)
   if (untracked) {
     const out = await git(repo, ['diff', '--no-color', '--no-index', '--', devNull(), f], {
-      okCodes: [0, 1]
+      okCodes: [0, 1],
+      upTo: true
     })
     return trunc(out)
   }
   const args = ['diff', '--no-color', `-U${+context || 3}`]
   if (staged) args.push('--cached')
   args.push('--', ...onePath(f))
-  return trunc(await git(repo, args))
+  return trunc(await git(repo, args, { upTo: true }))
 }
 /** One path's state, for a detached diff that stays current: asked of git for that path only (no 3,000-file cap). */
 async function fileStatus(repo, { file }) {
@@ -1086,12 +1108,66 @@ async function log(repo, opts = {}) {
   let commits
   if (hit && hit.sig === sig) commits = hit.commits
   else commits = remember(logCache, key, { sig, commits: await logUncached(repo, opts) }, 60).commits
+  if (!+opts.skip && !currentHost() && process.env.GIT_CONTROL_COMMIT_GRAPH !== '0') testHooks.commitGraph = new Promise((r) => setTimeout(r, 0)).then(() => commitGraphOnce(repo, common)) // after this answer is on its way
   return applyHead(repo, commits)
+}
+
+/**
+ * The commit-graph file (objects/info/commit-graph, the one `git gc` and `git maintenance` write).
+ * Without it `git log --date-order` walks the whole history before its first line: 0.7 s a page of
+ * the graph on git/git, 1.3-1.6 s on microsoft/vscode, against 0.05-0.25 s with it. A fresh clone has
+ * none until gc runs, so Git Control writes it: in the background, once per repository and start,
+ * after the first page, only on this machine, when none is there and the history has
+ * COMMIT_GRAPH_MIN commits or more, with no other git of ours running. Never when the person turned
+ * it off (core.commitGraph or gc.writeCommitGraph false; GIT_CONTROL_COMMIT_GRAPH=0 turns off only
+ * ours), in a shallow clone, with grafts or replace refs, during a merge, rebase, cherry-pick, revert
+ * or bisect, while gc, maintenance or another commit-graph write holds its lock, or in a folder it
+ * cannot write. Any failure is silent and not tried again until the next start. Git writes the file
+ * to a temporary name and renames it, so a stop leaves the repository as it was; the write is never
+ * stopped by us with its tree (not in GIT_STOP_TREE): on Windows the real git finishes and cleans up.
+ */
+const COMMIT_GRAPH_MIN = 10_000
+const commitGraphTried = new Set()
+export async function commitGraphOnce(repo, common) {
+  if (process.env.GIT_CONTROL_COMMIT_GRAPH === '0' || currentHost() || commitGraphTried.has(common)) return false
+  commitGraphTried.add(common)
+  try {
+    const P = path
+    const out = (args) => git(repo, args).then((o) => o.trim(), () => '')
+    const [objects, dir, shallow, cfg, replace] = await Promise.all([
+      out(['rev-parse', '--git-path', 'objects']),
+      gitDir(repo),
+      out(['rev-parse', '--is-shallow-repository']),
+      out(['config', '--type=bool', '--get-regexp', '^(core\\.commitgraph|gc\\.writecommitgraph)$']),
+      out(['for-each-ref', '--count=1', '--format=x', process.env.GIT_REPLACE_REF_BASE || 'refs/replace/'])
+    ])
+    if (!objects || shallow !== 'false' || /\sfalse$/m.test(cfg) || replace) return false
+    const obj = P.resolve(repo, objects)
+    const info = P.join(obj, 'info')
+    const has = (f) => existsSync(f)
+    const busy = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].some((f) => has(P.join(dir, f)))
+    if (busy || has(P.join(common, 'info', 'grafts')) || has(P.join(common, 'gc.pid')) || has(P.join(obj, 'maintenance.lock'))) return false
+    if (has(P.join(info, 'commit-graph')) || has(P.join(info, 'commit-graphs')) || has(P.join(info, 'commit-graph.lock'))) return false
+    await fsp.access(has(info) ? info : obj, fsp.constants.W_OK)
+    const count = +(await out(['rev-list', '--count', `--max-count=${testHooks.commitGraphMin ?? COMMIT_GRAPH_MIN}`, ...ALL_REFS])) || 0
+    if (count < (testHooks.commitGraphMin ?? COMMIT_GRAPH_MIN)) return false
+    for (let waited = 0; localGits > 0; waited += 250) {
+      if (waited > 30_000) return false
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    if (has(P.join(info, 'commit-graph')) || has(P.join(common, 'gc.pid'))) return false
+    // GIT_NO_LAZY_FETCH: in a partial clone a missing object is never fetched from the network for this
+    await git(repo, ['-c', 'core.commitGraph=true', 'commit-graph', 'write', '--reachable', '--no-progress'], { timeout: 5 * 60_000, env: { GIT_NO_LAZY_FETCH: '1' } })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** A commit's labels from a full %D, short as the panel shows them; `remotes` says which are remote branches (a local one can have the same name). */
 function labelsOf(raw) {
-  const full = raw ? raw.split(', ').filter((r) => !r.startsWith(CHECKPOINTS)) : []
+  // "grafted" (where a shallow history stops) and "replaced" are git's marks, not refs; a ref named so is refs/…/grafted here
+  const full = raw ? raw.split(', ').filter((r) => !r.startsWith(CHECKPOINTS) && r !== 'grafted' && r !== 'replaced') : []
   const remotes = full.filter((r) => r.startsWith('refs/remotes/')).map((r) => r.slice(13))
   return { refs: full.map((r) => r.replace(/^(HEAD -> |tag: )?refs\/(?:heads|tags|remotes)\//, '$1')), remotes: remotes.length ? remotes : undefined }
 }
@@ -1368,7 +1444,7 @@ async function commitFileDiff(repo, { hash, file }) {
     h,
     '--',
     ...onePath(String(file))
-  ])
+  ], { upTo: true })
   return trunc(out)
 }
 
@@ -1608,15 +1684,21 @@ function glabHostArgs(name, args, env) {
 // `tree`: stop what it started too (see stopProgram). Never for Orca's own CLI: it may have started the
 // Orca service that other windows and terminals live in, so only the CLI itself is stopped.
 export function runProc(name, args, { cwd, input, timeout = 60_000, env, raw = false, maxBytes = 0, localCwd = false, tree = name !== ORCA_BIN } = {}) {
-  const bin = TOOL_BINS[name] || name
+  let bin = TOOL_BINS[name] || name
   ;({ args, env } = glabHostArgs(name, args, env))
+  // gh and glab off PATH (Orca started from the Dock gets launchd's short PATH, without Homebrew):
+  // where they are installed, as for the AI tools, with their folder first on the PATH they get
+  if ((bin === 'gh' || bin === 'glab') && !programPath(bin, withEnv(env))) {
+    const off = findProgram(bin, { dirs: agentDirs() })
+    if (off) (bin = off), (env = { ...env, PATH: [...new Set([path.dirname(off), ...pathDirs(pathOf(withEnv(env)))])].join(path.delimiter) })
+  }
   // Tools (gh, glab, the AI agents) run on this machine: a repository on a remote host has no folder
   // here, so they start in the temp folder and get what they need from git through their input.
   if (cwd && currentHost() && !localCwd) cwd = os.tmpdir() // localCwd: a folder made on this machine
   return new Promise((resolve) => {
     let child
     try {
-      child = spawnProgram(bin, args, { cwd, windowsHide: true, env: withEnv(env) })
+      child = spawnProgram(bin, args, { cwd, windowsHide: true, env: withEnv(env), group: tree })
     } catch (e) {
       return resolve({ code: -1, stdout: raw ? Buffer.alloc(0) : '', stderr: e.message })
     }
@@ -2077,7 +2159,9 @@ const AI = {
  *   OpenCode     ~/.opencode/bin (opencode.ai/install), npm -g, Homebrew, Scoop, Chocolatey
  *   Copilot      ~/.local/bin and /usr/local/bin (gh.io/copilot-install), WinGet, npm -g, Homebrew
  *                (github.com/github/copilot-cli README)
- * npm -g: %APPDATA%\npm on Windows (npm's default prefix), /usr/local/bin or ~/.npm-global/bin elsewhere.
+ *   gh, glab     Homebrew (/opt/homebrew/bin on Apple silicon, /usr/local/bin on Intel), ~/.local/bin, ~/bin
+ * npm -g: %APPDATA%\npm on Windows (npm's default prefix), /usr/local/bin, ~/.npm-global/bin or nvm's
+ * ~/.nvm/versions/node/<version>/bin elsewhere.
  * The Codex desktop app's own codex.exe is not used: it lies in the app's versioned, protected
  * WindowsApps folder and the app declares no command for other programs.
  */
@@ -2098,12 +2182,24 @@ function agentDirs(platform = process.platform, env = process.env, home = os.hom
   return [
     path.join(home, '.local', 'bin'),
     path.join(home, '.opencode', 'bin'),
+    ...nvmDirs(env, home),
     path.join(home, '.npm-global', 'bin'),
     path.join(home, 'bin'),
     ...(platform === 'darwin' ? ['/opt/homebrew/bin'] : ['/home/linuxbrew/.linuxbrew/bin']),
     '/usr/local/bin',
     '/usr/bin'
   ]
+}
+/** nvm's Node versions, newest first: npm -g puts a CLI there, and nvm adds it to PATH only in a shell. */
+function nvmDirs(env, home) {
+  const root = path.join(env.NVM_DIR || path.join(home, '.nvm'), 'versions', 'node')
+  let names = []
+  try {
+    names = readdirSync(root).filter((n) => /^v\d+\.\d+\.\d+$/.test(n))
+  } catch {}
+  const num = (n) => n.slice(1).split('.').map(Number)
+  names.sort((a, b) => num(b).reduce((d, x, i) => d || x - num(a)[i], 0))
+  return names.map((n) => path.join(root, n, 'bin'))
 }
 /** Windows: the PATH of the current user and of the machine as the registry has them now, with %VARS% filled in. */
 let registryRead = null // { day, p }: read once a day, for every agent at once
@@ -2270,11 +2366,11 @@ function aiFailure(a, r) {
 
 async function aiCommitMessage(repo, agent, { instructions = '', scope: want = 'auto' } = {}) {
   const a = agentOf(agent)
-  let diff = want === 'all' ? '' : await git(repo, ['diff', '--cached', '--no-color', '-U2'])
+  let diff = want === 'all' ? '' : await git(repo, ['diff', '--cached', '--no-color', '-U2'], { upTo: true })
   let scope = 'staged changes'
   if (want === 'staged' && !diff.trim()) throw new GitError('Nothing is staged')
   if (!diff.trim()) {
-    diff = await git(repo, ['diff', 'HEAD', '--no-color', '-U2'], { okCodes: [0, 128] })
+    diff = await git(repo, ['diff', 'HEAD', '--no-color', '-U2'], { okCodes: [0, 128], upTo: true })
     scope = 'all uncommitted changes'
   }
   if (!diff.trim()) throw new GitError('There are no changes to describe')
@@ -2685,7 +2781,7 @@ async function readBodyBytes(res, max) {
 
 const whoCache = new Map() // API + host + the saved login → who that is
 /** Call the GitHub/GitLab REST API with the saved Git login. Resolves the JSON (or text with `raw`). */
-async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total } = {}) {
+async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total, link } = {}) {
   // who the saved login is: asked once per login for five minutes, whoever asks (a replaced login is another key)
   if (method === 'GET' && apiPath === '/user' && !accept && !raw && !total) {
     const cred = await gitCredential(where, cwd).catch(() => null)
@@ -2702,6 +2798,8 @@ async function forgeApi(where, method, apiPath, { body, accept, raw, cwd, total 
   } catch {}
   // total: GitLab's count of everything a list has (X-Total), with the first page
   if (total) return { json, total: +res.headers.get('x-total') || (Array.isArray(json) ? json.length : 0) }
+  // link: the page and its Link header (rel="last" says how many pages a list has)
+  if (link) return { json, link: res.headers.get('link') || '' }
   return json
 }
 
@@ -2981,6 +3079,110 @@ async function forgeCall(w, via, method, apiPath, body, cwd) {
   return forgeApi(w, method, apiPath.startsWith('/') ? apiPath : '/' + apiPath, { body, cwd })
 }
 
+/** One page of a list and its Link header, through gh/glab (`api -i`) or the saved Git login. */
+async function forgePage(w, via, apiPath, cwd) {
+  if (via !== 'cli') return forgeApi(w, 'GET', apiPath, { cwd, link: true })
+  const bin = w.kind === 'github' ? 'gh' : 'glab'
+  const r = await runProc(bin, ['api', '-i', '--hostname', w.host, '-X', 'GET', apiPath.replace(/^\//, '')], { cwd, timeout: 60_000 })
+  if (r.code !== 0) {
+    const msg = (r.stderr || r.stdout).trim().split('\n').slice(-3).join('\n') || `${bin} api failed`
+    throw Object.assign(new GitError(msg), CLI_NOT_FOUND.test(r.stderr + r.stdout) ? { status: 404 } : {})
+  }
+  // the status line and headers, a blank line, then the body
+  const out = String(r.stdout)
+  const cut = out.search(/\r?\n\r?\n/)
+  const head = cut < 0 ? '' : out.slice(0, cut)
+  const text = cut < 0 ? out : out.slice(cut).trim()
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {}
+  return { json, link: head.match(/^link:\s*(.*)$/im)?.[1].trim() || '' }
+}
+
+// pages of lists asked at once, over the whole worker (GitHub advises against many requests together)
+const PAGE_AT_ONCE = 5
+let pagesBusy = 0
+const pagesWaiting = []
+async function onePageAtATime(f) {
+  if (pagesBusy >= PAGE_AT_ONCE) await new Promise((r) => pagesWaiting.push(r))
+  else pagesBusy++
+  try {
+    return await f()
+  } finally {
+    const next = pagesWaiting.shift()
+    if (next) next()
+    else pagesBusy--
+  }
+}
+// a list's pages after the first, kept with the stamp (updated_at) of the request they were read at:
+// 5 minutes at most (an edited comment need not change updated_at), 30 lists, dropped on a Refresh
+const laterPages = new Map()
+const LATER_PAGES_MS = 5 * 60_000
+const pagesNow = () => testHooks.now?.() ?? Date.now()
+const linkRel = (link, rel) => (String(link).split(',').find((p) => new RegExp(`rel="?${rel}"?`).test(p)) || '').match(/<([^>]+)>/)?.[1] || ''
+
+/**
+ * Every page of a GitHub/GitLab list, 100 a page, at most `cap` pages. One request when it fits one
+ * page; the others only when the Link header says there are more, at most PAGE_AT_ONCE pages at a time
+ * over the worker. With rel="last" the newest are kept past the cap: the last pages (lists that start
+ * with the oldest), or the first ones with `newestFirst`. Without it (GitLab leaves it out of large
+ * lists, cursor lists give only rel="next"), rel="next" is followed page by page up to the cap. `more`:
+ * pages were left. With `stamp` (the request's updated_at, or a promise of it, waited for only when
+ * there are more pages, so they are never older than it) the first page is read again each time and
+ * the others only when the stamp or the number of pages changed, or after 5 minutes. `key` names the array of an answer
+ * that is an object ({ jobs: [...] }).
+ */
+async function forgePages(w, via, apiPath, { cap = 10, cwd, key, newestFirst = false, stamp } = {}) {
+  const get = (p) => onePageAtATime(() => forgePage(w, via, p, cwd))
+  const at = (n) => get(`${apiPath}${apiPath.includes('?') ? '&' : '?'}per_page=100${n > 1 ? `&page=${n}` : ''}`)
+  const items = (r) => {
+    const x = key ? r?.json?.[key] : r?.json
+    return Array.isArray(x) ? x : []
+  }
+  const first = await at(1)
+  const lastUrl = linkRel(first.link, 'last')
+  if (!lastUrl && !linkRel(first.link, 'next')) return items(first)
+  if (lastUrl && +(lastUrl.match(/[?&]page=(\d+)/)?.[1] || 1) < 2) return items(first)
+  // more pages: now the stamp
+  stamp = stamp ? await Promise.resolve(stamp).catch(() => undefined) : undefined
+  const memo = `${w.protocol}|${w.host}|${via}|${apiPath}`
+  const old = laterPages.get(memo)
+  const kept = stamp && old && pagesNow() - old.at < LATER_PAGES_MS ? old : null
+  // at: when the later pages were read (kept pages keep theirs: using them does not make them newer)
+  const done = (pages, more, last, at = pagesNow()) => {
+    if (stamp) {
+      laterPages.delete(memo)
+      laterPages.set(memo, { stamp, last, pages: pages.slice(1), at })
+      if (laterPages.size > 30) laterPages.delete(laterPages.keys().next().value)
+    }
+    const list = (!newestFirst && more && lastUrl ? pages.slice(1) : pages).flatMap(items)
+    return Object.assign(list, { more })
+  }
+  if (!lastUrl) {
+    let next = linkRel(first.link, 'next')
+    if (kept && kept.stamp === stamp && kept.last === 'next') return Object.assign([first, ...kept.pages].flatMap(items), { more: kept.more })
+    // only rel="next": followed one by one (its URL, which a cursor list needs), up to the cap
+    const pages = [first]
+    while (next && pages.length < cap) {
+      const u = new URL(next)
+      // the path under the API's own (apiBase: /api/v4, /api/v3 or none), as the other requests give it
+      const root = new URL(apiBase(w)).pathname.replace(/\/+$/, '')
+      const r = await get((root && u.pathname.startsWith(root + '/') ? u.pathname.slice(root.length) : u.pathname) + u.search)
+      pages.push(r)
+      next = linkRel(r.link, 'next')
+    }
+    const out = done(pages, !!next, 'next')
+    laterPages.get(memo) && (laterPages.get(memo).more = !!next)
+    return out
+  }
+  const last = +(lastUrl.match(/[?&]page=(\d+)/)?.[1] || 1)
+  if (kept && kept.stamp === stamp && kept.last === last) return done([first, ...kept.pages], last > cap, last, kept.at)
+  const wanted = newestFirst ? [2, Math.min(cap, last)] : [Math.max(2, last - cap + 1), last]
+  const rest = await Promise.all(Array.from({ length: Math.max(0, wanted[1] - wanted[0] + 1) }, (_, i) => at(wanted[0] + i)))
+  return done([first, ...rest], last > cap, last)
+}
+
 const PERSON = /^[\w.-]{1,100}$/
 /** People of the project who can be assignees/reviewers, plus who "me" is and the project's MR defaults. */
 async function mrPeople(repo, { query = '' } = {}) {
@@ -3018,7 +3220,7 @@ async function mrPeople(repo, { query = '' } = {}) {
   }
   if (w.kind === 'github') {
     const [list, me] = await Promise.all([
-      forgeCall(w, via, 'GET', `/repos/${w.path}/assignees?per_page=100`, null, repo).catch(() => []),
+      forgePages(w, via, `/repos/${w.path}/assignees`, { cwd: repo, cap: 5 }).catch(() => []),
       forgeCall(w, via, 'GET', '/user', null, repo).catch(() => null)
     ])
     const people = (Array.isArray(list) ? list : []).map((u) => ({ id: u.id, username: u.login, name: u.name || u.login, avatar: u.avatar_url || '' }))
@@ -3240,8 +3442,8 @@ async function pipelineJobs(repo, { id, project }) {
   if (w.kind === 'bitbucket') return bitbucketSteps(w, repo, id).catch(pipeGone)
   id = pipeId(id)
   if (w.kind === 'github') {
-    const r = await forgeCall(w, via, 'GET', `/repos/${w.path}/actions/runs/${id}/jobs?per_page=100`, null, repo).catch(pipeGone)
-    return (r?.jobs || []).map((j) => ({
+    const jobs = await forgePages(w, via, `/repos/${w.path}/actions/runs/${id}/jobs`, { cwd: repo, key: 'jobs' }).catch(pipeGone)
+    return (jobs || []).map((j) => ({
       id: j.id,
       name: j.name,
       stage: j.workflow_name || 'jobs',
@@ -3251,7 +3453,7 @@ async function pipelineJobs(repo, { id, project }) {
       steps: (j.steps || []).map((s) => ({ name: s.name, state: PIPE_STATE(s.status, s.status === 'completed' ? s.conclusion : s.status) }))
     }))
   }
-  const list = await forgeCall(w, via, 'GET', `/projects/${projectPath(w.path)}/pipelines/${id}/jobs?per_page=100&include_retried=false`, null, repo).catch(pipeGone)
+  const list = await forgePages(w, via, `/projects/${projectPath(w.path)}/pipelines/${id}/jobs?include_retried=false`, { cwd: repo }).catch(pipeGone)
   return (Array.isArray(list) ? list : [])
     .map((j) => ({ id: j.id, name: j.name, stage: j.stage, state: PIPE_STATE(j.status), duration: j.duration ? Math.round(j.duration) : null, url: j.web_url, allowFailure: !!j.allow_failure }))
     .sort((a, b) => a.id - b.id)
@@ -3552,14 +3754,19 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
   }
   const file = path.join(dir, `${name}.sh`)
   const input = `printf 'protocol=https\\nhost=%s\\n\\n' '${host}'`
-  const lines = []
+  const rmDir = `rm -rf '${dir.replace(/'/g, `'\\''`)}'`
+  // Git on Linux comes with no credential helper: `git credential approve` then keeps nothing and still
+  // succeeds, and the script said "Saved." for a token that was gone at once
+  const lines = [
+    `if [ -z "$(git config --get-urlmatch credential.helper 'https://${host}')" ]; then echo 'Git has no credential helper here, so it cannot keep the token. Set one up first (git-scm.com/doc/credential-helpers), then press Check again in Git Control.'; ${rmDir}; exit 1; fi`
+  ]
   if (replace)
     lines.push(
       `if git config --get-all credential.helper | grep -q manager; then git config --global 'credential.https://${host}.provider' generic; fi`,
       `${input} | git credential reject`,
       `echo 'The old saved login for ${host} was removed.'`
     )
-  lines.push(`echo '${say}'`, `${input} | git credential fill | git credential approve && echo 'Saved.'`, `rm -rf '${dir.replace(/'/g, `'\\''`)}'`, '')
+  lines.push(`echo '${say}'`, `${input} | git credential fill | git credential approve && echo 'Saved.'`, rmDir, '')
   writeFileSync(file, lines.join('\n'))
   return `sh '${file.replace(/'/g, `'\\''`)}'`
 }
@@ -4976,7 +5183,7 @@ async function reviewApprovals(it) {
   if (it.provider === 'bitbucket') return it.approvedCount == null ? null : { myApproved: !!it.myApproved, approvedCount: it.approvedCount, approvalsRequired: null }
   const { w, via } = await itemTarget(it)
   if (w.kind === 'github') {
-    const list = await forgeCall(w, via, 'GET', `/repos/${w.path}/pulls/${w.number}/reviews?per_page=100`)
+    const list = await forgePages(w, via, `/repos/${w.path}/pulls/${w.number}/reviews`, { stamp: it.updated ? String(it.updated) : undefined })
     const latest = new Map()
     for (const r of Array.isArray(list) ? list : []) if (r.user?.login && r.state !== 'COMMENTED' && r.state !== 'PENDING') latest.set(r.user.login, r.state)
     return { myApproved: !!it.me && latest.get(it.me) === 'APPROVED', approvedCount: [...latest.values()].filter((s) => s === 'APPROVED').length, approvalsRequired: null }
@@ -5237,12 +5444,15 @@ async function reviewDetail(it) {
   if (w.kind === 'github') {
     const get = (p) => forgeCall(w, via, 'GET', p)
     const base = `/repos/${w.path}`
+    // all together; a list's later pages wait for the request (its updated_at: read again only when it changed)
+    const pr0 = get(`${base}/pulls/${w.number}`)
+    const all = (p) => forgePages(w, via, p, { stamp: pr0.then((x) => x?.updated_at || undefined, () => undefined) })
     const [pr, reviews, issueComments, lineComments, commits, meU] = await Promise.all([
-      get(`${base}/pulls/${w.number}`),
-      soft(get(`${base}/pulls/${w.number}/reviews?per_page=100`)),
-      soft(get(`${base}/issues/${w.number}/comments?per_page=100`)),
-      soft(get(`${base}/pulls/${w.number}/comments?per_page=100`)),
-      soft(get(`${base}/pulls/${w.number}/commits?per_page=100`)),
+      pr0,
+      soft(all(`${base}/pulls/${w.number}/reviews`)),
+      soft(all(`${base}/issues/${w.number}/comments`)),
+      soft(all(`${base}/pulls/${w.number}/comments`)),
+      soft(all(`${base}/pulls/${w.number}/commits`)),
       soft(get('/user'))
     ])
     if (!pr) throw new GitError('could not read the pull request')
@@ -5290,11 +5500,13 @@ async function reviewDetail(it) {
       commits: (Array.isArray(commits) ? commits : []).map((c) => ({ sha: c.sha, subject: String(c.commit?.message || '').split('\n')[0], author: c.commit?.author?.name || c.author?.login || '', at: t(c.commit?.author?.date) }))
     }
   }
+  const mr0 = gitlabGet(w, via, w.mr)
+  const stamp = mr0.then((x) => x?.updated_at || undefined, () => undefined) // a failed read: no stamp, never an unhandled rejection
   const [mr, approvals, notes, commits, meU] = await Promise.all([
-    gitlabGet(w, via, w.mr),
+    mr0,
     soft(gitlabGet(w, via, `${w.mr}/approvals`)),
-    soft(gitlabGet(w, via, `${w.mr}/notes?sort=desc&order_by=created_at&per_page=100`)),
-    soft(gitlabGet(w, via, `${w.mr}/commits?per_page=100`)),
+    soft(forgePages(w, via, `/${w.mr}/notes?sort=desc&order_by=created_at`, { newestFirst: true, stamp })),
+    soft(forgePages(w, via, `/${w.mr}/commits`, { newestFirst: true, stamp })),
     soft(gitlabGet(w, via, 'user'))
   ])
   if (!mr) throw new GitError('could not read the merge request')
@@ -5404,6 +5616,42 @@ function gitlabChangeDiff(c) {
   return lines.join('\n')
 }
 
+// gh pr diff / GitHub's diff media type refuses a pull request past its size (HTTP 406, "too_large")
+const GH_DIFF_TOO_BIG = /\bHTTP 406\b|the diff exceeded the maximum/i
+/**
+ * A GitHub pull request's diff from its files, 100 a page (GitHub lists 3,000 at most), for one too
+ * large for the diff media type. A changed file without a patch (too large, or binary) is in cutFiles.
+ */
+async function ghFilesDiff(w, via) {
+  const files = await forgePages(w, via, `/repos/${w.path}/pulls/${w.number}/files`, { cap: 30 })
+  const change = (f) => ({ old_path: f.previous_filename || f.filename, new_path: f.filename, new_file: f.status === 'added', deleted_file: f.status === 'removed', renamed_file: f.status === 'renamed', diff: f.patch || '' })
+  return {
+    diff: files.map((f) => gitlabChangeDiff(change(f))).join('\n'),
+    cut: !!files.more,
+    cutFiles: files.filter((f) => !f.patch && f.changes > 0).map((f) => f.filename)
+  }
+}
+
+// GitLab servers that do not know /diffs (before 15.7): asked through /changes from then on
+const noDiffsApi = new Set()
+/**
+ * A merge request with its changes, as /changes answered it: the request itself and /diffs, 100
+ * files a page (GitLab deprecated /changes in 15.7; it gives up on large ones). A server without
+ * /diffs (its 404 while the request itself was read) is remembered and asked through /changes.
+ */
+async function gitlabDiffs(w, via) {
+  const server = `${w.protocol}://${w.host}`
+  if (noDiffsApi.has(server)) return gitlabGet(w, via, `${w.mr}/changes`)
+  const [mr, diffs] = await Promise.all([gitlabGet(w, via, w.mr), forgePages(w, via, `/${w.mr}/diffs`, { cap: 30 }).catch((e) => e)])
+  if (!mr) return null
+  if (diffs instanceof Error) {
+    if (diffs.status !== 404) throw diffs
+    noDiffsApi.add(server)
+    return gitlabGet(w, via, `${w.mr}/changes`)
+  }
+  return { ...mr, changes: diffs, overflow: !!diffs.more }
+}
+
 /** A pull/merge request's title, description and diff, from its service. */
 async function reviewMaterial(it) {
   const { w, via } = await itemTarget(it)
@@ -5418,16 +5666,17 @@ async function reviewMaterial(it) {
         runProc('gh', ['pr', 'view', it.url, '--json', 'title,body,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner'], { timeout: 60_000 }),
         runProc('gh', ['pr', 'diff', it.url], { timeout: 90_000 })
       ])
-      if (diff.code !== 0) throw new GitError(diff.stderr.trim() || 'gh could not read the diff')
+      const big = diff.code !== 0 && GH_DIFF_TOO_BIG.test(diff.stderr + diff.stdout)
+      if (diff.code !== 0 && !big) throw new GitError(diff.stderr.trim() || 'gh could not read the diff')
       const v = jsonOf(view) || {}
       const headRepo = v.headRepositoryOwner?.login && v.headRepository?.name ? `${v.headRepositoryOwner.login}/${v.headRepository.name}` : null
-      return { title: v.title || '', body: v.body || '', source: v.headRefName, target: v.baseRefName, diff: diff.stdout, headSha: v.headRefOid, headRepo }
+      return { title: v.title || '', body: v.body || '', source: v.headRefName, target: v.baseRefName, diff: diff.stdout, headSha: v.headRefOid, headRepo, ...(big ? await ghFilesDiff(w, via) : {}) }
     }
     const p = `/repos/${w.path}/pulls/${w.number}`
-    const [v, diff] = await Promise.all([forgeApi(w, 'GET', p), forgeApi(w, 'GET', p, { accept: 'application/vnd.github.diff', raw: true })])
-    return { title: v.title || '', body: v.body || '', source: v.head?.ref, target: v.base?.ref, diff, headSha: v.head?.sha, headRepo: v.head?.repo?.full_name || null }
+    const [v, diff] = await Promise.all([forgeApi(w, 'GET', p), forgeApi(w, 'GET', p, { accept: 'application/vnd.github.diff', raw: true }).catch((e) => (e.status === 406 ? null : Promise.reject(e)))])
+    return { title: v.title || '', body: v.body || '', source: v.head?.ref, target: v.base?.ref, diff, headSha: v.head?.sha, headRepo: v.head?.repo?.full_name || null, ...(diff === null ? await ghFilesDiff(w, via) : {}) }
   }
-  const m = await gitlabGet(w, via, `${w.mr}/changes`)
+  const m = await gitlabDiffs(w, via)
   if (!m) throw new GitError('could not read the merge request')
   const rawChanges = m.changes || []
   const diff = rawChanges.map(gitlabChangeDiff).join('\n')
@@ -5662,7 +5911,7 @@ async function aiExplain(input, agent) {
   } else {
     const repo = reqPath(input.repo, 'repo')
     const hash = req(input.hash, 'hash')
-    diff = await git(repo, ['show', '--no-color', '--stat', '--patch', '-U2', '--format=%s%n%n%b', hash])
+    diff = await git(repo, ['show', '--no-color', '--stat', '--patch', '-U2', '--format=%s%n%n%b', hash], { upTo: true })
   }
   if (!diff.trim()) throw new GitError('Nothing to explain')
   const prompt = [
@@ -5789,7 +6038,7 @@ async function aiMrDescription(repo, { target, source, instructions }, agent) {
   const a = agentOf(agent)
   const info = await mrInfo(repo, req(target, 'target branch'), source)
   const base = (await branchRef(repo, info.target, info.remote)) || info.target
-  let diff = await git(repo, ['diff', '--no-color', '-U2', `${base}...${info.sourceRef}`]).catch(() => '')
+  let diff = await git(repo, ['diff', '--no-color', '-U2', `${base}...${info.sourceRef}`], { upTo: true }).catch(() => '')
   if (!diff.trim() && !info.commits.length) throw new GitError(`${info.source} has no changes compared with ${info.target}`)
   if (diff.length > 80_000) diff = diff.slice(0, 80_000) + '\n… (diff truncated)'
   const prompt = [
@@ -6179,7 +6428,7 @@ const ops = {
   stashDrop: (r, a) => git(r, ['stash', 'drop', stashRef(a.ref)]),
   stashShow: async (r, a) => {
     const target = await stashTarget(r, a)
-    return trunc(await git(r, ['stash', 'show', '-p', '--include-untracked', '--no-color', target]).catch(() => git(r, ['stash', 'show', '-p', '--no-color', target])))
+    return trunc(await git(r, ['stash', 'show', '-p', '--include-untracked', '--no-color', target], { upTo: true }).catch(() => git(r, ['stash', 'show', '-p', '--no-color', target], { upTo: true })))
   },
 
   worktrees: async (r) => (await worktrees(r)).map((w) => ({ ...w, path: toLocator(w.path) })),
@@ -6425,7 +6674,7 @@ const ops = {
     return { files, behind: +counts[0] || 0, ahead: +counts[1] || 0, a: ha, b: hb }
   },
   compareFileDiff: async (r, a) =>
-    trunc(await git(r, ['diff', '--no-color', '-M', req(a.a, 'first revision'), req(a.b, 'second revision'), '--', ...onePath(String(a.file))])),
+    trunc(await git(r, ['diff', '--no-color', '-M', req(a.a, 'first revision'), req(a.b, 'second revision'), '--', ...onePath(String(a.file))], { upTo: true })),
 
   reflog: async (r) => {
     const raw = await git(r, ['reflog', '-n', '300', `--format=%H${SEP}%gd${SEP}%gs${SEP}%ct`], { okCodes: [0, 128] })
@@ -6682,7 +6931,7 @@ export default function activate(orca) {
     const scopeGlobal = args.scope === 'global'
     if (!repo && !(NO_REPO_OK.has(op) && (scopeGlobal || op === 'init' || op === 'clone')))
       throw new GitError('no repository selected')
-    if (args.fresh) shortMemo.clear() // an explicit Refresh: nothing from the short cache
+    if (args.fresh) shortMemo.clear(), laterPages.clear() // an explicit Refresh: nothing from the short cache
     if (READ_ONLY_OPS.has(op)) return fn(repo, args)
     // Anything that may change the repository: drop the shared short-lived answers before and after.
     shortMemo.clear()
@@ -6987,7 +7236,10 @@ Click to open Git Control`
   })
   orca.panels.handle('mr.people', async ({ repo, query } = {}) => mrPeople(reqPath(repo, 'repo'), { query }))
   orca.panels.handle('mr.setup', async ({ repo, step } = {}) => mrSetup(orca, reqPath(repo, 'repo'), { step }))
-  orca.panels.handle('reviews.list', ({ repo, fresh, quick } = {}) => reviewsList(orca, repo, { fresh, quick: !!quick }))
+  orca.panels.handle('reviews.list', ({ repo, fresh, quick } = {}) => {
+    if (fresh) laterPages.clear() // the Refresh button: the approvals' later pages too
+    return reviewsList(orca, repo, { fresh, quick: !!quick })
+  })
   // Show more under All: the next page of merged ones only
   orca.panels.handle('reviews.moreMerged', ({ repo, page } = {}) => reviewsList(orca, repo, { page, mergedOnly: true }))
   orca.panels.handle('ai.review', async (input = {}) => aiReview(input, await pickAgent(input, 'review')))
@@ -7003,7 +7255,8 @@ Click to open Git Control`
     return { people, singleReviewer }
   })
   orca.panels.handle('reviews.setReviewers', (input = {}) => setReviewers(input))
-  orca.panels.handle('reviews.detail', (input = {}) => reviewDetail(input))
+  // fresh: a Refresh that says so (the request tab's own Refresh sends what its poll sends: the 5 minutes hold there)
+  orca.panels.handle('reviews.detail', (input = {}) => (input.fresh && laterPages.clear(), reviewDetail(input)))
   orca.panels.handle('reviews.checkout', (input = {}) => reviewCheckout(orca, input))
   orca.panels.handle('reviews.queue', ({ items = [], approve = true } = {}) => queueMerges(items, { approve }))
   orca.panels.handle('reviews.queueState', () => mergeQueueState())

@@ -3,6 +3,7 @@
 // Also prints rows visible in the graph and the Changes list (density).
 import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues, SCALE, scanScale } from './ui-values.mjs'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
@@ -31,7 +32,7 @@ process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Kit T.\n\temail = kit@acme.example\n')
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 // Hide gh/glab: nothing may reach a real GitHub/GitLab account.
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 process.env.GITX_NO_BROWSER = '1'
 // AI windows: stand-in agents only, never a real AI CLI or account
 const aiDir = mkdtempSync(path.join(tmpdir(), 'gitx-shots-ai-'))
@@ -206,6 +207,14 @@ try {
             user: { can_merge: true }
           })
         if (sub === '/approvals') return send({ approvals_required: 2, approvals_left: 1, approved_by: [{ user: { username: 'niran' } }], user_has_approved: false, user_can_approve: true })
+        // round 9h (0.29.3): MANY_NOTES=n gives the request n comments, a page of 100 at a time with a Link header
+        if (sub === '/notes' && process.env.MANY_NOTES) {
+          const n = +process.env.MANY_NOTES, pg = +(new URL(req.url, 'http://x').searchParams.get('page') || 1), last = Math.ceil(n / 100)
+          const all = Array.from({ length: n }, (_, i) => ({ id: 9000 + i, body: `Comment ${n - i} of ${n}: a reply in a long review.`, author: { username: ['kit', 'mali', 'niran', 'ploy'][i % 4] }, created_at: iso(60 * (i + 1)) }))
+          const link = [pg < last && `<http://x${req.url.split('?')[0]}?per_page=100&page=${pg + 1}>; rel="next"`, `<http://x${req.url.split('?')[0]}?per_page=100&page=${last}>; rel="last"`].filter(Boolean).join(', ')
+          res.writeHead(200, { 'Content-Type': 'application/json', Link: link })
+          return res.end(JSON.stringify(all.slice((pg - 1) * 100, pg * 100)))
+        }
         if (sub === '/notes')
           return send([
             { system: true, body: 'added 3 commits', author: { username: 'mali' } },
@@ -451,6 +460,14 @@ try {
     if (covered) await el.evaluate((x) => x.click()); else await el.click()
     return true
   }, `tab ${name}`)
+  // round 9h: wait until the page has stopped changing (no DOM change for `calm` ms, at most `max`), not a fixed time
+  const quiet = (calm = 300, max = 5000) => page.evaluate((calm, max) => new Promise((done) => {
+    const t0 = performance.now(); let last = t0
+    const mo = new MutationObserver(() => { last = performance.now() })
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+    const tick = () => { const now = performance.now(); if (now - last >= calm || now - t0 >= max) { mo.disconnect(); done() } else setTimeout(tick, 50) }
+    setTimeout(tick, 50)
+  }), calm, max)
   // on a time-out it says what the page showed instead (an intermittent "click Pipelines" on the runners)
   const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`).catch(async (err) => {
     const seen = await page.evaluate((s) => ({ url: location.href, n: document.querySelectorAll(s).length, texts: [...document.querySelectorAll(s)].map((x) => x.textContent.trim().slice(0, 20)).slice(0, 12), overlay: document.querySelector('.overlay')?.innerText.slice(0, 120) || '' }), sel).catch((e) => ({ error: e.message }))
@@ -551,7 +568,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -1278,18 +1295,41 @@ try {
       if (bad.length) fail(`R9c-B4 ${tag}: ${bad.join('; ')}`); else ok(`R9c-B4 ${tag} ${JSON.stringify(L)}`)
     }
   }
+  if (want('r9hbig')) {
+    // 0.29.3, looked at once: a request with many comments (MANY_NOTES=350) and a diff that ends in "… (truncated)"
+    const T = (...a) => { try { return execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
+    const tag = `${VW}x${VH}-${THEME}`
+    await clickTab('MR / PR'); await quiet()
+    await clickText('.review-row', 'price, brand and stock')
+    await until(() => page.$('.mr-detail').then(Boolean), 'mr detail'); await quiet(500, 8000)
+    const act = await page.evaluate(() => ({ n: document.querySelectorAll('.mr-detail .mrd-thread, .mr-detail .mrd-comment, .mr-detail .mrd-note').length, head: [...document.querySelectorAll('.mr-detail .section-head')].map((x) => x.textContent.trim()).join(' | ').slice(0, 200) }))
+    console.log('R9H-BIG activity', JSON.stringify(act))
+    await page.screenshot({ path: path.join(OUT, `r9h-big-activity-top-${tag}.png`) })
+    await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); if (b) b.scrollTop = b.scrollHeight / 2 })
+    await quiet()
+    await page.screenshot({ path: path.join(OUT, `r9h-big-activity-mid-${tag}.png`) })
+    await page.keyboard.press('Escape'); await quiet()
+    // a one-line file of 9 MB, changed: its diff is cut by the worker and ends in "… (truncated)"
+    writeFileSync(path.join(repo, 'big-line.txt'), 'x\n'); T('add', 'big-line.txt'); T('commit', '-q', '-m', 'big line base')
+    writeFileSync(path.join(repo, 'big-line.txt'), 'y'.repeat(9 * 1024 * 1024))
+    await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await quiet(500)
+    await clickTab('Commit'); await quiet()
+    await page.evaluate(() => document.querySelector('.item[data-path="big-line.txt"]')?.click()); await quiet(800, 15000)
+    console.log('R9H-BIG truncated', JSON.stringify(await page.evaluate(() => (document.querySelector('.diff-pane, .sheet, .dv')?.innerText || '').match(/[^\n]*(truncat|too large|cut)[^\n]*/gi)?.slice(0, 3) || null)))
+    await page.screenshot({ path: path.join(OUT, `r9h-big-truncated-${tag}.png`) })
+  }
   if (want('r9hscale')) {
     // round 9h, item 7: one scale of icons, heights and radii on every tab, in a sheet and in a dialog
     const all = new Map()
     const look = async (where) => { for (const x of await page.evaluate(scanScale, SCALE)) if (!all.has(x)) all.set(x, where) }
     for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
       if (tab === 'Repo Overview') await page.evaluate(() => document.querySelector('.tab-repos')?.click()); else await clickTab(tab).catch(() => {})
-      await sleep(900); await look(tab)
+      await quiet(); await look(tab)
       if (/^(Repo Overview|MR \/ PR|Graph)$/.test(tab)) await page.screenshot({ path: path.join(OUT, `r9h-7-${tab.replace(/\W+/g, '')}-${VW}x${VH}-${THEME}.png`) })
     }
-    await clickTab('Graph'); await sleep(500)
-    await page.evaluate(() => document.querySelector('#main .commit-row[data-hash]')?.click()); await sleep(900); await look('commit sheet')
-    await page.keyboard.press('Escape'); await sleep(300)
+    await clickTab('Graph'); await quiet()
+    await page.evaluate(() => document.querySelector('#main .commit-row[data-hash]')?.click()); await quiet(); await look('commit sheet')
+    await page.keyboard.press('Escape'); await quiet(150, 1500)
     const list = [...all].map(([k, w]) => `${w}: ${k}`)
     if (list.length) (checkFails.push(`R9h-7 ${VW}x${VH}: ${list.length} values off the scale: ${list.slice(0, 30).join('; ')}`), console.log('CHECK FAIL R9h-7', VW, list.join('\n  ')))
     else console.log(`CHECK ok R9h-7 ${VW}x${VH} icons, heights and radii on the one scale`)
@@ -1331,7 +1371,7 @@ try {
     // the theme is the host's (THEME=dark|light); CI runs both
     for (const theme of [THEME]) {
       for (const tab of ['Graph', 'Commit', 'MR / PR', 'Pipelines', 'Stash', 'Reflog', 'Settings']) {
-        await clickTab(tab).catch(() => {}); await sleep(700)
+        await clickTab(tab).catch(() => {}); await quiet()
         if (tab === 'Commit') await page.evaluate(() => document.querySelector('#changes .item, .changes-list .item')?.click()).catch(() => {})
         for (const x of await probe()) { seen++; if (!x.startsWith('ok ')) faults.push(`${theme} ${tab}: ${x}`) }
         if (/^(MR \/ PR|Commit|Pipelines)$/.test(tab)) await page.screenshot({ path: path.join(OUT, `r9h-2-${tab.replace(/\W+/g, '')}-${VW}x${VH}-${theme}.png`) })
@@ -1384,13 +1424,13 @@ try {
       return false
     }
     const isBtn = (re) => new Function(`const a = document.activeElement; if (!a) return false; const n = (a.getAttribute('aria-label') || a.title || a.textContent || '').trim(); return ${re}.test(n)`)
-    const settleK = async (ms = 900) => { await sleep(ms); const w = await where(); if (w.bad) lost.push(`${task}: after the action ${w.bad}${w.name ? ' (' + w.name + ')' : ''}`) }
+    const settleK = async () => { await quiet(); const w = await where(); if (w.bad) lost.push(`${task}: after the action ${w.bad}${w.name ? ' (' + w.name + ')' : ''}`) }
     const done = []
     const run = async (name, fn) => {
       task = name
       const before = lost.length
       try { await fn() } catch (e) { lost.push(`${name}: ${e.message.slice(0, 120)}`) }
-      await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(200)
+      await page.keyboard.press('Escape'); await quiet(150, 1500); await page.keyboard.press('Escape'); await quiet(150, 1500)
       done.push(`${name}${lost.length > before ? ' ✗' : ''}`)
     }
     const goTab = async (id) => {
@@ -1399,7 +1439,7 @@ try {
         if (await page.evaluate((x) => document.activeElement?.dataset?.tab === x, id)) break
         await key('ArrowRight')
       }
-      await key('Enter'); await sleep(800)
+      await key('Enter'); await quiet()
     }
     // 13. every tab by keyboard
     await run('reach every tab', async () => {
@@ -1411,7 +1451,7 @@ try {
     })
     // 1. stage one file and commit
     writeFileSync(path.join(repo, 'kb-one.txt'), 'one\n'); writeFileSync(path.join(repo, 'kb-two.txt'), 'two\n')
-    await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1200)
+    await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await quiet(500)
     await run('stage one file and commit', async () => {
       await goTab('changes')
       await tabTo(() => !!document.activeElement?.closest?.('.item[data-path="kb-one.txt"]'), 'the kb-one.txt row')
@@ -1423,7 +1463,7 @@ try {
       await page.keyboard.type('kb: one file')
       await key('Tab')
       await tabTo(isBtn('/^Commit/'), 'Commit', 200)
-      await key('Enter'); await settleK(1500)
+      await key('Enter'); await settleK()
       if (!/kb: one file/.test(T('log', '-1', '--format=%s'))) lost.push('stage one file and commit: no commit')
     })
     // 2. commit all and push
@@ -1433,86 +1473,86 @@ try {
       await page.keyboard.type('kb: all')
       await key('Tab')
       await tabTo(isBtn('/^Commit/'), 'Commit', 200)
-      await key('Enter'); await settleK(1200)
-      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stage all & commit/'), 'Stage all & commit', 20); await key('Enter'); await settleK(1500) }
+      await key('Enter'); await settleK()
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stage all & commit/'), 'Stage all & commit', 20); await key('Enter'); await settleK() }
       if (!/kb: all/.test(T('log', '-1', '--format=%s'))) lost.push('commit all and push: no commit')
       await page.evaluate(() => document.querySelector('#toolbar button')?.focus())
       await tabTo(isBtn('/^Push/'), 'Push', 200)
-      await key('Enter'); await settleK(1500)
+      await key('Enter'); await settleK()
     })
     // 3. switch branch, 4. branch from an older commit
     await run('switch branch', async () => {
       await page.evaluate(() => (document.querySelector('#side .item[tabindex="0"]') || document.querySelector('#side .item'))?.focus())
-      await key('ArrowDown'); await key('Enter'); await settleK(1200)
+      await key('ArrowDown'); await key('Enter'); await settleK()
     })
     await run('branch from an older commit', async () => {
       await goTab('history')
       await page.evaluate(() => document.querySelector('#main .commit-row[tabindex="0"]')?.focus())
       await key('ArrowDown'); await key('ArrowDown')
-      await key('F10', { shift: true }); await sleep(300)
+      await key('F10', { shift: true }); await quiet(150, 1500)
       for (let i = 0; i < 30 && !(await page.evaluate(isBtn('/branch/i'))); i++) await key('ArrowDown')
       await key('Escape')
     })
-    await run('pull', async () => { await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Pull/'), 'Pull', 200); await key('Enter'); await settleK(1500) })
+    await run('pull', async () => { await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Pull/'), 'Pull', 200); await key('Enter'); await settleK() })
     writeFileSync(path.join(repo, 'kb-stash.txt'), 'stash\n'); T('add', 'kb-stash.txt')
     await run('stash and pop', async () => {
-      await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Stash/'), 'Stash', 200); await key('Enter'); await settleK(1200)
-      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stash/'), 'Stash in the dialog', 200); await key('Enter'); await settleK(1200) }
+      await page.evaluate(() => document.querySelector('#toolbar button')?.focus()); await tabTo(isBtn('/^Stash/'), 'Stash', 200); await key('Enter'); await settleK()
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stash/'), 'Stash in the dialog', 200); await key('Enter'); await settleK() }
       await goTab('stash')
       await tabTo(() => !!document.activeElement?.closest?.('.item, .stash-row'), 'a stash row')
-      await tabTo(isBtn('/^(Pop|Apply and remove)/'), 'Pop', 200); await key('Enter'); await settleK(1200)
+      await tabTo(isBtn('/^(Pop|Apply and remove)/'), 'Pop', 200); await key('Enter'); await settleK()
     })
     await run('set the Git name for this repository', async () => {
       await goTab('settings')
       await tabTo(isBtn('/^New profile/'), 'New profile')
-      await key('Enter'); await settleK(800)
+      await key('Enter'); await settleK()
       await tabTo(() => document.activeElement?.matches?.('input') && /name/i.test((document.activeElement.getAttribute('aria-label') || '') + (document.activeElement.placeholder || '') + (document.activeElement.closest('label, .field')?.textContent || '')), 'the name box', 30)
     })
     await run('open another repository', async () => {
       await page.evaluate(() => document.querySelector('header button, header select')?.focus())
-      await tabTo(isBtn('/repositor|acme-web/i'), 'the repository menu', 200); await key('Enter'); await settleK(600)
+      await tabTo(isBtn('/repositor|acme-web/i'), 'the repository menu', 200); await key('Enter'); await settleK()
     })
     await run('find why a pipeline failed', async () => {
       await goTab('pipelines')
       await tabTo(() => !!document.activeElement?.closest?.('.pipe-row, .item'), 'a run row')
       await page.screenshot({ path: path.join(OUT, `r9h-1-row-focus-${VW}x${VH}-${THEME}.png`) })
-      await key('Enter'); await settleK(1200)
+      await key('Enter'); await settleK()
     })
     await run('review a file in an MR', async () => {
       await goTab('reviews')
       await tabTo(isBtn('/^Open !\\d+$/'), 'Open !42', 200)
-      await key('Enter'); await settleK(1500)
+      await key('Enter'); await settleK()
       await tabTo(isBtn('/^(Changes|Files)/'), 'the Changes tab of the MR', 200)
-      await key('Enter'); await settleK(1200)
+      await key('Enter'); await settleK()
       await tabTo(() => !!document.activeElement?.closest?.('.sheet .item, .sheet .cmp-file, .sheet [data-path]') || /^Open src\//.test(document.activeElement?.getAttribute('aria-label') || document.activeElement?.title || ''), 'a file of the MR', 200)
-      await key('Enter'); await settleK(1000)
+      await key('Enter'); await settleK()
     })
     await run('approve and merge an MR', async () => {
       await goTab('reviews')
       await tabTo(() => !!document.activeElement?.closest?.('.mr-row, .item'), 'an MR row')
-      await key('Enter'); await settleK(1200)
-      await tabTo(isBtn('/^Approve/'), 'Approve', 200); await key('Enter'); await settleK(1000)
-      await tabTo(isBtn('/^Merge/'), 'Merge', 200); await key('Enter'); await settleK(1000)
-      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Merge/'), 'Merge in the dialog', 30); await key('Enter'); await settleK(1000) }
+      await key('Enter'); await settleK()
+      await tabTo(isBtn('/^Approve/'), 'Approve', 200); await key('Enter'); await settleK()
+      await tabTo(isBtn('/^Merge/'), 'Merge', 200); await key('Enter'); await settleK()
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Merge/'), 'Merge in the dialog', 30); await key('Enter'); await settleK() }
     })
     await run('resolve a conflict and finish the merge', async () => {
       const home = T('rev-parse', '--abbrev-ref', 'HEAD')
       writeFileSync(path.join(repo, 'kb-c.txt'), 'base\n'); T('add', 'kb-c.txt'); T('commit', '-q', '-m', 'kb c base')
       T('checkout', '-q', '-b', 'kb-c'); writeFileSync(path.join(repo, 'kb-c.txt'), 'theirs\n'); T('commit', '-q', '-am', 'kb c theirs')
       T('checkout', '-q', home); writeFileSync(path.join(repo, 'kb-c.txt'), 'ours\n'); T('commit', '-q', '-am', 'kb c ours'); T('merge', 'kb-c')
-      await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1500)
+      await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await quiet(500)
       await goTab('changes')
       await tabTo(() => !!document.activeElement?.closest?.('.item[data-path="kb-c.txt"]'), 'the conflicted row')
       await tabTo(isBtn('/^Resolve kb-c/'), 'Resolve kb-c.txt', 12)
-      await key('Enter'); await settleK(1200)
+      await key('Enter'); await settleK()
       await tabTo(isBtn('/(Accept|Take|Use|Keep).*(incoming|current|theirs|ours|both)|incoming|current/i'), 'a way to take one side', 120)
-      await key('Enter'); await settleK(1200)
-      if (await page.$('.overlay .dialog')) { await key('Enter'); await settleK(1000) }
+      await key('Enter'); await settleK()
+      if (await page.$('.overlay .dialog')) { await key('Enter'); await settleK() }
       await tabTo(() => { const a = document.activeElement; return !!a && !a.closest('#tabs, nav, header') && a.tagName === 'BUTTON' && /^(Commit merge|Commit|Continue)/.test((a.getAttribute('aria-label') || a.textContent || '').trim()) }, 'Commit the merge', 200)
       if (process.env.KBDEBUG) await page.evaluate(() => { window.__tl = []; const t0 = performance.now(); const tick = () => { const a = document.activeElement; window.__tl.push(Math.round(performance.now() - t0) + ':' + (a === document.body ? 'BODY' : (a.className || a.tagName) + '/' + (a.textContent || '').trim().slice(0, 14) + (a.disabled ? '(dis)' : ''))); if (performance.now() - t0 < 1500) setTimeout(tick, 25) }; tick() })
-      await key('Enter'); await settleK(1500)
+      await key('Enter'); await settleK()
       if (process.env.KBDEBUG) console.log('KBTL', (await page.evaluate(() => window.__tl)).join(' '))
-      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^(Commit|Continue)/'), 'Commit in the dialog', 30); await key('Enter'); await settleK(1500) }
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^(Commit|Continue)/'), 'Commit in the dialog', 30); await key('Enter'); await settleK() }
       if (T('rev-parse', '-q', '--verify', 'MERGE_HEAD')) lost.push(`resolve a conflict and finish the merge: the merge is still under way (${T('status', '--short').replace(/\n/g, ' ')}) [${trail.slice(-14).join(' > ')}]`)
     })
     console.log('R9h-kb tasks:', done.join(' | '))
@@ -2418,7 +2458,7 @@ try {
     await shot('dialog')
     await page.keyboard.press('Escape')
   }
-  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel' || v === 'r9hscale') // the header check needs no other view (and its tab names are translated)
+  const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel' || v === 'r9hscale' || v === 'r9hbig') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
     await clickText('.tab', 'Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')

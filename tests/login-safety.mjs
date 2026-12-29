@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)))
 const W = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-login-')))
@@ -20,7 +21,7 @@ process.env.GIT_CONFIG_GLOBAL = gcfg
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
 process.env.GITX_API_KIND = 'gitlab'
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => fs.existsSync(path.join(d, b)))).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url))
 process.env.FAKE_ORCA_HOSTS = '[]'
 process.env.FAKE_ORCA_LOG = path.join(W, 'orca.log')

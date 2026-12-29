@@ -1,4 +1,11 @@
-# Runs the test suites on GitHub's machines (Windows, like the owner's own computer).
+# Runs the test suites on GitHub's machines: every suite on Windows (like the owner's own computer),
+# quick, build and e2e on Linux too, quick and build on macOS too (see OTHER_OS below).
+#
+# Pull requests and pushes to main run Windows and Linux only. GitHub often has no macOS machine
+# (four times out of five while this was set up: the job waits 15 minutes and is cancelled), and a red
+# check that ran nothing teaches people to ignore red. macOS runs when chosen by hand (machines) and
+# once a week on main (schedule), then only quick and build on macOS. No job is allowed to fail
+# quietly (no continue-on-error), and none shows green without having run.
 #
 # One job per browser suite, so no two browser suites ever share a machine; the quick logic
 # suites together in one job; the build check and the translation check in one job.
@@ -11,8 +18,9 @@
 #   perf.mjs            a timing report that always exits 0, so it cannot fail a check.
 #   bench-*.mjs, promo.mjs  tools, not tests.
 #
-# Run by hand (Actions > Tests > Run workflow): optionally one suite name and a repeat count
-# from 1 to 10. Each repeat is a separate job on its own machine, so repeats run at the same time.
+# Run by hand (Actions > Tests > Run workflow): optionally one suite name, a repeat count from 1 to 10,
+# and the machines (windows+linux, macos or all). Each repeat is a separate job on its own machine, so
+# repeats run at the same time. A suite runs on the chosen machines it is listed for.
 
 name: Tests
 
@@ -20,6 +28,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * 1' # Mondays: quick and build on macOS, on main
   workflow_dispatch:
     inputs:
       suite:
@@ -30,6 +40,10 @@ on:
         description: 'How many times to run each chosen suite, 1 to 10 (each time on its own machine)'
         required: false
         default: '1'
+      machines:
+        description: 'Which machines: windows+linux, macos or all'
+        required: false
+        default: 'windows+linux'
 
 permissions:
   contents: read
@@ -54,15 +68,27 @@ jobs:
         env:
           INPUT_SUITE: ${{ github.event.inputs.suite }}
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
+          INPUT_MACHINES: ${{ github.event.inputs.machines }}
           # suite:count pairs used when nothing was chosen by hand
           DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1'
+          # suite:machine pairs that run on that machine too, besides Windows (with the same repeat count)
+          OTHER_OS: 'quick:linux quick:macos build:linux build:macos e2e:linux'
         run: |
           set -euo pipefail
           KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
-          if [ -n "${INPUT_SUITE:-}" ]; then
-            if [[ "$KNOWN" != *" $INPUT_SUITE "* ]] || ! [[ "$INPUT_SUITE" =~ ^[a-z-]+$ ]]; then echo "::error::unknown suite; use one of:$KNOWN"; exit 1; fi
+          case "${GITHUB_EVENT_NAME}:${INPUT_MACHINES:-windows+linux}" in
+            schedule:*) machines=" macos " ;;
+            workflow_dispatch:windows+linux|pull_request:*|push:*) machines=" windows linux " ;;
+            workflow_dispatch:macos) machines=" macos " ;;
+            workflow_dispatch:all) machines=" windows linux macos " ;;
+            *) echo "::error::machines must be windows+linux, macos or all"; exit 1 ;;
+          esac
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            spec="quick:1 build:1"
+          elif [ -n "${INPUT_SUITE:-}" ]; then
+            if [[ "$KNOWN" != *" $INPUT_SUITE "* ]] || ! [[ "$INPUT_SUITE" =~ ^[a-z0-9-]+$ ]]; then echo "::error::unknown suite; use one of:$KNOWN"; exit 1; fi
             spec="$INPUT_SUITE:$repeat"
           elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             spec=""; for s in $KNOWN; do spec="$spec $s:$repeat"; done
@@ -73,15 +99,20 @@ jobs:
           for pair in $spec; do
             name="${pair%%:*}"; count="${pair##*:}"
             if [[ "$KNOWN" != *" $name "* ]] || ! [[ "$count" =~ ^[0-9]+$ ]]; then echo "::error::bad plan entry"; exit 1; fi
-            for i in $(seq 1 "$count"); do items="$items{\"suite\":\"$name\",\"copy\":$i},"; done
+            for m in windows $(for p in $OTHER_OS; do [ "${p%%:*}" = "$name" ] && echo "${p##*:}"; done); do
+              [[ "$machines" == *" $m "* ]] || continue
+              case "$m" in windows) os=windows-latest ;; linux) os=ubuntu-latest ;; macos) os=macos-latest ;; esac
+              for i in $(seq 1 "$count"); do items="$items{\"suite\":\"$name\",\"os\":\"$os\",\"copy\":$i},"; done
+            done
           done
+          if [ -z "$items" ]; then echo "::error::nothing to run: no chosen suite runs on the chosen machines"; exit 1; fi
           echo "matrix={\"include\":[${items%,}]}" >> "$GITHUB_OUTPUT"
-          echo "Plan: $spec"
+          echo "Plan: $spec on$machines"
 
   suite:
     needs: plan
-    name: ${{ matrix.suite }} (${{ matrix.copy }})
-    runs-on: windows-latest
+    name: ${{ matrix.suite }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -103,7 +134,11 @@ jobs:
         run: |
           set -euo pipefail
           node --version; git --version
-          CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe'
+          case "$RUNNER_OS" in
+            Windows) CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe' ;;
+            macOS) CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ;;
+            *) CHROME=/usr/bin/google-chrome ;;
+          esac
           if [ -f "$CHROME" ]; then "$CHROME" --version || true; else echo "::warning::Chrome not at $CHROME"; fi
           npm ci --no-audit --no-fund
 
@@ -145,13 +180,16 @@ jobs:
               run merge-queue node merge-queue.mjs
               run statusbar node statusbar.mjs
               run github-ratelimit node github-ratelimit.mjs
+              run large-requests node large-requests.mjs
               run login-safety node login-safety.mjs
               run pipelines-perf node pipelines-perf.mjs --check
+              run graph-perf node graph-perf.mjs --check
               run tag-many node tag-many.mjs
               run ai-review-local node ai-review-local.mjs
               run ai-agents node ai-agents.mjs
               run ai-real-claude node ai-real-claude.mjs
               run program-paths node program-paths.mjs
+              run small-path node small-path.mjs
               run proc-stop node proc-stop.mjs
               run notify node notify.mjs
               run keep-last-list node keep-last-list.mjs
@@ -244,7 +282,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.suite }}-${{ matrix.copy }}-logs
+          name: ${{ matrix.suite }}-${{ matrix.os }}-${{ matrix.copy }}-logs
           path: .orca/ci
           retention-days: 7
           if-no-files-found: ignore

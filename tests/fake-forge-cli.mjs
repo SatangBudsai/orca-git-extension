@@ -1,6 +1,7 @@
 // A stand-in for gh and glab in tests (any OS), started by the worker with Node because its path ends
 // in .mjs. It answers what the worker asks of the tools: `--version`, `auth status --hostname <host>`,
-// `api ...` (with or without `-X`, forwarding every `-H`), and `gh pr view` / `gh pr diff`, by asking
+// `api ...` (with or without `-X`, forwarding every `-H`; with `-i` the status line and headers first; an
+// error names the URL, as gh does), and `gh pr view` / `gh pr diff`, by asking
 // the stand-in service at FAKE_FORGE_URL with the test token. FAKE_FORGE_KIND (github or gitlab) picks
 // the token header and the path prefix; FAKE_FORGE_CLI_LOG names a file that gets each call's arguments
 // as one JSON line, and FAKE_FORGE_CLI_HOST_LOG each call's arguments with its GITLAB_HOST. As glab does,
@@ -24,13 +25,14 @@ const github = process.env.FAKE_FORGE_KIND === 'github'
 const base = process.env.FAKE_FORGE_URL || ''
 const authHeaders = github ? { Authorization: 'Bearer TESTTOKEN' } : { 'PRIVATE-TOKEN': 'TESTTOKEN' }
 
-async function streamOrFail(res) {
+async function streamOrFail(res, include = false) {
   if (res.status >= 400) {
     const text = await res.text().catch(() => '')
-    process.stderr.write(`HTTP ${res.status}${text ? ': ' + text : ''}\n`)
+    process.stderr.write(`HTTP ${res.status}${text ? ': ' + text : ''} (${res.url})\n`) // as gh does: the URL at the end
     process.exitCode = 1
     return
   }
+  if (include) process.stdout.write(`HTTP/1.1 ${res.status} ${res.statusText}\r\n${[...res.headers].map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`)
   if (res.body) {
     for await (const chunk of res.body) {
       if (!process.stdout.write(chunk)) await new Promise((r) => process.stdout.once('drain', r))
@@ -67,7 +69,7 @@ if (args[0] === 'api') {
     for await (const chunk of process.stdin) body += chunk
   }
   const res = await fetch(base + (github ? '/' : '/api/v4/') + apiPath.replace(/^\/+/, ''), { method, headers, body })
-  await streamOrFail(res)
+  await streamOrFail(res, args.includes('-i') || args.includes('--include'))
 } else if (github && args[0] === 'pr' && (args[1] === 'view' || args[1] === 'diff')) {
   const m = String(args[2] || '').match(/\/([^/]+\/[^/]+)\/pull\/(\d+)/)
   if (!m) process.exit(1)

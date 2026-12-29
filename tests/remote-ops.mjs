@@ -1107,6 +1107,28 @@ try {
   ok(asks() === asked + 1, 'and it is asked again in the background', `asked ${asks() - asked} more`)
   Date.now = realNow
   fs.rmSync(orcaSlow)
+
+  // a diff over the 8 MB limit on the host: its first part, ssh and git stopped, the host usable at once
+  {
+    const NAME = 'over-limit-diff.txt'
+    fs.writeFileSync(path.join(repo, NAME), 'a line of a large file on the remote host\n'.repeat(250_000)) // ~10.5 MB
+    const running = () => {
+      const list = process.platform === 'win32'
+        ? execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+        : execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      return list.split(/\r?\n/).filter((l) => l.includes(NAME) && !/Get-CimInstance|ps -eo/.test(l))
+    }
+    const shown = await op('diff', { file: NAME, untracked: true }).then((x) => x, (e) => ({ ERR: e.message }))
+    ok(typeof shown === 'string' && shown.endsWith('\n… (truncated)') && shown.length <= 400_100, 'remote: a diff over 8 MB comes back cut', JSON.stringify(shown).slice(0, 200))
+    let left = running()
+    for (let k = 0; k < 30 && left.length; k++) await new Promise((r) => setTimeout(r, 100)), (left = running())
+    ok(!left.length, 'remote: nothing of that diff is left running', left.join('\n'))
+    const t0 = performance.now()
+    const st = await op('status').then((x) => x, (e) => ({ ERR: e.message }))
+    const took = Math.round(performance.now() - t0)
+    ok(!st.ERR && st.files.some((f) => f.path === NAME) && took < 5000, 'remote: the next command on the host works at once', `${took} ms ${JSON.stringify(st).slice(0, 200)}`)
+    fs.rmSync(path.join(repo, NAME))
+  }
 } catch (e) {
   fails++
   console.log('FAIL (crash)', e.stack)

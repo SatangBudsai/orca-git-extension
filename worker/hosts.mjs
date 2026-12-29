@@ -95,13 +95,17 @@ export function baseEnv() {
  * Run a program and collect its output. Never rejects: { code, out (Buffer), err, killedFor, spawnError }.
  * `maxBytes` stops it when stdout grows past that size. A stopped program is stopped with what it started
  * (see stopProgram), unless `tree` is false: then only the program itself, as `kill()` does.
+ * With `keepFirst` the program is stopped the same way at the limit, but the answer is the first
+ * `maxBytes` that came, with `capped: true`, instead of an error. The program is then stopped with its tree
+ * even when `tree` is false (on Linux and macOS it was started in a group of its own for this; a time-out
+ * or cancel still signals only the program itself there, as without keepFirst).
  */
-export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, maxBytes = Infinity, what = bin, tree = true } = {}) {
+export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, maxBytes = Infinity, what = bin, tree = true, keepFirst = false } = {}) {
   return new Promise((resolve) => {
     let child
     try {
       // a stand-in written in Node (tests, on any OS: Windows cannot run a #!/bin/sh one) runs with Node
-      child = spawnProgram(bin, argv, { cwd: cwd || undefined, windowsHide: true, env })
+      child = spawnProgram(bin, argv, { cwd: cwd || undefined, windowsHide: true, env, group: tree || keepFirst })
     } catch (e) {
       return resolve({ code: null, out: Buffer.alloc(0), err: '', killedFor: null, spawnError: e })
     }
@@ -111,10 +115,13 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
     let killedFor = null
     let spawnError = null
     let settled = false
+    let capped = false
+    let treeStopped = false
     const stop = (why) => {
       if (killedFor) return
       killedFor = why
-      if (tree) stopProgram(child)
+      // keepFirst: the limit stops the tree (the program is still printing); a time-out or cancel stops as `tree` says
+      if ((treeStopped = tree || capped)) stopProgram(child)
       else child.kill()
       setTimeout(finish, STOP_GRACE) // a pipe held open by something that outlived it does not keep us waiting
     }
@@ -123,9 +130,14 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
     signal?.addEventListener('abort', onAbort)
     child.stdout.on('data', (d) => {
       if (settled) return // answered already: what still comes is read and dropped
+      if (capped) return
       size += d.length
-      if (size > maxBytes) stop(`${what} output too large`)
-      else out.push(d)
+      if (size <= maxBytes) return out.push(d)
+      if (keepFirst) {
+        capped = true
+        out.push(d.subarray(0, d.length - (size - maxBytes)))
+      }
+      stop(`${what} output too large`)
     })
     child.stderr.on('data', (d) => settled || err.push(d))
     child.on('error', (e) => (spawnError = e))
@@ -137,8 +149,8 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
       // Stopped with its tree: nothing is left to write to these. Stopped with kill() only (a git that
       // writes goes on in the background on Windows): its pipes stay open and are drained until it closes
       // them, so it, or a hook that prints, never fails on a closed pipe in the middle of a write.
-      if (tree || !killedFor) release(child)
-      resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), killedFor, spawnError })
+      if (treeStopped || !killedFor) release(child)
+      resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), killedFor: capped ? null : killedFor, capped, spawnError })
     }
     child.on('close', (code) => finish(code))
     child.stdin.on('error', () => {}) // it may exit before reading its input
@@ -225,18 +237,57 @@ function cmdWord(s) {
   return /^[\w\-.=:/\\,+@]+$/.test(s) ? s : `"${s}"`
 }
 const systemExe = (exe) => path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', exe)
+// The groups of programs still running (Linux, macOS). A program that leads its own group no longer
+// gets a signal sent to the worker's group, so they are stopped when the worker ends: on its exit, on
+// SIGTERM, SIGINT or SIGHUP, and when its IPC channel closes. A SIGKILL to the worker cannot be caught.
+const groups = new Set()
+const stopGroups = () => {
+  for (const pid of groups)
+    try {
+      process.kill(-pid, 'SIGTERM')
+    } catch {}
+  groups.clear()
+}
+let watching = false
+function watchExit() {
+  if (watching) return
+  watching = true
+  process.on('exit', stopGroups)
+  process.on('disconnect', stopGroups)
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+    const on = () => {
+      stopGroups()
+      process.removeListener(sig, on)
+      // nobody else listens: end as the signal would have ended the worker without us (same exit status)
+      if (!process.listenerCount(sig)) process.kill(process.pid, sig)
+    }
+    process.on(sig, on)
+  }
+}
 /**
  * Start a program by its full path (see findProgram); throws ENOENT when there is none. A .cmd or
  * .bat file runs through cmd.exe, from System32, with the path and each argument quoted.
  */
-export function spawnProgram(bin, args, opts = {}) {
+export function spawnProgram(bin, args, { group = false, ...opts } = {}) {
+  // group (Linux, macOS): the program leads a process group of its own, so that stopProgram reaches
+  // what it starts as well
+  const own = group && process.platform !== 'win32'
+  if (own) opts.detached = true
+  const mark = (c) => {
+    if (!own || !c.pid) return c
+    c.gcGroup = true
+    watchExit()
+    groups.add(c.pid)
+    c.once('exit', () => groups.delete(c.pid))
+    return c
+  }
   // a stand-in written in Node (tests, on any OS) runs with Node
-  if (/\.mjs$/.test(bin) && absoluteDir(bin)) return spawn(process.execPath, [bin, ...args], { ...opts, shell: false })
+  if (/\.mjs$/.test(bin) && absoluteDir(bin)) return mark(spawn(process.execPath, [bin, ...args], { ...opts, shell: false }))
   const full = programPath(bin, opts.env || process.env)
   if (!full) throw Object.assign(new Error(`spawn ${bin} ENOENT`), { code: 'ENOENT' })
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(full))
     return spawn(systemExe('cmd.exe'), ['/d', '/s', '/c', `"${[full, ...args].map(cmdWord).join(' ')}"`], { ...opts, shell: false, windowsVerbatimArguments: true })
-  return spawn(full, args, { ...opts, shell: false })
+  return mark(spawn(full, args, { ...opts, shell: false }))
 }
 /** How long a stopped program's pipes may stay open before we answer without them. */
 export const STOP_GRACE = 1500
@@ -250,8 +301,9 @@ export function release(child) {
  * a .cmd tool runs through cmd.exe, git runs git-remote-https or ssh, and those would go on (holding
  * our pipes open). So the whole tree goes, by taskkill from System32, and only while our child is still
  * running, so that a process number used again by now is never hit. `kill()` follows in any case.
- * Elsewhere `kill()` (SIGTERM) as before: npm's tools are the program itself there, not a wrapper,
- * and git cleans up after itself (its lock files, the helpers it started) on SIGTERM.
+ * Elsewhere SIGTERM goes to the program's own process group (spawnProgram with `group`), again only
+ * while our child still runs: git does take its lock files away on SIGTERM, but not the helpers it
+ * started (git-remote-http went on waiting on the server, seen on Linux). Without a group, `kill()`.
  */
 export function stopProgram(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
@@ -260,7 +312,15 @@ export function stopProgram(child) {
       child.kill()
     } catch {}
   }
-  if (process.platform !== 'win32' || !child.pid) return kill()
+  if (process.platform !== 'win32') {
+    if (child.gcGroup && child.pid) {
+      try {
+        return process.kill(-child.pid, 'SIGTERM')
+      } catch {}
+    }
+    return kill()
+  }
+  if (!child.pid) return kill()
   let tk
   try {
     tk = spawn(systemExe('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', env: baseEnv() })
@@ -560,7 +620,7 @@ export async function remote(host, cmd, opts = {}) {
   try {
     if (signal?.aborted) throw cancelled()
     const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], opts)
-    if (r.code === 255 && !r.killedFor) {
+    if (r.code === 255 && !r.killedFor && !r.capped) {
       connecting.delete(dest) // the connection dropped: open it again next time
       throw unreachable(dest, r.err)
     }

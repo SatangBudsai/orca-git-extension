@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import http from 'node:http'
 import puppeteer from 'puppeteer-core'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const PLUGIN = process.argv[2]
 const SHOTS = process.argv[3]
@@ -24,7 +25,7 @@ process.env.GIT_CONFIG_GLOBAL = GLOBAL_CFG
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca (paired servers)
 // Hide gh/glab: the test must never reach the person's real GitHub/GitLab accounts.
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 process.env.GITX_NO_BROWSER = '1' // the merge request step must not open a real browser
 let browser = null
 const results = []
@@ -68,7 +69,10 @@ activate({
 })
 
 // ---------- browser ----------
-browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--window-size=1500,900'] })
+// headless Chrome on Linux has no pointer that hovers (matchMedia('(hover: none)') is true there), so the
+// panel rightly shows no tooltips: give it the mouse a Linux desktop has (hover 2 = hover, pointer 4 = fine)
+const linuxMouse = process.platform === 'linux' ? ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] : []
+browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--window-size=1500,900', ...linuxMouse] })
 const page = await browser.newPage()
 await page.setViewport({ width: 1500, height: 900 })
 const consoleErrors = []

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const PLUGIN = process.argv[2]
 const SHOTS = process.argv[3]
@@ -20,7 +21,7 @@ process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Phone Tester\n\temail = phone@e2e.test\n')
 process.env.GIT_CONFIG_NOSYSTEM = '1' // nor the machine's system config
 // Hide gh/glab: the test must never reach the person's real GitHub/GitLab accounts.
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 process.env.GITX_NO_BROWSER = '1'
 let browser = null
 const results = []

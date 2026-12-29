@@ -315,6 +315,17 @@ A `Git.control` at the top of a project is written or removed only when Git Cont
 file holding one of its tab files); a project's own stays untouched and visible in `git status`, and the tab then
 opens from `.git-control/Git.control`.
 
+In a repository with 10,000 commits or more and no commit-graph file yet (a fresh clone has none until
+`git gc` runs), Git Control writes one in the background after the graph's first page, once per start:
+`git commit-graph write --reachable`, the same `.git/objects/info/commit-graph` that `git gc` and
+`git maintenance` write. Without it every page of the graph waits for git to walk the whole history (0.7 s
+on git/git, 1.3-1.6 s on microsoft/vscode); with it a page takes 0.05-0.25 s. It is not written on SSH
+hosts, in a shallow clone, with grafts or replace refs, during a merge, rebase, cherry-pick, revert or bisect,
+while gc or another git holds its lock, or when you turned it off with `git config core.commitGraph false` or
+`git config gc.writeCommitGraph false`. To turn off only Git Control's write, start Orca with
+`GIT_CONTROL_COMMIT_GRAPH=0`; delete the file with `rm .git/objects/info/commit-graph` (git works the same
+without it, only slower).
+
 ## Development
 
 ```sh

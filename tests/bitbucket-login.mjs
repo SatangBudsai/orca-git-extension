@@ -61,6 +61,26 @@ try {
       }
     }
   }
+  // Linux and macOS without a credential helper (Git on Linux has none of its own): the person types the
+  // token at Git's prompt (here an askpass program answers), Git keeps nothing, and the script must not say Saved
+  if (process.platform === 'win32') console.log('SKIP no credential helper: Git for Windows always comes with Git Credential Manager')
+  else {
+    const bare = path.join(W, 'bare.gitconfig')
+    fs.writeFileSync(bare, '')
+    const askpass = path.join(W, 'askpass.sh')
+    fs.writeFileSync(askpass, `#!/bin/sh\ncase "$1" in Username*) echo u ;; *) echo TESTTOKEN ;; esac\n`, { mode: 0o755 })
+    const r = await handlers['reviews.setup']({ host: 'bitbucket.org', step: 'bb-login' })
+    let out = ''
+    let code = 0
+    try {
+      out = execSync(r.command, { shell: '/bin/sh', encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: bare, GIT_TERMINAL_PROMPT: '1', GIT_ASKPASS: askpass } })
+    } catch (e) {
+      out = String(e.stdout || '') + String(e.stderr || '')
+      code = e.status
+    }
+    ok(!/Saved\./.test(out) && code !== 0, 'no credential helper: does not say Saved', JSON.stringify([code, out]))
+    ok(/no credential helper/.test(out), 'no credential helper: says what to set up', out)
+  }
   const bad = await handlers['reviews.setup']({ host: 'bitbucket.org; rm -rf /', step: 'bb-login' }).then(() => null, (e) => e)
   ok(bad && /unexpected host/.test(bad.message), 'a strange host name is refused', bad?.message)
 } catch (e) {

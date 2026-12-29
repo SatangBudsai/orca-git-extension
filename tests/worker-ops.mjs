@@ -14,6 +14,15 @@ process.env.GIT_CONFIG_NOSYSTEM = '1'
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
+// A Detach tidies its folder after it returns, out of reach of the caller: count the tidyings that
+// finished, and wait for the next one (with a deadline) where a check reads what the tidying left.
+let prunes = 0
+const prune0 = fsx.prune
+fsx.prune = async (...a) => { try { return await prune0(...a) } finally { prunes++ } }
+const tidiedAfter = async (n, what, ms = 15000) => {
+  for (const end = Date.now() + ms; prunes <= n && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+  if (prunes <= n) ok(false, `the tidying after ${what} finished within ${ms / 1000} s`)
+}
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 // An editor set where Orca started must not win over the worker's own (issue #13): `false` fails
@@ -570,8 +579,9 @@ try {
       const rr = fresh('tidy-race')
       const sheetB = { kind: 'commit', hash: g(rr, 'rev-parse', 'HEAD') }
       const keyB = worker.tabKey(rr, sheetB)
+      const n0 = prunes
       const first = await handlers['tab.detach']({ repo: rr, sheet: sheetB, label: 'B' })
-      await new Promise((r) => setTimeout(r, 300)) // its own tidying done
+      await tidiedAfter(n0, 'the first Detach of B')
       const rm0 = fsx.rm
       const touch0 = fsx.touch
       let release
@@ -589,10 +599,10 @@ try {
         ok(started, 'the tidying removes the old file (the race below is real)', JSON.stringify({ aDone }))
         if (started) {
           const pb = handlers['tab.detach']({ repo: rr, sheet: sheetB, label: 'B' })
-          await new Promise((r) => setTimeout(r, 200)) // B sent while the removal is held
+          await new Promise((r) => setTimeout(r, 200)) // B sent while the removal is held (its repository's paths are known, so it queues at once: a later timer cannot come first)
           release()
           const again = await Promise.race([pb, late(5000)])
-          await new Promise((r) => setTimeout(r, 300))
+          await tidiedAfter(prunes, 'the second Detach of B') // A's tidying ran before B; B's own runs after it
           ok(again && again.file === first.file && fs.existsSync(again.file), 'a Detach sent while the tidying removes its old file still leaves its file there', JSON.stringify({ again: again?.file, there: again && fs.existsSync(again.file) }))
         } else release() // the race was not reached: nothing may stay held
         if (fs.existsSync(first.file)) {
@@ -604,10 +614,11 @@ try {
             if (f === first.file) for (let i = 0; i < 25 && !rmAsked; i++) await new Promise((r) => setTimeout(r, 20))
             return touch0(f, ...a)
           }
+          const n1 = prunes
           const pc = handlers['tab.detach']({ repo: rr, sheet: { kind: 'mrDetail', number: 2 }, label: 'C' })
           const pt = handlers['tab.touch']({ repo: rr, key: keyB })
           const [, touched] = await Promise.race([Promise.all([pc, pt]), late(5000).then(() => [null, { timedOut: true }])])
-          await new Promise((r) => setTimeout(r, 900))
+          await tidiedAfter(n1, 'the Detach of C')
           ok(touched.touched && fs.existsSync(first.file), 'a touch sent during a Detach keeps the file it marks as used', JSON.stringify({ touched, there: fs.existsSync(first.file) }))
         } else ok(false, 'a touch sent during a Detach keeps the file it marks as used (not run: the file B left is gone)')
       } finally {
@@ -684,6 +695,7 @@ try {
     const lock = path.join(rw, '.git', 'index.lock')
     fs.writeFileSync(lock, '')
     const waiting = handlers.git({ op: 'rewordLast', repo: rw, args: { message: 'wrong one', expect: atLock } }).then(() => null, (e) => e)
+    // time for reword to meet the lock. Too short cannot fail it wrongly: reword then sees HEAD moved before its first try
     await new Promise((r) => setTimeout(r, 120))
     const landed = g(rw, 'commit-tree', `${atLock}^{tree}`, '-p', atLock, '-m', 'landed meanwhile')
     g(rw, 'update-ref', 'HEAD', landed)
@@ -1025,8 +1037,9 @@ try {
       fs.lutimesSync(path.join(cd, 'old.gitgraph'), new Date(Date.now() - 30 * DAY), new Date(Date.now() - 30 * DAY))
     }
     const csheet = { kind: 'commit', hash: g(rc, 'rev-parse', 'HEAD') }
+    const n2 = prunes
     const dc = await handlers['tab.detach']({ repo: rc, sheet: csheet, label: 'Commit c' })
-    for (let i = 0; i < 100 && fs.existsSync(old); i++) await new Promise((r) => setTimeout(r, 20)) // tidied after the tab opens
+    await tidiedAfter(n2, 'the Detach of commit c') // tidied after the tab opens
     ok(!fs.existsSync(old) && fs.existsSync(mid) && fs.existsSync(day) && fs.existsSync(dc.file) && fs.existsSync(other), 'detach removes only tab files unused over 7 days (R9-S1)', JSON.stringify(fs.readdirSync(cd)))
     ok(fs.existsSync(outFile), 'an old link in the tab folder is not followed')
     const bad = mk('bad 0000000004.gitgraph', 30 * DAY)
@@ -1043,8 +1056,9 @@ try {
     }
     let dbad
     try {
+      const n3 = prunes
       dbad = await handlers['tab.detach']({ repo: rc, sheet: { kind: 'commit', hash: 'f'.repeat(40) }, label: 'Commit f' }).then((x) => x, (e) => e)
-      await new Promise((r) => setTimeout(r, 400)) // the tidying runs after the tab opens: let it meet the busy file
+      if (dbad?.opened) await tidiedAfter(n3, 'the Detach of commit f') // the tidying runs after the tab opens: let it meet the busy file
     } finally {
       fsx.rm = rm
     }
@@ -1162,6 +1176,164 @@ try {
     for (const p of ['pages/new[id].tsx', '!new.txt', '#new.txt']) await handlers.git({ repo: dir, op: 'ignore', args: { path: p } })
     const left = git('status', '--porcelain', '-uall').split('\n').map((l) => l.slice(3))
     ok(left.includes('pages/newi.tsx') && !left.some((l) => /new\[id\]|!new|#new/.test(l)), 'ignore by path: that file only, even with [ ], a leading ! or #', left.join())
+  }
+
+  // ---------- the commit-graph file: written once in the background after the graph's first page ----------
+  {
+    worker.testHooks.commitGraphMin = 4 // the real limit is 10,000 commits
+    const mk = (name, n = 6) => {
+      const d = path.join(W, name)
+      g(W, 'init', '-q', d)
+      for (let i = 0; i < n; i++) {
+        fs.writeFileSync(path.join(d, 'f.txt'), `${i}\n`)
+        g(d, 'add', '.')
+        // a clock that goes back: a parent may still never come after its child
+        g(d, '-c', `user.name=T`, 'commit', '-qm', `c${i}`, `--date=${i === 3 ? '2001-01-01' : `2020-01-0${i + 1}`}T00:00:00`)
+      }
+      if (n > 1) {
+        g(d, 'switch', '-q', '-c', 'side', 'HEAD~2'); fs.writeFileSync(path.join(d, 's.txt'), 's'); g(d, 'add', '.'); g(d, 'commit', '-qm', 'side')
+        g(d, 'switch', '-q', 'main'); g(d, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+      }
+      return d
+    }
+    const info = (d) => path.join(d, '.git', 'objects', 'info')
+    const written = (d) => fs.existsSync(path.join(info(d), 'commit-graph')) || fs.existsSync(path.join(info(d), 'commit-graphs'))
+    const graph = async (d, all) => {
+      const r = await handlers.git({ repo: d, op: 'log', args: { all, limit: 300, fresh: true } })
+      await worker.testHooks.commitGraph
+      return r
+    }
+    const shape = (cs) => JSON.stringify(cs.map((c) => [c.hash, c.parents, c.subject, c.refs]))
+    const parentsAfter = (cs) => cs.every((c, i) => c.parents.every((p) => cs.findIndex((x) => x.hash === p) > i))
+    {
+      const d = mk('cg-yes')
+      g(d, 'tag', 'v1', 'HEAD~1')
+      const had = written(d)
+      const before = [await graph(d, false)]
+      before.push(await handlers.git({ repo: d, op: 'log', args: { all: true, limit: 300 } }))
+      ok(!had && written(d), 'commit-graph: written after the first page of a long enough history', fs.readdirSync(info(d)).join())
+      ok((() => { try { return g(d, 'commit-graph', 'verify'), true } catch { return false } })(), 'commit-graph: git verifies it')
+      g(d, 'update-ref', 'refs/heads/zz', 'HEAD') // a new fingerprint: read again, now with the file
+      g(d, 'update-ref', '-d', 'refs/heads/zz')
+      const after = [await graph(d, false), await graph(d, true)]
+      ok(shape(before[0]) === shape(after[0]) && shape(before[1]) === shape(after[1]) && after.every(parentsAfter), 'commit-graph: the graph has the same order and content with it, parents after children', shape(after[0]))
+      ok(after[1].length === 8, 'commit-graph: every commit is listed', String(after[1].length))
+    }
+    const none = async (name, setup, what) => {
+      const d = mk(name)
+      await setup?.(d)
+      await graph(d, true).catch(() => {})
+      ok(!written(d), `commit-graph: none written ${what}`, fs.existsSync(info(d)) ? fs.readdirSync(info(d)).join() : '')
+      return d
+    }
+    await none('cg-short', (d) => { worker.testHooks.commitGraphMin = 100 }, 'for a short history')
+    worker.testHooks.commitGraphMin = 4
+    await none('cg-core-off', (d) => g(d, 'config', 'core.commitGraph', 'false'), 'with core.commitGraph=false')
+    await none('cg-gc-off', (d) => g(d, 'config', 'gc.writeCommitGraph', 'false'), 'with gc.writeCommitGraph=false')
+    await none('cg-replace', (d) => g(d, 'replace', '--graft', 'HEAD', 'HEAD~2'), 'with a replace ref')
+    await none('cg-grafts', (d) => (fs.mkdirSync(path.join(d, '.git', 'info'), { recursive: true }), fs.writeFileSync(path.join(d, '.git', 'info', 'grafts'), g(d, 'rev-parse', 'HEAD') + '\n')), 'with grafts')
+    await none('cg-gc', (d) => fs.writeFileSync(path.join(d, '.git', 'gc.pid'), '1 other-pc'), 'while gc holds its lock')
+    await none('cg-lock', (d) => (fs.mkdirSync(info(d), { recursive: true }), fs.writeFileSync(path.join(info(d), 'commit-graph.lock'), '')), 'while another write holds the commit-graph lock')
+    await none('cg-merge', (d) => {
+      g(d, 'switch', '-q', '-c', 'other', 'HEAD~1'); fs.writeFileSync(path.join(d, 'f.txt'), 'other'); g(d, 'commit', '-qam', 'other'); g(d, 'switch', '-q', 'main')
+      fs.writeFileSync(path.join(d, 'f.txt'), 'main'); g(d, 'commit', '-qam', 'main side')
+      try { g(d, 'merge', 'other') } catch {}
+      if (!fs.existsSync(path.join(d, '.git', 'MERGE_HEAD'))) throw new Error('no merge under way')
+    }, 'while a merge is under way')
+    await none('cg-off', () => { process.env.GIT_CONTROL_COMMIT_GRAPH = '0' }, 'with GIT_CONTROL_COMMIT_GRAPH=0')
+    delete process.env.GIT_CONTROL_COMMIT_GRAPH
+    {
+      const src = mk('cg-src')
+      const d = path.join(W, 'cg-shallow')
+      g(W, 'clone', '-q', '--depth=5', pathToFileURL(src).href, d)
+      await graph(d, true)
+      ok(!written(d), 'commit-graph: none written in a shallow clone')
+    }
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const d = await none('cg-readonly', (d) => {
+        fs.mkdirSync(info(d), { recursive: true })
+        fs.chmodSync(info(d), 0o555)
+      }, 'in a folder it cannot write')
+      fs.chmodSync(info(d), 0o755)
+    }
+    {
+      // once per repository: removed again, it is not written a second time until the next start
+      const d = mk('cg-once')
+      await graph(d, false)
+      const first = written(d)
+      for (const f of fs.readdirSync(info(d))) if (f.startsWith('commit-graph')) fs.rmSync(path.join(info(d), f), { recursive: true })
+      g(d, 'update-ref', 'refs/heads/zz', 'HEAD')
+      await graph(d, false)
+      ok(first && !written(d), 'commit-graph: tried once per repository and start')
+      // a linked worktree writes into the shared objects, and only once for both
+      const wt = path.join(W, 'cg-wt')
+      const m = mk('cg-main')
+      g(m, 'worktree', 'add', '-q', wt, 'side')
+      await graph(wt, false)
+      ok(written(m), 'commit-graph: a linked worktree writes into the repository it shares')
+    }
+    worker.testHooks.commitGraphMin = undefined
+  }
+
+  // ---------- a shallow clone: "grafted" and "replaced" are git's marks, not branches ----------
+  {
+    const src = path.join(W, 'sh-src')
+    g(W, 'init', src)
+    for (let i = 0; i < 4; i++) (fs.writeFileSync(path.join(src, 'f'), `${i}\n`), g(src, 'add', '.'), g(src, 'commit', '-m', `c${i}`))
+    const sh = path.join(W, 'sh-clone')
+    g(W, 'clone', '-q', '--depth', '2', 'file://' + src.replace(/\\/g, '/'), sh)
+    const bottom = g(sh, 'rev-list', '--max-parents=0', 'HEAD')
+    const top = g(sh, 'rev-parse', 'HEAD')
+    g(sh, 'branch', 'grafted', bottom) // a real branch of that name, on the same commit as the mark
+    g(sh, 'tag', 'replaced', top) // and a real tag
+    g(sh, 'replace', top, g(sh, 'commit-tree', 'HEAD^{tree}', '-p', bottom, '-m', 'stand-in')) // a replace ref: git writes "replaced" by the commit
+    const log = await handlers.git({ op: 'log', repo: sh, args: { all: true } })
+    const at = (h) => log.find((c) => c.hash === h)?.refs || []
+    const labels = log.flatMap((c) => c.refs)
+    ok(labels.filter((r) => r === 'grafted').length === 1 && at(bottom).includes('grafted'), 'shallow clone: the mark "grafted" is no label, the branch grafted is one', JSON.stringify(log.map((c) => [c.subject, c.refs])))
+    ok(!labels.includes('replaced') && at(top).includes('tag: replaced'), 'replace ref: the mark "replaced" is no label, the tag replaced is one', JSON.stringify(labels))
+  }
+
+  // ---------- a diff over the 8 MB limit is shown cut, not as an error ----------
+  {
+    const big = path.join(W, 'big')
+    g(W, 'init', big)
+    const line = (i, k) => `line ${String(i).padStart(9, '0')} ${'xyz'[k].repeat(50)}\n` // 66 bytes
+    const N = 160_000 // ~10.5 MB, every line changed each time: the diff is twice that
+    const text = (k) => Array.from({ length: N }, (_, i) => line(i, k)).join('')
+    fs.writeFileSync(path.join(big, 'f.txt'), text(0))
+    g(big, 'add', '.')
+    g(big, 'commit', '-q', '-m', 'one')
+    fs.writeFileSync(path.join(big, 'f.txt'), text(1))
+    const run = (o, args) => handlers.git({ op: o, repo: big, args }).then((x) => x, (e) => ({ ERR: e.message }))
+    const cut = (out) => typeof out === 'string' && out.endsWith('\n… (truncated)') && out.length <= 400_100 && /^[+ -]line \d{9} ([xyz])\1{49}$/.test(out.slice(0, -'\n… (truncated)'.length).split('\n').pop())
+    const shown = await run('diff', { file: 'f.txt' })
+    ok(cut(shown), 'a diff over 8 MB: its first part, cut at a whole line', JSON.stringify(shown).slice(0, 300))
+    fs.writeFileSync(path.join(big, 'n.txt'), text(0))
+    ok(cut(await run('diff', { file: 'n.txt', untracked: true })), 'a new file over 8 MB: its first part')
+    fs.rmSync(path.join(big, 'n.txt'))
+    g(big, 'commit', '-q', '-am', 'two')
+    const hash = g(big, 'rev-parse', 'HEAD')
+    ok(cut(await run('commitFileDiff', { hash, file: 'f.txt' })), 'a file of a commit over 8 MB: its first part')
+    ok(cut(await run('compareFileDiff', { a: 'HEAD~1', b: 'HEAD', file: 'f.txt' })), 'a comparison over 8 MB: its first part')
+    fs.writeFileSync(path.join(big, 'f.txt'), text(2))
+    g(big, 'stash', 'push', '-q')
+    ok(cut(await run('stashShow', { ref: 'stash@{0}' })), 'a stash over 8 MB: its first part')
+    // a minified file, one long line: most of it, cut inside the line, never in a character's middle
+    for (const [label, size] of [['1 MB', 1_000_000], ['12 MB', 12_000_000]]) {
+      const f = `min-${size}.js`
+      const one = (c) => ('é' + c.repeat(9)).repeat(size / 10) // a 2-byte character every 10, so a cut can land in one
+      fs.writeFileSync(path.join(big, f), one('a'))
+      g(big, 'add', f)
+      fs.writeFileSync(path.join(big, f), one('b'))
+      const d = await run('diff', { file: f })
+      const body = typeof d === 'string' && d.endsWith('\n… (truncated)') ? d.slice(0, -'\n… (truncated)'.length) : ''
+      ok(body.length >= 390_000 && !body.includes('\ufffd') && /^-(éa{9})+é?a*$/.test(body.split('\n').pop()), `a changed one-line file of ${label}: most of its line, whole characters`, `${typeof d === 'string' ? d.length : JSON.stringify(d)} chars`)
+      g(big, 'rm', '-q', '-f', f)
+    }
+    // what changes things is never cut: a large output that is not a diff still fails
+    const ls = await run('showFile', { rev: 'HEAD', file: 'f.txt' })
+    ok(ls?.ERR ? /too large/.test(ls.ERR) : typeof ls === 'string', 'other reads keep their behaviour', JSON.stringify(ls).slice(0, 200))
   }
 
   // ---------- a remote's project path with "." or ".." parts is not taken ----------

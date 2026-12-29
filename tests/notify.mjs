@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const W = fs.mkdtempSync(path.join(process.env.TEMP || process.env.TMPDIR || '/tmp', 'gitx-notify-'))
@@ -18,7 +19,7 @@ process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GITX_NO_BROWSER = '1'
 process.env.GITX_API_KIND = 'gitlab'
 process.env.GITX_REVIEWS_POLL = '700'
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => fs.existsSync(path.join(d, b)))).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 
 const mr = (iid, author, extra = {}) => ({ iid, project_id: 5, title: `MR ${iid}`, author: { username: author }, state: 'opened', web_url: `http://x/group/proj/-/merge_requests/${iid}`, references: { full: `group/proj!${iid}` }, source_branch: 's' + iid, target_branch: 'main', updated_at: new Date().toISOString(), reviewers: [], assignees: [], head_pipeline: { status: 'running' }, ...extra })
 const db = { 1: mr(1, 'me'), 2: mr(2, 'me', { head_pipeline: { status: 'success' } }) }
@@ -87,8 +88,13 @@ mod.default(orca)
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} notify ${n}${!c && x ? ' :: ' + x : ''}`))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// the fixed waits give the polls time to bring nothing unwanted; what must come is also waited for, up to a deadline
+const soon = async (f, ms = 15000) => {
+  for (const end = Date.now() + ms; !f() && Date.now() < end; ) await sleep(100)
+}
 try {
   await sleep(2500) // the first polls learn what is there
+  await soon(() => bar.at(-1) === 'MR/PR 2')
   ok(notes.length === 0, 'nothing on the first poll', JSON.stringify(notes))
   ok(bar.at(-1) === 'MR/PR 2', 'the status bar counts every open one (mine too), not only those for me', JSON.stringify(bar))
   db[3] = mr(3, 'ann', { head_pipeline: { status: 'success' } }) // new, by someone else, in a repo open in Orca
@@ -97,6 +103,7 @@ try {
   db[2].state = 'merged' // my other MR merged
   db[2].merged_at = new Date().toISOString()
   await sleep(2500)
+  await soon(() => ['Review requested', 'Pipeline failed', 'Merged'].every((t) => notes.some((n) => n.title === t)))
   let titles = notes.map((n) => n.title)
   ok(!titles.some((t) => /^New merge request/.test(t)), "by default, someone else's new MR is not notified", JSON.stringify(notes))
   ok(notes.some((n) => n.title === 'Review requested' && /!4/.test(n.body)), 'a review asked of me', JSON.stringify(notes))
@@ -110,12 +117,14 @@ try {
   await sleep(1500)
   db[5] = mr(5, 'cat', { head_pipeline: { status: 'success' } })
   await sleep(2500)
+  await soon(() => notes.slice(n1).some((n) => /^New merge request/.test(n.title) && /!5/.test(n.body)))
   ok(notes.slice(n1).some((n) => /^New merge request/.test(n.title) && /!5/.test(n.body)), 'with "all", a new MR in a repo open in Orca', JSON.stringify(notes.slice(n1)))
   ok(!notes.slice(n1).some((n) => /!3/.test(n.body)), 'one already known when the setting changed is not new', JSON.stringify(notes.slice(n1)))
 
   // the searches leave them out for a few polls, then answer again: nothing is new
   hidden.add(3).add(4).add(5)
   await sleep(2500)
+  await soon(() => bar.at(-1) === 'MR/PR 1')
   ok(bar.at(-1) === 'MR/PR 1', 'the left out ones are gone from this poll', JSON.stringify(bar.slice(-3)))
   n1 = notes.length
   hidden.clear()

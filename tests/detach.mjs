@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 
 const PLUGIN = path.resolve(process.argv[2] || '..')
 const SHOTS = path.resolve(process.argv[3] || '../.orca/detach')
@@ -30,7 +31,7 @@ const OPEN_FAIL = path.join(root, 'open-fail')
 const OPEN_DELAY = path.join(root, 'open-delay')
 process.env.FAKE_ORCA_OPEN_FAIL = OPEN_FAIL
 process.env.FAKE_ORCA_OPEN_DELAY = OPEN_DELAY
-process.env.PATH = process.env.PATH.split(path.delimiter).filter((d) => !['gh.exe', 'glab.exe', 'gh', 'glab'].some((b) => { try { return statSync(path.join(d, b)).isFile() } catch { return false } })).join(path.delimiter)
+process.env.PATH = pathWithoutForgeClis()
 process.env.GITX_NO_BROWSER = '1'
 
 // ---------- a stand-in GitLab (and one GitHub pull request) on this machine ----------
