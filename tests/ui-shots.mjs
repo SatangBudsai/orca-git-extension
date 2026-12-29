@@ -2506,6 +2506,27 @@ try {
     await shot('pipeline')
     await page.keyboard.press('Escape')
   }
+  if (want('r9igraph')) {
+    // round 9i, item 1: the graph drawn in the two places that draw it (the Graph tab, a branch's history); every picture
+    // runs R9i-1 (size, row height, the dot, no gap between rows). commitList() draws one too, but nothing calls it
+    await clickText('.tab', 'Graph')
+    await until(() => page.$$eval('svg.graph', (s) => s.length > 3), 'graph')
+    await sleep(400)
+    await page.screenshot({ path: path.join(OUT, `r9i-graph-tab-${VW}.png`) })
+    const g1 = await page.evaluate(r9iGraph)
+    await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))
+    if (!(await page.$('.menu'))) { await page.evaluate(() => document.querySelector('#sideToggle, [aria-label="Branches"], header .side-toggle')?.click()); await sleep(400); await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 }))) }
+    await until(() => page.$('.menu').then(Boolean), 'branch menu')
+    await clickText('.menu button', 'Show history')
+    await until(() => page.$$eval('.sheet svg.graph', (s) => s.length > 1), 'branch history graph')
+    await sleep(500)
+    await page.screenshot({ path: path.join(OUT, `r9i-graph-branch-${VW}.png`) })
+    const g2 = await page.evaluate(r9iGraph)
+    const n = await page.$$eval('svg.graph', (s) => s.length)
+    if (g1.length || g2.length || n < 2) console.log('CHECK FAIL R9i-1', VW, [...g1, ...g2].join('; '))
+    else console.log(`CHECK ok R9i-1 ${VW}x${VH} the graph in the tab and in a branch's history: sized, joined, dots inside`)
+    for (let i = 0; i < 3 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) }
+  }
   if (want('r9ilog')) {
     // round 9i, item 3: a failed job's log from both doors (the CI chip, the Pipelines tab) has one head, and nothing on
     // it lies on another or is cut. The tour never opened a job's log, and the 'pipeline' picture ran no scan
@@ -2526,7 +2547,7 @@ try {
         const job = bar.querySelector('.pj-job'); const st = bar.querySelector('.pj-name > :first-child')
         if (!job || job.scrollWidth > job.clientWidth + 1) bad.push('job name not whole')
         if (!st || !st.getBoundingClientRect().width) bad.push('job state not shown')
-        return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (bar.querySelector('.pj-way')?.textContent.replace(/^Pipelines/, '') || '') }
+        return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (bar.querySelector('.pj-way')?.textContent.replace(/^.*?(?=#)/, '') || '') }
       })
       const sheetBar = await page.evaluate(() => [...document.querySelectorAll('.sheet .history-bar')].filter((e) => e.getBoundingClientRect().width).length)
       const all = [...(head.missing ? ['no job head'] : head.bad), ...r7.overlap.map((x) => 'overlap ' + x), ...r7.past.map((x) => 'past ' + x), ...r6.cut.map((x) => 'cut ' + x)]
@@ -2535,20 +2556,20 @@ try {
       else console.log(`CHECK ok R9i-3 ${VW}x${VH} ${door}: the job's head whole, nothing on another or cut`)
       return { sig: head.sig, bars: sheetBar }
     }
-    await clickText('.tab', 'Graph')
+    await page.$eval('.tab[data-tab=history]', (b) => b.click())
     await until(() => page.$('.ci.ci-failed').then(Boolean), 'CI badge')
     await page.$eval('.ci.ci-failed', (b) => b.click())
     await until(() => page.$$eval('.pipe-row', (r) => r.length >= 2), 'pipelines')
     await clickText('.pipe-row', '#318')
     await until(() => page.$('.pipe-failed').then(Boolean), 'failed jobs')
-    await clickText('.pipe-failed .btn', 'Show the error')
+    await page.$eval('.pipe-failed .btn.primary', (b) => b.click())
     const a = await scan('chip')
     for (let i = 0; i < 4 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) }
-    await clickText('.tab', 'Pipelines')
+    await page.$eval('.tab[data-tab=pipelines]', (b) => b.click())
     await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines tab')
     await clickText('.pipe-list .pipe-row', '#318')
     await until(() => page.$('.pipe-failed').then(Boolean), 'failed jobs (tab)')
-    await clickText('.pipe-failed .btn', 'Show the error')
+    await page.$eval('.pipe-failed .btn.primary', (b) => b.click())
     const b = await scan('tab')
     if (a.sig.split('|')[0] !== b.sig.split('|')[0] || a.sig.split('|')[1] !== b.sig.split('|')[1]) (checkFails.push(`R9i-3 ${VW}x${VH}: two heads: chip ${a.sig}, tab ${b.sig}`), console.log('CHECK FAIL R9i-3 two heads', a.sig, '/', b.sig))
     else console.log(`CHECK ok R9i-3 ${VW}x${VH} one head from both doors`)
