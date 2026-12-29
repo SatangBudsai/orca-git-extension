@@ -5502,6 +5502,26 @@ const KB_LAYER = '.overlay, .sheet, .menu'
 function kbTabbables(scope) {
   return [...scope.querySelectorAll('button, a[href], input, textarea, select, [tabindex]')].filter((x) => x.tabIndex >= 0 && !x.disabled && kbVisible(x) && !x.closest('[inert], [aria-hidden="true"]'))
 }
+// Round 9j, item 15: the regions the focus keeper stays inside, and how it finds the used control again
+const KB_REGIONS = '.overlay, .sheet, .menu, header, #tabs, #side, #sidebar, #banner, #main, body'
+let kbPointer = false // the last thing used was the mouse (or a finger), not a key
+const kbLabel = (x) => ((x.getAttribute?.('aria-label') || x.getAttribute?.('data-base-label') || x.title || x.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 60)
+function kbRegionSel(el) {
+  const r = el.closest(KB_REGIONS)
+  if (!r) return null
+  if (r.id) return '#' + r.id
+  if (r.matches('.sheet')) return '.sheet:last-of-type'
+  if (r.matches('header')) return 'header'
+  return null
+}
+function kbNearest(list, rect) {
+  if (!list.length) return null
+  if (!rect) return list[0]
+  const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2
+  let best = null, bd = Infinity
+  for (const x of list) { const r = x.getBoundingClientRect(); const d = Math.hypot(r.left + r.width / 2 - cx, (r.top + r.height / 2 - cy) * 1.5); if (d < bd) { bd = d; best = x } }
+  return best
+}
 function kbRestore(late) {
   const k = kbLast
   const a = document.activeElement
@@ -5531,11 +5551,20 @@ function kbRestore(late) {
   // the file moved (staged, unstaged, discarded): its row in the other list, else the row now in its place
   if (!target && k.path) target = rows.find((r) => r.getAttribute('data-path') === k.path)
   if (!target && rows.length) target = rows[Math.min(Math.max(k.rowIdx, 0), rows.length - 1)]
-  // nothing left in that pane (it is being drawn anew): its first control, else the view's, else the page's
-  if (!target) target = kbTabbables(scope)[0] || kbTabbables(document.getElementById('main') || document.body)[0] || kbTabbables(document.body)[0]
+  // round 9j, item 15: no row to go to: the redrawn twin of the used control (same kind and name) in the same region,
+  // else the control nearest to where it was, in that region; a sheet that closed hands it to the control used before
+  // it opened. Never the page's first control (☰) unless the person was there
+  if (!target) {
+    const region = (k.region && document.querySelector(k.region)) || (k.pane?.isConnected ? k.pane : null) || (late && kbOutside?.isConnected && kbVisible(kbOutside) ? kbOutside.closest(KB_REGIONS) : null) || document.getElementById('main')
+    if (late && !k.pane?.isConnected && kbOutside?.isConnected && kbVisible(kbOutside)) target = kbOutside
+    const cands = region ? kbTabbables(region) : []
+    if (!target && k.label) target = kbNearest(cands.filter((x) => x.tagName === k.tag && kbLabel(x) === k.label), k.rect)
+    if (!target) target = kbNearest(cands, k.rect)
+  }
   if (target) {
     if (!target.matches('button, a[href], input, textarea, select, [tabindex]')) target.tabIndex = 0
-    target.focus({ preventScroll: false })
+    // after a mouse click no ring is drawn elsewhere: the focus moves, the ring does not show
+    target.focus({ preventScroll: false, focusVisible: !kbPointer || target.matches('input, textarea, select') })
   }
 }
 // Round 9h, item 2: a choice is bold; each option keeps the width of its bold self, so choosing moves nothing
@@ -5600,13 +5629,15 @@ function kbInstall() {
   document.addEventListener('keydown', kbWatch, true)
   // a right press opens the row's menu without moving the focus onto the row (as before rows took focus)
   document.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target.closest?.(KB_ROWS)) e.preventDefault() }, true)
+  document.addEventListener('pointerdown', () => { kbPointer = true }, true)
+  document.addEventListener('keydown', (e) => { if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) kbPointer = false }, true)
   // a control that turns disabled or goes away loses the focus without a key: put it back at once
   document.addEventListener('focusout', (e) => { const el = e.target; if (!e.relatedTarget) setTimeout(() => { if (!el.isConnected || el.disabled || !kbVisible(el)) kbRestore() }, 20) }) // a plain blur leaves focus where the person put it
   document.addEventListener('focusin', (e) => {
     const rv = e.target?.dataset?.kbRove ? e.target : null
     if (rv) for (const x of rv.parentElement.children) if (x.dataset.kbRove) x.tabIndex = x === rv ? 0 : -1
     if (e.target && e.target !== document.body && !e.target.closest(KB_LAYER)) kbOutside = e.target
-    if (e.target && e.target !== document.body) kbLast = Object.assign(kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }, { el: e.target, layer: e.target.closest('[role=dialog], [role=listbox], [aria-modal], .overlay, .menu, .pal, .palette, .combo-list, .popover') })
+    if (e.target && e.target !== document.body) kbLast = Object.assign(kbKey(e.target) || { id: null, rowIdx: -1, ctrlIdx: -1, pane: e.target.closest('.sheet, .overlay .dialog, #main, #sidebar, body'), paneId: e.target.closest('#main, #sidebar, #side')?.id || null }, { el: e.target, rect: e.target.getBoundingClientRect(), label: kbLabel(e.target), tag: e.target.tagName, region: kbRegionSel(e.target), layer: e.target.closest('[role=dialog], [role=listbox], [aria-modal], .overlay, .menu, .pal, .palette, .combo-list, .popover') })
   })
   document.addEventListener('keydown', (e) => {
     // Tab past the last control wraps to the first (in an open dialog, inside it), as VS Code does: never out to <body>

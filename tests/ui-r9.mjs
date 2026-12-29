@@ -57,11 +57,11 @@ export function r9Sizes() {
     btn: '.btn:not(.sm):not(.icon-btn):not(.link)',
     'btn.sm': '.btn.sm:not(.icon-btn)',
     input: 'input[type=text]:not(.pal-input), input[type=search], input:not([type]), select',
-    badge: '.count, .rv-group-n, .rov-group-n, .side-n, .rv-n, .tab .count',
+    badge: '.count, .rv-group-n, .rov-group-n, .side-n:not(.side-chip .side-n), .rv-n, .tab .count', // round 9j: a conflict chip's .side-n is a branch name, not a count
     merge: '.review-row .rv-merge', // Merge now in the list: the same in every row (size and fill)
     label: '.field > label, .field-label, label.field-l',
     check: 'label.check, label:has(> input[type=checkbox])',
-    row: '.commit-row, #side .item, .file-row, .reflog-row, .cmp-file, .wt-row, .stash-row'
+    row: innerWidth <= 820 ? '.commit-row, #side .item, .file-row, .cmp-file, .wt-row, .stash-row' : '.commit-row, #side .item, .file-row, .reflog-row, .cmp-file, .wt-row, .stash-row' // round 9j, item 2: a reflog entry on the phone takes two lines
   }
   const out = {}
   for (const [k, sel] of Object.entries(kinds)) for (const e of document.querySelectorAll(sel)) {

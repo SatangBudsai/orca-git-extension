@@ -321,3 +321,67 @@ export function r9iAxis() {
   }
   return out
 }
+
+// Round 9j: what the pictures of round 9i showed, checked on every picture (items 2 to 14 that can be seen at rest)
+export function r9jLook() {
+  const out = []
+  const W = innerWidth
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false; for (let x = e; x && x !== document.body; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false } return true }
+  const R = (e) => e.getBoundingClientRect()
+  const ink = (e) => { const rg = document.createRange(); rg.selectNodeContents(e); const rs = [...rg.getClientRects()].filter((x) => x.width > 0); return rs.length ? { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)), top: Math.min(...rs.map((x) => x.top)), bottom: Math.max(...rs.map((x) => x.bottom)), lines: new Set(rs.map((x) => Math.round(x.top))).size } : null }
+  // 2: a reflog entry on the phone shows its message over the row's width and its time
+  if (W <= 820) for (const row of [...document.querySelectorAll('.reflog-row')].filter(vis).slice(0, 6)) {
+    const m = row.querySelector('.rf-msg'), tm = row.querySelector('.rf-time')
+    if (m && R(m).width < R(row).width * 0.55) out.push(`R9j-2 reflog message only ${Math.round(R(m).width)} of ${Math.round(R(row).width)} px`)
+    if (!vis(tm)) out.push('R9j-2 reflog time hidden')
+  }
+  // 3: Tag N repositories: nothing past its card or the dialog's margin, nothing scrolls sideways
+  for (const tbl of [...document.querySelectorAll('.tm-table')].filter(vis)) {
+    const tr = R(tbl)
+    if (tbl.scrollWidth > tbl.clientWidth + 1) out.push('R9j-3 the repositories scroll sideways')
+    for (const e of tbl.querySelectorAll('.tm-row select, .tm-row input, .tm-row .dim, .tm-row .tm-warn, .tm-row .ellipsis')) if (vis(e) && R(e).right > tr.right + 0.5) out.push(`R9j-3 "${(e.value || e.textContent || '').slice(0, 16)}" past the card`)
+    const dlg = tbl.closest('.dialog')
+    if (dlg) { const pr = parseFloat(getComputedStyle(dlg).paddingRight) || 0; for (const e of dlg.querySelectorAll('.tm-sentence select, .tm-line select, .tm-sel')) if (vis(e) && R(e).right > R(dlg).right - pr + 0.5) out.push('R9j-3 a box past the dialog margin') }
+  }
+  // 4: New merge request: the target shows 12 letters or more; the footer is the last thing in the dialog
+  for (const dlg of [...document.querySelectorAll('.mr-dialog')].filter(vis)) {
+    const tin = dlg.querySelector('.mr-target-ref input, .mr-target-ref .combo')
+    if (tin && vis(tin)) { const fs = parseFloat(getComputedStyle(tin).fontSize) || 14; const room = R(tin).width - 40; if (room < fs * 0.55 * 12) out.push(`R9j-4 the target shows fewer than 12 letters (${Math.round(R(tin).width)} px)`) }
+    const foot = [...dlg.querySelectorAll(':scope > .buttons, .buttons:last-child')].filter(vis).at(-1)
+    if (foot) { const fb = R(foot).bottom; const dr = R(dlg); for (const e of dlg.querySelectorAll('input, textarea, label, .field')) { if (!vis(e) || foot.contains(e)) continue; const r = R(e); if (r.top >= fb - 1 && r.top < Math.min(dr.bottom, innerHeight)) { out.push('R9j-4 a field shows below the footer'); break } } }
+  }
+  // 5: the MR page's actions on a narrow phone: one row of four, 40 px targets
+  if (W <= 460) for (const bar of [...document.querySelectorAll('.mr-detail .mrd-bar')].filter(vis)) {
+    const btns = [...bar.querySelectorAll(':scope > .btn')].filter(vis)
+    if (btns.length >= 3) { const tops = new Set(btns.map((b) => Math.round(R(b).top / 4))); if (tops.size > 1) out.push(`R9j-5 the ${btns.length} actions take ${tops.size} rows`); for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break } }
+  }
+  // 7: no date hint at rest
+  const df = document.querySelector('.date-float.on'); if (df && vis(df)) out.push(`R9j-7 the date hint "${df.textContent}" shows at rest`)
+  // 8: a conflict chip has the same padding on both sides; the banner the same space above and below
+  for (const c of [...document.querySelectorAll('.side-chip')].filter(vis)) {
+    const cr = R(c), first = [...c.children].filter(vis)[0], last = [...c.children].filter(vis).at(-1)
+    if (!first || !last) continue
+    const l = R(first).left - cr.left, ir = ink(last), r = cr.right - (ir ? ir.right : R(last).right)
+    if (Math.abs(l - r) > 2.5) out.push(`R9j-8 chip "${c.textContent.trim().slice(0, 20)}" padding ${l.toFixed(0)} / ${r.toFixed(0)}`)
+  }
+  for (const b of [...document.querySelectorAll('#banner > .banner')].filter(vis)) {
+    const host = b.parentElement, hr = R(host), br = R(b)
+    const above = br.top - hr.top, below = hr.bottom - br.bottom
+    if (Math.abs(above - below) > 2.5) out.push(`R9j-8 banner ${above.toFixed(0)} px above, ${below.toFixed(0)} below`)
+  }
+  // 9: a badge is no choice
+  for (const p of [...document.querySelectorAll('span.pill.on')].filter(vis)) { const cs = getComputedStyle(p); if (cs.boxShadow !== 'none' || +cs.fontWeight >= 600) out.push(`R9j-9 badge "${p.textContent.trim()}" drawn as a choice`) }
+  // 10: the item open in a sheet is marked in its list, and only it
+  const keys = [...document.querySelectorAll('.sheet.mr-detail, .sheet.wide-sheet')].length
+  if (keys) { const rows = [...document.querySelectorAll('#main [data-open-key]')].filter(vis); const cur = rows.filter((r) => r.getAttribute('aria-current') === 'true'); if (rows.length && document.querySelector('.sheet.mr-detail') && rows[0].matches('.review-row') && cur.length !== 1) out.push(`R9j-10 ${cur.length} MR rows marked open`) }
+  // 11: the stash form starts at the left edge of "Stashes"
+  const sf = document.querySelector('.stash-form > input'); const sh = [...document.querySelectorAll('#main .section-head')].find((h) => vis(h) && /Stash/.test(h.textContent))
+  if (sf && sh && vis(sf)) { const il = R(sf).left, hl = ink(sh.firstChild?.nodeType === 3 ? sh : sh)?.left; if (hl != null && Math.abs(il - hl) > 1.5) out.push(`R9j-11 stash form at ${il.toFixed(0)}, "Stashes" at ${hl.toFixed(0)}`) }
+  // 12: no capitals by style except the conflict sides
+  for (const e of document.querySelectorAll('body *')) { if (!e.firstChild || e.closest('.side-k, .res-side-head, svg, script, style')) continue; if (getComputedStyle(e).textTransform === 'uppercase' && [...e.childNodes].some((n) => n.nodeType === 3 && /[a-z]/.test(n.nodeValue)) && vis(e)) { out.push(`R9j-12 "${e.textContent.trim().slice(0, 20)}" in capitals`); break } }
+  // 13: each server's "Open …" link under its line
+  for (const li of [...document.querySelectorAll('.srv-line')].filter(vis)) { const a = li.querySelector('.srv-open'), w = [...li.querySelectorAll('.srv-what, .srv-short')].find(vis); if (a && w && vis(a) && R(a).top < R(w).bottom - 1) out.push(`R9j-13 "${a.textContent.trim()}" beside its line`) }
+  // 14: an identity card has four borders, its inner line as wide as the card
+  for (const c of [...document.querySelectorAll('.idp')].filter(vis)) { const cs = getComputedStyle(c); const sides = ['Top', 'Right', 'Bottom', 'Left'].filter((s) => parseFloat(cs[`border${s}Width`]) > 0 && cs[`border${s}Style`] !== 'none'); if (sides.length < 4) out.push(`R9j-14 identity card borders: ${sides.join(', ')}`); const ac = c.querySelector('.idp-actions'); if (ac && vis(ac)) { const d = R(c).width - 2 - R(ac).width; if (Math.abs(d) > 1.5) out.push(`R9j-14 the inner line ${Math.round(R(ac).width)} px in a ${Math.round(R(c).width)} px card`) } }
+  return [...new Set(out)].slice(0, 12)
+}

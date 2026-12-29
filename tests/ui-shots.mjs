@@ -8,7 +8,7 @@ import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis } from './ui-r9c.mjs'
+import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -359,7 +359,7 @@ try {
   page.screenshot = async (o = {}) => {
     try {
       const name = path.basename(o.path || 'shot')
-      for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis]]) {
+      for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis], ['R9j', r9jLook]]) {
         const got = await page.evaluate(fn)
         for (const g of got) { const m = `${tag} ${name}: ${g}`; if (!shotSeen.has(m)) { shotSeen.add(m); checkFails.push(m); console.log('CHECK FAIL', m) } }
         if (!got.length && process.env.R9I_OK) console.log('CHECK ok', tag, name)
@@ -2510,6 +2510,66 @@ try {
     await until(() => page.$('.pipe-log .pl.cur').then(Boolean), 'error line')
     await shot('pipeline')
     await page.keyboard.press('Escape')
+  }
+  if (want('r9jfocus')) {
+    // round 9j, item 15: real mouse clicks (page.mouse) and keys; after each the focus is in the region that was used (or
+    // the dialog or sheet it opened), never the page's first control, and after a mouse click no ring shows except in
+    // a text field
+    const REG = '.overlay, .sheet, .menu, header, #tabs, #side, #sidebar, #banner, #main'
+    const bad = []
+    const where = (sel, pick) => page.evaluate((sel, pick, REG) => {
+      const els = [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight })
+      const e = pick === 'last' ? els.at(-1) : els[pick || 0]
+      if (!e) return null
+      e.scrollIntoView({ block: 'nearest' })
+      const r = e.getBoundingClientRect(); const reg = e.closest(REG)
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, reg: reg ? (reg.id ? '#' + reg.id : reg.matches('.sheet') ? '.sheet' : reg.matches('header') ? 'header' : reg.className.split(' ')[0]) : 'body', name: (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 24) }
+    }, sel, pick, REG)
+    const judge = async (what, w, mouse) => {
+      await sleep(900)
+      const f = await page.evaluate((REG) => {
+        const a = document.activeElement
+        if (!a || a === document.body) return { none: true }
+        const reg = a.closest(REG)
+        const first = [...document.querySelectorAll('button, a[href], input, [tabindex="0"]')].find((x) => x.getBoundingClientRect().width > 0)
+        return { reg: reg ? (reg.id ? '#' + reg.id : reg.matches('.sheet') ? '.sheet' : reg.matches('header') ? 'header' : reg.className.split(' ')[0]) : 'body', ring: a.matches(':focus-visible'), field: a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select'), first: a === first, name: (a.getAttribute('aria-label') || a.textContent || '').trim().slice(0, 24) }
+      }, REG)
+      const opened = ['.overlay', '.sheet', '.menu'].includes(f.reg)
+      if (f.none) return
+      if (f.first && w.reg !== 'header') bad.push(`${what}: focus went to the page's first control "${f.name}"`)
+      else if (f.reg !== w.reg && !opened && !(w.reg === '.sheet' && ['#main', '#side', '#tabs'].includes(f.reg))) bad.push(`${what}: used ${w.reg} "${w.name}", focus in ${f.reg} "${f.name}"`)
+      if (mouse && f.ring && !f.field) bad.push(`${what}: a ring on "${f.name}" after a mouse click`)
+    }
+    const mclick = async (what, sel, pick) => { const w = await where(sel, pick); if (!w) return console.log('R9J-15 note: not found', what); await page.mouse.click(w.x, w.y); await judge(what, w, true) }
+    const key = async (what, k, sel) => { const w = sel ? await where(sel) : { reg: '#main', name: '' }; await page.keyboard.press(k); await judge(what, w, false) }
+    const tab = (id) => page.$eval(`.tab[data-tab=${id}]`, (b) => b.click()).catch(() => {})
+    await tab('history'); await sleep(800)
+    await mclick('graph: a commit', '#main .commit-row', 3)
+    await mclick('graph: close the details', '.sheet .sheet-close, .inline-detail .icon-btn[aria-label="Close"], .inline-head .icon-btn:last-child')
+    await mclick('tabs: Commit', '.tab[data-tab=changes]')
+    await sleep(600)
+    await mclick('commit: stage a file', '#main .changes-list .item [aria-label^="Stage"]')
+    await mclick('commit: unstage it', '#main .changes-list .item [aria-label^="Unstage"]')
+    await mclick('commit: a file', '#main .changes-list .item', 0)
+    await mclick('commit: close the diff', '.diff-pane .icon-btn[aria-label="Close"], .sheet .sheet-close')
+    await mclick('tabs: MR / PR', '.tab[data-tab=reviews]')
+    await sleep(1500)
+    await mclick('MR: open one', '#main .review-row', 0)
+    await sleep(1200)
+    await mclick('MR: close it', '.sheet .sheet-close, .sheet [aria-label="Close"]')
+    await mclick('tabs: Pipelines', '.tab[data-tab=pipelines]')
+    await sleep(1500)
+    await mclick('pipelines: open one', '#main .pipe-row', 0)
+    await sleep(1200)
+    await key('pipelines: Escape closes it', 'Escape')
+    await mclick('tabs: Settings', '.tab[data-tab=settings]')
+    // the keyboard: Tab to a control in the view, Enter, the focus stays in the view (with its ring)
+    await tab('changes'); await sleep(800)
+    await page.evaluate(() => document.querySelector('#main .changes-list .item [aria-label^="Stage"]')?.focus())
+    await key('commit: Enter on Stage', 'Enter', '#main .changes-list .item [aria-label^="Stage"], #main .changes-list .item')
+    await page.screenshot({ path: path.join(OUT, `r9j-focus-${VW}.png`) })
+    if (bad.length) (checkFails.push(`R9j-15 ${VW}x${VH}: ${bad.slice(0, 8).join('; ')}`), console.log('CHECK FAIL R9j-15', VW, bad.slice(0, 8).join('; ')))
+    else console.log(`CHECK ok R9j-15 ${VW}x${VH} after each mouse click and key the focus stays in the region used, no stray ring`)
   }
   if (want('r9igraph')) {
     // round 9i, item 1: the graph drawn in the two places that draw it (the Graph tab, a branch's history); every picture
