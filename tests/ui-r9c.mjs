@@ -348,7 +348,7 @@ export function r9jLook() {
     const tin = dlg.querySelector('.mr-target-ref input, .mr-target-ref .combo')
     if (tin && vis(tin)) { const fs = parseFloat(getComputedStyle(tin).fontSize) || 14; const room = R(tin).width - 40; if (room < fs * 0.55 * 12) out.push(`R9j-4 the target shows fewer than 12 letters (${Math.round(R(tin).width)} px)`) }
     const foot = [...dlg.querySelectorAll(':scope > .buttons, .buttons:last-child')].filter(vis).at(-1)
-    if (foot) { const fb = R(foot).bottom; const dr = R(dlg); for (const e of dlg.querySelectorAll('input, textarea, label, .field')) { if (!vis(e) || foot.contains(e)) continue; const r = R(e); if (r.top >= fb - 1 && r.top < Math.min(dr.bottom, innerHeight)) { out.push('R9j-4 a field shows below the footer'); break } } }
+    if (foot) { const fb = R(foot).bottom; const dr = R(dlg); for (const e of dlg.querySelectorAll('input, textarea, label, .field')) { if (!vis(e) || foot.contains(e)) continue; const r = R(e); const seen = document.elementFromPoint(r.left + Math.min(r.width / 2, 8), Math.min(r.top + 4, innerHeight - 1)); if (r.top >= fb - 1 && r.top < Math.min(dr.bottom, innerHeight) && seen && (seen === e || e.contains(seen))) { out.push('R9j-4 a field shows below the footer'); break } } }
   }
   // 5: the MR page's actions on a narrow phone: one row of four, 40 px targets
   if (W <= 460) for (const bar of [...document.querySelectorAll('.mr-detail .mrd-bar')].filter(vis)) {

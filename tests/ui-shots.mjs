@@ -2566,7 +2566,7 @@ try {
     const key = async (what, k, sel) => { const w = sel ? await where(sel) : { reg: '#main', name: '' }; await page.keyboard.press(k); await judge(what, w, false) }
     const tab = (id) => page.$eval(`.tab[data-tab=${id}]`, (b) => b.click()).catch(() => {})
     await tab('history'); await sleep(800)
-    await mclick('graph: a commit', '#main .commit-row', 3)
+    await mclick('graph: a commit', '#main .commit-row:not(.selected)', 3)
     await mclick('graph: close the details', '.sheet .sheet-close, .inline-detail .icon-btn[aria-label="Close"], .inline-head .icon-btn:last-child')
     await mclick('tabs: Commit', '.tab[data-tab=changes]')
     await sleep(600)

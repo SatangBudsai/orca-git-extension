@@ -3382,9 +3382,12 @@ span.pill.on { font-weight: 500; box-shadow: none; }
   .pipe-jobhead { padding-top: 2px !important; }
   .pipe-logbar { padding-top: 0; }
   .pl-errnav > b { white-space: nowrap; }
-  .pl-errnav { min-width: 0; flex-wrap: nowrap; }
+  .pl-errnav { min-width: 0; flex: 1 1 100%; max-width: 100%; gap: 4px; }
+  .pl-errnav .check { flex: 0 1 auto; margin-left: 4px; }
   .pl-errnav .check { white-space: normal; min-width: 0; line-height: 1.15; }
 }
+/* round 9j, item 3 (CI): on a phone the Tag dialog's "Push the tags" keeps a 40 px target */
+@media (max-width: 600px) { .tm-opts label.check { min-height: 40px; display: inline-flex; align-items: center; } }
 
 </style>
   </head>
