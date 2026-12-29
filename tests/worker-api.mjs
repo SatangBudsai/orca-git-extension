@@ -1,4 +1,5 @@
 // Worker test against a fake GitHub/GitLab/Bitbucket Cloud API: node tests/worker-api.mjs github|gitlab|bitbucket
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import assert from 'node:assert'
 import fs from 'node:fs'

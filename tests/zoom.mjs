@@ -1,6 +1,7 @@
 // Zoom inside the page (Ctrl/Cmd + = - 0, Ctrl+wheel, pinch): the real Git Control tab in headless Chrome.
 // Menus and tooltips must still open at the pointer / their button, inside the window, and the level
 // is kept after a reload. Set up like e2e.mjs (same fake Orca and worker).
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'

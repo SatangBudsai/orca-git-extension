@@ -3,6 +3,7 @@
 //   node tests/bench-load.mjs <plugin folder>     prints one JSON line per run (tests/bench-compare.mjs repeats it)
 // Needs a POSIX shell (macOS, Linux): git runs through a small sh script that adds the delay.
 // Run it against two plugin folders to compare them: nothing here reaches a real service or Orca.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'

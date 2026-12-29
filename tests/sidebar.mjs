@@ -1,6 +1,7 @@
 // Right-sidebar check: panel/sidebar.html (the narrow Git Control panel) at sidebar width, wired to the
 // real worker on a throwaway repository that Orca reports as the focused workspace.
 //   node sidebar.mjs <plugin folder> <screenshot folder>
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'

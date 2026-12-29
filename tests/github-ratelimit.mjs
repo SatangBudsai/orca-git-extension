@@ -2,6 +2,7 @@
 // GitHub allows 30 searches a minute. The review list must not search for merged ones unless the All
 // tab asks, must reuse an answer for 90 s, and once GitHub says "rate limit exceeded" must stop
 // searching and keep showing the last list instead of an error.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

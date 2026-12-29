@@ -2,6 +2,7 @@
 // document with no origin (here a data: URL, so storage is unavailable and nothing else can be
 // fetched), at iPhone size with touch. Wired to the real worker on a throwaway repository.
 //   node mobile.mjs <plugin folder> <screenshot folder>
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'

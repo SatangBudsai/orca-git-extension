@@ -1,6 +1,7 @@
 // Blackbox end-to-end test: the real Git Control tab (panel/tab.html + app.js + style.css) in headless
 // Chrome, wired to the real worker (worker/main.mjs) in this Node process. The test only clicks, types
 // and reads the page, then checks the repository from outside with plain git.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'

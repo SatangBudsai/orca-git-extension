@@ -3,6 +3,7 @@
 // folders cannot be made by a test) must still be found and started by their full path, and an AI tool
 // installed with npm under nvm (~/.nvm/versions/node/<version>/bin) must be offered.
 // Every program here is a stand-in written for this test; no real gh, glab or AI tool is ever started.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

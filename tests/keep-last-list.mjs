@@ -1,6 +1,7 @@
 // The MR / PR list keeps its last answer: node tests/keep-last-list.mjs
 // A shared answer is reused for 45 s. After that the last list still answers at once, a new one is read
 // behind it, and the panel is told when it differs. Refresh always reads.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

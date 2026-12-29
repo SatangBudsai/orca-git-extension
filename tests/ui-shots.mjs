@@ -1,6 +1,7 @@
 // UI review pictures: the same made-up project as screenshots.mjs (fake GitLab, fake Orca), one PNG per view.
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
+import { atCleanup } from './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues, SCALE, scanScale } from './ui-values.mjs'
 import { pathWithoutForgeClis } from './no-forge-cli.mjs'
@@ -264,7 +265,7 @@ try {
       send([])
     })
   })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); atCleanup(() => new Promise((r) => server.close(r)))
   process.env.GITX_API_BASE = `http://127.0.0.1:${server.address().port}${({ gitlab: '/api/v4', github: '', bitbucket: '/2.0' })[FORGE]}`
 
   // ---------- more repositories beside it (Repos overview) ----------
@@ -348,7 +349,7 @@ try {
           : { settings: { aiAgent: 'claude', scanFolders: code } }
     }
   })
-  browser = await puppeteer.launch({ executablePath: CHROME, headless: true })
+  browser = await puppeteer.launch({ executablePath: CHROME, headless: true }); atCleanup(() => browser?.close())
   const page = await browser.newPage()
   const pageErrors = []
   // Round 9i, items 1, 2 and 4: every picture is checked for leaked values, a graph drawn at the wrong size and an
@@ -629,6 +630,7 @@ try {
     // CHECKS_ONLY=R9e|R6-inscreen (a list of rule names): a job that guards one rule counts only its own faults (the others are printed as notes)
     const fail = (m) => (process.env.CHECKS_ONLY && !new RegExp(`^(${process.env.CHECKS_ONLY})`).test(m) ? console.log('NOTE', m) : (checkFails.push(m), console.log('CHECK FAIL', m)))
     const kinds = {} // kind → look → [views]
+    let stopNo = 0
     const tabRowsSeen = {} // round 9: how the tab rows break → [views]
     const stop = async (view) => {
       if (process.env.EVAL_VIEW) console.log("EVAL_STOP", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
@@ -706,6 +708,7 @@ try {
       say('R7-msg', 'no message column', f7.msg)
       if (VW === 390 && VH === 844 && first7) for (const [k, y] of Object.entries(first7)) if (y > 420 && /MR \/ PR list|Pipelines list|Repo Overview/.test(view)) fail(`R7-first ${sizeTag} · ${view}: the first ${k} row starts at ${y} px (want 420 or less)`)
       if (c.length && process.env.LOCALE !== 'qps') fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
+      { stopNo = (stopNo || 0) + 1; await page.screenshot({ path: path.join(OUT, `stop-${String(stopNo).padStart(2, '0')}-${view.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.png`) }) } // round 9j: every stop can be looked at
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
     }
     const phone = VW <= 820
@@ -1733,6 +1736,7 @@ try {
     // a native dialog would stop the page: dismissed and counted as a fault
     page.on('dialog', (d) => { fail(`R9c-native ${tag}: a browser dialog opened: ${d.message().slice(0, 80)}`); d.dismiss().catch(() => {}) })
     // no single check may hold the run: 90 s, then a fault and on
+    let dlgNo = 0
     const check = (kind, title, where) => {
       let timer
       const late = new Promise((r) => (timer = setTimeout(() => (fail(`R9c-${kind} ${tag} · ${title} (${where}): the check did not finish in 5 minutes`), r('')), 300000)))
@@ -1741,6 +1745,7 @@ try {
     const check0 = async (kind, title, where) => {
       // measured at rest: a dialog opens with a short scale animation
       await page.evaluate(async () => { for (let i = 0; i < 20; i++) { const run = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity); if (!run.length) break; await Promise.race([Promise.all(run.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 300))]) } })
+      dlgNo = (dlgNo || 0) + 1; await page.screenshot({ path: path.join(OUT, `dlg-${String(dlgNo).padStart(3, '0')}-${kind}-${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.png`) }) // round 9j: one picture per dialog and menu
       const bad = await page.evaluate(r9cDialog, { touch, cancelWords: CANCEL })
       // 3: the ring on every Tab stop (up to 24)
       if (kind === 'dialog') {

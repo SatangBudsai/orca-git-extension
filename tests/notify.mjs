@@ -4,6 +4,7 @@
 // me notify once; someone else's new MR does not. With "all" it does. A search that leaves MRs out for a
 // while (as a rate-limited one does) does not make them notify again when they are back. With "off",
 // nothing notifies. No request is made for notifications beyond the poll.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

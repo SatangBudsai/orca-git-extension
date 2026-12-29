@@ -8,6 +8,7 @@
 // Two rounds: first the stand-ins run with Node (GIT_CONTROL_AI_BIN_DIR), then the agents that start
 // through a shell on Windows are found on PATH as .cmd files (shell scripts elsewhere), so cmd.exe
 // itself reads their command line.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

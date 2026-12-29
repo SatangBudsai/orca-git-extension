@@ -3,6 +3,7 @@
 // that the right changes are sent: the branch against its target from where it split off (not the
 // target's own newer commits), only the staged changes, or every change (new files too) when nothing
 // is staged; that the verdict is read; and that a missing branch says so.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

@@ -3,6 +3,7 @@
 // client that always tries Bearer first pays for two requests).
 //   node tests/pipelines-perf.mjs            prints the timings and request counts
 //   node tests/pipelines-perf.mjs --check    also fails when a load is slower than the budget
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

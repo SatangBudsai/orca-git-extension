@@ -5,6 +5,7 @@
 // are slow or fail (the dialog opens at once and keeps what was typed); a start point given by a commit's
 // menu (kept, the list stays shut); the keyboard (Enter picks without creating, Esc closes the list
 // first); a phone screen. The real worker answers on a repository made here; no outside server.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'

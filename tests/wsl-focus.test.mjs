@@ -1,5 +1,6 @@
 // node --test tests/wsl-focus.test.mjs. The fake hosts share a filesystem on purpose:
 // the very same Linux path must resolve to different repositories on different hosts.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'

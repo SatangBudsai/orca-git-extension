@@ -2,6 +2,7 @@
 // locator (ssh://<host>/<path>) and git and file access must happen "there". A stand-in for ssh runs
 // the remote command line with sh on this machine, so quoting, the remote file helpers and the
 // routing are all exercised without a server. Run: node tests/remote-ops.mjs
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'

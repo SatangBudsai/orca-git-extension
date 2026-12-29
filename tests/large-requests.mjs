@@ -4,6 +4,7 @@
 // GitLab's merge request diffs come from /diffs, page by page, and from /changes only on a server
 // that does not know /diffs. Each check runs with the saved Git login and with the CLI (gh / glab),
 // each in its own process: node tests/large-requests.mjs <github|gitlab> <git|cli>
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

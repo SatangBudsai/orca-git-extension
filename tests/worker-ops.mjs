@@ -1,3 +1,4 @@
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChildProcess, execFileSync } from 'node:child_process'

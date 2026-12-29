@@ -4,6 +4,7 @@
 // real worker answers; ssh is a stand-in that runs the command on this machine, each server with its
 // own home folder, so no real host is ever contacted.
 //   node servers-ui.mjs <plugin folder> [shots folder]   (shots: also saves the README screenshots)
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'

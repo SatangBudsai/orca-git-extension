@@ -5,6 +5,7 @@
 // the test never changes anything on Bitbucket. It checks that Bitbucket's real answers come out right:
 // the pull request list, merged ones, a pull request's page, Pipelines with their steps and a step's log.
 // node tests/bitbucket-live.mjs <plugin folder> <shots folder> [workspace/repo]
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'

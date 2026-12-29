@@ -6,6 +6,7 @@
 //    and stays visible to git status, and the tab opens from .git-control/ instead.
 // 4. A login inside an address is hidden in the command list, in error messages and in tab file names.
 // Fake servers on 127.0.0.1 only, a fake Orca, a test-only credential helper; no real server or login.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

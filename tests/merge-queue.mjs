@@ -2,6 +2,7 @@
 // Project 42 has !1 and !2 (same target), project 43 has !5. After !1 merges, GitLab first "checks"
 // !2, then says it needs a rebase; the queue must rebase it and merge it only after !1. !5 (another
 // project) must not wait for project 42. !1 is approved first; nothing is merged twice.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'

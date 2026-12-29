@@ -1,6 +1,7 @@
 // The "Save it in Git" and "Replace the saved login" commands for Bitbucket, run for real in the
 // shells Orca's terminal may use, against a stand-in credential helper: what does Git store and erase?
 // node tests/bitbucket-login.mjs
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'

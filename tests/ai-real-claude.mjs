@@ -3,6 +3,7 @@
 // says it is not signed in. What it loads before that is checked: a repository's .claude/settings.json hook
 // and .mcp.json server, and the same two in the folder that holds the agent's own folder, must not run,
 // and Claude Code must accept every option Git Control starts it with.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

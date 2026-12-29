@@ -3,6 +3,7 @@
 // web's main is already tagged dev_v2.3, docs has no dev_v* tag yet. The plan must show the newest
 // tag, the next version, that web needs nothing, where the tag goes (a branch as origin has it, or the
 // newest tag of another pattern); applying creates and pushes the tags and never overwrites one.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

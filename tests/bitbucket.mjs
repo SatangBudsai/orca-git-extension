@@ -8,6 +8,7 @@
 // - the Pipelines tab: Bitbucket Pipelines, their steps, a step's log, run again, stop
 // - a new pull request with the repository's default reviewers picked
 // node tests/bitbucket.mjs <plugin folder> <shots folder>
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'

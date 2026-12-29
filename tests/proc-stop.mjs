@@ -3,6 +3,7 @@
 // the real program went on holding our pipes open, and a 1 s limit lasted as long as it liked.
 // Here a .cmd stand-in starts a node program that notes its process number and sleeps 10 s.
 // Only processes this test started are stopped (and looked at).
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'

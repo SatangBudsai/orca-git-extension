@@ -1,6 +1,7 @@
 // Compare mode browser suite: built panel/graph.html in headless Chrome wired to the real worker
 // on a throwaway repository with isolated git config and hidden gh/glab/Orca.
 //   node compare.mjs <plugin folder> <shots folder>
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'

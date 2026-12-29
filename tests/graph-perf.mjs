@@ -5,6 +5,7 @@
 //   node tests/graph-perf.mjs --check    also fails when the file is not written or the graph is not faster
 // The check compares the two on the same runner (at most 60% of the time without the file), so a slow
 // runner does not fail it at random.
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

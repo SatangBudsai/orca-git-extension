@@ -2,6 +2,7 @@
 // 1. The Git item stays visible when the focused worktree cannot be told (Orca gives no context).
 // 2. A folder workspace holding two repositories: the Repos item counts both, and shows how many
 //    need you ("1 of 2 repos").
+import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import path from 'node:path'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
