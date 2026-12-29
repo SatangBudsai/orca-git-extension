@@ -3017,7 +3017,7 @@ html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
   .cf-all > .cf-cur { grid-column: 1; }
   .cf-all > .cf-inc { grid-column: 2; }
   .cf-hub .cf-file:not(.cf-ok) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }
-  .cf-hub .cf-file:not(.cf-ok) > svg { display: none; }
+  .cf-hub .cf-file:not(.cf-ok) > :first-child:not(.cf-name):not(.btn) { display: none; }
   .cf-hub .cf-file:not(.cf-ok) > .cf-name { grid-column: 1 / 4; min-height: 40px; }
   .cf-hub .cf-file:not(.cf-ok) > .cf-state { grid-column: 4; justify-self: end; }
   .cf-hub .cf-file:not(.cf-ok) > .cf-state:empty { display: block; }
@@ -3052,7 +3052,7 @@ html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
 .overlay { padding: 16px; }
 .overlay > .dialog { max-height: calc(100dvh - 32px); }
 .overlay > .dialog.fit-scroll { overflow: auto; overscroll-behavior: contain; }
-.overlay > .dialog.fit-scroll .buttons:last-child { position: sticky; bottom: -16px; margin-bottom: -16px; padding: 12px 0 16px; background: var(--surface-3); z-index: 2; }
+.overlay > .dialog.fit-scroll .buttons:last-child { position: sticky; bottom: 0; margin-bottom: -16px; padding: 12px 0 16px; background: var(--surface-3); z-index: 2; }
 @media (max-width: 820px) {
   .overlay { padding: 8px 0; }
   .overlay > .dialog { max-height: calc(100dvh - 16px); }

@@ -1887,7 +1887,7 @@ await step('identity profiles: save once, use for this repo or set global with o
   await submitDialog()
   await until(() => page.$$eval('.idp', (c) => c.some((x) => x.textContent.includes('Work') && x.textContent.includes('work@company.test'))), 'Work profile listed')
   const clickIn = (btn) => page.evaluate((b) => [...[...document.querySelectorAll('.idp')].find((x) => x.textContent.includes('work@company.test')).querySelectorAll('button')].find((x) => x.textContent === b).click(), btn)
-  await clickIn('Use for this repo')
+  await clickIn('Use for this repository')
   await until(() => g('config', '--local', 'user.email') === 'work@company.test', 'repo email set')
   if (g('config', '--local', 'user.name') !== 'Work Person') throw new Error('repo name not set')
   await until(() => page.$$eval('.idp', (c) => c.some((x) => x.textContent.includes('work@company.test') && x.textContent.includes('This repo'))), 'marked "This repo"')

@@ -836,7 +836,7 @@ try {
           await clickText('.menu button', 'Merge request').catch(() => {})
           await clickText('.menu button', 'feature/search-filters → main').catch(() => {})
         }
-        await until(() => page.$('.mr-dialog').then(Boolean), 'MR dialog', 8000).then(() => snap('dialog'), () => sfail('R9b-http: the Create MR dialog did not open'))
+        await until(() => page.$('.mr-dialog').then(Boolean), 'MR dialog', 8000).then(async () => { await sleep(600); return snap('dialog') }, () => sfail('R9b-http: the Create MR dialog did not open'))
         await page.keyboard.press('Escape'); await sleep(400)
       }
       await tab('Pipelines'); await snap('pipelines')

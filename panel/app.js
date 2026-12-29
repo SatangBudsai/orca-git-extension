@@ -614,9 +614,12 @@ function mountOverlay(overlay, dispose, stack = false) {
   // taller than the window: the dialog scrolls and keeps its footer (only then, so a short dialog's lists are never cut)
   const box = overlay.querySelector(':scope > .dialog')
   if (box && typeof ResizeObserver === 'function') {
-    const fit = () => (overlay.isConnected ? box.classList.toggle('fit-scroll', box.scrollHeight > innerHeight - (innerWidth <= 820 ? 16 : 32) + 1) : (ro.disconnect(), removeEventListener('resize', fit)))
+    const fit = () => (overlay.isConnected ? box.classList.toggle('fit-scroll', box.scrollHeight > box.clientHeight + 1 || box.offsetHeight >= parseFloat(getComputedStyle(box).maxHeight) - 1) : (ro.disconnect(), removeEventListener('resize', fit)))
     const ro = new ResizeObserver(fit)
     ro.observe(box)
+    // the box stops at its height limit: what grows inside it (a notice that comes later) is watched too
+    for (const c of box.children) ro.observe(c)
+    for (const c of box.querySelectorAll(':scope > form > *')) ro.observe(c)
     addEventListener('resize', fit)
     const done = overlay.dispose
     overlay.dispose = (...a) => (ro.disconnect(), removeEventListener('resize', fit), done?.(...a))
