@@ -5920,10 +5920,10 @@ async function commitCheck(repo) {
   const st = await status(repo, { untracked: 'normal' })
   const staged = st.files.filter((f) => f.x && f.x !== '.' && f.x !== '?' && !f.conflict).map((f) => f.path)
   const warnings = []
-  for (const f of staged) if (SECRET_FILE.test(f)) warnings.push({ kind: 'secret', file: f, text: `${f} looks like a secrets file` })
+  for (const f of staged) if (SECRET_FILE.test(f)) warnings.push({ kind: 'secret', code: 'secretFile', file: f, text: `${f} looks like a secrets file` })
   // big files: their size in the index
   const sizes = await Promise.all(staged.slice(0, 400).map((f) => git(repo, ['cat-file', '-s', `:${f}`]).then((s) => [f, +s.trim()], () => [f, 0])))
-  for (const [f, s] of sizes) if (s > 5 * 1024 * 1024) warnings.push({ kind: 'big', file: f, text: `${f} is ${(s / 1048576).toFixed(1)} MB (big files make the repository slow for everyone)` })
+  for (const [f, s] of sizes) if (s > 5 * 1024 * 1024) warnings.push({ kind: 'big', code: 'big', mb: (s / 1048576).toFixed(1), file: f, text: `${f} is ${(s / 1048576).toFixed(1)} MB (big files make the repository slow for everyone)` })
   // secret-looking lines being added
   const diff = await git(repo, ['diff', '--cached', '--no-color', '-U0', '--diff-filter=AM']).catch(() => '')
   let file = ''
@@ -5934,14 +5934,14 @@ async function commitCheck(repo) {
       for (const [re, what] of SECRET_LINE)
         if (re.test(l) && !seen.has(file + what)) {
           seen.add(file + what)
-          warnings.push({ kind: 'secret', file, text: `${file} adds what looks like ${what}` })
+          warnings.push({ kind: 'secret', code: 'secretLine', what, file, text: `${file} adds what looks like ${what}` })
         }
   }
   // straight to a shared main branch: only when it tracks a branch on a server (not a folder or a solo repo)
   if (st.branch && st.upstream && /^(main|master|production|prod|release)$/.test(st.branch)) {
     const remote = st.upstream.split('/')[0]
     const url = (await git(repo, ['config', '--get', `remote.${remote}.url`]).catch(() => '')).trim()
-    if (/^(https?:\/\/|ssh:\/\/|git@)/.test(url)) warnings.push({ kind: 'branch', text: `You are committing straight to ${st.branch}, which others pull from` })
+    if (/^(https?:\/\/|ssh:\/\/|git@)/.test(url)) warnings.push({ kind: 'branch', code: 'branch', branch: st.branch, text: `You are committing straight to ${st.branch}, which others pull from` })
   }
   return { warnings, branch: st.branch }
 }

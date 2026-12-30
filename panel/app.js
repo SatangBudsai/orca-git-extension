@@ -8905,6 +8905,15 @@ async function sheetWith(title, loader) {
 
 /* ---------- 1. a second look before committing ---------- */
 /** true to go on with the commit; asks first when something staged looks risky. */
+/** Round 9m: a pre-commit warning in the panel's language (the worker sends a code and its values; its English text is the fallback). */
+function pcText(w) {
+  const WHAT = { 'an AWS access key': t('an AWS access key'), 'a private key': t('a private key'), 'a GitHub token': t('a GitHub token'), 'a GitLab token': t('a GitLab token'), 'a Slack token': t('a Slack token'), 'an API secret key': t('an API secret key'), 'a Google API key': t('a Google API key') }
+  if (w.code === 'secretFile') return t('{file} looks like a secrets file', { file: w.file })
+  if (w.code === 'secretLine') return t('{file} adds what looks like {what}', { file: w.file, what: WHAT[w.what] || w.what })
+  if (w.code === 'big') return t('{file} is {mb} MB (big files make the repository slow for everyone)', { file: w.file, mb: w.mb })
+  if (w.code === 'branch') return t('You are committing straight to {branch}, which others pull from', { branch: w.branch })
+  return w.text
+}
 async function preCommitCheck() {
   let r
   try {
@@ -8930,7 +8939,7 @@ async function preCommitCheck() {
       { class: 'dialog choice-dialog precommit', role: 'dialog' },
       h('h3', null, t('Before you commit')),
       h('p', { class: 'dim' }, t('A few things are worth a second look. Nothing is committed until you choose.')),
-      h('div', { class: 'pc-list' }, ws.map((w) => h('div', { class: `pc-item k-${w.kind}` }, icon(ic[w.kind] || 'alert', 13), h('span', null, w.text)))),
+      h('div', { class: 'pc-list' }, ws.map((w) => h('div', { class: `pc-item k-${w.kind}` }, icon(ic[w.kind] || 'alert', 13), h('span', null, pcText(w))))),
       ws.some((w) => w.kind === 'secret') && h('p', { class: 'pc-hint' }, t('Secrets in history are hard to remove and stay readable by everyone with the repository. Unstage the file, or move the value to an ignored .env file.')),
       ws.some((w) => w.kind === 'branch') && h('label', { class: 'check' }, quiet, t("Don't ask about {branch} again in this repository", { branch: r.branch })),
       h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { class: 'btn', onClick: () => done(false) }, t('Go back')), h('button', { class: `btn ${ws.some((w) => w.kind === 'secret') ? 'danger' : 'primary'}`, onClick: () => done(true) }, t('Commit anyway')))
