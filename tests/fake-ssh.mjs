@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { spawnSync, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 
 const argv = process.argv.slice(2)
 // OpenSSH on Windows exits 255 without a word when it has no ProgramData (its system config) or, in some
@@ -94,15 +94,56 @@ const home = (homes && homes[dest]) || process.env.FAKE_SSH_HOME || process.env.
 const env = { ...process.env, HOME: home }
 // a real server does not see the desktop's Git settings: a server home with a .gitconfig has its own
 if (fs.existsSync(path.join(home, '.gitconfig'))) delete env.GIT_CONFIG_GLOBAL
-if (process.platform !== 'win32') {
-  const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
-  process.exit(r.status ?? 1)
+// FAKE_SSH_LOGIN_MS: each login takes this long (a server far away)
+if (process.env.FAKE_SSH_LOGIN_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LOGIN_MS))
+// a shell kept open (`ssh <dest> sh`): its answers are wanted as they come, not when it ends.
+//   FAKE_SSH_SILENT names a file holding a time (ms): a shell started before it is on a line that died without a
+//     word (nothing goes either way, the process stays)
+//   FAKE_SSH_BROKEN the same, for a line that is gone: the next thing sent there ends the shell with 255
+//   FAKE_SSH_NO_SH=1: the server gives no shell (a forced command, no sh): a word on stderr, exit 127
+//   FAKE_SSH_PIDS: "<this process> <its shell>" is added to that file for each shell
+if (command === 'sh') {
+  if (process.env.FAKE_SSH_NO_SH === '1') {
+    process.stderr.write('sh: command not found\n')
+    process.exit(127)
+  }
+  const child = spawn(posixShell(), [], { stdio: ['pipe', 'pipe', 'pipe'], env })
+  if (process.env.FAKE_SSH_PIDS) fs.appendFileSync(process.env.FAKE_SSH_PIDS, `${process.pid} ${child.pid}\n`)
+  const started = Date.now()
+  const after = (k) => {
+    try {
+      return !!process.env[k] && started < Number(fs.readFileSync(process.env[k], 'utf8'))
+    } catch {
+      return false
+    }
+  }
+  const pass = (from, to) =>
+    from.on('data', (d) => {
+      if (from === process.stdin && after('FAKE_SSH_BROKEN')) {
+        process.stderr.write(`Connection to ${dest} closed by remote host.\n`, () => process.exit(255))
+        return from.pause()
+      }
+      if (after('FAKE_SSH_SILENT')) return
+      if (!to.write(d)) from.pause(), to.once('drain', () => from.resume())
+    })
+  pass(process.stdin, child.stdin)
+  pass(child.stdout, process.stdout)
+  pass(child.stderr, process.stderr)
+  process.stdin.on('end', () => child.stdin.end())
+  child.stdin.on('error', () => {})
+  // what is still on its way out goes first
+  child.on('close', (code) => process.stderr.write('', () => process.stdout.write('', () => process.exit(code ?? 1))))
+} else {
+  if (process.platform !== 'win32') {
+    const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
+    process.exit(r.status ?? 1)
+  }
+  // Windows: the commands run on this machine, whose git prints C:/… paths; a POSIX server prints
+  // /c/… (what Git's sh and the test use), so the drive letters in its output are turned into that
+  const r = spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'pipe', 'inherit'], env, maxBuffer: 256 * 1024 * 1024 })
+  const out = r.stdout || Buffer.alloc(0)
+  const text = out.toString('latin1')
+  const drive = /(^|[^\w])([A-Za-z]):[\\/]/g
+  process.stdout.write(drive.test(text) ? Buffer.from(text.replace(drive, (m, pre, d) => `${pre}/${d.toLowerCase()}/`).replace(/\\/g, '/'), 'latin1') : out)
+  process.exitCode = r.status ?? 1
 }
-// Windows: the commands run on this machine, whose git prints C:/… paths; a POSIX server prints
-// /c/… (what Git's sh and the test use), so the drive letters in its output are turned into that
-const r = spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'pipe', 'inherit'], env, maxBuffer: 256 * 1024 * 1024 })
-const out = r.stdout || Buffer.alloc(0)
-const text = out.toString('latin1')
-const drive = /(^|[^\w])([A-Za-z]):[\\/]/g
-process.stdout.write(drive.test(text) ? Buffer.from(text.replace(drive, (m, pre, d) => `${pre}/${d.toLowerCase()}/`).replace(/\\/g, '/'), 'latin1') : out)
-process.exitCode = r.status ?? 1

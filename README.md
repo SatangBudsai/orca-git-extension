@@ -198,7 +198,9 @@ suggested as you type), and from a server's ⋯ menu search it again, change the
 ![Add a server: one field, your SSH hosts suggested as you type](assets/screenshots/ssh-add-server.png)
 
 Git runs on the server through your own `ssh`, so a server must log in with a key, without a password.
-When one cannot be reached, its row says why and what to do, step by step.
+When one cannot be reached, its row says why and what to do, step by step. Commands share one connection to
+each server. OpenSSH on Windows cannot share one, so there reads go through up to 6 shells kept open on the server
+(closed after 5 idle minutes), instead of a login for each.
 
 Workspaces on a paired Orca server (a remote server Orca runs on another machine) are listed too, and
 **Follow focused workspace** finds them, when `ssh` has a way to that machine: the SSH host Orca deployed
@@ -358,6 +360,7 @@ node tag-many.mjs                                 # tag several repos: newest ta
 node ai-review-local.mjs                          # Review with AI before a merge request or a commit
 node notify.mjs                                   # notifications: review asked, new MR (setting), pipeline, merged, partial polls
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
+node ssh-shells.mjs                               # reads through shells kept open on the server (Windows)
 node --test wsl-focus.test.mjs                    # WSL focus, host isolation and folder discovery
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
 node screenshots.mjs <plugin folder> <out folder> # the screenshots above, on a made-up project

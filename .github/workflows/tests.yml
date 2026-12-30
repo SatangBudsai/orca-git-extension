@@ -176,6 +176,7 @@ jobs:
               run worker-api-bitbucket node worker-api.mjs bitbucket
               run worker-ops node worker-ops.mjs
               run remote-ops node remote-ops.mjs
+              run ssh-shells node ssh-shells.mjs
               run bitbucket-login node bitbucket-login.mjs
               run merge-queue node merge-queue.mjs
               run statusbar node statusbar.mjs
