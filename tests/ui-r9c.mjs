@@ -480,6 +480,7 @@ export function r9kLook() {
       if (Math.abs(R(b).height - 30) > 1 || px(b, 'fontSize') !== 13) { out.push(`R9k-14 action "${b.textContent.trim().slice(0, 20)}" is ${Math.round(R(b).height)} px / ${px(b, 'fontSize')} px (want 30 / 13)`); break }
     }
     for (const b of [...document.querySelectorAll('.btn')].filter(vis)) {
+      if (!b.innerText.trim()) continue // an icon-only button is square
       const want = b.matches('.primary') ? 12 : 8
       if (Math.abs(px(b, 'paddingLeft') - want) > 0.5) { out.push(`R9k-14 "${b.textContent.trim().slice(0, 20)}" has ${px(b, 'paddingLeft')} px side padding (want ${want})`); break }
     }

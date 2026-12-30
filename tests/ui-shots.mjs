@@ -365,7 +365,7 @@ try {
   page.screenshot = async (o = {}) => {
     try {
       const name = path.basename(o.path || 'shot')
-      if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await page.waitForTimeout(1500)
+      if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await new Promise((r) => setTimeout(r, 1500))
       for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis], ['R9j', r9jLook], ['R9k', r9kLook]]) {
         const got = await page.evaluate(fn)
         for (const g of got) { const m = `${tag} ${name}: ${g}`; if (!shotSeen.has(m)) { shotSeen.add(m); checkFails.push(m); console.log('CHECK FAIL', m) } }
@@ -373,7 +373,7 @@ try {
       }
     } catch {}
     // the checks above may scroll the list (which shows the date hint for a moment): the picture waits until it rests
-    if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await page.waitForTimeout(1500)
+    if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await new Promise((r) => setTimeout(r, 1500))
     return shotRaw(o)
   }
   page.on('pageerror', (e) => pageErrors.push(String(e.message)) && console.log('PAGEERROR', String(e.message).slice(0, 300), String(e.stack || '').split('\n').slice(1, 5).join(' / ').slice(0, 500)))
@@ -1117,7 +1117,7 @@ try {
           const m = await page.evaluate(r9MrPage)
           if (!m) { failP(`R9-mrpage ${w}: the merge request page did not open`); break }
           const why = []
-          if (m.rows > 1) why.push(`the bar takes ${m.rows} rows`)
+          if (m.rows > (m.allowed || 1)) why.push(`the bar takes ${m.rows} rows (${m.allowed || 1} allowed)`)
           if (w >= 1500 && !m.beside) why.push('the reviewers column is not beside the description')
           if (w >= 1500 && (m.list < 300 || m.list > 420)) why.push(`the list beside it is ${m.list} px (want about 360)`)
           if (why.length) failP(`R9-mrpage ${w} ${where}: ${why.join('; ')} [${m.sw} ${m.mw} ${m.ov}] ${m.items}`); else console.log('CHECK ok R9-mrpage', w, where, 'list', m.list)
@@ -1185,8 +1185,8 @@ try {
       const hiddenG = g.filter((b) => b.v === 'hidden').length
       const hid = st.filter((b) => b.v === 'hidden').map((b) => b.k)
       const seps = st.filter((b) => b.k === 'sep' && b.v !== 'hidden').length, sepsG = g.filter((b) => b.k === 'sep').length
-      if (moved || hiddenG || !hid.includes('stash') || (sepsG && seps !== sepsG - 1)) fail(`R9c-B3 ${tag}: on the Stash tab want the toolbar's Stash and one divider hidden in place\n  Graph ${JSON.stringify(g)}\n  Stash ${JSON.stringify(st)}`)
-      else ok(`R9c-B3 ${tag} Stash and one divider hidden in place`)
+      if (moved || hiddenG || !hid.includes('stash') || (sepsG && seps !== sepsG - 2)) fail(`R9c-B3 ${tag}: on the Stash tab want the toolbar's Stash and its two dividers hidden in place (round 9k, item 6: no lone divider)\n  Graph ${JSON.stringify(g)}\n  Stash ${JSON.stringify(st)}`)
+      else ok(`R9c-B3 ${tag} Stash and its dividers hidden in place`)
     }
     // B5: keyboard hints hidden with a touch screen and no mouse
     if (touch) {

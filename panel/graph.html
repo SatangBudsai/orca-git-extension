@@ -3476,6 +3476,15 @@ body:has(#toolbar.tb-cmd-up) #branchLine .tb-cmds-alt { display: inline-flex !im
   #side { visibility: hidden; transition: transform .22s var(--ease), visibility 0s linear .22s; }
   body.side-open #side { visibility: visible; transition: transform .22s var(--ease); }
 }
+/* round 9k, item 12: the merge state on its own row when it and the four buttons do not fit on one line */
+.mrd-bar.acts-own > .mrd-bar-state { flex: 1 1 100% !important; }
+/* round 9k, item 16: on the phone a menu fills the screen under the header; while a toast shows, the menu ends above it */
+@media (max-width: 820px) {
+  body:has(.menu) #toasts { top: auto !important; bottom: 8px !important; }
+  body:has(#toasts > .toast):has(.menu) .menu { max-height: calc(100dvh - var(--hdr-b, 0px) - 72px) !important; }
+}
+/* round 9k: tabs 4 px narrower each side when that saves a row */
+#tabs.tabs-tight > .tab { padding-left: 4px !important; padding-right: 4px !important; }
 
 </style>
   </head>
@@ -4118,14 +4127,19 @@ function fitTabs() {
   const rows = () => new Set([...nav.querySelectorAll(':scope > .tab')].filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().top))).size
   // decided once per width and language, so every view breaks its rows the same way
   const key = `${innerWidth}|${document.documentElement.lang}`
-  if (fitTabs.key === key) return nav.classList.toggle('tabs-alt', fitTabs.flow)
+  if (fitTabs.key === key) return nav.classList.toggle('tabs-alt', fitTabs.flow), nav.classList.toggle('tabs-tight', fitTabs.tight)
   fitTabs.key = key
-  nav.classList.remove('tabs-alt')
+  nav.classList.remove('tabs-alt', 'tabs-tight')
   const planned = rows()
   nav.classList.add('tabs-alt')
   const plain = rows()
   if (plain >= planned) nav.classList.remove('tabs-alt')
+  // round 9k: a row saved by 4 px less side padding per tab (long words: Japanese at 360) is worth it
+  const before = Math.min(plain, planned)
+  nav.classList.add('tabs-tight')
+  if (rows() >= before) nav.classList.remove('tabs-tight')
   fitTabs.flow = nav.classList.contains('tabs-alt')
+  fitTabs.tight = nav.classList.contains('tabs-tight')
 }
 addEventListener('resize', () => requestAnimationFrame(fitTabs))
 function fitToolbar() {
@@ -10223,7 +10237,7 @@ function fitMrBar(bar, measured) {
   if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
   const btns = [...bar.querySelectorAll(':scope > .btn')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col')
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own')
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -10232,6 +10246,11 @@ function fitMrBar(bar, measured) {
   const note = bar.querySelector(':scope > .grow')
   const noteW = note && note.textContent.trim() && note.getClientRects().length ? Math.min(note.scrollWidth, 160) + gap : 0
   const one = w.reduce((a, b) => a + b, 0) + gap * (btns.length - 1) + noteW
+  // the merge state (Approve, Merge and its words) shares the line when everything fits, else it takes its own row
+  const st = bar.querySelector(':scope > .mrd-bar-state')
+  const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
+  if (one + stW <= avail + 0.5) return
+  if (stW) bar.classList.add('acts-own')
   if (one <= avail + 0.5) return
   bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
 }
@@ -10767,18 +10786,30 @@ function toggleInline(c, row) {
     const m = main0.getBoundingClientRect()
     const stick = Math.max(m.top, ...[...main0.querySelectorAll('.history-bar, .graph-head')].filter((x) => getComputedStyle(x).position === 'sticky').map((x) => x.getBoundingClientRect().bottom))
     main0.scrollTop += (row.getBoundingClientRect().top - stick) / ZOOM
+    // round 9k: a short view (200 % zoom, a phone on its side) has no room for the row too: the details go to the top
+    const short = () => Math.min(innerHeight, m.bottom) - stick < 360
+    if (short()) {
+      const toTop = () => el.isConnected && (main0.scrollTop += (el.getBoundingClientRect().top - stick) / ZOOM)
+      toTop()
+      el.addEventListener('inline-loaded', () => requestAnimationFrame(toTop), { once: true })
+    }
     return
   }
   inlineBackTop = null
   // keep the opened details in view without jumping; round 9k, item 17: their start always comes into sight
-  requestAnimationFrame(() => {
+  const bring = () => {
     const main = $('#main')
+    if (!el.isConnected || !main) return
     const r = el.getBoundingClientRect()
     const m = main.getBoundingClientRect()
     const visBottom = Math.min(m.bottom, innerHeight)
-    if (r.bottom > visBottom) main.scrollBy({ top: Math.min(r.bottom - visBottom + 8, r.top - m.top - 40) / ZOOM, behavior: 'smooth' })
+    // the clicked row stays in sight above them, unless the view is too short to show the row and the details' actions
+    if (r.bottom > visBottom) main.scrollBy({ top: Math.min(r.bottom - visBottom + 8, r.top - m.top - (visBottom - m.top < 420 ? 0 : 40)) / ZOOM, behavior: 'smooth' })
     if (r.top > innerHeight - 60) el.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  })
+  }
+  requestAnimationFrame(bring)
+  // the body comes a moment later and makes them taller: once more then (round 9k)
+  el.addEventListener('inline-loaded', () => requestAnimationFrame(bring), { once: true })
 }
 
 function inlineDetail(c) {
@@ -10804,7 +10835,7 @@ function inlineDetail(c) {
     body
   )
   commitDetails(c.hash).then(
-    (full) => el.isConnected && clear(body).append(commitBody(full, { inline: true })),
+    (full) => el.isConnected && (clear(body).append(commitBody(full, { inline: true })), el.dispatchEvent(new Event('inline-loaded'))),
     (e) => el.isConnected && clear(body).append(h('div', { class: 'dim', style: { padding: '8px' } }, e.message))
   )
   return el
@@ -12885,7 +12916,7 @@ async function maintenanceSection() {
         h(
           'button',
           {
-            class: 'btn sm',
+            class: 'btn',
             onClick: async () => {
               const generation = repoGeneration
               const list = await call('cleanPreview', {}).catch((e) => (toast(e.message, 'error'), null))
@@ -12901,11 +12932,11 @@ async function maintenanceSection() {
               if (r) run('clean', { ignored: r.ignored }, { success: t('Cleaned') })
             }
           },
-          icon('trash', 12),
+          icon('trash', 13),
           t('Clean untracked files…')
         ),
-        h('button', { class: 'btn sm', onClick: () => run('gc', {}, { success: t('Repository compressed') }) }, icon('layers', 12), t('Garbage collect')),
-        h('button', { class: 'btn sm', onClick: () => run('fetch', { prune: true }, { success: t('Fetched and pruned') }) }, icon('fetch', 12), t('Fetch & prune'))
+        h('button', { class: 'btn', onClick: () => run('gc', {}, { success: t('Repository compressed') }) }, icon('layers', 13), t('Garbage collect')),
+        h('button', { class: 'btn', onClick: () => run('fetch', { prune: true }, { success: t('Fetched and pruned') }) }, icon('fetch', 13), t('Fetch & prune'))
       )
     )
   )

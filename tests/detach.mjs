@@ -575,7 +575,7 @@ try {
     await clickRow('Initial commit')
     await until(() => opens().length === n3 + 1, 'the slow open', 6000)
     await sleep(300)
-    const dockTitle = await page.evaluate(() => document.querySelector('.sheet.dock .sheet-title')?.textContent || '')
+    const dockTitle = await page.evaluate(() => document.querySelector('.sheet.dock dd.mono')?.textContent || '' /* round 9k, item 1: the head says Commit; the hash is in the Commit row */)
     ok(dockTitle.includes(short(FIRST)), 'a slow open closes nothing once the dock shows another commit', dockTitle)
     rmSync(OPEN_DELAY)
 

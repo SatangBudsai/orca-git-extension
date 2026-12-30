@@ -114,7 +114,9 @@ export function r9MrPage() {
   const side = s.querySelector('.mrd-side'), main = s.querySelector('.mrd-main')
   const beside = !!side && !!main && side.getBoundingClientRect().left >= main.getBoundingClientRect().right - 1
   const list = Math.round(s.getBoundingClientRect().left - (document.querySelector('#main')?.getBoundingClientRect().left || 0))
-  return { rows, beside, list, items: kids.map((e) => { const r = e.getBoundingClientRect(); return `${e.textContent.trim().slice(0, 30)}@${Math.round(r.left)},${Math.round(r.top)} w${Math.round(r.width)}` }).join(' | '), sw: Math.round(s.getBoundingClientRect().width), mw: main && Math.round(main.getBoundingClientRect().width), ov: getComputedStyle(s.querySelector('.mrd-overview') || s).display }
+  // round 9k, item 12: the merge state may take its own row (and the four buttons two) when the words would not fit whole
+  const allowed = 1 + (bar?.classList.contains('acts-own') ? 1 : 0) + (bar?.classList.contains('acts-2x2') ? 1 : 0)
+  return { rows, allowed, beside, list, items: kids.map((e) => { const r = e.getBoundingClientRect(); return `${e.textContent.trim().slice(0, 30)}@${Math.round(r.left)},${Math.round(r.top)} w${Math.round(r.width)}` }).join(' | '), sw: Math.round(s.getBoundingClientRect().width), mw: main && Math.round(main.getBoundingClientRect().width), ov: getComputedStyle(s.querySelector('.mrd-overview') || s).display }
 }
 // round 9b, item 5: framed neighbours keep a gap: the toolbar's dashed (disabled) buttons 4 px apart (they touched in an
 // empty repository), the Repo Overview filter 8 px above what follows it (it sat on the group's line)
