@@ -219,6 +219,8 @@ try {
     git('add', '.')
     git('commit', '-m', 'root', '-m', 'body')
     const root = git('rev-parse', 'HEAD')
+    // on a git before 2.38 the bare-repository rule asks each folder once before its first command: asked here first
+    if (!worker.gitVersionApplies(g(dir, 'version'))) await worker.bareRuleOf(dir)
     const calls = []
     const spawn = ChildProcess.prototype.spawn
     try {
