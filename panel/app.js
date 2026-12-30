@@ -6749,12 +6749,16 @@ function fitCdActs(wrap, measured) {
   if (!wrap) return
   if (!measured) { cdActsRO?.observe(wrap); return requestAnimationFrame(() => fitCdActs(wrap, true)) }
   if (!wrap.isConnected) return cdActsRO?.unobserve(wrap)
-  wrap.classList.remove('cd-more-icon', 'cd-2x2')
+  wrap.classList.remove('cd-more-icon', 'cd-2x2', 'cd-no-revert')
   const btns = () => [...wrap.children].filter((b) => b.getClientRects().length)
   const rows = () => new Set(btns().map((b) => Math.round(b.getBoundingClientRect().top))).size
   if (rows() <= 1) return
+  // Revert goes into More first (More then offers it), as in round 9d
+  if (wrap.querySelector('.cd-revert')) { wrap.classList.add('cd-no-revert'); if (rows() <= 1) return }
   wrap.classList.add('cd-more-icon')
-  if (rows() <= 1 || btns().length !== 4) return
+  // one row only while every word still fits its button
+  const fits = () => btns().every((b) => b.scrollWidth <= b.clientWidth + 1)
+  if ((rows() <= 1 && fits()) || btns().length !== 4) return
   wrap.classList.remove('cd-more-icon')
   wrap.classList.add('cd-2x2')
 }

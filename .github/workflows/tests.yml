@@ -288,6 +288,9 @@ jobs:
               # round 9k, items 12 and 13: the toolbar's words and the MR bar in all six languages at 390 and 320 (and 360)
               for lc in en es ja ko th zh-CN; do for sz in 390x844 320x700; do LOCALE=$lc SIZE=$sz ONLY=tour run "ui-r9k-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9k-$lc-$sz"; done; done
               for lc in es ja; do LOCALE=$lc SIZE=360x780 ONLY=tour run "ui-r9k-$lc-360" node ui-shots.mjs .. "$shots/ui-r9k-$lc-360"; done
+              # round 9l: the English tour wide, and the dialogs at 320 in Korean and Spanish, for the contact sheets
+              for sz in 1500x900 1024x700; do SIZE=$sz ONLY=tour run "ui-r9l-en-$sz" node ui-shots.mjs .. "$shots/ui-r9l-en-$sz"; done
+              for lc in ko es; do for part in base scenes; do LOCALE=$lc SIZE=320x700 ONLY=alldialogs PART=$part run "ui-r9l-dlg-$lc-$part" node ui-shots.mjs .. "$shots/ui-r9l-dlg-$lc-$part"; done; done
               ;;
             ui-r9j)
               # round 9j: the focus after real mouse clicks and keys (15), the tour at 1024 (Approve and Merge at every
@@ -308,7 +311,7 @@ jobs:
           echo "All passed"
 
       - name: Upload logs and screenshots
-        if: failure()
+        if: always() # round 9l: the pictures of a green run are looked at too
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.suite }}-${{ matrix.os }}-${{ matrix.copy }}-logs

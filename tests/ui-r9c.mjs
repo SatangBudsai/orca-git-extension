@@ -431,8 +431,9 @@ export function r9kLook() {
     const bs = [...w.children].filter(vis); if (bs.length < 2) continue
     const rows = new Set(bs.map((b) => Math.round(R(b).top))).size
     const lone = bs.length > 2 && rows > 1 && new Set(bs.slice(1).map((b) => Math.round(R(b).top))).size && bs.filter((b) => Math.round(R(b).top) === Math.round(R(bs[bs.length - 1]).top)).length === 1
-    if (W >= 350 && W <= 820 && rows > 1) out.push(`R9l-4 the commit's actions take ${rows} rows at ${W} px`)
-    else if (W < 350 && (rows > 2 || lone)) out.push(`R9l-4 the commit's actions take ${rows} rows${lone ? ' with one alone' : ''} at ${W} px`)
+    const ww = R(w).width // the row's own room: the two-column details (750-820) give it a phone's width
+    if (ww >= 330 && W <= 820 && rows > 1) out.push(`R9l-4 the commit's actions take ${rows} rows in ${Math.round(ww)} px at ${W} px`)
+    else if (ww < 330 && (rows > 2 || lone)) out.push(`R9l-4 the commit's actions take ${rows} rows${lone ? ' with one alone' : ''} at ${W} px`)
     const more = bs.find((b) => /More/.test(b.getAttribute('aria-label') || b.textContent)); if (more && !more.textContent.trim() && !more.getAttribute('aria-label')) out.push('R9l-4 "…" has no name')
     break
   }
