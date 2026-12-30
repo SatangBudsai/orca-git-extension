@@ -142,6 +142,12 @@ jobs:
 
       - name: Run worker-ops and remote-ops with git 2.25
         working-directory: tests
+        env:
+          # the stand-in server's home has no .gitconfig, and git 2.25 does not read the suites' GIT_CONFIG_GLOBAL
+          GIT_AUTHOR_NAME: T
+          GIT_AUTHOR_EMAIL: t@e
+          GIT_COMMITTER_NAME: T
+          GIT_COMMITTER_EMAIL: t@e
         run: |
           set +e -uo pipefail
           # The suites keep their git settings in GIT_CONFIG_GLOBAL (git 2.32+) and name the first branch with
