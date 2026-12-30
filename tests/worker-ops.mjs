@@ -230,6 +230,10 @@ try {
       git('merge', '--no-ff', 'topic', '-m', 'merge')
       const merge = await read('commitShow', { hash: 'HEAD' })
       ok(merge.parents.length === 2 && JSON.stringify(merge.files) === JSON.stringify([{ status: 'R', orig: odd, path: 'renamed', add: '0', del: '0' }]), 'merge against first parent retains both rename paths', JSON.stringify(merge.files))
+      // one file of the merge: its diff against the first parent too (on every git: no --diff-merges, which is 2.31+)
+      const mergeFile = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: 'renamed' }))
+      // (against the second parent, topic, the file is unchanged and there would be no diff; the path alone is asked, so it is new)
+      ok(/\+\+\+ b\/renamed\\n@@ -0,0 \+1 @@\\n\+base/.test(mergeFile) && !/only-main/.test(mergeFile), 'a file of a merge: its diff against the first parent', mergeFile)
 
       git('commit', '--allow-empty', '-m', 'moved')
       const empty = await read('commitShow', { hash: 'HEAD' })

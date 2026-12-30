@@ -146,8 +146,8 @@ jobs:
           set +e -uo pipefail
           # The suites keep their git settings in GIT_CONFIG_GLOBAL (git 2.32+) and name the first branch with
           # init.defaultBranch (2.28+); git 2.25 reads neither. The same settings go in this container's own home,
-          # and a template makes a new repository start on main.
-          mkdir -p "$RUNNER_TEMP/git-template"
+          # and a copy of git's template makes a new repository start on main.
+          cp -r /usr/share/git-core/templates "$RUNNER_TEMP/git-template" # git's own (hooks/ and the rest), plus HEAD
           echo 'ref: refs/heads/main' > "$RUNNER_TEMP/git-template/HEAD"
           git config --global user.name T
           git config --global user.email t@e
