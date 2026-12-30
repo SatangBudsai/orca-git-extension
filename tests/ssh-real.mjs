@@ -189,7 +189,7 @@ try {
   for (const how of ['exit', 'kill']) {
     const code = `const { remote } = await import(${JSON.stringify(hostsUrl)})
       await Promise.all([1, 2, 3].map(() => remote('box', 'sleep 0.2', { again: true })))
-      remote('box', 'sleep 30', { again: true }) // still busy when it ends
+      remote('box', 'sleep 6', { again: true }) // busy when it ends; after a SIGKILL nothing stops its ssh before it is done
       process.stdout.write('ready\\n')
       ${how === 'exit' ? "process.stdin.on('data', () => process.exit(0))" : 'setInterval(() => {}, 1000)'}`
     const kids = sessions().map(([p]) => p) // this test's own shells stay open
@@ -198,7 +198,7 @@ try {
     await new Promise((r) => child.stdout.once('data', r))
     // the server may list a new session a moment after its shell answered (Windows)
     let opened = 0
-    for (const end = Date.now() + 10_000; Date.now() < end && (opened = sessions().filter(([p]) => !kids.includes(p)).length) < 3; ) await sleep(300)
+    for (const end = Date.now() + 4000; Date.now() < end && (opened = sessions().filter(([p]) => !kids.includes(p)).length) < 3; ) await sleep(300)
     if (how === 'kill') child.kill('SIGKILL')
     else child.stdin.write('end\n')
     await new Promise((r) => child.once('exit', r))
