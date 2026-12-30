@@ -1913,10 +1913,18 @@ try {
       ['overview row', async () => { await tabGo('Repo Overview')(); await until(() => page.$('.rov-row-more'), 'overview rows', 8000) }, () => press('.rov-row-more')]
     ]
     const PART = process.env.PART || 'all' // base: menus, palette and views; scenes: the round 9d set-ups
-    if (PART !== 'scenes') for (const [where, before, open] of SOURCES) await crawlMenu(where, before, open)
+    // round 9m, item 4: SLICE=i/n takes every n-th menu, view and scene (from i), so a sweep splits into parts of
+    // under 25 minutes; a part that throws is written down as a fault and the sweep goes on to the next
+    const [sliceI, sliceN] = (process.env.SLICE || '0/1').split('/').map(Number)
+    let sliceAt = 0
+    const mine = () => sliceAt++ % sliceN === sliceI
+    const unitFail = (name, e) => { const m = `R9m-sweep "${name}" stopped: ${String(e?.message || e).split('\n')[0]}`; checkFails.push(m); console.log('CHECK FAIL', m) }
+    if (PART !== 'scenes') for (const [where, before, open] of SOURCES) { if (mine()) await crawlMenu(where, before, open).catch((e) => unitFail(where, e)) }
     // the buttons of every view that open something
     const VIEWS = [['MR page', '.mr-detail'], ['Commit', '#main'], ['Stash', '#main'], ['Worktrees', '#main'], ['Settings', '#main'], ['Repo Overview', '#main'], ['MR / PR', '#main'], ['Pipelines', '#main'], ['Reflog', '#main'], ['Graph', 'header, #side']]
     for (const [tabName, scope] of PART === 'scenes' ? [] : VIEWS) {
+      if (!mine()) continue
+      try {
       await settle(); await closeSheets(); await restore(); await tabGo(tabName)()
       const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu, nav#tabs, #toolbar, #branchLine')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
       for (const w of [...new Set(labels)]) {
@@ -1929,11 +1937,12 @@ try {
         if (ov && !seen.has(ov.title)) { seen.set(ov.title, `${tabName} › ${w}`); console.log('DIALOG', ov.title, '<-', tabName, '›', w); await check(ov.palette ? 'palette' : 'dialog', ov.title, `${tabName} › ${w}`) }
         else if (!ov && (await page.$('.menu'))) { const key = `${tabName} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
       }
+      } catch (e) { unitFail(tabName, e) }
     }
     // ---- round 9d: the scenes that reach the rest (each puts the temp repository back first) ----
     // a press inside a part of the page, then whatever it opens is checked like everything else
     const crawlButtons = async (name, prep, scope, opts = {}) => {
-      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name))) return
+      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name)) || !mine()) return
       await settle(); await closeSheets(); await restore()
       if (await prep().then(() => true, async (e) => (console.log('SCENE note', name, e.message), await page.screenshot({ path: path.join(OUT, `scene-fail-${slug(name)}.png`) }), false))) {
         const labels = await page.evaluate((scope) => [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].filter((b) => !b.disabled && b.getClientRects().length && !b.closest('.menu')).map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean), scope)
@@ -1954,7 +1963,7 @@ try {
       }
     }
     const one = async (name, open) => {
-      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name))) return
+      if (PART === 'base' || (process.env.SCENE && !new RegExp(process.env.SCENE).test(name)) || !mine()) return
       await settle(); await closeSheets(); await restore()
       await open().catch((e) => console.log('SCENE note', name, e.message))
       await until(() => page.$('.overlay'), name, 6000).catch(() => {})
@@ -1985,7 +1994,7 @@ try {
     await crawlButtons('Merge request page (merge)', async () => { await tabGo('MR page')() }, '.mr-detail, .mrd-bar', { allow: /^Merge now|^Merge$/ })
     await crawlButtons('Merge request changes', async () => { await tabGo('MR page')(); await page.evaluate(() => [...document.querySelectorAll('.mrd-tabs button, .mr-detail [role=tab]')].find((b) => /^Changes/.test(b.textContent.trim()))?.click()); await sleep(1200); await page.evaluate(() => document.querySelector('.mr-detail .cmp-file, .mr-detail .dv-file, .mr-detail [data-path]')?.click()); await sleep(1500) }, '.sheet:last-of-type .dv, .sheet:last-of-type .diff-pane, .dv')
     // the AI's verdict marks one of Comment / Request changes / Approve: the footer rule holds then too
-    for (const [verdict, words] of PART === 'base' || (process.env.SCENE && !/AI/.test(process.env.SCENE)) ? [] : [['changes', 'Request changes'], ['comment', 'Comment'], ['approve', 'Approve']]) {
+    for (const [verdict, words] of PART === 'base' || (process.env.SCENE && !/AI/.test(process.env.SCENE)) || !mine() ? [] : [['changes', 'Request changes'], ['comment', 'Comment'], ['approve', 'Approve']]) {
       const answerV = `Verdict: ${words.toLowerCase()}\n\n## Summary\nThe filters work; ${verdict === 'changes' ? 'one guard is missing' : 'nothing blocks it'}.\n`
       for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
       await settle(); await closeSheets(); await restore()

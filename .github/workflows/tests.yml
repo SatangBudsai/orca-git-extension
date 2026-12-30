@@ -70,12 +70,12 @@ jobs:
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           INPUT_MACHINES: ${{ github.event.inputs.machines }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500:1 ui-r9c-390:1 ui-r9c-320:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9l-dlg-ko-base:1 ui-r9l-dlg-ko-scenes:1 ui-r9l-dlg-es-base:1 ui-r9l-dlg-es-scenes:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500-a:1 ui-r9c-1500-b:1 ui-r9c-390-a:1 ui-r9c-390-b:1 ui-r9c-320-a:1 ui-r9c-320-b:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9m-dlg-ko-base-0:1 ui-r9m-dlg-ko-base-1:1 ui-r9m-dlg-ko-base-2:1 ui-r9m-dlg-ko-base-3:1 ui-r9m-dlg-ko-scenes-0:1 ui-r9m-dlg-ko-scenes-1:1 ui-r9m-dlg-es-base-0:1 ui-r9m-dlg-es-base-1:1 ui-r9m-dlg-es-base-2:1 ui-r9m-dlg-es-base-3:1 ui-r9m-dlg-es-scenes-0:1 ui-r9m-dlg-es-scenes-1:1 ui-r9m-1024:1'
           # suite:machine pairs that run on that machine too, besides Windows (with the same repeat count)
           OTHER_OS: 'quick:linux quick:macos build:linux build:macos e2e:linux'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500 ui-r9c-390 ui-r9c-320 ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9l-dlg-ko-base ui-r9l-dlg-ko-scenes ui-r9l-dlg-es-base ui-r9l-dlg-es-scenes "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500-a ui-r9c-1500-b ui-r9c-390-a ui-r9c-390-b ui-r9c-320-a ui-r9c-320-b ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9m-dlg-ko-base-0 ui-r9m-dlg-ko-base-1 ui-r9m-dlg-ko-base-2 ui-r9m-dlg-ko-base-3 ui-r9m-dlg-ko-scenes-0 ui-r9m-dlg-ko-scenes-1 ui-r9m-dlg-es-base-0 ui-r9m-dlg-es-base-1 ui-r9m-dlg-es-base-2 ui-r9m-dlg-es-base-3 ui-r9m-dlg-es-scenes-0 ui-r9m-dlg-es-scenes-1 ui-r9m-1024 "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           case "${GITHUB_EVENT_NAME}:${INPUT_MACHINES:-windows+linux}" in
@@ -113,7 +113,7 @@ jobs:
     needs: plan
     name: ${{ matrix.suite }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ startsWith(matrix.suite, 'ui-r9l-dlg-') && 90 || 40 }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -246,13 +246,16 @@ jobs:
               ONLY=chipfocus run ui-chipfocus node ui-shots.mjs .. "$shots/ui-chipfocus"
               for sz in 390x844 360x780 320x700; do LONG_BRANCH=1 SIZE=$sz ONLY=tour run "ui-long-$sz" node ui-shots.mjs .. "$shots/ui-long-$sz"; done
               ;;
-            ui-r9c-1500|ui-r9c-390|ui-r9c-320)
-              # round 9c: every dialog, chooser, palette and popover by the same eight rules (one size a job: each takes
-              # about 20 minutes), then the single faults of B
-              sz=$(case "$SUITE" in ui-r9c-1500) echo 1500x900 ;; ui-r9c-390) echo 390x844 ;; *) echo 320x700 ;; esac)
-              PART=base SIZE=$sz ONLY=alldialogs run "ui-alldialogs-$sz" node ui-shots.mjs .. "$shots/ui-alldialogs-$sz"
-              SIZE=$sz ONLY=r9cb run "ui-r9cb-$sz" node ui-shots.mjs .. "$shots/ui-r9cb-$sz"
-              R9G_NEWER=1 SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"
+            ui-r9c-1500-*|ui-r9c-390-*|ui-r9c-320-*)
+              # round 9c: every dialog, chooser, palette and popover by the same eight rules, then the single faults of B;
+              # round 9m: in two halves of under 25 minutes (a: the first half of the sweep; b: the second, then B and 9f)
+              sz=$(case "$SUITE" in ui-r9c-1500-*) echo 1500x900 ;; ui-r9c-390-*) echo 390x844 ;; *) echo 320x700 ;; esac)
+              half=${SUITE##*-}; sl=$([ "$half" = a ] && echo 0/2 || echo 1/2)
+              SLICE=$sl PART=base SIZE=$sz ONLY=alldialogs run "ui-alldialogs-$sz-$half" node ui-shots.mjs .. "$shots/ui-alldialogs-$sz-$half"
+              if [ "$half" = b ]; then
+                SIZE=$sz ONLY=r9cb run "ui-r9cb-$sz" node ui-shots.mjs .. "$shots/ui-r9cb-$sz"
+                R9G_NEWER=1 SIZE=$sz ONLY=r9f run "ui-r9f-$sz" node ui-shots.mjs .. "$shots/ui-r9f-$sz"
+              fi
               ;;
             ui-r9d-gh)
               # round 9d: the same dialogs with GitHub's names (pull request, New pull request)
@@ -286,9 +289,15 @@ jobs:
               # the scoring tasks by keyboard alone, with what the fake server was asked (approve, merge, create an MR)
               for sz in 1500x900 390x844; do SIZE=$sz ONLY=r9hkb run "ui-r9k-kb-$sz" node ui-shots.mjs .. "$shots/ui-r9k-kb-$sz"; done
               ;;
-            ui-r9l-dlg-*)
-              # round 9l: every dialog and menu at 320 in Korean or Spanish, for the contact sheets
-              x=${SUITE#ui-r9l-dlg-}; lc=${x%-*}; part=${x##*-}; LOCALE=$lc SIZE=320x700 ONLY=alldialogs PART=$part run "ui-r9l-dlg-$lc-$part" node ui-shots.mjs .. "$shots/ui-r9l-dlg-$lc-$part"
+            ui-r9m-dlg-*)
+              # rounds 9l and 9m: every dialog and menu at 320 in Korean or Spanish, for the contact sheets, in slices of
+              # under 25 minutes (base in four, scenes in two); every fault of a slice is written down, none stops it
+              x=${SUITE#ui-r9m-dlg-}; lc=${x%%-*}; rest=${x#*-}; part=${rest%-*}; i=${rest##*-}; n=$([ "$part" = base ] && echo 4 || echo 2)
+              SLICE=$i/$n LOCALE=$lc SIZE=320x700 ONLY=alldialogs PART=$part run "$SUITE" node ui-shots.mjs .. "$shots/$SUITE"
+              ;;
+            ui-r9m-1024)
+              # round 9m, item 2: the tour at 1024 in all six languages (the toolbar's words, the tab rows, the bars)
+              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=1024x700 ONLY=tour run "ui-r9m-1024-$lc" node ui-shots.mjs .. "$shots/ui-r9m-1024-$lc"; done
               ;;
             ui-r9k-lang)
               # round 9k, items 12 and 13: the toolbar's words and the MR bar in all six languages at 390 and 320 (and 360)

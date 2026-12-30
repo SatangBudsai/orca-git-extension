@@ -616,9 +616,10 @@ function fitTabs() {
   const rows = () => new Set([...nav.querySelectorAll(':scope > .tab')].filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().top))).size
   // decided once per width and language, so every view breaks its rows the same way
   const key = `${innerWidth}|${document.documentElement.lang}`
-  if (fitTabs.key === key) return nav.classList.toggle('tabs-alt', fitTabs.flow), nav.classList.toggle('tabs-tight', fitTabs.tight)
+  if (fitTabs.key === key) return nav.classList.toggle('tabs-alt', fitTabs.flow), nav.classList.toggle('tabs-tight', fitTabs.tight), fitLoneTab(nav)
   fitTabs.key = key
   nav.classList.remove('tabs-alt', 'tabs-tight')
+  loneTab(nav, null)
   const planned = rows()
   nav.classList.add('tabs-alt')
   const plain = rows()
@@ -629,6 +630,28 @@ function fitTabs() {
   if (rows() >= before) nav.classList.remove('tabs-tight')
   fitTabs.flow = nav.classList.contains('tabs-alt')
   fitTabs.tight = nav.classList.contains('tabs-tight')
+  fitLoneTab(nav)
+}
+// round 9m, item 2: never one tab alone on a row: less padding first, then the tab before it moves down beside it
+// (worked out on every call: the tabs' words and counts change after the first layout)
+function fitLoneTab(nav) {
+  loneTab(nav, null)
+  const lone = () => { const by = new Map(); for (const e of nav.querySelectorAll(':scope > .tab')) { if (!e.getClientRects().length) continue; const y = Math.round(e.getBoundingClientRect().top); by.set(y, [...(by.get(y) || []), e]) } return by.size > 1 ? [...by.values()].find((r) => r.length === 1) : null }
+  if (!lone()) return
+  const hadTight = nav.classList.contains('tabs-tight')
+  if (!hadTight) { nav.classList.add('tabs-tight'); if (!lone()) return; nav.classList.remove('tabs-tight') }
+  const one = lone()
+  const tabs = [...nav.querySelectorAll(':scope > .tab')].filter((e) => e.getClientRects().length)
+  const i = tabs.indexOf(one[0])
+  if (i > 0) { tabs[i - 1].before(Object.assign(document.createElement('span'), { className: 'tab-br br-lone' })); if (lone()) loneTab(nav, null) }
+}
+/** A break before the named tab (round 9m: so the tab after it is not alone on its row). */
+function loneTab(nav, name) {
+  nav.querySelector(':scope > .br-lone')?.remove()
+  if (!name) return
+  const tabs = [...nav.querySelectorAll(':scope > .tab')].filter((e) => e.getClientRects().length)
+  const at = tabs.find((e) => e.dataset.tab === name) || tabs[+name]
+  if (at) at.before(Object.assign(document.createElement('span'), { className: 'tab-br br-lone' }))
 }
 addEventListener('resize', () => requestAnimationFrame(fitTabs))
 function fitToolbar() {
@@ -639,6 +662,7 @@ function fitToolbar() {
   // language button moves up to the header row, smaller side padding, then the word in 11 px under its icon
   const STEPS = ['tb-lang-up', 'tb-tight', 'tb-stack', 'tb-cmd-up']
   tb.classList.remove('tb-icons', ...STEPS)
+  if (document.querySelector('header.fit-stack')) tb.classList.add('tb-stack') // the wide header's own step (fitHeader)
   const over = () => tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1
   for (const s of STEPS) { if (!over()) break; tb.classList.add(s) }
   fitToolbar.busy = false
@@ -2194,6 +2218,8 @@ async function viewRepos() {
         h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')))
     )
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
+    // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)
+    search.style.minWidth = `${Math.min(340, Math.max(200, 26 + [...search.placeholder].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 15 : 7.5), 0)))}px`
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
     const label = ROV_FILTERS.find(([x]) => x === filter)?.[1]
     // round 9k, item 5: the totals behind the counts, on one dim line (zeros left out)
@@ -2794,7 +2820,9 @@ function renderHeader() {
  * row still does not fit, Repo Overview becomes its icon, then the toolbar drops its words (icons keep
  * their tooltips). Measured, so it holds in every language and when the CI or MR badge arrives later.
  */
-const FIT_STEPS = ['fit-rov', 'fit-tb', 'fit-tight']
+// round 9m: tighter gaps and the words in 11 px under their icons come before any word goes; then the words go
+// from the buttons in one fixed order (Stash, Fetch, Pull), Push last
+const FIT_STEPS = ['fit-rov', 'fit-tight', 'fit-stack', 'fit-tb-stash', 'fit-tb-fetch', 'fit-tb-pull', 'fit-tb']
 let fitWatch = false
 function fitHeader() {
   const head = document.querySelector('header')
@@ -2807,7 +2835,13 @@ function fitHeader() {
     if (chip) { chip.style.minWidth = '0'; chip.style.flexShrink = '0'; const own = chip.getBoundingClientRect().width; chip.style.flexShrink = ''; chip.style.minWidth = `${Math.ceil(Math.min(108, own))}px` }
     if (!document.body.classList.contains('wide') || innerWidth <= 820) return
     const over = () => line.scrollWidth > line.clientWidth + 1 || [...line.children].some((c) => c.getBoundingClientRect().right > line.getBoundingClientRect().right + 1)
-    for (const step of FIT_STEPS) { if (!over()) break; head.classList.add(step) }
+    const tbar = document.getElementById('toolbar')
+    tbar?.classList.remove('tb-stack')
+    for (const step of FIT_STEPS) {
+      if (!over()) break
+      head.classList.add(step)
+      if (step === 'fit-stack') tbar?.classList.add('tb-stack')
+    }
   }
   run()
   if (!fitWatch) {

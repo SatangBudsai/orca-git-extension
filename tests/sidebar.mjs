@@ -2823,9 +2823,10 @@ try {
     let tries = {}
     let asked = []
     let refreshes = 0
+    let refreshAt = [] // where in asked each in-place refresh of page 1 came (this branch's poll)
     handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
-      if (refresh) return (refreshes++, { items: [item], moreMerged: true }) // a background reload of the newest page (the reviews poll)
+      if (refresh) return (refreshes++, refreshAt.push(asked.length), { items: [item], moreMerged: true }) // a background reload of the newest page (the reviews poll)
       tries[page] = (tries[page] || 0) + 1
       asked.push(page)
       return { items: [item], scanFailed: tries[page] === 1, moreMerged: true }
@@ -2840,6 +2841,7 @@ try {
     const run = async (reload) => {
       tries = {}
       asked = []
+      refreshAt = []
       try {
         await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
         await clickCurrent('.rv-tabs button:last-child')
@@ -2874,7 +2876,7 @@ try {
       const pagesOk = (reload) => {
         const ones = asked.flatMap((p, i) => (p === 1 ? [i] : []))
         const twos = asked.flatMap((p, i) => (p === 2 ? [i] : []))
-        const fine = ones.length >= 2 && twos.length === 2 && asked.every((p) => p === 1 || p === 2) && twos[0] > ones[1] && (!reload || ones.some((i) => i > twos[0] && i < twos[1]))
+        const fine = ones.length >= 2 && twos.length === 2 && asked.every((p) => p === 1 || p === 2) && twos[0] > ones[1] && (!reload || ones.some((i) => i > twos[0] && i < twos[1]) || refreshAt.some((at) => at > twos[0] && at <= twos[1]))
         if (!fine) throw new Error(`merged pages${reload ? ' with a reload' : ''}: ${asked}`)
       }
       await run(false)

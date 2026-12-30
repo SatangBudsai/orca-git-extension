@@ -424,6 +424,9 @@ export function r9kLook() {
         rng.selectNodeContents(n); if (rng.getClientRects().length < 2) continue
         const tops = []; for (let i = 0; i < tx.length; i++) { rng.setStart(n, i); rng.setEnd(n, i + 1); const q = rng.getClientRects()[0]; tops.push(q ? Math.round(q.top) : null) }
         const t2 = tx.trimEnd(); const last = t2.length - 1
+        // round 9m: the whole last line counts, so a one-letter word after a space ("들어오는 / 쪽") is caught too (R9l-5 looked only at a break inside a word)
+        const lineStart = tops[last] == null ? -1 : tops.findIndex((tp) => tp === tops[last])
+        if (lineStart > 0 && tx.slice(lineStart).trim().length === 1) { out.push(`R9l-5 one character alone on a line: "…${t2.slice(-8)}"`); found++; continue }
         if (last > 0 && tops[last] != null && tops[last - 1] != null && tops[last] > tops[last - 1] && /\S/.test(tx[last - 1])) { out.push(`R9l-5 one character alone on a line: "…${t2.slice(-8)}"`); found++; continue }
         if (lang === 'ko') for (let i = 1; i < tx.length; i++) if (tops[i] != null && tops[i - 1] != null && tops[i] > tops[i - 1] && /[\uac00-\ud7a3]/.test(tx[i]) && /[\uac00-\ud7a3]/.test(tx[i - 1])) { out.push(`R9l-5 a Korean word breaks inside: "${tx.slice(Math.max(0, i - 6), i)}/${tx.slice(i, i + 4)}"`); found++; break }
       }
@@ -484,10 +487,14 @@ export function r9kLook() {
     const kids = [...tb.children].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== 'none')
     kids.forEach((e, i) => { if (!e.matches('.tb-sep') || getComputedStyle(e).visibility === 'hidden') return; const prev = kids[i - 1], next = kids[i + 1]; if (!prev || !next || getComputedStyle(prev).visibility === 'hidden' || getComputedStyle(next).visibility === 'hidden' || next.matches('.tb-sep')) out.push('R9k-6 a lone divider stands in the toolbar') })
     // 13: Fetch, Pull, Push and Stash keep their words, inside the screen, and the toolbar does not run past it
+    const IN_TAB_WIDE = !!document.querySelector('header.fit-tb-stash')
     for (const b of [...tb.querySelectorAll('[data-op=fetch], [data-op=pull], [data-op=push], [data-op=stash]')]) {
       if (getComputedStyle(b).visibility === 'hidden' || !b.getClientRects().length) continue
       const l = b.querySelector('.tb-label')
-      if (!l || !vis(l) || !l.textContent.trim()) out.push(`R9k-13 "${b.dataset.op}" shows no word`)
+      // round 9m: the wide header may drop words, one button at a time in one order (Stash, Fetch, Pull, Push last)
+      const ORDER = ['stash', 'fetch', 'pull', 'push']
+      const word = (op) => { const x = tb.querySelector(`[data-op=${op}] .tb-label`); return x && vis(x) && x.textContent.trim() }
+      if (!l || !vis(l) || !l.textContent.trim()) { if (!IN_TAB_WIDE || ORDER.slice(0, ORDER.indexOf(b.dataset.op)).some(word)) out.push(`R9k-13 "${b.dataset.op}" shows no word${IN_TAB_WIDE ? ' while one before it in the order keeps its word' : ''}`) }
       else if (R(l).right > W + 0.5 || R(l).left < -0.5) out.push(`R9k-13 the word of "${b.dataset.op}" is outside the screen`)
     }
     if (tb.scrollWidth > tb.clientWidth + 1) out.push(`R9k-13 the toolbar runs past its width (${tb.scrollWidth} > ${tb.clientWidth})`)
