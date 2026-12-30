@@ -1437,16 +1437,21 @@ function parseNameStatus(raw) {
   return out
 }
 
+/**
+ * Paths from the top of the repository whatever diff.relative says: --no-relative is git 2.28+, as diff.relative
+ * itself, so the setting is turned off (as -c does) on every git; an older git has no such setting to obey.
+ */
+const NOT_RELATIVE = { env: { GIT_CONFIG_PARAMETERS: [process.env.GIT_CONFIG_PARAMETERS, "'diff.relative=false'"].filter(Boolean).join(' ') } }
 async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
   const raw = await git(repo, [
     'show', '-1', '--no-color', '--root', '-m', '--first-parent', '-M', '--raw', '--numstat', '-z',
-    '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    '--no-textconv', '--ignore-submodules=none',
     '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
-  ])
+  ], NOT_RELATIVE)
   const fields = raw.split('\0')
   const [full, parents, author, email, atime, committer, ctime, refs, body] = fields
   // Only the first raw header has a leading newline. Paths are separate NUL-delimited fields.
