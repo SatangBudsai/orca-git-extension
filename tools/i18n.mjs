@@ -4,6 +4,9 @@
 //   node tools/i18n.mjs --sync   add new keys (empty) and drop keys the code no longer uses, in code order
 //   node tools/i18n.mjs --check  exit 1 if a key is missing, untranslated, or a {placeholder} does not match
 //   node tools/i18n.mjs --keys   print the English keys as JSON (for translators)
+// --check also reads tools/terms.json (one word for one thing): a value may not hold a word the language's table
+// forbids, may not be English only unless it is on that language's short list, and in ja and zh-CN has no space
+// between a placeholder that becomes words ({when}, {op}, {state} ...) and the CJK text beside it ("たった今 に更新"). Without --check these show as warnings.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +30,7 @@ for (const m of src.matchAll(re)) {
   if (!seen.has(key)) seen.add(key), keys.push(key)
 }
 
+const TERMS = JSON.parse(readFileSync(path.join(root, 'tools', 'terms.json'), 'utf8'))
 const holders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
 const mode = process.argv[2] || ''
 if (mode === '--keys') {
@@ -45,7 +49,33 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
   const wrong = keys.filter((k) => dict[k] && holders(dict[k]) !== holders(k))
   console.log(`${f}: ${keys.length - missing.length - empty.length} translated, ${missing.length} missing, ${empty.length} empty, ${unused.length} unused, ${wrong.length} with wrong {placeholders}`)
   for (const k of wrong) console.log(`  ✗ {placeholders} differ: ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
-  if (mode === '--check' && (missing.length || empty.length || wrong.length)) failed = true
+  const lang = f.replace(/\.json$/, '')
+  const tb = TERMS[lang]
+  const termBad = []
+  if (tb) {
+    const own = { ja: /[\u3040-\u30ff\u4e00-\u9fff]/, 'zh-CN': /[\u4e00-\u9fff]/, ko: /[\uac00-\ud7a3]/, th: /[\u0e00-\u0e7f]/ }[lang]
+    const latin = !own
+    // A value in another script may keep English words, but only those the table allows:
+    // the Git nouns it keeps in English, product names and the like.
+    const wordsOf = s => s.toLowerCase().match(/[a-z][\w.+#-]*/g) || []
+    const okWords = new Set([...tb.english_ok.flatMap(wordsOf), ...tb.terms.flatMap(tm => wordsOf(tm.use))].map(w => w.replace(/[.#-]+$/, '')))
+    for (const k of keys) {
+      const v = dict[k]
+      if (!v) continue
+      const letters = v.replace(/\{\w+\}|`[^`]*`|"[^"]*"/g, ' ')
+      for (const tm of tb.terms) for (const a of tm.avoid) {
+        const hit = a.startsWith("=") ? v === a.slice(1) : latin || /^[A-Za-z]/.test(a) ? new RegExp(`(^|[^\\p{L}])${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'u').test(letters) : letters.includes(a)
+        if (hit) termBad.push(`"${a}" is not the word for ${tm.en} (use "${tm.use}"): ${JSON.stringify(k)} → ${JSON.stringify(v)}`)
+      }
+      const english = /[A-Za-z]/.test(letters) && (latin ? v === k.split('|')[0] && /[a-z]{3}/.test(letters) : !own.test(letters))
+      const allowed = tb.english_ok.includes(v) || (!latin && wordsOf(letters).every(w => okWords.has(w.replace(/[.#-]+$/, ''))))
+      if (english && !allowed) termBad.push(`English only, not on the allowed list: ${JSON.stringify(k)} → ${JSON.stringify(v)}`)
+      if ((lang === 'ja' || lang === 'zh-CN') && (/\{(?:op|when|ago)\} [\u3040-\u30ff\u4e00-\u9fff]/.test(v) || /[\u3040-\u30ff\u4e00-\u9fff] \{(?:op|when|ago)\}/.test(v))) termBad.push(`a space between a {placeholder} and the text beside it: ${JSON.stringify(k)} → ${JSON.stringify(v)}`)
+    }
+    console.log(`  terms: ${termBad.length} against tools/terms.json`)
+    for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)
+  }
+  if (mode === '--check' && (missing.length || empty.length || wrong.length || termBad.length)) failed = true
   if (mode === '--sync') {
     const out = Object.fromEntries(keys.map((k) => [k, dict[k] ?? '']))
     writeFileSync(file, JSON.stringify(out, null, 2) + '\n')

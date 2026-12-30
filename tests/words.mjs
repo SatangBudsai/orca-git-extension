@@ -45,7 +45,7 @@ for (const f of readdirSync(path.join(root, 'panel', 'locales')).filter((f) => f
   check(i >= 0 && keys.length >= 30, `pipeline sources cover GitLab, GitHub and Bitbucket (${keys.length} words)`)
   for (const l of ['th', 'es', 'ja', 'ko', 'zh-CN']) {
     const d = loc(l)
-    const SAME = { es: ['wiki'] } // a Spanish word too (RAE)
+    const SAME = { es: ['wiki', 'push', 'pull request'] } // a Spanish word too (RAE), or a Git name tools/terms.json keeps in English
     const raw = keys.filter((k) => !d[k] || (d[k] === k && !(SAME[l] || []).includes(k)))
     check(!raw.length, `${l}: every pipeline source in words${raw.length ? ' (left: ' + raw.slice(0, 4).join(', ') + ')' : ''}`)
   }

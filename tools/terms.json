@@ -1,0 +1,799 @@
+{
+  "_about": "One word for one thing. Per language: the one translation of each English term, taken from the official translations of Git, GitLab, GitHub and VS Code where they agree (GitLab's own wording wins for GitLab things such as the merge request), and words not to use. tools/i18n.mjs --check reads this file: a value may not contain an 'avoid' word (as a whole word for Latin scripts), a value whose English key holds the term must use the term's translation ('use') unless the key is listed in 'except', and a value with no letter of its own language is allowed only when it is on 'english_ok'. 'source' says where the choice comes from.",
+  "es": {
+    "terms": [
+      {
+        "en": "commit",
+        "use": "commit",
+        "avoid": [
+          "confirmación",
+          "confirmar cambios",
+          "comitear"
+        ],
+        "source": "GitLab es, Git book es (commit)"
+      },
+      {
+        "en": "branch",
+        "use": "rama",
+        "avoid": [
+          "branch"
+        ],
+        "source": "Git es, GitLab es, VS Code es"
+      },
+      {
+        "en": "merge request",
+        "use": "solicitud de fusión",
+        "avoid": [
+          "petición de fusión",
+          "merge request"
+        ],
+        "source": "GitLab es"
+      },
+      {
+        "en": "merge",
+        "use": "fusi",
+        "avoid": [
+          "mergear",
+          "Fusionar en curso",
+          "Rebasar en curso",
+          "mezclar"
+        ],
+        "source": "GitLab es (fusionar / fusión)"
+      },
+      {
+        "en": "pull",
+        "use": "Pull",
+        "avoid": [
+          "para traer",
+          "traer cambios",
+          "jalar"
+        ],
+        "source": "kept in English as in GitLab es and VS Code es (Pull, Push, Fetch)"
+      },
+      {
+        "en": "push",
+        "use": "Push",
+        "avoid": [
+          "para enviar",
+          "envío",
+          "enviar cambios",
+          "empujar"
+        ],
+        "source": "kept in English as in GitLab es and VS Code es"
+      },
+      {
+        "en": "fetch",
+        "use": "Fetch",
+        "avoid": [
+          "recuperar cambios"
+        ],
+        "source": "VS Code es"
+      },
+      {
+        "en": "stash",
+        "use": "stash",
+        "avoid": [
+          "alijo",
+          "guardado temporal"
+        ],
+        "source": "VS Code es"
+      },
+      {
+        "en": "tag",
+        "use": "etiqueta",
+        "avoid": [],
+        "source": "Git es, GitLab es"
+      },
+      {
+        "en": "conflict",
+        "use": "conflicto",
+        "avoid": [],
+        "source": "VS Code es"
+      },
+      {
+        "en": "pipeline",
+        "use": "pipeline",
+        "avoid": [
+          "canalización",
+          "tubería"
+        ],
+        "source": "GitLab es"
+      },
+      {
+        "en": "repository",
+        "use": "repositorio",
+        "avoid": [
+          "repo "
+        ],
+        "source": "GitLab es"
+      },
+      {
+        "en": "remote",
+        "use": "remoto",
+        "avoid": [],
+        "source": "Git es"
+      },
+      {
+        "en": "AI",
+        "use": "IA",
+        "avoid": [
+          "AI"
+        ],
+        "source": "RAE, VS Code es (IA)"
+      },
+      {
+        "en": "review",
+        "use": "revis",
+        "avoid": [],
+        "source": "GitLab es (revisar, revisión)"
+      },
+      {
+        "en": "worktree",
+        "use": "worktree",
+        "avoid": [],
+        "source": "Git (git worktree)"
+      },
+      {
+        "en": "identity",
+        "use": "identidad",
+        "avoid": [],
+        "source": "GitLab es"
+      }
+    ],
+    "english_ok": [
+      "Fetch",
+      "Pull",
+      "Push",
+      "Push:",
+      "Stash",
+      "Stashes",
+      "Pull (rebase)",
+      "Force push",
+      "Rebase",
+      "Cherry-pick",
+      "Commit",
+      "Commits",
+      "MR / PR",
+      "Worktrees",
+      "Reflog",
+      "Amend",
+      "HEAD",
+      "Committer",
+      "Checkout",
+      "Pipeline",
+      "Pipelines",
+      "Bisect",
+      "Reset",
+      "Fast-forward",
+      "Local",
+      "(bare)",
+      "Pop",
+      "No",
+      "Editor",
+      "Global",
+      "URL",
+      "Blame",
+      "Squash",
+      "Squash ↑",
+      "Fixup ↑",
+      "Pull request",
+      "Manual",
+      "Base",
+      "Git Control",
+      "bin",
+      "wiki",
+      "{done} · {n} commit",
+      "{done} · {n} commits",
+      "true (Windows: CRLF ↔ LF)",
+      "{value}  (global)",
+      "pull request",
+      "Pipeline {state}",
+      "push",
+      "{name}: {state} ({n} jobs)",
+      "{name}: {state} ({n} job)",
+      "Pipelines · {branch}",
+      "Pipeline {name}"
+    ]
+  },
+  "ja": {
+    "terms": [
+      {
+        "en": "commit",
+        "use": "コミット",
+        "avoid": [],
+        "source": "Git ja, GitLab ja, VS Code ja"
+      },
+      {
+        "en": "branch",
+        "use": "ブランチ",
+        "avoid": [],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "merge request",
+        "use": "マージリクエスト",
+        "avoid": [
+          "マージ要求",
+          "マージ リクエスト"
+        ],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "conflict",
+        "use": "競合",
+        "avoid": [
+          "コンフリクト",
+          "衝突"
+        ],
+        "source": "VS Code ja, GitLab ja (競合)"
+      },
+      {
+        "en": "repository",
+        "use": "リポジトリ",
+        "avoid": [
+          "レポジトリ",
+          "リポ "
+        ],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "identity",
+        "use": "ユーザー情報",
+        "avoid": [
+          "=ID"
+        ],
+        "source": "Git user.name / user.email; 'ID' reads as an identifier"
+      },
+      {
+        "en": "pipeline",
+        "use": "パイプライン",
+        "avoid": [],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "stash",
+        "use": "スタッシュ",
+        "avoid": [
+          "退避"
+        ],
+        "source": "VS Code ja"
+      },
+      {
+        "en": "remote",
+        "use": "リモート",
+        "avoid": [],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "tag",
+        "use": "タグ",
+        "avoid": [],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "review",
+        "use": "レビュー",
+        "avoid": [
+          "査読"
+        ],
+        "source": "GitLab ja"
+      },
+      {
+        "en": "AI",
+        "use": "AI",
+        "avoid": [
+          "人工知能"
+        ],
+        "source": "VS Code ja"
+      }
+    ],
+    "english_ok": [
+      "Reflog",
+      "MR / PR",
+      "HEAD",
+      "URL",
+      "Git Control",
+      "bin",
+      "CI {state}",
+      "CI: {state}",
+      "Bisect",
+      "Blame",
+      "OK",
+      "(bare)",
+      "true (Windows: CRLF ↔ LF)",
+      "Web IDE",
+      "Issue",
+      "Pages",
+      "Wiki",
+      "{n} ms"
+    ]
+  },
+  "ko": {
+    "terms": [
+      {
+        "en": "commit",
+        "use": "커밋",
+        "avoid": [],
+        "source": "GitLab ko, VS Code ko"
+      },
+      {
+        "en": "branch",
+        "use": "브랜치",
+        "avoid": [
+          "분기"
+        ],
+        "source": "GitLab ko"
+      },
+      {
+        "en": "merge request",
+        "use": "머지 리퀘스트",
+        "avoid": [
+          "병합 요청",
+          "머지 요청"
+        ],
+        "source": "GitLab ko names the request 머지 리퀘스트"
+      },
+      {
+        "en": "merge",
+        "use": "병합",
+        "avoid": [
+          "머지하",
+          "머지를",
+          "머지 중"
+        ],
+        "source": "VS Code ko and GitLab ko name the action 병합"
+      },
+      {
+        "en": "pop",
+        "use": "팝",
+        "avoid": [
+          "Pop"
+        ],
+        "source": "VS Code ko (스태시 팝)"
+      },
+      {
+        "en": "conflict",
+        "use": "충돌",
+        "avoid": [
+          "컨플릭트"
+        ],
+        "source": "VS Code ko"
+      },
+      {
+        "en": "repository",
+        "use": "저장소",
+        "avoid": [
+          "리포지토리",
+          "레포"
+        ],
+        "source": "GitLab ko"
+      },
+      {
+        "en": "stash",
+        "use": "스태시",
+        "avoid": [
+          "스태쉬"
+        ],
+        "source": "VS Code ko"
+      },
+      {
+        "en": "pipeline",
+        "use": "파이프라인",
+        "avoid": [],
+        "source": "GitLab ko"
+      },
+      {
+        "en": "tag",
+        "use": "태그",
+        "avoid": [],
+        "source": "GitLab ko"
+      },
+      {
+        "en": "review",
+        "use": "리뷰",
+        "avoid": [
+          "검토"
+        ],
+        "source": "GitLab ko"
+      },
+      {
+        "en": "identity",
+        "use": "사용자 정보",
+        "avoid": [],
+        "source": "Git user.name / user.email"
+      }
+    ],
+    "english_ok": [
+      "Reflog",
+      "MR / PR",
+      "HEAD",
+      "URL",
+      "Git Control",
+      "bin",
+      "CI {state}",
+      "CI: {state}",
+      "Bisect",
+      "Blame",
+      "Fast-forward",
+      "(bare)",
+      "true (Windows: CRLF ↔ LF)",
+      "Fixup ↑",
+      "Pages",
+      "{n}ms",
+      "AI"
+    ]
+  },
+  "th": {
+    "terms": [
+      {
+        "en": "commit",
+        "use": "Commit",
+        "avoid": [
+          "คอมมิต",
+          "คอมมิท",
+          "คอมมิตที่ต้องดึง",
+          "คอมมิตที่ต้องพุช"
+        ],
+        "source": "Rule for this app: Git nouns stay in English"
+      },
+      {
+        "en": "branch",
+        "use": "Branch",
+        "avoid": [
+          "แบรนช์",
+          "บรานช์",
+          "สาขา"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "pull",
+        "use": "Pull",
+        "avoid": [
+          "พูล",
+          "ต้องดึง",
+          "รอดึง"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "push",
+        "use": "Push",
+        "avoid": [
+          "พุช",
+          "ต้องพุช",
+          "รอพุช"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "fetch",
+        "use": "Fetch",
+        "avoid": [
+          "เฟตช์",
+          "เฟทช์"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "pipeline",
+        "use": "Pipeline",
+        "avoid": [
+          "ไปป์ไลน์",
+          "ไปป์ไลน"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "repository",
+        "use": "Repository",
+        "avoid": [
+          "รีโพสิทอรี",
+          "รีโพสิทอรี่",
+          "คลังโค้ด"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "remote",
+        "use": "Remote",
+        "avoid": [
+          "รีโมต",
+          "รีโมท"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "merge",
+        "use": "Merge",
+        "avoid": [
+          "เมิร์จ",
+          "ผสาน"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "stash",
+        "use": "Stash",
+        "avoid": [
+          "สแตช",
+          "สเตช"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "stage",
+        "use": "Stage",
+        "avoid": [
+          "สเตจ"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "tag",
+        "use": "Tag",
+        "avoid": [
+          "แท็ก",
+          "แทก"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "conflict",
+        "use": "Conflict",
+        "avoid": [
+          "ข้อขัดแย้ง",
+          "ความขัดแย้ง"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "rebase",
+        "use": "Rebase",
+        "avoid": [
+          "รีเบส"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "checkout",
+        "use": "Checkout",
+        "avoid": [
+          "เช็คเอาท์",
+          "เช็กเอาต์"
+        ],
+        "source": "Rule: Git nouns in English"
+      },
+      {
+        "en": "review",
+        "use": "รีวิว",
+        "avoid": [
+          "ตรวจทาน"
+        ],
+        "source": "One word: รีวิว, as on the MR buttons"
+      },
+      {
+        "en": "clean",
+        "use": "ไม่มีการเปลี่ยนแปลง",
+        "avoid": [
+          "สะอาด"
+        ],
+        "source": "Meaning: nothing changed, not word for word"
+      },
+      {
+        "en": "apply",
+        "use": "นำไปใช้",
+        "avoid": [],
+        "source": "The Stash button and the text about it say the same"
+      }
+    ],
+    "english_ok": [
+      "Commit",
+      "Branch",
+      "Pull",
+      "Push",
+      "Fetch",
+      "Stash",
+      "Stashes",
+      "Pipeline",
+      "Pipelines",
+      "Merge",
+      "Merge request",
+      "Rebase",
+      "Checkout",
+      "Cherry-pick",
+      "Revert",
+      "Amend",
+      "Stage",
+      "Tag",
+      "Worktree",
+      "Worktrees",
+      "Reflog",
+      "MR / PR",
+      "HEAD",
+      "URL",
+      "Git Control",
+      "bin",
+      "CI {state}",
+      "CI: {state}",
+      "Bisect",
+      "Blame",
+      "Pop",
+      "Squash",
+      "Squash ↑",
+      "Fixup ↑",
+      "Reset",
+      "Fast-forward",
+      "Force push",
+      "Pull (rebase)",
+      "Commits",
+      "Pull request",
+      "Push:",
+      "Committer",
+      "Repository",
+      "Remote",
+      "Conflict",
+      "(bare)",
+      "Clone Repository",
+      "detached",
+      "Parent",
+      "Checkout",
+      "Prune",
+      "main",
+      "TLS backend",
+      "HTTP proxy",
+      "HTTPS proxy",
+      "Clone",
+      "Fetch & Prune",
+      "Submodule",
+      "Issue",
+      "Pages",
+      "Fork",
+      "Job",
+      "ms",
+      "exit",
+      "AI",
+      "true (Windows: CRLF ↔ LF)"
+    ]
+  },
+  "zh-CN": {
+    "terms": [
+      {
+        "en": "commit",
+        "use": "提交",
+        "avoid": [],
+        "source": "Git zh_CN, GitLab zh, VS Code zh"
+      },
+      {
+        "en": "branch",
+        "use": "分支",
+        "avoid": [],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "merge request",
+        "use": "合并请求",
+        "avoid": [
+          "合并申请"
+        ],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "merge",
+        "use": "合并",
+        "avoid": [
+          "融合"
+        ],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "pull",
+        "use": "拉取",
+        "avoid": [
+          "拉下"
+        ],
+        "source": "Git zh_CN, GitLab zh"
+      },
+      {
+        "en": "push",
+        "use": "推送",
+        "avoid": [],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "fetch",
+        "use": "获取",
+        "avoid": [
+          "提取"
+        ],
+        "source": "Git zh_CN (获取)"
+      },
+      {
+        "en": "stash",
+        "use": "储藏",
+        "avoid": [
+          "贮藏",
+          "藏匿"
+        ],
+        "source": "Git zh_CN, VS Code zh (储藏)"
+      },
+      {
+        "en": "conflict",
+        "use": "冲突",
+        "avoid": [],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "repository",
+        "use": "仓库",
+        "avoid": [
+          "存储库",
+          "代码库",
+          "版本库"
+        ],
+        "source": "GitLab zh (仓库)"
+      },
+      {
+        "en": "remote",
+        "use": "远程",
+        "avoid": [],
+        "source": "Git zh_CN"
+      },
+      {
+        "en": "pipeline",
+        "use": "流水线",
+        "avoid": [
+          "管道",
+          "管线"
+        ],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "tag",
+        "use": "标签",
+        "avoid": [],
+        "source": "GitLab zh"
+      },
+      {
+        "en": "review",
+        "use": "审查",
+        "avoid": [
+          "评审",
+          "审阅",
+          "审核"
+        ],
+        "source": "One word for review in this app"
+      },
+      {
+        "en": "checkout",
+        "use": "签出",
+        "avoid": [
+          "检出"
+        ],
+        "source": "VS Code zh (签出)"
+      },
+      {
+        "en": "pull request",
+        "use": "拉取请求",
+        "avoid": [
+          "合并申请"
+        ],
+        "source": "GitHub zh-CN"
+      }
+    ],
+    "english_ok": [
+      "MR / PR",
+      "HEAD",
+      "URL",
+      "Git Control",
+      "bin",
+      "CI {state}",
+      "CI: {state}",
+      "true（Windows：CRLF ↔ LF）",
+      "Fixup ↑",
+      "Web IDE",
+      "Pages",
+      "AI"
+    ]
+  }
+}

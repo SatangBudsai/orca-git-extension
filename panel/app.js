@@ -67,7 +67,8 @@ try { document.documentElement.lang = LANG === 'qps' ? 'en' : LANG } catch {}
 // eslint-disable-next-line no-unused-vars
 const ONE_FORMS = () => [
   t('{n} selected|one'), t('{n} changed|one'), t('{n} open|one'), t('{n} unreachable|one'), t('{n} joined|one'), t('{n} dropped|one'),
-  t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} automatic|one')
+  t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} automatic|one'),
+  t('opened by you|one')
 ]
 function t(s, vars) {
   // a key with a context ("Open|state") reads as the part before the bar in English
@@ -2122,7 +2123,7 @@ async function viewRepos() {
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
     return [
       item(t('to review'), open.filter(needsMe).length, 'warn', t('Waiting for your approval')),
-      item(t('opened by you'), open.filter(isMine).length, '', t('Your open merge requests')),
+      item(t('opened by you', { n: open.filter(isMine).length }), open.filter(isMine).length, '', t('Your open merge requests')),
       item(t('approved, not merged'), open.filter((it) => it.myApproved && !isMine(it)).length, '', t('You approved them; waiting to be merged')),
       item(t('pipeline running'), open.filter(ciBusy).length, '', t('Their pipeline is still running')),
       item(t('with conflicts'), open.filter((it) => it.conflicts).length, 'bad', t('Need their conflicts resolved'))
@@ -2948,7 +2949,7 @@ function renderBanner() {
   if (st?.bisect && !st.state) return b.append(bisectBanner(st))
   if (!st?.state) return
   const conflicts = st.files.filter((f) => f.conflict).length
-  const labels = { merge: t('Merge'), rebase: t('Rebase'), 'cherry-pick': t('Cherry-pick'), revert: t('Revert') }
+  const labels = { merge: opNoun('merge'), rebase: opNoun('rebase'), 'cherry-pick': opNoun('cherry-pick'), revert: opNoun('revert') }
   b.append(
     h(
       'div',
@@ -2972,7 +2973,7 @@ function renderBanner() {
           'button',
           {
             class: 'btn sm danger',
-            onClick: async () => (await confirmBox(t('Abort {op}?', { op: st.state }), t('Your branch goes back to how it was before.'), t('Abort'), true)) && run('abort', {}, { success: t('Aborted') })
+            onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('Your branch goes back to how it was before.'), t('Abort'), true)) && run('abort', {}, { success: t('Aborted') })
           },
           t('Abort')
         )
@@ -12801,6 +12802,10 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
 
 // a CI state in the panel's language (the forge sends English words)
 // the git operation under way, in the panel's language
+// round 9m: the operation as a noun, for "{op} in progress" and "Abort {op}?" (Spanish "Fusión en curso", not the verb)
+function opNoun(s) {
+  return { merge: t('Merge|op'), rebase: t('Rebase|op'), 'cherry-pick': t('Cherry-pick|op'), revert: t('Revert|op') }[s] || s
+}
 function opWord(s) {
   return { merge: t('merging'), rebase: t('rebasing'), 'cherry-pick': t('cherry-picking'), revert: t('reverting') }[s] || s
 }
@@ -13373,7 +13378,7 @@ function openConflicts() {
           h('span', { class: 'cf-state dim' }),
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.current }), onClick: () => takeWhole([f.path], 'ours') }, t('Current')),
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.incoming }), onClick: () => takeWhole([f.path], 'theirs') }, t('Incoming')),
-          h('button', { class: 'btn sm', title: t('Let AI merge this file; you review it'), onClick: () => aiFiles([f.path]) }, icon('wand', 12), 'AI'),
+          h('button', { class: 'btn sm', title: t('Let AI merge this file; you review it'), onClick: () => aiFiles([f.path]) }, icon('wand', 12), t('AI')),
           h('button', { class: `btn sm${fi === 0 ? ' primary' : ''}`, onClick: () => resolveConflict(f.path) }, icon('edit', 12), t('Resolve'))
         )
       )
@@ -13405,7 +13410,7 @@ function openConflicts() {
     run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') })
   }
   openSheet(t('Conflicts · {incoming} → {current}', { incoming: midName(sides.incoming, 16), current: midName(sides.current, 16) }), body, [
-    h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: st.state }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort')),
+    h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort')),
     h('button', { class: `btn sm${files.length ? '' : ' primary'}`, disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
   ])
   const sheet = state.sheets[state.sheets.length - 1]
