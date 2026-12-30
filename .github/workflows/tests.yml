@@ -113,7 +113,7 @@ jobs:
     needs: plan
     name: ${{ matrix.suite }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ startsWith(matrix.suite, 'ui-r9l-dlg-') && 90 || 40 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}

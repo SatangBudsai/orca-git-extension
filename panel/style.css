@@ -3534,3 +3534,5 @@ html[lang="ja"] :is(button, label, .segmented > *, .pill, .tab, .btn, h3, .mrd-b
 .nw { white-space: nowrap; }
 /* Round 9l: element rules (word-break: break-word on dialogs, messages, logs) must not undo keep-all in Korean */
 html[lang="ko"] :not(.mono, code, pre, .wt-path, .cfg-val, .idp-mail, .pl-t, .c) { word-break: keep-all; }
+.mrd-tabs { overflow-x: visible; flex-wrap: wrap; row-gap: 0; }
+@media (max-width: 360px) { .mrd-tabs { padding-left: 8px !important; padding-right: 8px !important; } .mrd-tabs .mrd-tab { padding: 0 4px !important; } }
