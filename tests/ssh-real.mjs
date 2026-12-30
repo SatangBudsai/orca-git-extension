@@ -189,15 +189,18 @@ try {
   for (const how of ['exit', 'kill']) {
     const code = `const { remote } = await import(${JSON.stringify(hostsUrl)})
       await Promise.all([1, 2, 3].map(() => remote('box', 'sleep 0.2', { again: true })))
-      remote('box', 'sleep 3', { again: true })
-      setTimeout(() => process.stdout.write('ready\\n'), 500)
-      ${how === 'exit' ? 'setTimeout(() => process.exit(0), 900)' : 'setInterval(() => {}, 1000)'}`
+      remote('box', 'sleep 30', { again: true }) // still busy when it ends
+      process.stdout.write('ready\\n')
+      ${how === 'exit' ? "process.stdin.on('data', () => process.exit(0))" : 'setInterval(() => {}, 1000)'}`
     const kids = sessions().map(([p]) => p) // this test's own shells stay open
     const mine = ourClients().map(([p]) => p)
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] })
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: process.env, stdio: ['pipe', 'pipe', 'inherit'] })
     await new Promise((r) => child.stdout.once('data', r))
-    const opened = sessions().filter(([p]) => !kids.includes(p)).length
+    // the server may list a new session a moment after its shell answered (Windows)
+    let opened = 0
+    for (const end = Date.now() + 10_000; Date.now() < end && (opened = sessions().filter(([p]) => !kids.includes(p)).length) < 3; ) await sleep(300)
     if (how === 'kill') child.kill('SIGKILL')
+    else child.stdin.write('end\n')
     await new Promise((r) => child.once('exit', r))
     let left
     for (const end = Date.now() + 15_000; Date.now() < end; await sleep(300)) {

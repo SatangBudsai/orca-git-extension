@@ -2834,8 +2834,11 @@ try {
       try {
         await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
         await clickCurrent('.rv-tabs button:last-child')
-        await until(() => page.$('.rv-more button:not(.rv-more-btn)'), 'first page failed with Try again')
-        await clickCurrent('.rv-more button:not(.rv-more-btn)')
+        // page 1 fails first; Try again retries it, unless a background reload of the list has done so already
+        await until(async () => tries[1] >= 1 && ((await shown()) === 'Merged page 1' || (await page.evaluate(() => {
+          const b = document.querySelector('.rv-more button:not(.rv-more-btn)')
+          return b && !b.disabled ? (b.click(), true) : false
+        }))), 'first page failed, then Try again')
         await until(async () => (await shown()) === 'Merged page 1' && (await page.$('.rv-more-btn:enabled')), 'first page after its retry')
         await clickCurrent('.rv-more-btn')
         await until(async () => tries[2] === 1 && (await page.$('.rv-more-btn:enabled')), 'second page failed, Show more again')
