@@ -3508,3 +3508,17 @@ html[lang="ja"] :is(button, label, .segmented > *, .pill, .tab, .btn, h3, .mrd-b
 .cd-acts.cd-no-revert > .cd-revert { display: none !important; }
 .cd-acts.cd-more-icon { flex-wrap: nowrap !important; gap: 4px !important; }
 .cd-acts.cd-more-icon > .btn { padding-left: 6px !important; padding-right: 6px !important; flex: 0 1 auto; min-width: 0; }
+/* round 9l (review): the commit box's Review and AI message never touch: 8 px between them, the Amend label wraps first */
+.commit-box > .row { column-gap: 8px !important; }
+.commit-box > .row > label.check { min-width: 0; flex: 0 1 auto; }
+.cd-acts { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.cd-acts.cd-more-icon { overflow: hidden; }
+/* round 9l: the details column never grows past the inline box (a long hash wraps, the actions measure their room) */
+.inline-grid > .detail { min-width: 0; }
+.detail dd.mono { overflow-wrap: anywhere; min-width: 0; }
+.commit-box > .row > .btn { flex: 0 0 auto !important; }
+/* round 9l (review): Review and AI message stay together; with no room beside Amend they move to their own line */
+.commit-box > .row { flex-wrap: wrap; row-gap: 4px; }
+.commit-box > .row > label.check { flex: 1 1 150px !important; }
+.commit-box > .row > .cb-ai { display: flex; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+.commit-box > .row > .cb-ai > .btn { flex: 0 0 auto; }

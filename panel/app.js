@@ -6240,7 +6240,7 @@ async function viewChanges() {
         { class: 'row' },
         h('label', { class: 'check' }, amend, t('Amend last commit')),
         h('span', { class: 'grow' }),
-        h('button', { type: 'button', class: 'btn sm ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review')),
+        h('span', { class: 'cb-ai' }, h('button', { type: 'button', class: 'btn sm ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review')),
         h(
           'button',
           {
@@ -6266,7 +6266,7 @@ async function viewChanges() {
           },
           icon('wand', 12),
           t('AI message')
-        )
+        ))
       ),
       h('div', { class: 'split' }, commitBtn, commitMore)
     )
@@ -6757,7 +6757,7 @@ function fitCdActs(wrap, measured) {
   if (wrap.querySelector('.cd-revert')) { wrap.classList.add('cd-no-revert'); if (rows() <= 1) return }
   wrap.classList.add('cd-more-icon')
   // one row only while every word still fits its button
-  const fits = () => btns().every((b) => b.scrollWidth <= b.clientWidth + 1)
+  const fits = () => wrap.scrollWidth <= wrap.clientWidth + 1 && btns().every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= wrap.getBoundingClientRect().right + 1)
   if ((rows() <= 1 && fits()) || btns().length !== 4) return
   wrap.classList.remove('cd-more-icon')
   wrap.classList.add('cd-2x2')
