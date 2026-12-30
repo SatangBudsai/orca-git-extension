@@ -254,8 +254,23 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     if (host && r.code === 127 && !r.out.length) throw new GitError(`git was not found on ${host} (${r.err || 'command not found'})`)
     if (okCodes.includes(r.code)) return raw ? r.out : r.out.toString('utf8')
     const stdout = r.out.toString('utf8')
-    throw new GitError(r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
+    throw new GitError(newerGit(r.err, host) || r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
   })
+}
+
+/**
+ * The newest git commands and options the worker uses, with the git version each came in. Where git says it
+ * does not know one, the message says which git is needed, not only "unrecognized argument". Read from git's
+ * own words, so a new git runs no extra process. (Ones every supported git has, such as -m --first-parent in
+ * place of --diff-merges, are used instead where that costs nothing; see the old-git job in tests.yml.)
+ */
+const NEWER_GIT = { switch: '2.23', restore: '2.23', '--show-current': '2.22', '--end-of-options': '2.24', '--path-format': '2.31', '--diff-merges': '2.31', '--no-relative': '2.28', '--is-shallow-repository': '2.15', '--type': '2.18', '--show-stash': '2.14' }
+export function newerGit(err, host) {
+  const m = /unrecognized argument: (--[a-z-]+)|unknown option [`'](?:--)?([a-z-]+)'|git: '([a-z-]+)' is not a git command/.exec(err || '')
+  if (!m) return null
+  const name = m[1] || (m[2] && `--${m[2]}`) || m[3]
+  const v = NEWER_GIT[name]
+  return v ? `${String(err).trim()}\nThis needs Git ${v} or newer (${name}); the Git ${host ? `on ${host}` : 'on this computer'} is older. Update Git there.` : null
 }
 
 /** Git commands of ours running on this machine now: the commit-graph write waits for none. */

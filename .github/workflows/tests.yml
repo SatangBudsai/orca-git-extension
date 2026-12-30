@@ -142,27 +142,28 @@ jobs:
 
       - name: TEMPORARY experiments with git 2.25
         run: |
-          set -x
+          set +e -x
           cd "$RUNNER_TEMP"; export GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e
           git init -q ex1 && cd ex1 && git commit -q --allow-empty -m base
           mkdir subm && (cd subm && git init -q && echo a > a.txt && git add a.txt && git commit -qm sub)
-          git -c advice.addEmbeddedRepo=false add subm && git commit -qm 'add sub' -- subm
-          git rm -q --cached subm; git ls-files -s; git status --short
-          git reset -q -- ':(literal)subm' ':(exclude,glob)subm/**'; echo "reset both: $?"; git ls-files -s
+          git -c advice.addEmbeddedRepo=false add subm; git ls-files -s; git commit -qm 'add sub' -- subm; git ls-tree HEAD; git ls-files -s
+          git rm -q --cached subm; echo "== after rm"; git ls-files -s
+          git reset -q -- ':(literal)subm'; echo "== reset literal: $?"; git ls-files -s
           git rm -q --cached subm
-          git reset -q -- ':(literal)subm'; echo "reset literal: $?"; git ls-files -s
+          git reset -q -- 'subm'; echo "== reset plain: $?"; git ls-files -s
           git rm -q --cached subm
-          git reset -q -- ':(exclude,glob)subm/**' ':(literal)subm'; echo "reset order: $?"; git ls-files -s
+          git reset -q -- ':(literal)subm' ':(exclude)subm/*'; echo "== reset exclude no glob: $?"; git ls-files -s
           git rm -q --cached subm
-          git ls-tree -z HEAD -- subm | tr '\0' '\n'; git --literal-pathspecs ls-tree -z HEAD -- subm | tr '\0' '\n'
-          git --literal-pathspecs ls-files -s -z -- subm | tr '\0' '\n'
+          git reset -q -- ':(literal)subm' ':(exclude,glob)subm/**'; echo "== reset both: $?"; git ls-files -s
+          git --literal-pathspecs ls-tree -z HEAD -- subm | tr '\0' '\n'
           cd "$RUNNER_TEMP"; git init -q ex2 && cd ex2
           printf '!/.git-control/\n!.git-control/**\n' > .gitignore; git add .gitignore; git commit -qm u
           printf '*.gitgraph\n/.git-control/\n' >> .git/info/exclude
-          printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z | tr '\0' '\n'; echo "ci: $?"
+          printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z | tr '\0' '\n'; echo "== ci: $?"
           printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z -v | tr '\0' '|'; echo
-          mkdir .git-control; printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z -v | tr '\0' '|'; echo; rmdir .git-control
-          cat .git/info/exclude
+          printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z -v -n | tr '\0' '|'; echo
+          mkdir .git-control; echo "== with the folder"; printf '.git-control/\0.git-control/a.gitgraph\0' | git check-ignore --stdin -z -v -n | tr '\0' '|'; echo; rmdir .git-control
+          git check-ignore -v -n .git-control/ .git-control .git-control/a.gitgraph
         continue-on-error: true
 
       - name: Run worker-ops and remote-ops with git 2.25

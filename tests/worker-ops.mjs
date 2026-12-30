@@ -41,6 +41,13 @@ frozenActivate(worker)(orca)
 delete process.env.GIT_EDITOR
 delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
+{
+  // git that is too old for an option or command the worker uses: the message names the version it needs
+  const said = worker.newerGit('fatal: unrecognized argument: --diff-merges=first-parent\n', 'office')
+  const opt = worker.newerGit("error: unknown option `show-current'\nusage: git branch ...")
+  const cmd = worker.newerGit("git: 'switch' is not a git command. See 'git --help'.")
+  ok(/^fatal: unrecognized argument: --diff-merges=first-parent\nThis needs Git 2\.31 or newer \(--diff-merges\); the Git on office is older\./.test(said) && /Git 2\.22 or newer \(--show-current\); the Git on this computer/.test(opt) && /Git 2\.23 or newer \(switch\)/.test(cmd) && worker.newerGit('fatal: not a git repository') === null && worker.newerGit('unrecognized argument: --made-up') === null, 'a git too old for an option says which version it needs', JSON.stringify([said, opt, cmd]))
+}
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
 const write = (f, t) => fs.writeFileSync(path.join(repo, f), t)
 const commit = (f, t, m) => (write(f, t), g(repo, 'add', '.'), g(repo, 'commit', '-m', m))
