@@ -476,11 +476,14 @@ try {
     }
     throw new Error('timed out: ' + label)
   }
+  // round 9l: a word as the page shows it in the tour's language (the dialog sweeps run in ko and es too)
+  const TRL_D = (() => { try { return process.env.LOCALE && !/^(en|qps)$/.test(process.env.LOCALE) ? JSON.parse(readFileSync(path.join(PLUGIN, 'panel', 'locales', process.env.LOCALE + '.json'), 'utf8')) : {} } catch { return {} } })()
+  const TRL = (k) => TRL_D[k] || k
   // a tab by its place, in any language (the Thai Pipelines tab reads "Pipeline")
   const TAB_ID = { Graph: 'history', Commit: 'changes', 'MR / PR': 'reviews', Pipelines: 'pipelines', Worktrees: 'worktrees', Stash: 'stash', Reflog: 'reflog', Settings: 'settings' }
   // round 9b, item 6: a tab is pressed the way a person does (a real press moves the focus with it, as el.click() does not)
   const clickTab = (name) => until(async () => {
-    const e = await page.evaluateHandle((id, nm) => document.querySelector(`#tabs .tab[data-tab="${id}"]`) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.includes(nm)) || null, TAB_ID[name] || '', name)
+    const e = await page.evaluateHandle((id, nm) => document.querySelector(`#tabs .tab[data-tab="${id}"]`) || (nm === 'Repo Overview' && document.querySelector('#tabs .tab-repos')) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.textContent.includes(nm)) || null, TAB_ID[name] || '', name)
     const el = e.asElement(); if (!el) return false
     const covered = await el.evaluate((x) => { const r = x.getBoundingClientRect(); if (!r.width) return true; x.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const q = x.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !(top && x.contains(top)) })
     if (covered) await el.evaluate((x) => x.click()); else await el.click()
@@ -1987,10 +1990,10 @@ try {
       for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
       await settle(); await closeSheets(); await restore()
       await tabGo('MR page')()
-      await page.evaluate(() => [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((b) => /^AI review/.test(b.textContent.trim()))?.click())
+      await page.evaluate((w) => [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((b) => b.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
       await until(() => page.$('.ai-review-dialog'), 'AI review', 6000).catch(() => {})
-      await page.evaluate(() => [...document.querySelectorAll('.ai-review-dialog button')].find((b) => /^Start review/.test(b.textContent.trim()))?.click())
-      await until(() => page.evaluate(() => !!document.querySelector('.ai-review-dialog .ai-result')?.value.trim() && ![...document.querySelectorAll('.ai-review-dialog button')].some((b) => /^Stop/.test(b.textContent.trim()))), 'review done', 20000).catch(async () => (console.log('SCENE note: the review did not finish'), await page.screenshot({ path: path.join(OUT, `scene-review-${verdict}.png`) })))
+      await page.evaluate((w) => [...document.querySelectorAll('.ai-review-dialog button')].find((b) => b.textContent.trim().startsWith(w))?.click(), TRL('Start review'))
+      await until(() => page.evaluate((w) => !!document.querySelector('.ai-review-dialog .ai-result')?.value.trim() && ![...document.querySelectorAll('.ai-review-dialog button')].some((b) => b.textContent.trim().startsWith(w)), TRL('Stop')), 'review done', 20000).catch(async () => (console.log('SCENE note: the review did not finish'), await page.screenshot({ path: path.join(OUT, `scene-review-${verdict}.png`) })))
       await sleep(500)
       const key = `AI review, verdict ${verdict}`
       seen.set(key, 'MR page › AI review › Start review'); console.log('DIALOG', key); await check('dialog', key, 'MR page › AI review › Start review')
