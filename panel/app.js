@@ -3502,6 +3502,10 @@ function openSheet(title, body, actions = []) {
   state.sheets.push(base ? { el, base } : { el })
   placeSheet(el)
   syncDock()
+  // round 9k: a sheet over the whole view (phone) takes the focus when the control that opened it went under it
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected || !!a.closest('[inert]') || !a.getClientRects().length || (a !== el && !el.contains(a) && el.contains(document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, a.getBoundingClientRect().left + 2)), Math.min(innerHeight - 1, Math.max(0, a.getBoundingClientRect().top + 2))))) }
+  const take = () => { if (!el.isConnected || !lost()) return; const f = [...el.querySelectorAll('.sheet-head button, .sheet-body button, .sheet-body a[href], .sheet-body [tabindex="0"]')].find((x) => !x.disabled && x.getClientRects().length); f?.focus() }
+  requestAnimationFrame(take); setTimeout(take, 120)
 }
 // Round 9j, item 10: the row whose item is open in a sheet is marked as the commit list marks its open commit (ground,
 // 2 px edge, aria-current), apart from the ticks for bulk actions
@@ -5599,6 +5603,9 @@ function kbRestore(late) {
     if (!target && k.label) target = kbNearest(cands.filter((x) => x.tagName === k.tag && kbLabel(x) === k.label), k.rect)
     if (!target) target = kbNearest(cands, k.rect)
   }
+  // round 9k: nothing left near the used control (a banner that went away): try again once, then the open tab
+  if (!target && !late) { if (!kbRestore.late) kbRestore.late = setTimeout(() => ((kbRestore.late = 0), kbRestore(true)), 500); return }
+  if (!target) target = [...document.querySelectorAll('#tabs .tab[aria-selected="true"], #tabs .tab.active')].find(kbVisible) || null
   if (target) {
     if (!target.matches('button, a[href], input, textarea, select, [tabindex]')) target.tabIndex = 0
     // after a mouse click no ring is drawn elsewhere: the focus moves, the ring does not show
@@ -5653,6 +5660,8 @@ function kbInstall() {
     for (const r of document.querySelectorAll(KB_ROWS.split(', ').map((s) => s + ':not([data-kb])').join(', '))) { r.dataset.kb = '1'; lists.add(r.parentElement || r) }
     for (const l of lists) mark(l)
     holdChoiceWidths(document)
+    // round 9k, item 8: a row that holds its own buttons is a group, not a button (a button inside a button loses its keys)
+    for (const r of document.querySelectorAll('[role="button"]:not(button)')) if (r.querySelector('button, a[href], [role="button"]')) r.setAttribute('role', 'group')
   }
   new MutationObserver((ms) => {
     if (!kbDirty) kbDirty = requestAnimationFrame(kbPass)
@@ -9428,12 +9437,11 @@ function renderSide() {
   const section = (key, title, count, items, extra) => {
     const open = sideOpen[key]
     side.append(
+      // round 9k, item 8: a plain head with a real fold button beside its actions (no button inside a button)
       h(
-        'button',
+        'div',
         { class: 'side-head', onClick: () => ((sideOpen[key] = !open), store.set('sideOpen', sideOpen), renderSide()) },
-        icon(open ? 'down' : 'right', 12),
-        h('span', { class: 'grow' }, title),
-        count != null && h('span', { class: 'count' }, count),
+        h('button', { type: 'button', class: 'side-fold', 'aria-expanded': String(!!open) }, icon(open ? 'down' : 'right', 12), h('span', { class: 'grow' }, title), count != null && h('span', { class: 'count' }, count)),
         extra
       )
     )
@@ -10127,6 +10135,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
         h('button', { type: 'button', class: 'btn primary', onClick: () => (inPanel ? openCreated(url) : openLink(url)) }, icon(inPanel ? 'merge' : 'open', 13), openLabel)
       )
     )
+    form.querySelector('.btn.primary')?.focus() // the button that had the focus is gone: keep it in the dialog
   }
   async function submit(web) {
     if (busy) return // one create at a time
@@ -14223,7 +14232,7 @@ function commandPalette() {
     [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length],
     [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
-    [t('Merge request…'), 'pr', () => mergeRequestDialog()],
+    [t('Merge request…'), 'pr', () => mergeRequestDialog(undefined, undefined, false, { fromButton: true })],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
     [t('Search commits'), 'search', () => (setTab('history'), setTimeout(() => searchBox?.focus(), 50))],
     [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],

@@ -281,6 +281,8 @@ jobs:
               for sz in 750x450 760x450; do SIZE=$sz ONLY=tour run "ui-r9k-zoom-$sz" node ui-shots.mjs .. "$shots/ui-r9k-zoom-$sz"; done
               for sz in 1500x900 390x844; do STATE=http SIZE=$sz ONLY=states run "ui-r9k-http-$sz" node ui-shots.mjs .. "$shots/ui-r9k-http-$sz"; done
               for sz in 390x844 320x700; do STATE=bulk SIZE=$sz ONLY=states run "ui-r9k-bulk-$sz" node ui-shots.mjs .. "$shots/ui-r9k-bulk-$sz"; done
+              # the scoring tasks by keyboard alone, with what the fake server was asked (approve, merge, create an MR)
+              for sz in 1500x900 390x844; do SIZE=$sz ONLY=r9hkb run "ui-r9k-kb-$sz" node ui-shots.mjs .. "$shots/ui-r9k-kb-$sz"; done
               ;;
             ui-r9k-lang)
               # round 9k, items 12 and 13: the toolbar's words and the MR bar in all six languages at 390 and 320 (and 360)

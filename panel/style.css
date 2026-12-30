@@ -3390,7 +3390,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 }
 /* round 9k, item 8: the fold button of a section head looks like the head itself */
 .fold-head > .fold-btn { all: unset; display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; align-self: stretch; cursor: pointer; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; }
-.fold-head > .fold-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; border-radius: var(--radius-sm); }
+.fold-head > .fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
 /* round 9k, items 1 and 10: the commit's whole subject and message, wrapped, at every width */
 .inline-head { align-items: flex-start; }
 .inline-head > .inline-subject { white-space: normal; overflow-wrap: anywhere; min-width: 0; line-height: 1.35; padding-top: 4px; }
@@ -3460,3 +3460,11 @@ body:has(#toolbar.tb-cmd-up) #branchLine .tb-cmds-alt { display: inline-flex !im
   .pipe-job > .icon-btn { width: 40px; height: 40px !important; margin: -8px -6px -8px 0; }
 }
 .btn.ai-gen { font-weight: 500; }
+/* round 9k, item 8: the side heads hold a fold button and their actions side by side */
+.side-head > .side-fold { all: unset; display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; align-self: stretch; cursor: pointer; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; }
+.side-head > .side-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
+/* round 9k: the closed phone drawer is out of the Tab order (it only slides off screen) */
+@media (max-width: 820px) {
+  #side { visibility: hidden; transition: transform .22s var(--ease), visibility 0s linear .22s; }
+  body.side-open #side { visibility: visible; transition: transform .22s var(--ease); }
+}

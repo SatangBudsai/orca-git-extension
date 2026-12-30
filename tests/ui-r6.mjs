@@ -29,7 +29,7 @@ export function r6Scan(opts) {
     box = { l: Math.max(box.l, 0), t: Math.max(box.t, 0), r: Math.min(box.r, innerWidth), b: Math.min(box.b, innerHeight) }
     return box
   }
-  const CONTROLS = 'button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=button]:not(.review-row):not(.commit-row), summary'
+  const CONTROLS = 'button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=button]:not(.review-row):not(.commit-row), [role=group][tabindex]:not(.review-row):not(.commit-row), summary'
   const controls = [...document.querySelectorAll(CONTROLS)].filter((e) => {
     if (e.closest('.sr-only, #__probe')) return false
     const r = e.getBoundingClientRect()

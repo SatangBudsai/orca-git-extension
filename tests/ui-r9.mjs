@@ -3,7 +3,7 @@
 //           elementFromPoint walks left, right, up and down while it still hits the control. Under 40 x 40 is a fault,
 //           so is a control another one lies over. (The method of the coordinator's probe, made permanent.)
 export function r9Taps() {
-  const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=menuitem], [role=checkbox], .commit-row, summary'
+  const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=group][tabindex], [role=tab], [role=menuitem], [role=checkbox], .commit-row, summary'
   const out = []
   for (const e of document.querySelectorAll(sel)) {
     if (e.disabled) continue

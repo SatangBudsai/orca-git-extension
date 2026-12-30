@@ -179,7 +179,9 @@ try {
       if (STATE === 'loading') return // never answers: the views stay loading
       const u = new URL(req.url, 'http://x')
       const p = u.pathname.replace(/^\/api\/v4/, '')
+      ;(globalThis.__reqLog ||= []).push(`${req.method} ${p}`) // round 9k: what the server was asked to do (keyboard tasks check it)
       const send = (o, code = 200) => (res.writeHead(code, { 'Content-Type': 'application/json' }), res.end(JSON.stringify(o)))
+      if (req.method === 'POST' && /^\/projects\/[^/]+\/merge_requests$/.test(p)) return send({ iid: 99, title: 'kb', web_url: 'https://gitlab.example.test/acme/web/-/merge_requests/99', state: 'opened' }, 201)
       if (forgeFake) return forgeFake(req, u, send, (t) => (res.writeHead(200, { 'Content-Type': 'text/plain' }), res.end(t)))
       if (p === '/user') return send({ id: 1, username: 'kit', login: 'kit', name: 'Kit T.' })
       if (p === '/projects/acme%2Fweb') return send({ id: 7, remove_source_branch_after_merge: true, squash_option: 'default_off' })
@@ -204,12 +206,14 @@ try {
             assignees: [{ username: 'mali' }],
             changes_count: '6',
             head_pipeline: { status: 'success' },
-            detailed_merge_status: 'not_approved',
+            detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved',
             squash: true,
             force_remove_source_branch: true,
             user: { can_merge: true }
           })
-        if (sub === '/approvals') return send({ approvals_required: 2, approvals_left: 1, approved_by: [{ user: { username: 'niran' } }], user_has_approved: false, user_can_approve: true })
+        if (sub === '/approve' && req.method === 'POST') return ((globalThis.__approved = true), send({ approvals_left: 0 }))
+        if (sub === '/merge' && req.method === 'PUT') return send({ ...mrJson(m), state: 'merged' })
+        if (sub === '/approvals') return globalThis.__approved ? send({ approvals_required: 2, approvals_left: 0, approved_by: [{ user: { username: 'niran' } }, { user: { username: 'kit' } }], user_has_approved: true, user_can_approve: false }) : send({ approvals_required: 2, approvals_left: 1, approved_by: [{ user: { username: 'niran' } }], user_has_approved: false, user_can_approve: true })
         // round 9h (0.29.3): MANY_NOTES=n gives the request n comments, a page of 100 at a time with a Link header
         if (sub === '/notes' && process.env.MANY_NOTES) {
           const n = +process.env.MANY_NOTES, pg = +(new URL(req.url, 'http://x').searchParams.get('page') || 1), last = Math.ceil(n / 100)
@@ -653,7 +657,7 @@ try {
         await page.screenshot({ path: path.join(OUT, file) })
         const controls = await page.evaluate(() => {
           const out = []
-          for (const e of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=option], [role=button], .ref[data-ref], .commit-row, .review-row, .pipe-row, .rov-row, .item[data-path]')) {
+          for (const e of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=option], [role=button], [role=group][tabindex], .ref[data-ref], .commit-row, .review-row, .pipe-row, .rov-row, .item[data-path]')) {
             const r = e.getBoundingClientRect()
             if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue
             const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity === 0) continue
@@ -1292,7 +1296,7 @@ try {
     if (!touch) {
       await clickTab('Graph'); await sleep(600)
       await page.evaluate(() => [...document.querySelectorAll('.commit-row[data-hash]')][4]?.click()); await until(() => page.$('.actions-wrap'), 'details', 6000).catch(() => {}); await sleep(600)
-      const fc = await page.evaluate(() => { const rows = [...document.querySelectorAll('.item[role=button][aria-label^="Show the changes in"]')]; const rv = document.querySelector('.actions-wrap > .cd-revert'); return { rows: rows.length, tab: rows.every((r) => r.tabIndex === 0), revert: !!rv?.getClientRects().length } })
+      const fc = await page.evaluate(() => { const rows = [...document.querySelectorAll('.item[tabindex][aria-label^="Show the changes in"]')]; const rv = document.querySelector('.actions-wrap > .cd-revert'); return { rows: rows.length, tab: rows.every((r) => r.tabIndex === 0), revert: !!rv?.getClientRects().length } })
       const wantRevert = VW >= 1280
       if (!fc.rows || !fc.tab || fc.revert !== wantRevert) fail(`R9d-fc ${tag}: details file rows ${fc.rows} (tab stops ${fc.tab}), Revert on the commit ${fc.revert}, want ${wantRevert}`)
       else ok(`R9d-fc ${tag} file rows are buttons; Revert ${fc.revert ? 'on the commit' : 'in More'}`)
@@ -1573,12 +1577,33 @@ try {
     })
     await run('approve and merge an MR', async () => {
       await goTab('reviews')
-      await tabTo(() => !!document.activeElement?.closest?.('.mr-row, .item'), 'an MR row')
+      await tabTo(() => !!document.activeElement?.closest?.('.mr-row, .item, .review-row'), 'an MR row')
       await key('Enter'); await settleK()
       await tabTo(isBtn('/^Approve/'), 'Approve', 200); await key('Enter'); await settleK()
       await tabTo(isBtn('/^Merge/'), 'Merge', 200); await key('Enter'); await settleK()
       if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Merge/'), 'Merge in the dialog', 30); await key('Enter'); await settleK() }
     })
+    await run('server: approve and merge were sent', async () => {
+      const log = globalThis.__reqLog || []
+      if (!log.some((x) => /^POST .*merge_requests\/\d+\/approve$/.test(x))) lost.push('approve and merge an MR: the server never got an approve')
+      if (!log.some((x) => /^PUT .*merge_requests\/\d+\/merge$/.test(x))) lost.push('approve and merge an MR: the server never got a merge')
+    })
+    const mrHome = T('rev-parse', '--abbrev-ref', 'HEAD')
+    await run('create an MR', async () => {
+      T('checkout', '-q', '-b', 'kb-mr'); writeFileSync(path.join(repo, 'kb-mr.txt'), 'mr\n'); T('add', 'kb-mr.txt'); T('commit', '-q', '-m', 'kb mr')
+      await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await quiet(500)
+      await goTab('history')
+      await tabTo(isBtn('/^Commands/'), 'Commands', 80); await key('Enter'); await quiet(300)
+      await page.keyboard.type('Merge request'); await quiet(300)
+      await key('Enter'); await settleK()
+      await page.waitForSelector('.mr-dialog', { timeout: 8000 }).catch(() => {})
+      if (!(await page.$('.mr-dialog'))) { lost.push(`create an MR: the dialog did not open (${await page.evaluate(() => [document.querySelector('.overlay')?.className, document.querySelector('.pal-input')?.value, document.activeElement?.className, [...document.querySelectorAll('.toast')].map((x) => x.textContent).join(' / ')].join(' | '))})`); return }
+      await tabTo(() => { const a = document.activeElement; return !!a?.closest?.('.mr-dialog') && /^(Create now|Set up)/.test((a.textContent || '').trim()) }, 'Create now', 60)
+      await key('Enter'); await quiet(1500)
+      if (!(globalThis.__reqLog || []).some((x) => /^POST .*\/merge_requests$/.test(x))) lost.push('create an MR: the server never got the new request')
+    })
+    T('checkout', '-q', mrHome)
+    await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await quiet(500)
     await run('resolve a conflict and finish the merge', async () => {
       const home = T('rev-parse', '--abbrev-ref', 'HEAD')
       writeFileSync(path.join(repo, 'kb-c.txt'), 'base\n'); T('add', 'kb-c.txt'); T('commit', '-q', '-m', 'kb c base')

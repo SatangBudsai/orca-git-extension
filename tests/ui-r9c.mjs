@@ -34,7 +34,7 @@ export function r9cDialog({ touch, cancelWords }) {
 
   // 1: touch targets
   if (touch) {
-    const ctl = [...d.querySelectorAll('button, a[href], input, select, textarea, [role=option], [role=menuitem], [role=button], label.check, .combo-item, .pal-item')].filter((e) => vis(e) && whole(e) && !e.closest('label.check:not(:scope)') && !(e.matches('input[type=checkbox]') && e.closest('label')))
+    const ctl = [...d.querySelectorAll('button, a[href], input, select, textarea, [role=option], [role=menuitem], [role=button], [role=group][tabindex], label.check, .combo-item, .pal-item')].filter((e) => vis(e) && whole(e) && !e.closest('label.check:not(:scope)') && !(e.matches('input[type=checkbox]') && e.closest('label')))
     const small = []
     for (const e of ctl) {
       const r = R(e), cx = r.left + r.width / 2, cy = r.top + r.height / 2
@@ -407,6 +407,10 @@ export function r9kLook() {
   const R = (e) => e.getBoundingClientRect()
   const vis = (e) => { if (!e) return false; const r = R(e); if (!(r.width > 0 && r.height > 0)) return false; for (let x = e; x && x !== document.body; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false } return true }
   const touch = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
+  // 8: no button inside a button or a role=button (its own Enter and Space are lost)
+  for (const b of document.querySelectorAll('button button, [role=button] button, button [role=button]')) { out.push(`R9k-8 a button inside a button: "${(b.title || b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 40)}"`); break }
+  // 8: the closed phone drawer is not in the Tab order
+  { const sd = document.getElementById('side'); if (sd && W <= 820 && !document.body.classList.contains('side-open')) { const f = [...sd.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])')].find((e) => getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert]') && e.getClientRects().length); if (f) out.push(`R9k-8 the closed drawer still takes the focus: "${(f.title || f.textContent || '').trim().slice(0, 40)}"`) } }
   // 1: a commit's details name its hash once (in the Commit row), not again in the head
   for (const hd of [...document.querySelectorAll('.sheet.dock .sheet-title, .commit-inline .inline-head')].filter(vis))
     if (/\b[0-9a-f]{7}\b/.test(hd.textContent)) out.push(`R9k-1 the details head repeats the hash: "${hd.textContent.trim().slice(0, 40)}"`)

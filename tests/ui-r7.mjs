@@ -25,7 +25,7 @@ export function r7Scan() {
   const pinOf = (e) => { for (let x = e; x && x !== document.body; x = x.parentElement) { const p = getComputedStyle(x).position; if (p === 'sticky' || p === 'fixed') return x } return null }
   const scrollers = (e) => { const s = []; for (let x = e.parentElement; x; x = x.parentElement) { const cs = getComputedStyle(x); if (/(auto|scroll)/.test(cs.overflowY + cs.overflowX) || x === document.scrollingElement) s.push(x) } return s }
   const items = []
-  const CTRL = 'button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=option], [role=button], [role=checkbox], [role=switch]'
+  const CTRL = 'button, a[href], input:not([type=hidden]), select, textarea, [role=tab], [role=option], [role=button], [role=group][tabindex], [role=checkbox], [role=switch]'
   for (const e of document.querySelectorAll(CTRL)) {
     if (e.closest('[aria-hidden="true"], .sr-only')) continue
     const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue
