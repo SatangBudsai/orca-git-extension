@@ -437,6 +437,24 @@ try {
     ok(hookPath.split(':').includes('/rc/only/bin'), 'that PATH has what the shell\'s rc file adds (nvm, pnpm setup)', hookPath)
   }
 
+  // a repository's common git dir on the server, wherever the folder is (as git 2.31+ says it with --path-format=absolute)
+  {
+    const { commonDirCases, removeCommonDirCases, same } = await import('./common-dir-cases.mjs')
+    for (const [name, dir, want] of commonDirCases(path.join(W, 'common-dirs'))) {
+      const got = await worker.commonDirOf(loc(dir)).catch((e) => 'error: ' + e.message)
+      ok(same(got, sp(want)), `the common git dir over ssh: ${name}`, JSON.stringify([got, sp(want)]))
+    }
+    removeCommonDirCases(path.join(W, 'common-dirs'))
+  }
+  // the worker's own git settings go to the server as -c on the command line; nothing of this computer's
+  // GIT_CONFIG_PARAMETERS is sent in their place
+  {
+    const before = fs.readFileSync(sshCmds, 'utf8').length
+    await op('commitShow', { hash: 'HEAD' })
+    const sent = fs.readFileSync(sshCmds, 'utf8').slice(before)
+    ok(/log\.diffMerges=separate/.test(sent) && /diff\.relative=false/.test(sent) && !/GIT_CONFIG_PARAMETERS/.test(sent), 'commit details send their git settings as -c, not through GIT_CONFIG_PARAMETERS', sent.slice(0, 400))
+  }
+
   // log and diff
   const log = await op('log', { limit: 10 })
   const commits = log.commits || log

@@ -42,6 +42,15 @@ delete process.env.GIT_EDITOR
 delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
 {
+  // a repository's common git dir, wherever the folder is: as git 2.31+ says it with --path-format=absolute
+  const { commonDirCases, removeCommonDirCases, same } = await import('./common-dir-cases.mjs')
+  for (const [name, dir, want] of commonDirCases(path.join(W, 'common-dirs'))) {
+    const got = await worker.commonDirOf(dir).catch((e) => 'error: ' + e.message)
+    ok(same(got, want), `the common git dir of a repository: ${name}`, JSON.stringify([got, want]))
+  }
+  removeCommonDirCases(path.join(W, 'common-dirs'))
+}
+{
   // git that is too old for an option or command the worker uses: the message names the version it needs
   const said = worker.newerGit('fatal: unrecognized argument: --diff-merges=first-parent\n', 'office')
   const opt = worker.newerGit("error: unknown option `show-current'\nusage: git branch ...")
@@ -242,6 +251,24 @@ try {
       // (against the second parent, topic, the file is unchanged and there would be no diff; the path alone is asked, so it is new)
       ok(/\+\+\+ b\/renamed\\n@@ -0,0 \+1 @@\\n\+base/.test(mergeFile) && !/only-main/.test(mergeFile), 'a file of a merge: its diff against the first parent', mergeFile)
 
+      // the person's log.diffMerges does not change it: still the first parent's files and diff (a new merge each, never one already read)
+      let prevName = 'renamed'
+      for (const dm of ['cc', 'remerge', 'off']) {
+        git('config', 'log.diffMerges', dm)
+        git('switch', '-q', '-c', `t-${dm}`)
+        git('mv', prevName, `renamed-${dm}`)
+        git('commit', '-qm', `rename ${dm}`)
+        git('switch', '-q', 'main')
+        fs.writeFileSync(path.join(dir, `main-${dm}`), dm)
+        git('add', '.')
+        git('commit', '-qm', `main ${dm}`)
+        git('merge', '-q', '--no-ff', `t-${dm}`, '-m', `merge ${dm}`)
+        const m = await read('commitShow', { hash: 'HEAD' })
+        const f = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: `renamed-${dm}` }))
+        ok(JSON.stringify(m.files) === JSON.stringify([{ status: 'R', orig: prevName, path: `renamed-${dm}`, add: '0', del: '0' }]) && f.includes(`+++ b/renamed-${dm}`) && !f.includes(`main-${dm}`), `a merge's files and file diff with log.diffMerges=${dm}`, JSON.stringify([m.files, f]))
+        prevName = `renamed-${dm}`
+      }
+      git('config', '--unset', 'log.diffMerges')
       git('commit', '--allow-empty', '-m', 'moved')
       // Compare pins both sides to the commits they are now, on every git
       const pinned = await read('compare', { a: 'main~1', b: 'topic' })

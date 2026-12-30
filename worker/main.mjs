@@ -212,7 +212,7 @@ export function gitReadsOnly(args) {
 }
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
-function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
+function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo, config = [] } = {}) {
   const t0 = Date.now()
   const sub = gitSub(args)
   const host = currentHost()
@@ -234,7 +234,8 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   // of an ordinary clone, and git started there would read its config. Git Control does not open bare
   // repositories itself (status needs a work tree); a worktree of one, a linked worktree and a submodule
   // are found through their .git file and still work. An older git ignores the setting.
-  const argv = ['-c', 'safe.bareRepository=explicit', ...args]
+  // config: settings of ours for this one call, as -c (sent as they are to a server, never this computer's own values)
+  const argv = ['-c', 'safe.bareRepository=explicit', ...config.flatMap((c) => ['-c', c]), ...args]
   const run = host
     ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: gitReadsOnly(args) }) // a read may be sent again on a dropped line
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
@@ -312,20 +313,29 @@ const trunc = (s, max = 400_000, cut = s.length > max) => {
 /** git's answer as lines, without trimming: a folder name may end in a space. */
 const gitLines = (out) => String(out).replace(/\r?\n$/, '').split(/\r?\n/)
 /**
- * The one way to ask for a repository's common git dir as an absolute path, on every git: rev-parse
- * --path-format=absolute is git 2.31+ (older git prints the option back as a line of output), so this
- * asks for --absolute-git-dir (2.13) beside --git-dir and --git-common-dir as git prints them (relative
- * to dir, or absolute) and resolves the common one from the absolute one. One git process, any version.
+ * The one way to ask for a repository's common git dir as an absolute path, on every git. Git 2.31+ answers
+ * --path-format=absolute itself (the first line is then that path). Older git prints the option back as a
+ * line, then --git-common-dir as it knows it: absolute, or relative to the folder git runs in. Relative, it is
+ * resolved against that folder: through --git-dir when that one is relative too (both from the same folder,
+ * and --absolute-git-dir is --git-dir made absolute, with links resolved as git does), else against the
+ * folder's real path (a subfolder, where --git-dir is absolute). One git process on a new git.
  * `extra` rev-parse options follow; their lines come back as `rest`. Throws as gitOnce does.
  */
 async function gitCommonAbsolute(dir, extra = [], opts = { timeout: 8000 }) {
-  const [abs, gd, cd, ...rest] = gitLines(await gitOnce(dir, ['rev-parse', '--absolute-git-dir', '--git-dir', '--git-common-dir', ...extra], opts))
-  if (!abs || !cd || !gd) return { common: '', rest }
+  const lines = gitLines(await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--absolute-git-dir', ...extra], opts))
   const P = hpath()
+  if (lines[0] !== '--path-format=absolute') {
+    const [common, , , ...rest] = lines
+    return { common: common ? P.normalize(common) : '', rest }
+  }
+  const [, cd, gd, abs, ...rest] = lines
+  if (!abs || !cd || !gd) return { common: '', rest }
   if (P.isAbsolute(cd)) return { common: P.normalize(cd), rest }
-  // --git-dir and --git-common-dir are relative to the same folder, and --absolute-git-dir is --git-dir made absolute
-  const base = P.resolve(P.sep)
-  return { common: P.resolve(abs, P.relative(P.resolve(base, gd), P.resolve(base, cd))), rest }
+  if (!P.isAbsolute(gd)) {
+    const base = P.resolve(P.sep)
+    return { common: P.resolve(abs, P.relative(P.resolve(base, gd), P.resolve(base, cd))), rest }
+  }
+  return { common: P.resolve(await fsx.realpath(dir), cd), rest }
 }
 
 // --git-dir and --show-toplevel never change for a folder: ask git once per repository.
@@ -1453,10 +1463,16 @@ function parseNameStatus(raw) {
 }
 
 /**
- * Paths from the top of the repository whatever diff.relative says: --no-relative is git 2.28+, as diff.relative
- * itself, so the setting is turned off (as -c does) on every git; an older git has no such setting to obey.
+ * A merge against its first parent, whatever the person's log.diffMerges says (-m follows it on git 2.31+;
+ * --diff-merges=first-parent is 2.31+ itself): separate with --first-parent is that diff on every git. An older
+ * git knows no such key and ignores it.
  */
-const NOT_RELATIVE = { env: { GIT_CONFIG_PARAMETERS: [process.env.GIT_CONFIG_PARAMETERS, "'diff.relative=false'"].filter(Boolean).join(' ') } }
+const FIRST_PARENT = ['log.diffMerges=separate']
+/**
+ * Paths from the top of the repository whatever diff.relative says: --no-relative is git 2.28+, as diff.relative
+ * itself, so the setting is turned off for the call; an older git has no such setting to obey.
+ */
+const NOT_RELATIVE = ['diff.relative=false']
 async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
@@ -1466,7 +1482,7 @@ async function commitShowUncached(repo, { hash }) {
     '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
-  ], NOT_RELATIVE)
+  ], { config: [...FIRST_PARENT, ...NOT_RELATIVE] })
   const fields = raw.split('\0')
   const [full, parents, author, email, atime, committer, ctime, refs, body] = fields
   // Only the first raw header has a leading newline. Paths are separate NUL-delimited fields.
@@ -1551,7 +1567,7 @@ async function commitFileDiff(repo, { hash, file }) {
     h,
     '--',
     ...onePath(String(file))
-  ], { upTo: true })
+  ], { upTo: true, config: FIRST_PARENT })
   return trunc(out)
 }
 
@@ -1752,6 +1768,8 @@ const stashRef = (r) => {
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
 export const testHooks = {}
+/** For the tests: the common git dir of a folder or a server locator, as the worker works it out. */
+export const commonDirOf = (p) => inRepo(p, (dir) => gitCommonAbsolute(dir).then((x) => x.common))
 /**
  * The stash `a` names: by its commit (`hash`, checked to be a stash still) or by its place (`ref`). A commit is
  * passed to git as it is, never turned into a place that a newer stash would move.
