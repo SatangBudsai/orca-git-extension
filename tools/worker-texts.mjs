@@ -14,7 +14,9 @@ export function workerKeys() {
   const keys = []
   const bad = []
   const re = /\b(?:say|tr)\(\s*(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`)/g
-  for (const { name, src } of workerFiles())
+  for (const { name, src: file } of workerFiles()) {
+    // comments may show how to call say() and tr(): not keys
+    const src = file.replace(/^\s*\/\/.*$/gm, (c) => ' '.repeat(c.length))
     for (const m of src.matchAll(re)) {
       const raw = m[1] ?? m[2] ?? m[3]
       if (m[3] != null && raw.includes('${')) {
@@ -24,6 +26,7 @@ export function workerKeys() {
       // the same reading as JavaScript's own for these simple literals
       keys.push(m[3] != null ? raw.replace(/\\`/g, '`').replace(/\\n/g, '\n').replace(/\\\\/g, '\\') : JSON.parse('"' + raw.replace(/\\'/g, "'").replace(/(?<!\\)"/g, '\\"') + '"'))
     }
+  }
   return { keys: [...new Set(keys)], bad }
 }
 
