@@ -355,6 +355,17 @@ try {
     }
     fs.rmSync(gi)
   }
+  // asked several times at once (the side panel and a tab both load): each line is added once
+  {
+    const fr = path.join(W, 'ignore-at-once')
+    g(W, 'init', '-q', fr)
+    const at = fr
+    await Promise.all([...Array(6)].flatMap(() => [handlers['repo.ignoreGraphFiles']({ repo: at }), handlers.git({ repo: at, op: 'ignore', args: { pattern: 'dist/' } })]))
+    const count = (f, l) => fs.readFileSync(path.join(fr, f), 'utf8').split(/\r?\n/).filter((x) => x === l).length
+    const n = { gitgraph: count('.git/info/exclude', '*.gitgraph'), dist: count('.gitignore', 'dist/') }
+    ok(n.gitgraph === 1 && n.dist === 1, 'ignoreGraphFiles and ignore called at once: each line once', JSON.stringify(n))
+    fs.rmSync(fr, { recursive: true, force: true })
+  }
   // worktree remove: force without forceBranch keeps unmerged branch
   const wt = path.join(W, 'wt')
   g(repo, 'worktree', 'add', '-b', 'wtb', wt)

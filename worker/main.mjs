@@ -1812,10 +1812,6 @@ const TAB_FILE = 'Git.control'
 const OLD_TAB_FILES = ['.orca-git-graph.gitgraph', 'Git.Control']
 
 /**
- * Keep Git Control tab files (this one and the "untitled.gitgraph" the + menu creates) out of
- * `git status` in every worktree of the repo, through .git/info/exclude: never committed or shared.
- */
-/**
  * A text file's contents, '' when there is no such file. Any other failure (no permission, a OneDrive file that is
  * locked or online only, an SSH read that failed) is an error that names the file: read as empty and written back,
  * it would replace everything the file had.
@@ -1829,12 +1825,19 @@ export async function readOrNone(file) {
   }
 }
 
+/**
+ * Keep Git Control tab files (this one and the "untitled.gitgraph" the + menu creates) out of
+ * `git status` in every worktree of the repo, through .git/info/exclude: never committed or shared.
+ */
 async function ignoreGraphFiles(repo, { top } = {}) {
   // the top's Git.control is hidden only while it is ours (or not there): a project's own stays in git status
   top ??= (await tabFileOwner((await paths(repo)).toplevel, TAB_FILE, true).catch(() => 'theirs')) !== 'theirs'
   const common = await commonDir(repo)
   const P = hpath()
   const exclude = P.join(common, 'info', 'exclude')
+  // one at a time per file: the side panel and a tab both ask when they load, and two appends that each read
+  // "not there yet" would add the block twice
+  return inFolder(hostKey(exclude), async () => {
   const was = await readOrNone(exclude)
   let cur = was
   // only the one at the top: "Git.control" alone (before 0.28.2) also hid a project's own in any folder
@@ -1848,6 +1851,7 @@ async function ignoreGraphFiles(repo, { top } = {}) {
   // only lines added: appended, so the lines there are never rewritten; else replaced whole, never cut short
   if (next.startsWith(was)) await fsx.append(exclude, next.slice(was.length))
   else await fsx.replace(exclude, next)
+  })
 }
 
 /**
@@ -6704,10 +6708,13 @@ const ops = {
     if (!line) throw new GitError('pattern is required')
     if (/[\r\n]/.test(line)) throw new GitError('one pattern per line, please')
     const file = hpath().join((await paths(r)).toplevel, '.gitignore')
-    const cur = await readOrNone(file)
-    // appended, never rewritten: a write cut off part way leaves every line that was there
-    if (!cur.split(/\r?\n/).includes(line)) await fsx.append(file, (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
-    return ''
+    // one at a time per file, so two quick calls never both append the same line
+    return inFolder(hostKey(file), async () => {
+      const cur = await readOrNone(file)
+      // appended, never rewritten: a write cut off part way leaves every line that was there
+      if (!cur.split(/\r?\n/).includes(line)) await fsx.append(file, (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
+      return ''
+    })
   },
 
   blame: async (r, a) => {

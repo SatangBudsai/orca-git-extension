@@ -793,6 +793,17 @@ try {
     fs.rmSync(drop + '.log', { force: true }) // the drop checks further down count their own
   }
 
+  // asked several times at once (the side panel and a tab both load): each line is added once
+  {
+    const fr = path.join(W, 'ignore-at-once')
+    g(W, 'init', '-q', fr)
+    const at = loc(fr)
+    await Promise.all([...Array(6)].flatMap(() => [handlers['repo.ignoreGraphFiles']({ repo: at }), handlers.git({ repo: at, op: 'ignore', args: { pattern: 'dist/' } })]))
+    const count = (f, l) => fs.readFileSync(path.join(fr, f), 'utf8').split(/\r?\n/).filter((x) => x === l).length
+    const n = { gitgraph: count('.git/info/exclude', '*.gitgraph'), dist: count('.gitignore', 'dist/') }
+    ok(n.gitgraph === 1 && n.dist === 1, 'ignoreGraphFiles and ignore called at once on the host: each line once', JSON.stringify(n))
+    fs.rmSync(fr, { recursive: true, force: true })
+  }
   // repo.check gives a locator back
   const chk = await handlers['repo.check']({ path: R })
   ok(chk.ok && chk.toplevel === R, 'repo.check answers with a locator', JSON.stringify(chk))
