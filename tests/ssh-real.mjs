@@ -44,7 +44,6 @@ const port = await new Promise((resolve) => {
   })
 })
 const user = os.userInfo().username
-const sshdLog = path.join(W, 'sshd.log')
 const pidFile = path.join(W, 'sshd.pid')
 fs.writeFileSync(
   path.join(W, 'sshd_config'),
@@ -64,10 +63,13 @@ fs.writeFileSync(
     ''
   ].join('\n')
 )
-const sshdArgs = ['-D', '-e', '-f', path.join(W, 'sshd_config'), '-E', sshdLog]
+const sshdArgs = ['-D', '-e', '-f', path.join(W, 'sshd_config')]
 const check = spawnSync(SSHD, ['-t', ...sshdArgs.slice(2, 4)], { encoding: 'utf8' })
 if (check.status !== 0) skip(`sshd -t refused the config: ${check.stderr}`)
-const daemon = spawn(SSHD, sshdArgs, { stdio: 'ignore', windowsHide: true })
+// its log on stderr (-e): a log file is locked while sshd runs, on Windows
+const daemon = spawn(SSHD, sshdArgs, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+let sshdLog = ''
+daemon.stderr.on('data', (d) => (sshdLog += d))
 const daemonEnd = new Promise((r) => daemon.once('exit', r))
 
 // the client: its own config, known hosts and key, and a HOME of its own
@@ -116,7 +118,7 @@ let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
 const text = (r) => r.out?.toString('utf8') ?? ''
 const read = (cmd, opts) => remote('box', cmd, { again: true, timeout: 60_000, ...opts })
-const logins = () => (fs.existsSync(sshdLog) ? fs.readFileSync(sshdLog, 'utf8').split('\n').filter((l) => /Accepted publickey/.test(l)).length : 0)
+const logins = () => sshdLog.split('\n').filter((l) => /Accepted publickey/.test(l)).length
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // processes: [pid, parent pid, command line]
@@ -149,7 +151,7 @@ try {
   const first = await read('printf hello').catch((e) => e)
   ok(text(first) === 'hello' && first.code === 0, 'a read through a real sshd answers', first.message || JSON.stringify([first.code, text(first), first.err]))
   if (first.message || first.code !== 0) {
-    console.log(fs.existsSync(sshdLog) ? fs.readFileSync(sshdLog, 'utf8').slice(-4000) : 'no sshd log')
+    console.log(sshdLog.slice(-4000))
     throw new Error('no read came through: the rest would say nothing new')
   }
 
@@ -190,7 +192,8 @@ try {
       remote('box', 'sleep 3', { again: true })
       setTimeout(() => process.stdout.write('ready\\n'), 500)
       ${how === 'exit' ? 'setTimeout(() => process.exit(0), 900)' : 'setInterval(() => {}, 1000)'}`
-    const kids = sessions().map(([p]) => p)
+    const kids = sessions().map(([p]) => p) // this test's own shells stay open
+    const mine = ourClients().map(([p]) => p)
     const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] })
     await new Promise((r) => child.stdout.once('data', r))
     const opened = sessions().filter(([p]) => !kids.includes(p)).length
@@ -198,7 +201,7 @@ try {
     await new Promise((r) => child.once('exit', r))
     let left
     for (const end = Date.now() + 15_000; Date.now() < end; await sleep(300)) {
-      left = { clients: ourClients().filter(([p]) => p !== process.pid).length, sessions: sessions().filter(([p]) => !kids.includes(p)).length }
+      left = { clients: ourClients().filter(([p]) => !mine.includes(p)).length, sessions: sessions().filter(([p]) => !kids.includes(p)).length }
       if (!left.clients && !left.sessions) break
     }
     ok(opened >= 3 && !left.clients && !left.sessions, `the worker ${how === 'exit' ? 'ends' : 'is killed'} with ${opened} shells open, one busy: no ssh left here, no session on the server`, JSON.stringify(left))
@@ -210,7 +213,7 @@ try {
   if (WIN) spawnSync('taskkill', ['/pid', String(daemon.pid), '/T', '/F'])
   else daemon.kill()
   await Promise.race([daemonEnd, sleep(3000)])
-  if (fails && fs.existsSync(sshdLog)) console.log('--- sshd log (end) ---\n' + fs.readFileSync(sshdLog, 'utf8').slice(-3000))
+  if (fails) console.log('--- sshd log (end) ---\n' + sshdLog.slice(-3000))
   fs.rmSync(W, { recursive: true, force: true, maxRetries: 5 })
 }
 console.log(fails ? `${fails} failed` : 'all passed')
