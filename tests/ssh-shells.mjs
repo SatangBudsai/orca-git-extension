@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawn, spawnSync } from 'node:child_process'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const W = fs.mkdtempSync(path.join(os.tmpdir(), 'gitx-shells-'))
@@ -14,6 +15,11 @@ process.env.FAKE_SSH_CMDS = log
 process.env.FAKE_SSH_HOME = W
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_SHELLS = '1'
+process.env.GIT_CONTROL_SSH_QUIET_MS = '1500' // a shell quiet this long must answer at once (20 s in use)
+const broken = path.join(W, 'broken') // shells started before the time in it: the line is gone (see fake-ssh.mjs)
+const silent = path.join(W, 'silent') // the same, for a line that died without a word
+process.env.FAKE_SSH_BROKEN = broken
+process.env.FAKE_SSH_SILENT = silent
 const { remote } = await import('../worker/hosts.mjs')
 
 let fails = 0
@@ -21,7 +27,7 @@ const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} 
 const logins = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean)
 const shells = () => logins().filter((l) => l.endsWith(' sh')).length
 const read = (cmd, opts) => remote('box', cmd, { again: true, ...opts })
-const text = (r) => r.out.toString('utf8')
+const text = (r) => r.out?.toString('utf8') ?? '' // a read that failed (an Error) has none
 
 try {
   const many = await Promise.all(Array.from({ length: 60 }, (_, i) => read(`printf 'n${i}'; printf 'e${i}' >&2; exit ${i % 5}`)))
@@ -80,6 +86,110 @@ try {
     ok(text(again) === 'back' && again.code === 0, 'a read whose shell died is sent again and answers', JSON.stringify([again.code, text(again)]))
     const dead = await read(drop).catch((e) => e)
     ok(/The connection to box dropped/.test(dead.message), 'one that drops twice says so', dead.message)
+  }
+
+  // a network change: every idle shell of the server is dead, and the first word sent to one says so (255).
+  // The read is sent again in a new shell, never in the next idle one, as dead as the first
+  await Promise.all([1, 2, 3].map(() => read('sleep 0.3')))
+  const opened = shells()
+  fs.writeFileSync(broken, String(Date.now() + 1))
+  const afterDrop = await read('printf back').catch((e) => e)
+  ok(text(afterDrop) === 'back' && afterDrop.code === 0, 'a drop that takes all shells at once: the read is sent again in a new shell', afterDrop.message || JSON.stringify([afterDrop.code, text(afterDrop)]))
+  ok(shells() === opened + 1, 'and only one new shell is opened for it', `${opened} -> ${shells()}`)
+  ok(text(await read('printf on')) === 'on', 'the next read answers too')
+
+  // a line that died without a word (the computer slept, the VPN went away): nothing comes back, the shell
+  // process stays. A shell quiet for a while must answer at once, or the read goes to a new one
+  await Promise.all([1, 2].map(() => read('sleep 0.2')))
+  fs.writeFileSync(silent, String(Date.now() + 1))
+  await new Promise((r) => setTimeout(r, Number(process.env.GIT_CONTROL_SSH_QUIET_MS) + 300))
+  const t2 = Date.now()
+  const woke = await read('printf awake').catch((e) => e)
+  const took = Date.now() - t2
+  ok(text(woke) === 'awake' && took < 9000, 'a shell on a line that died without a word: a new one answers within seconds, not at the time limit', `${took} ms ${woke.message || text(woke)}`)
+  const t3 = Date.now()
+  ok(text(await read('printf again')) === 'again' && Date.now() - t3 < 2000, 'and the next read does not wait for the other dead shell', `${Date.now() - t3} ms`)
+  // in use, a shell pays nothing: a slow command is not taken for a dead line
+  ok(text(await read('sleep 6; printf slow')) === 'slow', 'a command slower than the answer wait still answers')
+
+  // a server where `ssh host sh` gives no shell (a forced command, no sh): reads log in each, as before
+  process.env.FAKE_SSH_NO_SH = '1'
+  const nosh = await remote('nosh-box', 'printf plain', { again: true }).catch((e) => e)
+  delete process.env.FAKE_SSH_NO_SH
+  ok(text(nosh) === 'plain' && nosh.code === 0, 'no shell on the server: the read logs in on its own and answers', nosh.message || JSON.stringify([nosh.code, text(nosh), nosh.err]))
+  // one whose shell never answers its first command: the usual time-out, then logins as before, not a wait per shell
+  fs.writeFileSync(silent, String(Date.now() + 3_600_000))
+  const t4 = Date.now()
+  const mute = await remote('mute-box', 'printf x', { again: true, timeout: 1500, what: 'git status' }).catch((e) => e)
+  fs.writeFileSync(silent, '0')
+  ok(mute.killedFor === 'git status timed out after 2 s' && Date.now() - t4 < 6000, 'a shell that never answers: the read times out with the usual message', mute.message || JSON.stringify(mute.killedFor))
+  const before2 = shells()
+  const plainAfter = await remote('mute-box', 'printf y', { again: true, timeout: 5000 })
+  ok(text(plainAfter) === 'y' && shells() === before2, 'and the next reads there log in each, as before', `${text(plainAfter)} ${shells() - before2}`)
+
+  // a cold start on a far server: six slow reads at once, whose clock includes opening the shell, all answer
+  process.env.FAKE_SSH_LOGIN_MS = '1000'
+  const t5 = Date.now()
+  const cold = await Promise.all(Array.from({ length: 6 }, (_, i) => remote('far-box', `sleep 1; printf ${i}`, { again: true, timeout: 4000 })))
+  delete process.env.FAKE_SSH_LOGIN_MS
+  ok(cold.every((r, i) => text(r) === String(i) && !r.killedFor), 'six slow reads at once on a cold start, 1 s logins: none times out', `${Date.now() - t5} ms ${JSON.stringify(cold.map((r) => r.killedFor || text(r)))}`)
+
+  // big output: 60 MB (a file read allows 64 MB), not slowed down by looking for the mark
+  const t6 = Date.now()
+  const huge = await read('head -c 62914560 /dev/zero', { maxBytes: 64 * 1024 * 1024, timeout: 60_000 })
+  const hugeMs = Date.now() - t6
+  ok(huge.out.length === 62914560 && huge.code === 0 && hugeMs < 20_000, `a 60 MB read comes whole (${hugeMs} ms)`, `${huge.out.length} ${huge.code} ${huge.killedFor}`)
+
+  // the shells of a server whose login shell is dash or busybox ash (POSIX only): the script sent still works
+  for (const [name, bin] of [['dash', 'dash'], ['busybox ash', 'busybox']]) {
+    const found = process.platform !== 'win32' && spawnSync('sh', ['-c', `command -v ${bin}`]).status === 0
+    if (!found) {
+      console.log(`SKIP ${name}: not on this computer`)
+      continue
+    }
+    process.env.FAKE_LOGIN_SHELL = bin === 'busybox' ? path.join(W, 'ash') : bin
+    if (bin === 'busybox') fs.writeFileSync(process.env.FAKE_LOGIN_SHELL, '#!/bin/sh\nexec busybox ash "$@"\n', { mode: 0o755 })
+    const r = await Promise.all([0, 1, 2].map((i) => remote(`${bin}-box`, `printf '${i}'; printf 'e' >&2; exit ${i}`, { again: true })))
+    delete process.env.FAKE_LOGIN_SHELL
+    ok(r.every((x, i) => text(x) === String(i) && x.err === 'e' && x.code === i) && logins().some((l) => l === `${bin}-box sh`), `a server whose shell is ${name}: reads answer through its shells`, JSON.stringify(r.map((x) => [x.code, text(x), x.err])))
+  }
+
+  // nothing stays on the computer when the worker ends, normally or by a hard kill
+  for (const how of ['exit', 'kill']) {
+    const pids = path.join(W, `pids-${how}`)
+    fs.writeFileSync(pids, '')
+    const code = `const { remote } = await import(${JSON.stringify(new URL('../worker/hosts.mjs', import.meta.url).href)})
+      await Promise.all([1, 2, 3].map(() => remote('box', 'sleep 0.2', { again: true })))
+      remote('box', 'sleep 3', { again: true })
+      setTimeout(() => process.stdout.write('ready\\n'), 300)
+      ${how === 'exit' ? "setTimeout(() => process.exit(0), 600)" : 'setInterval(() => {}, 1000)'}`
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, FAKE_SSH_PIDS: pids }, stdio: ['ignore', 'pipe', 'inherit'] })
+    await new Promise((r) => child.stdout.once('data', r))
+    if (how === 'kill') child.kill('SIGKILL')
+    await new Promise((r) => child.once('exit', r))
+    const listed = fs.readFileSync(pids, 'utf8').split(/\s+/).filter(Boolean).map(Number)
+    const alive = (p) => {
+      try {
+        return process.kill(p, 0), true
+      } catch (e) {
+        return e.code === 'EPERM'
+      }
+    }
+    const sshPids = listed.filter((_, k) => k % 2 === 0)
+    const until = Date.now() + (how === 'exit' ? 3000 : 10_000)
+    while (Date.now() < until && listed.some(alive)) await new Promise((r) => setTimeout(r, 200))
+    ok(sshPids.length === 3 && !listed.some(alive), `${how === 'exit' ? 'the worker ends' : 'the worker is killed'} with 3 shells open, one busy: no ssh (nor its shell) is left`, `${sshPids.length} shells, alive: ${listed.filter(alive).join(' ')}`)
+  }
+
+  // macOS and Linux desktops share one connection (ControlMaster) as before: no shell is opened there
+  if (process.platform !== 'win32') {
+    fs.writeFileSync(log, '')
+    const code = `const { remote } = await import(${JSON.stringify(new URL('../worker/hosts.mjs', import.meta.url).href)})
+      for (let i = 0; i < 3; i++) await remote('mux-box', 'true', { again: true })`
+    const env = { ...process.env, HOME: W } // its ControlPath goes under this home, never the real ~/.ssh
+    delete env.GIT_CONTROL_SSH_SHELLS
+    spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, stdio: 'inherit' })
+    ok(shells() === 0 && logins().filter((l) => /^mux-box (true|env PATH=.* sh -c 'true')$/.test(l)).length === 3, 'macOS and Linux: each read goes through ssh as before, no shell kept open', logins().join(' | '))
   }
 
   // what changes something there, or has input, is never put in a shared shell

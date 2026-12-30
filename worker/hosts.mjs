@@ -649,25 +649,63 @@ function loginPath(dest) {
 const SHELL_IDLE = 5 * 60_000 // as long as ControlPersist keeps a shared connection
 const END_MAX = 80 // the longest end mark, in bytes
 const idleShells = new Map() // dest -> the open shells with nothing to do, the last used at the end
+const allShells = new Set() // every open shell, busy or idle: ended with the worker
+// A shell that said nothing for this long may sit on a line that died without a word (the computer slept, a VPN
+// went away): its next command must be acknowledged within ANSWER_IN, or the shells of that server are closed and
+// the read goes to a new one. 20 s is ServerAliveInterval: a shell used more recently heard from the server since.
+// The acknowledgement comes before the command runs, so a slow command is never taken for a dead line, and a
+// shell in use pays nothing.
+const QUIET = Number(process.env.GIT_CONTROL_SSH_QUIET_MS) || 20_000 // GIT_CONTROL_SSH_QUIET_MS: for tests
+const ANSWER_IN = 5000 // one round trip, with room for a slow link
+// A server where `ssh <host> sh` gives no working shell (a forced command, no sh): its reads log in each, as
+// before, for a while
+const NO_SHELLS_FOR = 30 * 60_000
+const noShells = new Map() // dest -> until when
 
+let endingShells = false
+function endShellsWithWorker() {
+  if (endingShells) return
+  endingShells = true
+  // the worker ends: nothing it started stays (also a shell whose command still runs on the server)
+  process.on('exit', () => {
+    for (const s of allShells)
+      try {
+        s.child.kill()
+      } catch {}
+  })
+}
 function closeShell(s) {
+  s.closing = true
+  allShells.delete(s)
   clearTimeout(s.timer)
   const idle = idleShells.get(s.dest) || []
   if (idle.includes(s)) idle.splice(idle.indexOf(s), 1)
   stopProgram(s.child)
   release(s.child) // what it left running there may hold the pipes open
 }
+/** The line to `dest` dropped: its other idle shells went with it (a network change takes them all). */
+function dropShells(dest) {
+  for (const s of [...(idleShells.get(dest) || [])]) closeShell(s)
+}
 /** An idle shell does not keep the worker running. */
 const holdShell = (s, on) => [s.child, s.child.stdin, s.child.stdout, s.child.stderr].forEach((h) => (on ? h.ref?.() : h.unref?.()))
 
 function openShell(dest) {
-  const child = spawnProgram(SSH_BIN, [...sshBaseArgs(), dest, 'sh'], { windowsHide: true, env: baseEnv() })
-  const s = { dest, child, id: randomBytes(16).toString('hex'), count: 0, run: null }
+  // a group of its own (Linux, macOS): stopped with the worker on SIGTERM, SIGINT and SIGHUP too (spawnProgram)
+  const child = spawnProgram(SSH_BIN, [...sshBaseArgs(), dest, 'sh'], { windowsHide: true, env: baseEnv(), group: true })
+  const s = { dest, child, id: randomBytes(16).toString('hex'), count: 0, run: null, answered: false }
+  endShellsWithWorker()
+  allShells.add(s)
   child.stdout.on('data', (d) => s.run?.out(d))
   child.stderr.on('data', (d) => s.run?.err(d))
   child.stdin.on('error', () => {}) // the line may be gone; `close` says so
   child.on('error', (e) => s.run?.gone(e))
-  child.on('close', () => (closeShell(s), s.run?.gone()))
+  child.on('close', (code) => {
+    // one that ended by itself, not closed by us: the line dropped, and took the other idle shells too
+    if (!s.closing && code === 255) dropShells(dest)
+    closeShell(s)
+    s.run?.gone(null, code)
+  })
   child.stdin.write('exec 5>&1 6>&2\n') // the shell's own output, for the commands' (see inShell)
   return s
 }
@@ -706,6 +744,12 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
     return Promise.resolve({ code: null, out: Buffer.alloc(0), err: '', killedFor: null, capped: false, spawnError: e })
   }
   const mark = `${s.id}-${++s.count}:`
+  const fresh = !s.answered
+  const quiet = s.idleAt != null && Date.now() - s.idleAt > QUIET
+  // the shell says it got the command before running it: what comes before that on a new shell (a profile
+  // that prints) is not the command's output
+  const ack = Buffer.from(`${mark}+`)
+  let pre = Buffer.alloc(0) // null once the shell said it got the command
   return new Promise((resolve) => {
     // one stream up to its mark: `end` is the exit code once the mark came
     const until = () => {
@@ -741,6 +785,7 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
       if (!s.run) return
       s.run = null
       clearTimeout(timer)
+      clearTimeout(silence)
       signal?.removeEventListener('abort', onAbort)
       if (reuse) keepShell(s)
       else closeShell(s)
@@ -748,7 +793,13 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
     }
     const stop = (why) => finish({ killedFor: why }, false)
     const tooLarge = (reuse) => finish(keepFirst ? { out: out.bytes().subarray(0, maxBytes), capped: true } : { killedFor: `${what} output too large` }, reuse)
-    const timer = setTimeout(() => stop(`${what} timed out after ${Math.round(timeout / 1000)} s`), timeout)
+    const timer = setTimeout(() => {
+      // a new shell that never answered: this server gets a login per read again, not one wait per shell
+      if (fresh && pre) noShells.set(dest, Date.now() + NO_SHELLS_FOR)
+      stop(`${what} timed out after ${Math.round(timeout / 1000)} s`)
+    }, timeout)
+    // quiet for a while and no answer now: a line that died without a word. Read again in a new shell
+    const silence = quiet && setTimeout(() => (dropShells(dest), finish({ code: 255, err: 'no answer' }, false)), ANSWER_IN)
     const onAbort = () => stop(`${what} was cancelled`)
     const done = () => {
       if (out.end === null || err.end === null) return
@@ -757,17 +808,32 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
     }
     s.run = {
       out(d) {
+        if (pre) {
+          pre = pre.length ? Buffer.concat([pre, d]) : d
+          const at = pre.indexOf(ack)
+          if (at < 0) return void (pre.length > 65536 && (pre = pre.subarray(-ack.length)))
+          clearTimeout(silence)
+          s.answered = true
+          d = pre.subarray(at + ack.length)
+          pre = null
+          if (!d.length) return
+        }
         out.add(d)
         if (out.end === null && out.sure() > maxBytes) tooLarge(false)
         else done()
       },
       err: (d) => (err.add(d), done()),
-      gone: (e) => finish(e ? { spawnError: e } : { code: 255 }, false)
+      gone: (e, code) => {
+        // a new shell that ended before its first answer, but not as a dropped line does (255): no shell there
+        // (a forced command, no sh). This read and the next ones log in each, as before
+        if (!e && fresh && pre && code != null && code !== 255) return noShells.set(dest, Date.now() + NO_SHELLS_FOR), finish({ fallback: true }, false)
+        finish(e ? { spawnError: e } : { code: 255 }, false)
+      }
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     // 5 and 6 are the shell's own output and errors, 3 brings the exit code; the command itself gets none of them
     const piped = `{ { { sh -c ${shq(cmd)} </dev/null 3>&- 5>&- 6>&-; echo $? >&3; } | cat >&5; } 2>&1 | cat >&6; } 3>&1`
-    s.child.stdin.write(`c=$(${piped}); printf %s "${mark}$c."; printf %s "${mark}$c." >&2\n`)
+    s.child.stdin.write(`printf %s '${mark}+'; c=$(${piped}); printf %s "${mark}$c."; printf %s "${mark}$c." >&2\n`)
   })
 }
 
@@ -789,7 +855,9 @@ export async function remote(host, cmd, opts = {}) {
     try {
       if (signal?.aborted) throw cancelled()
       const there = lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd
-      const r = again && rest.input == null && keepsShells() ? await inShell(dest, there, { ...rest, signal }) : await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
+      const shell = again && rest.input == null && keepsShells() && !(noShells.get(dest) > Date.now())
+      let r = shell ? await inShell(dest, there, { ...rest, signal }) : null
+      if (!r || r.fallback) r = await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
       if (r.code === 255 && !r.killedFor && !r.capped) {
         // the connection this command used dropped: opened again next time. Only that one: another command may
         // have opened a new one already, and a host that refused keeps its pause
