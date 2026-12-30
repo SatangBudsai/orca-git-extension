@@ -1527,14 +1527,16 @@ async function refuseFolders(r, lists, verb) {
   }
   const holds = (n) => indexed.some((f) => f.startsWith(n + '/'))
   folders = [...new Set([...folders, ...named.flat().filter(holds)])]
+  let subs = []
   if (folders.length) {
     const gitlinks = (out) => out.split('\0').filter((e) => e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1))
-    const subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
+    subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
     // unstaging a submodule's staged removal brings back the one HEAD holds, unless files are staged in its place
     if (verb === 'unstaged') subs.push(...gitlinks(await git(r, ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', ...folders], { okCodes: [0, 128] })).filter((n) => !holds(n)))
     folders = folders.filter((n) => !subs.includes(n))
   }
   if (folders.length) throw new GitError(`${folders[0]} is a folder now; nothing was ${verb}`)
+  return subs // the names that are submodules
 }
 
 async function commitFileDiff(repo, { hash, file }) {
@@ -2086,9 +2088,13 @@ async function safeTabDir(top, file, { kind, inRepo }) {
   if (inRepo) {
     const want = [TAB_DIR + '/', P.relative(top, file).split(P.sep).join('/')]
     const allIgnored = async () => {
-      // -z: names as they are, never quoted
-      const said = (await git(top, ['check-ignore', '--stdin', '-z'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
-      return want.every((p) => said.includes(p))
+      // -z: names as they are, never quoted. -v -n: each name with the pattern that decides it (source, line,
+      // pattern, name), as git 2.25 (seen in the old-git job) also lists a name that a ! pattern takes
+      // back in, without -v
+      const said = (await git(top, ['check-ignore', '--stdin', '-z', '-v', '-n'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
+      const ignored = new Set()
+      for (let i = 0; i + 3 < said.length; i += 4) if (said[i] && !said[i + 2].startsWith('!')) ignored.add(said[i + 3])
+      return want.every((p) => ignored.has(p))
     }
     const [tracked, ignored] = await Promise.all([tabFolderTracked(top), allIgnored()])
     if (tracked) throw tabFolderError('the repository tracks files in it')
@@ -6431,11 +6437,13 @@ const ops = {
   stageAll: (r) => git(r, ['add', '-A']),
   unstage: async (r, a) => {
     const names = files(a.files)
-    if (a.single) await refuseFolders(r, [names], 'unstaged')
+    const subs = a.single ? await refuseFolders(r, [names], 'unstaged') : []
     const hasHead = await git(r, ['rev-parse', '--verify', '-q', 'HEAD'], { okCodes: [0, 1] })
-    // one file: never the files HEAD or the index keeps under a folder of the same name
+    // one file: never the files HEAD or the index keeps under a folder of the same name. A submodule has no
+    // files of its own there (refuseFolders said so), and git 2.25 (seen in the old-git job) restores none next
+    // to an exclude pathspec, so it is named alone.
     const lit = a.single ? [] : ['--literal-pathspecs']
-    const specs = a.single ? names.flatMap(onePath) : names
+    const specs = a.single ? names.flatMap((n) => (subs.includes(n) ? [`:(literal)${n}`] : onePath(n))) : names
     return hasHead.trim()
       ? git(r, [...lit, 'reset', '-q', '--', ...specs]) // restore --staged refuses f.txt with f.txt/new.txt in one list
       : git(r, [...lit, 'rm', '--cached', '-r', '-q', '--', ...specs])
