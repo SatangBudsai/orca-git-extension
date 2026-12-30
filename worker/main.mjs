@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
 import path from 'node:path'
 import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
+import { say, tr, trSaid, setLang, langTag, opInProgress } from './texts.mjs'
 
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
 const BASE_ENV = baseEnv()
@@ -245,15 +246,15 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     // everyday reads (status, log, refs…) would bury the commands people ran; keep the ones that change things
     if (!QUIET_GIT.has(sub)) logCmd(args, r.code, Date.now() - t0, host)
     // ENOENT is also a folder that is gone (a worktree or clone removed from another window): said as git says it
-    if (r.spawnError?.code === 'ENOENT' && cwd && !existsSync(cwd)) throw new GitError(`fatal: cannot change to '${cwd}': No such file or directory`)
+    if (r.spawnError?.code === 'ENOENT' && cwd && !existsSync(cwd)) throw new GitError(say('fatal: cannot change to \'{cwd}\': No such file or directory', { cwd }))
     if (r.spawnError) throw new GitError(r.spawnError.code === 'ENOENT' ? 'git was not found on PATH' : r.spawnError.message)
     if (r.killedFor) throw new GitError(r.killedFor)
     // upTo (a diff only shown, never applied): what came before the limit, to its last whole line
     if (r.capped) return trunc(new StringDecoder('utf8').write(r.out), Infinity, true) // the decoder holds back a character cut in two
-    if (host && r.code === 127 && !r.out.length) throw new GitError(`git was not found on ${host} (${r.err || 'command not found'})`)
+    if (host && r.code === 127 && !r.out.length) throw new GitError(say('git was not found on {host} ({error})', { host, error: r.err || 'command not found' }))
     if (okCodes.includes(r.code)) return raw ? r.out : r.out.toString('utf8')
     const stdout = r.out.toString('utf8')
-    throw new GitError(r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
+    throw new GitError(r.err || stdout.trim() || say('git {command} failed (exit {code})', { command: sub, code: r.code }))
   })
 }
 
@@ -263,18 +264,18 @@ let localGits = 0
 const net = { timeout: NET_TIMEOUT }
 const req = (v, name) => {
   const s = typeof v === 'string' ? v.trim() : ''
-  if (!s) throw new GitError(`${name} is required`)
-  if (s.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
+  if (!s) throw new GitError(say('{name} is required', { name }))
+  if (s.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name }))
   return s
 }
 /** A repository or folder path, checked like req but kept exactly: a folder name may end in a space. */
 const reqPath = (v, name) => {
-  if (typeof v !== 'string' || !v.trim()) throw new GitError(`${name} is required`)
-  if (v.startsWith('-')) throw new GitError(`${name} may not start with "-"`)
+  if (typeof v !== 'string' || !v.trim()) throw new GitError(say('{name} is required', { name }))
+  if (v.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name }))
   return v
 }
 const files = (list) => {
-  if (!Array.isArray(list) || !list.length) throw new GitError('no files given')
+  if (!Array.isArray(list) || !list.length) throw new GitError(say('no files given'))
   return list.map(String)
 }
 /**
@@ -368,7 +369,7 @@ const norm = (p, base) => {
 
 let wsCache = null
 // Preserve the last good rows on failure, but never cache the failure as a fresh scan.
-const WORKSPACES_UNAVAILABLE = "Orca's workspace list is unavailable. Try again."
+const WORKSPACES_UNAVAILABLE = say('Orca\'s workspace list is unavailable. Try again.')
 let lastWorkspaceList = []
 function listWorkspaces(orca) {
   if (wsCache && (!wsCache.list || Date.now() - wsCache.at < 10000)) return wsCache.pending
@@ -698,7 +699,7 @@ async function serverConfig() {
 }
 const cleanRoots = (roots) => {
   const list = (Array.isArray(roots) ? roots : String(roots || '').split(/[;\n]+/)).map((r) => String(r).trim()).filter(Boolean)
-  for (const r of list) if (!/^(~(\/|$)|\/)/.test(r)) throw new GitError(`"${r}" is not a folder on the server: start it with / or ~`)
+  for (const r of list) if (!/^(~(\/|$)|\/)/.test(r)) throw new GitError(say('"{folder}" is not a folder on the server: start it with / or ~', { folder: r }))
   return list.length ? [...new Set(list)].slice(0, 20) : DEFAULT_ROOTS
 }
 
@@ -825,9 +826,9 @@ function sshAliasChoices() {
 async function serverAdd({ dest, roots }) {
   const d = sshDestination(String(dest || '').trim()) // validates
   const targets = await sshTargets()
-  if (targets.some((t) => t.id === d || t.name.toLowerCase() === d.toLowerCase())) throw new GitError(`${d} is already a server (from Orca)`)
+  if (targets.some((t) => t.id === d || t.name.toLowerCase() === d.toLowerCase())) throw new GitError(say('{server} is already a server (from Orca)', { server: d }))
   const r = await onHost(d, () => remote(d, 'git --version', { again: true }))
-  if (r.code !== 0) throw new GitError(`${d} answers over ssh, but git is not installed there (${r.err || `exit ${r.code}`})`)
+  if (r.code !== 0) throw new GitError(say('{server} answers over ssh, but git is not installed there ({error})', { server: d, error: r.err || `exit ${r.code}` }))
   await serverUpdate(d, { add: true, roots: roots ?? DEFAULT_ROOTS })
   const server = (await serverList()).find((x) => x.id === d)
   const scan = await scanServer(server, { force: true })
@@ -989,7 +990,7 @@ async function diff(repo, { file, staged, untracked, context = 3 }) {
 }
 /** One path's state, for a detached diff that stays current: asked of git for that path only (no 3,000-file cap). */
 async function fileStatus(repo, { file }) {
-  if (typeof file !== 'string' || !file) throw new GitError('file is required')
+  if (typeof file !== 'string' || !file) throw new GitError(say('file is required'))
   // the name exactly as given, as a literal path (no globs; a leading dash is safe after --)
   const out = await git(repo, ['--literal-pathspecs', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', file])
   // a path can have two records: a staged deletion and an untracked file put back in its place
@@ -1006,16 +1007,16 @@ const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', g
 async function fileImage(repo, { ref = '', file }) {
   const f = String(file || '')
   const type = IMAGE_TYPES[f.split('.').pop().toLowerCase()]
-  if (!type) throw new GitError('not an image')
+  if (!type) throw new GitError(say('not an image'))
   let buf
   if (ref === '') {
     buf = await fsx.read(await workPath(repo, f))
   } else {
     const r = String(ref)
-    if (r.startsWith('-')) throw new GitError('bad revision')
+    if (r.startsWith('-')) throw new GitError(say('bad revision'))
     buf = await git(repo, ['show', r === ':' ? `:${f}` : `${r}:${f}`], { raw: true })
   }
-  if (buf.length > 3 * 1024 * 1024) throw new GitError('Image is larger than 3 MB: open it in the editor to view')
+  if (buf.length > 3 * 1024 * 1024) throw new GitError(say('Image is larger than 3 MB: open it in the editor to view'))
   return { src: `data:${type};base64,${buf.toString('base64')}`, size: buf.length }
 }
 const TEXT_MAX_BYTES = 2 * 1024 * 1024
@@ -1033,16 +1034,16 @@ function tooManyLines(buf) {
 /** A text file at a revision ('' = working tree, ':' = index, else a revision) with its content id. */
 async function fileText(repo, { ref = '', file } = {}) {
   const f = String(file || '')
-  if (!f) throw new GitError('file is required')
+  if (!f) throw new GitError(say('file is required'))
   const r = ref == null ? '' : String(ref)
-  if (r.startsWith('-')) throw new GitError('bad revision')
+  if (r.startsWith('-')) throw new GitError(say('bad revision'))
   let buf, id
   // the diff's text differs from these bytes after a clean filter or encoding (working tree) or a textconv driver (any revision)
   const attrs = await git(repo, ['check-attr', 'filter', 'working-tree-encoding', 'diff', '--', f]).catch(() => '')
   const attr = (k) => { const v = attrs.match(new RegExp(`: ${k}: (.*)$`, 'm'))?.[1]; return v && v !== 'unspecified' && v !== 'unset' ? v : '' }
   const driver = attr('diff')
   const textconv = driver && driver !== 'set' && (await git(repo, ['config', '--get', `diff.${driver}.textconv`]).catch(() => '')).trim()
-  if (textconv || (r === '' && (attr('filter') || attr('working-tree-encoding')))) throw new GitError('This file goes through a Git filter, so only its changes are shown')
+  if (textconv || (r === '' && (attr('filter') || attr('working-tree-encoding')))) throw new GitError(say('This file goes through a Git filter, so only its changes are shown'))
   if (r === '') {
     try {
       const p = await workPath(repo, f)
@@ -1477,7 +1478,7 @@ async function refuseFolders(r, lists, verb) {
     if (verb === 'unstaged') subs.push(...gitlinks(await git(r, ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', ...folders], { okCodes: [0, 128] })).filter((n) => !holds(n)))
     folders = folders.filter((n) => !subs.includes(n))
   }
-  if (folders.length) throw new GitError(`${folders[0]} is a folder now; nothing was ${verb}`)
+  if (folders.length) throw new GitError(say({ discarded: '{name} is a folder now; nothing was discarded', staged: '{name} is a folder now; nothing was staged', unstaged: '{name} is a folder now; nothing was unstaged' }[verb] || '{name} is a folder now; nothing was discarded', { name: folders[0] }))
 }
 
 async function commitFileDiff(repo, { hash, file }) {
@@ -1565,23 +1566,23 @@ async function branchRef(repo, name, remote) {
 async function push(repo, { force = false, tags = false, remote, branch, hash } = {}) {
   const st = parseStatus(await git(repo, ['status', '--porcelain=v2', '--branch', '-z']))
   const b = branch ? await plainName(repo, req(branch, 'branch')) : st.branch
-  if (!b) throw new GitError('HEAD is detached; check out a branch to push')
+  if (!b) throw new GitError(say('HEAD is detached; check out a branch to push'))
   if (remote) req(remote, 'remote')
   const args = ['push']
   if (force) args.push('--force-with-lease')
   if (tags) args.push('--follow-tags')
   if (hash) {
     // push only up to this commit: <hash>:refs/heads/<branch> on the branch's remote
-    if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new GitError('bad commit')
+    if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new GitError(say('bad commit'))
     const up = st.branch === b && st.upstream ? st.upstream.split('/')[0] : null
     const r = await defaultRemote(repo, remote || up)
-    if (!r) throw new GitError('this repository has no remote; add one in Settings → Remotes')
+    if (!r) throw new GitError(say('this repository has no remote; add one in Settings → Remotes'))
     args.push(r, `${hash}:refs/heads/${b}`)
     return git(repo, args, net)
   }
   if (!st.upstream || branch) {
     const r = await defaultRemote(repo, remote)
-    if (!r) throw new GitError('this repository has no remote; add one in Settings → Remotes')
+    if (!r) throw new GitError(say('this repository has no remote; add one in Settings → Remotes'))
     args.push('-u', r, `refs/heads/${b}`) // in full: a tag may have the same name
   } else if (remote) args.push(remote, `refs/heads/${b}`) // the remote asked for, not where a plain push would go; tracking stays
   return git(repo, args, net)
@@ -1661,7 +1662,7 @@ function configKeyOk(k) {
 
 async function configSet(repo, { scope, key, value }) {
   const k = req(key, 'key')
-  if (!configKeyOk(k)) throw new GitError(`"${k}" is not a valid config key`)
+  if (!configKeyOk(k)) throw new GitError(say('"{key}" is not a valid config key', { key: k }))
   const s = scope === 'global' ? '--global' : '--local'
   return git(scope === 'global' ? undefined : repo, ['config', s, k, String(value ?? '')])
 }
@@ -1687,7 +1688,7 @@ async function stashList(repo) {
     })
 }
 const stashRef = (r) => {
-  if (!/^stash@\{\d+\}$/.test(String(r))) throw new GitError('invalid stash ref')
+  if (!/^stash@\{\d+\}$/.test(String(r))) throw new GitError(say('invalid stash ref'))
   return r
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
@@ -1699,9 +1700,9 @@ export const testHooks = {}
 async function stashTarget(repo, a) {
   if (a.hash == null) return stashRef(a.ref)
   const hash = String(a.hash)
-  if (!/^[0-9a-f]{40,64}$/i.test(hash)) throw new GitError('invalid stash ref')
+  if (!/^[0-9a-f]{40,64}$/i.test(hash)) throw new GitError(say('invalid stash ref'))
   const list = (await git(repo, ['stash', 'list', '--format=%H'])).split('\n')
-  if (!list.includes(hash)) throw new GitError('stash not found')
+  if (!list.includes(hash)) throw new GitError(say('stash not found'))
   await testHooks.stashBetween?.()
   return hash
 }
@@ -1897,7 +1898,7 @@ async function openGraphTab(repo, { focus = true } = {}) {
   }
   // the tab reads which repository it shows from its file: a locator for one on a remote host
   await fsx.write(file, JSON.stringify({ ...desc, sig }) + '\n')
-  await openInOrca(file, top, { focus, what: 'the tab' })
+  await openInOrca(file, top, { focus, what: say('the tab') })
   return { opened: true }
 }
 
@@ -1905,10 +1906,10 @@ async function openGraphTab(repo, { focus = true } = {}) {
  * Open a file of a worktree as an Orca editor tab. On this machine through Orca's CLI (it can open in the
  * background); on a remote host through the host API, by the workspace Orca knows that folder as.
  */
-async function openInOrca(file, top, { focus = true, what = 'the file' } = {}) {
+async function openInOrca(file, top, { focus = true, what = say('the file') } = {}) {
   const host = currentHost()
   if (host) {
-    if (!ORCA?.host.has('editor.open')) throw new GitError(`This Orca version cannot open ${what} on a remote host; update Orca`)
+    if (!ORCA?.host.has('editor.open')) throw new GitError(say('This Orca version cannot open {what} on a remote host; update Orca', { what }))
     const P = path.posix
     const inside = (w) => file === w.dir || file.startsWith(w.dir.replace(/\/+$/, '') + '/')
     const { rows, scanFailed } = await listWorkspaces(ORCA)
@@ -1917,7 +1918,7 @@ async function openInOrca(file, top, { focus = true, what = 'the file' } = {}) {
       .map((w) => ({ ...w, dir: w.path }))
       .filter((w) => w.host === host && inside(w))
       .sort((a, b) => b.dir.length - a.dir.length)[0]
-    if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : `Orca has no workspace for ${top} on this host: add the folder in Orca to open ${what} there`)
+    if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : say('Orca has no workspace for {folder} on this host: add the folder in Orca to open {what} there', { folder: top, what }))
     await ORCA.host.call('editor.open', { workspaceId: ws.id, path: P.relative(ws.dir, file) })
     return
   }
@@ -1928,7 +1929,7 @@ async function openInOrca(file, top, { focus = true, what = 'the file' } = {}) {
   try {
     res = JSON.parse(r.stdout)
   } catch {}
-  if (!res?.ok) throw new GitError(res?.error?.message || r.stderr.trim() || `Orca could not open ${what}`)
+  if (!res?.ok) throw new GitError(res?.error?.message || r.stderr.trim() || say('Orca could not open {what}', { what }))
 }
 
 // ---------- detached tabs ----------
@@ -1992,7 +1993,7 @@ export const tabLabel = (label) =>
 async function tabTop({ repo, folder }) {
   return folder || (await paths(repo)).toplevel
 }
-const tabFolderError = (why) => new GitError(`The tab folder ${TAB_DIR} cannot be used: ${why}`)
+const tabFolderError = (why) => new GitError(say('The tab folder {folder} cannot be used: {why}', { folder: TAB_DIR, why }))
 
 /**
  * .git-control/ at `top`, checked before anything is written: a real folder (never a link), and in a
@@ -2001,8 +2002,8 @@ const tabFolderError = (why) => new GitError(`The tab folder ${TAB_DIR} cannot b
 async function safeTabDir(top, file, { kind, inRepo }) {
   const P = hpath()
   const dir = P.join(top, TAB_DIR)
-  if (kind === 'link') throw tabFolderError('it is a symbolic link')
-  if (kind && kind !== 'dir') throw tabFolderError('it is not a folder')
+  if (kind === 'link') throw tabFolderError(say('it is a symbolic link'))
+  if (kind && kind !== 'dir') throw tabFolderError(say('it is not a folder'))
   if (inRepo) {
     const want = [TAB_DIR + '/', P.relative(top, file).split(P.sep).join('/')]
     const allIgnored = async () => {
@@ -2011,9 +2012,9 @@ async function safeTabDir(top, file, { kind, inRepo }) {
       return want.every((p) => said.includes(p))
     }
     const [tracked, ignored] = await Promise.all([tabFolderTracked(top), allIgnored()])
-    if (tracked) throw tabFolderError('the repository tracks files in it')
+    if (tracked) throw tabFolderError(say('the repository tracks files in it'))
     // the exclude file is changed only when Git does not ignore the tabs yet (the first Detach of a repository)
-    if (!ignored && !(await ignoreGraphFiles(top), await allIgnored())) throw tabFolderError('Git does not ignore it')
+    if (!ignored && !(await ignoreGraphFiles(top), await allIgnored())) throw tabFolderError(say('Git does not ignore it'))
   }
   if (!kind) await fsx.mkdirp(dir)
   return dir
@@ -2041,7 +2042,7 @@ async function findTabFile(dir, key) {
 }
 
 async function detachTab({ repo, folder, sheet, label }) {
-  if (!sheet || typeof sheet !== 'object' || typeof sheet.kind !== 'string') throw new GitError('Nothing to detach')
+  if (!sheet || typeof sheet !== 'object' || typeof sheet.kind !== 'string') throw new GitError(say('Nothing to detach'))
   const P = hpath()
   // git's top, not the path the panel sent: a link or a sub-folder of the same repository keeps one file
   const repoTop = (await paths(repo)).toplevel
@@ -2064,7 +2065,7 @@ async function detachTab({ repo, folder, sheet, label }) {
   const same = existing && (await fsx.read(existing, 'utf8').then((t) => t === content, () => false))
   if (!same) await fsx.write(file, content) // new, changed since, or damaged: write it whole
   else await fsx.touch(file) // used again now, so the next detach's tidying keeps it
-  await openInOrca(file, top, { focus: true, what: 'the tab' })
+  await openInOrca(file, top, { focus: true, what: say('the tab') })
   // tidying after the tab is open: it never delays the tab (only files unused for days go). The folder is
   // checked again first, since it may have changed while Orca opened the tab
   inFolder(tk, async () => {
@@ -2308,7 +2309,7 @@ const MODEL_ID = /^(?!-)[A-Za-z0-9._\-/:@]{1,100}$/
 /** A model ID as asked for: '' for the agent's default; anything else must be a plain ID or it is refused. */
 function modelId(m) {
   if (m == null || m === '') return ''
-  if (typeof m !== 'string' || !MODEL_ID.test(m)) throw new GitError('A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters')
+  if (typeof m !== 'string' || !MODEL_ID.test(m)) throw new GitError(say('A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters'))
   return m
 }
 const MODEL_STABLE = { claude: ['fable', 'opus', 'sonnet', 'haiku'], codex: [], opencode: [], copilot: ['auto'] }
@@ -2401,13 +2402,13 @@ async function askAI(a, prompt, opts = {}) {
 function aiFailure(a, r) {
   const lines = r.stderr.replace(ANSI, '').split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
   // cmd.exe without such a command: "'copilot' is not recognized as …" (in the system's language)
-  if (r.code === -1) return new GitError(`${a.name} CLI (${a.bin}) was not found on PATH. Install it, or restart Orca if you installed it after Orca started.`)
+  if (r.code === -1) return new GitError(say('{agent} CLI ({bin}) was not found on PATH. Install it, or restart Orca if you installed it after Orca started.', { agent: a.name, bin: a.bin }))
   if (a.bin === 'opencode' && lines.some((l) => /Agent not found/i.test(l)))
-    return new GitError('OpenCode did not load the answer-only agent of Git Control. Update OpenCode (opencode upgrade) and try again; if it still fails, stop the OpenCode background service and try again.')
+    return new GitError(say('OpenCode did not load the answer-only agent of Git Control. Update OpenCode (opencode upgrade) and try again; if it still fails, stop the OpenCode background service and try again.'))
   const at = lines.findIndex((l) => /^\s*Error:/.test(l))
   // a chosen model the CLI refuses: say so, and that the default answers; it is never swapped for another
   if (a.model && lines.some((l) => /model/i.test(l) && /not (found|available|supported|exist|allowed|enabled|valid)|unknown|invalid|unsupported|no access|does not have access|isn't|is not|cannot|can't|denied|unavailable/i.test(l)))
-    return new GitError(`The model ${a.model} is not available for ${a.name} with this account. Choose "Agent default" under Model, or another model.\n${(at >= 0 ? lines.slice(at, at + 2) : lines.slice(-2)).join('\n')}`)
+    return new GitError(say('The model {model} is not available for {agent} with this account. Choose "Agent default" under Model, or another model.', { model: a.model, agent: a.name }) + `\n${(at >= 0 ? lines.slice(at, at + 2) : lines.slice(-2)).join('\n')}`)
   return new GitError((at >= 0 ? lines.slice(at, at + 3) : lines.slice(-3)).join('\n') || `${a.name} failed`)
 }
 
@@ -2415,12 +2416,12 @@ async function aiCommitMessage(repo, agent, { instructions = '', scope: want = '
   const a = agentOf(agent)
   let diff = want === 'all' ? '' : await git(repo, ['diff', '--cached', '--no-color', '-U2'], { upTo: true })
   let scope = 'staged changes'
-  if (want === 'staged' && !diff.trim()) throw new GitError('Nothing is staged')
+  if (want === 'staged' && !diff.trim()) throw new GitError(say('Nothing is staged'))
   if (!diff.trim()) {
     diff = await git(repo, ['diff', 'HEAD', '--no-color', '-U2'], { okCodes: [0, 128], upTo: true })
     scope = 'all uncommitted changes'
   }
-  if (!diff.trim()) throw new GitError('There are no changes to describe')
+  if (!diff.trim()) throw new GitError(say('There are no changes to describe'))
   const recent = await git(repo, ['log', '-8', '--format=%s'], { okCodes: [0, 128] }).catch(() => '')
   const prompt = [
     `Write a git commit message for the ${scope} below.`,
@@ -2445,7 +2446,7 @@ async function aiResolve(orca, repo, agent) {
   const a = agentOf(agent)
   const { rows, scanFailed } = await listWorkspaces(orca)
   const ws = rows.find((w) => isWorkspaceOf(w, repo))
-  if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : 'This repository is not an Orca workspace, so a terminal cannot be opened for it')
+  if (!ws) throw new GitError(scanFailed ? WORKSPACES_UNAVAILABLE : say('This repository is not an Orca workspace, so a terminal cannot be opened for it'))
   const state = await repoState(repo)
   const conflicted = (await git(repo, ['diff', '--name-only', '--diff-filter=U'])).trim().split('\n').filter(Boolean)
   const op = state || 'merge'
@@ -2461,7 +2462,7 @@ async function aiResolve(orca, repo, agent) {
   const command = prog && !/\.mjs$/.test(prog.bin) ? await terminalCommand(a.session(safe), prog.bin) : a.session(safe)
   const { terminalId } = await orca.host.call('terminal.create', {
     workspaceId: ws.identityId || ws.id, // the same id may exist on another server
-    title: `AI ${op} (${a.name})`,
+    title: { rebase: tr('AI rebase ({agent})', { agent: a.name }), 'cherry-pick': tr('AI cherry-pick ({agent})', { agent: a.name }), revert: tr('AI revert ({agent})', { agent: a.name }) }[op] || tr('AI merge ({agent})', { agent: a.name }),
     command
   })
   return { terminalId, agent: a.name }
@@ -2662,7 +2663,7 @@ export async function httpBlock(where) {
 /** Allow or stop sending the saved login over http to one server ("name:port" from its host). */
 async function setHttpAllowed({ host, allow } = {}) {
   const h = String(host || '')
-  if (!/^[\w.-]+(:\d{1,5})?$/.test(h)) throw new GitError('bad host')
+  if (!/^[\w.-]+(:\d{1,5})?$/.test(h)) throw new GitError(say('bad host'))
   const key = httpServer({ hostname: h.replace(/:\d+$/, ''), host: h })
   const set = new Set(await httpServers())
   if (allow) set.add(key)
@@ -2722,9 +2723,9 @@ export async function fetchWithLogin(url, init, auth) {
     const to = REDIRECTS.has(res.status) && res.headers.get('location')
     if (!to) return res
     res.body?.cancel().catch(() => {})
-    if (hop >= 5) throw new Error('too many redirects')
+    if (hop >= 5) throw new Error(say('too many redirects'))
     url = new URL(to, url).href
-    if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('redirected to an address that is not http or https')
+    if (!/^https?:$/.test(new URL(url).protocol)) throw new Error(say('redirected to an address that is not http or https'))
     // as browsers do: 303, and 301 / 302 after a POST, go on as a GET without the body
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
       method = 'GET'
@@ -2739,11 +2740,11 @@ export async function fetchWithLogin(url, init, auth) {
 async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
   // Bitbucket said "too many requests": every call waits until it lifts instead of making it worse
   const hold = bbHold.get(where.host)
-  if (hold && hold > Date.now()) throw Object.assign(new GitError(`${where.host} rate limit reached (HTTP 429); it lifts at ${new Date(hold).toLocaleTimeString()}`), { status: 429, resetAt: hold })
+  if (hold && hold > Date.now()) throw Object.assign(new GitError(say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: 429, time: new Date(hold).toLocaleTimeString() })), { status: 429, resetAt: hold })
   const blocked = await httpBlock(where)
   if (blocked) throw httpError(blocked)
   const cred = await gitCredential(where, cwd)
-  if (!cred) throw new GitError(`There is no saved Git login for ${where.host}`)
+  if (!cred) throw new GitError(say('There is no saved Git login for {host}', { host: where.host }))
   const send = (auth) =>
     fetchWithLogin(apiBase(where) + apiPath, {
       method,
@@ -2770,7 +2771,7 @@ async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
     }
     return res
   } catch (e) {
-    throw new GitError(`Could not reach ${where.host} (${e.cause?.message || e.message}). Check the network or VPN, then try again.`)
+    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: e.cause?.message || e.message }))
   }
 }
 
@@ -2783,20 +2784,20 @@ function forgeError(where, res, text) {
   if ((res.status === 403 || res.status === 429) && (RATE_LIMIT.test(json?.message || '') || res.headers.get('x-ratelimit-remaining') === '0' || (res.status === 429 && where.kind === 'bitbucket'))) {
     let reset = +res.headers.get('x-ratelimit-reset') * 1000 || (+res.headers.get('retry-after') ? Date.now() + +res.headers.get('retry-after') * 1000 : 0)
     if (where.kind === 'bitbucket') bbHold.set(where.host, (reset ||= Date.now() + 60_000))
-    return Object.assign(new GitError(`${where.host} rate limit reached (HTTP ${res.status})${reset ? `; it lifts at ${new Date(reset).toLocaleTimeString()}` : ''}`), { status: res.status, resetAt: reset || null })
+    return Object.assign(new GitError(reset ? say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: res.status, time: new Date(reset).toLocaleTimeString() }) : say('{host} rate limit reached (HTTP {status})', { host: where.host, status: res.status })), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
-    const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
+    const hint = where.kind === 'bitbucket' ? ' ' + say('An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com') : ''
     return Object.assign(
-      new GitError(res.status === 401 ? `${where.host} refused the saved Git login (HTTP 401${detail ? `: ${detail}` : ''}): you are not signed in, or the login expired.${hint}` : `The saved Git login for ${where.host} is not allowed to do this (HTTP ${res.status}${detail ? `: ${detail}` : ''}). It may lack the API scope; use the web page instead.${hint}`),
+      new GitError((res.status === 401 ? say('{host} refused the saved Git login (HTTP {status}): you are not signed in, or the login expired.', { host: where.host, status: detail ? `401: ${detail}` : 401 }) : say('The saved Git login for {host} is not allowed to do this (HTTP {status}). It may lack the API scope; use the web page instead.', { host: where.host, status: detail ? `${res.status}: ${detail}` : res.status })) + hint),
       { data: { kind: 'git-login-denied', status: res.status }, status: res.status }
     )
   }
   const detail = json ? [json.message, json.error?.message, ...(Array.isArray(json.errors) ? json.errors.map((x) => x.message || x) : json.errors ? [JSON.stringify(json.errors)] : [])].filter(Boolean).join('; ') || JSON.stringify(json) : text.slice(0, 300)
-  return Object.assign(new GitError(`${where.host}: ${detail || `HTTP ${res.status}`}`), { status: res.status, json })
+  return Object.assign(new GitError(detail ? `${where.host}: ${detail}` : say('{host}: HTTP {status}', { host: where.host, status: res.status })), { status: res.status, json })
 }
 
 async function readBodyBytes(res, max) {
@@ -2857,7 +2858,7 @@ async function forgeBytes(where, apiPath, { accept, max = TEXT_MAX_BYTES, cwd } 
   try {
     r = await readBodyBytes(res, res.ok ? max : 64 * 1024)
   } catch (e) {
-    throw new GitError(`Could not reach ${where.host} (${e.cause?.message || e.message}). Check the network or VPN, then try again.`)
+    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: e.cause?.message || e.message }))
   }
   if (!res.ok) throw forgeError(where, res, r.bytes ? r.bytes.toString('utf8') : '')
   return r.tooLarge ? { status: res.status, tooLarge: true } : { status: res.status, bytes: r.bytes }
@@ -3023,13 +3024,13 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
   // the branch to merge: the given one, else the checked-out one
   const branch = source ? String(source).replace(/^(refs\/heads\/)/, '') : head.branch
   const oid = head.oid
-  if (!branch) throw new GitError('Check out the branch you want to merge first (HEAD is detached)')
-  if (/^-/.test(branch)) throw new GitError('bad branch name')
+  if (!branch) throw new GitError(say('Check out the branch you want to merge first (HEAD is detached)'))
+  if (/^-/.test(branch)) throw new GitError(say('bad branch name'))
   const dest = await publishedAt(repo, branch)
   const { remote, defaultBranch } = dest
-  if (!remote) throw new GitError('This repository has no remote to open a merge request on')
+  if (!remote) throw new GitError(say('This repository has no remote to open a merge request on'))
   const where = await remoteWhere(repo, remote)
-  if (!where) throw new GitError('Could not tell where the remote is hosted')
+  if (!where) throw new GitError(say('Could not tell where the remote is hosted'))
   const upstream = dest.tracking
   const remoteSource = dest.name
   const prefix = `refs/remotes/${remote}/`
@@ -3040,7 +3041,7 @@ async function mrInfo(repo, target, source, { defaultTarget } = {}) {
     .sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a < b ? -1 : a > b ? 1 : 0))
   if (!target) target = defaultTarget ? (defaultBranch === remoteSource ? null : defaultBranch) : 'HEAD'
   const targetName = target === null ? null : await targetOn(repo, String(target), remote)
-  if (targetName?.startsWith('-')) throw new GitError('bad branch name')
+  if (targetName?.startsWith('-')) throw new GitError(say('bad branch name'))
   const targetRef = targetName === null ? null : (await branchRef(repo, targetName, remote)) || targetName
   // the source as git knows it: the local branch, or only its remote copy
   const hasLocal = !!(await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { okCodes: [0, 1] })).trim()
@@ -3234,9 +3235,9 @@ const PERSON = /^[\w.-]{1,100}$/
 /** People of the project who can be assignees/reviewers, plus who "me" is and the project's MR defaults. */
 async function mrPeople(repo, { query = '' } = {}) {
   const remote = await defaultRemote(repo)
-  if (!remote) throw new GitError('This repository has no remote')
+  if (!remote) throw new GitError(say('This repository has no remote'))
   const w = await remoteWhere(repo, remote)
-  if (!w) throw new GitError('Could not tell where the remote is hosted')
+  if (!w) throw new GitError(say('Could not tell where the remote is hosted'))
   const via = await viaFor(w, repo)
   if (!via) return { people: [], me: null, via: null, kind: w.kind, defaults: {} }
   const q = String(query).slice(0, 60)
@@ -3291,7 +3292,7 @@ async function mrPeople(repo, { query = '' } = {}) {
 
 async function gitlabMembers(w, via, project, query, cwd) {
   const list = await forgeCall(w, via, 'GET', `/projects/${project}/members/all?per_page=100${query ? `&query=${encodeURIComponent(query)}` : ''}`, null, cwd)
-  if (!Array.isArray(list)) throw new GitError('Could not read project members')
+  if (!Array.isArray(list)) throw new GitError(say('Could not read project members'))
   return list.filter((u) => u.state !== 'blocked').map((u) => ({ id: u.id, username: u.username, name: u.name || u.username, avatar: u.avatar_url || '' }))
 }
 
@@ -3324,19 +3325,19 @@ const projectOf = (w) => ({ provider: w.kind, host: w.host, path: w.path })
  */
 async function pipeTarget(repo, project) {
   const remote = await defaultRemote(repo)
-  if (!remote) throw new GitError(project ? 'The original project cannot be reached' : 'This repository has no remote')
+  if (!remote) throw new GitError(project ? say('The original project cannot be reached') : say('This repository has no remote'))
   const w = await remoteWhere(repo, remote)
-  if (!w) throw new GitError(project ? 'The original project cannot be reached' : 'Could not tell where the remote is hosted')
-  if (project && (project.provider !== w.kind || project.host !== w.host || project.path !== w.path)) throw new GitError('The original project cannot be reached')
+  if (!w) throw new GitError(project ? say('The original project cannot be reached') : say('Could not tell where the remote is hosted'))
+  if (project && (project.provider !== w.kind || project.host !== w.host || project.path !== w.path)) throw new GitError(say('The original project cannot be reached'))
   const via = await viaFor(w, repo)
   const notice = !via && (await httpNotice(w, repo))
   if (notice) throw httpError(notice)
-  if (!via && w.kind === 'bitbucket') throw new GitError(`Save a Bitbucket API token in Git first (MR / PR tab: Connect ${w.host})`)
-  if (!via) throw new GitError(`Sign in to ${w.host} first: ${cliFor(w.kind)}, or a saved Git login with API access`)
+  if (!via && w.kind === 'bitbucket') throw new GitError(say('Save a Bitbucket API token in Git first (MR / PR tab: Connect {host})', { host: w.host }))
+  if (!via) throw new GitError(say('Sign in to {host} first: {cli}, or a saved Git login with API access', { host: w.host, cli: cliFor(w.kind) }))
   return { w, via }
 }
 const pipeId = (v) => {
-  if (!/^\d{1,20}$/.test(String(v))) throw new GitError('bad pipeline or job id')
+  if (!/^\d{1,20}$/.test(String(v))) throw new GitError(say('bad pipeline or job id'))
   return String(v)
 }
 
@@ -3432,7 +3433,7 @@ async function pipelines(repo, { branch, sha, all, light, project } = {}) {
 
 /** A forge's 404 for a run or its jobs: `not found` (a detached tab says it could not be loaded); other errors as they are. */
 const pipeGone = (e) => {
-  throw e?.status === 404 || CLI_NOT_FOUND.test(String(e?.message)) ? new GitError('not found') : e
+  throw e?.status === 404 || CLI_NOT_FOUND.test(String(e?.message)) ? new GitError(say('not found')) : e
 }
 const ghRunItem = (x) => ({
   id: x.id,
@@ -3469,17 +3470,17 @@ async function pipeline(repo, { id, project }) {
   if (w.kind === 'bitbucket') {
     const uuid = bbPipeId(id)
     const x = await forgeApi(w, 'GET', `/repositories/${w.path}/pipelines/${encodeURIComponent(uuid)}`, { cwd: repo }).catch(gone)
-    if (!x?.uuid) throw new GitError('not found')
+    if (!x?.uuid) throw new GitError(say('not found'))
     return { ...head, caps: { retryJob: false, retryFailed: false }, item: bbPipeItem(w, x) }
   }
   const pid = pipeId(id)
   if (w.kind === 'github') {
     const x = await forgeCall(w, via, 'GET', `/repos/${w.path}/actions/runs/${pid}`, null, repo).catch(gone)
-    if (!x?.id) throw new GitError('not found')
+    if (!x?.id) throw new GitError(say('not found'))
     return { ...head, item: ghRunItem(x) }
   }
   const x = await forgeCall(w, via, 'GET', `/projects/${projectPath(w.path)}/pipelines/${pid}`, null, repo).catch(gone)
-  if (!x?.id) throw new GitError('not found')
+  if (!x?.id) throw new GitError(say('not found'))
   return { ...head, item: glPipeItem(x) }
 }
 
@@ -3518,7 +3519,7 @@ async function jobLog(repo, { id, project }) {
     const base = ['api', '--hostname', w.host, apiPath.slice(1)]
     let r = await runProc(w.kind === 'github' ? 'gh' : 'glab', w.kind === 'github' ? [...base, '--allow-escape-sequences'] : base, { cwd: repo, timeout: 60_000 })
     if (r.code !== 0 && w.kind === 'github' && /unknown flag/i.test(r.stderr)) r = await runProc('gh', base, { cwd: repo, timeout: 60_000 })
-    if (r.code !== 0) throw new GitError((r.stderr || r.stdout).trim().split('\n').slice(-3).join('\n') || 'could not read the job log')
+    if (r.code !== 0) throw new GitError((r.stderr || r.stdout).trim().split('\n').slice(-3).join('\n') || say('could not read the job log'))
     text = r.stdout
   } else text = await forgeApi(w, 'GET', apiPath, { raw: true, accept: 'text/plain', cwd: repo })
   text = String(text || '')
@@ -3544,7 +3545,7 @@ async function pipelineAct(repo, { id, action, job, project }) {
     cancel: gh ? `${P}/runs/${pid}/cancel` : `${P}/pipelines/${pid}/cancel`,
     retryJob: gh ? `${P}/jobs/${jid}/rerun` : `${P}/jobs/${jid}/retry`
   }[action]
-  if (!route || (action === 'retryJob' ? !jid : !pid)) throw new GitError('unknown pipeline action')
+  if (!route || (action === 'retryJob' ? !jid : !pid)) throw new GitError(say('unknown pipeline action'))
   await forgeCall(w, via, 'POST', route, gh ? {} : null, repo)
   shortMemo.clear()
   return { ok: true }
@@ -3616,7 +3617,7 @@ async function openMrsFor(repo, where, via, source, { target } = {}) {
   const list = await get(query).then((r) => r, (e) => soon().then(() => Promise.reject(e)))
   const me = await soon()
   const rows = where.kind === 'bitbucket' ? list?.values : list
-  if (!Array.isArray(rows)) throw new GitError(`${where.host} answered without a list`)
+  if (!Array.isArray(rows)) throw new GitError(say('{host} answered without a list', { host: where.host }))
   // the query matches the branch's name only: a request from a fork with a branch of that name is not this branch's
   const ours = (r) =>
     where.kind === 'bitbucket'
@@ -3721,12 +3722,12 @@ async function mrCreate(repo, { target, source, title, body, draft, web, assigne
   squash = squash === undefined ? undefined : !!squash
   const extra = { assignees, reviewers, removeSource, squash }
   const info = await mrInfo(repo, req(target, 'target branch'), source)
-  if (info.remoteSource === info.target) throw new GitError('Pick a different branch to merge into')
+  if (info.remoteSource === info.target) throw new GitError(say('Pick a different branch to merge into'))
   title = String(title || '').trim()
   body = String(body || '')
   const via = info.tools.via
-  if (!web && !via) throw new GitError(`${info.tools.cli} is not set up and Git has no saved login for ${info.host}. Use "Open link" to create it on the web page.`)
-  if (!web && !title) throw new GitError('A title is required')
+  if (!web && !via) throw new GitError(say('{cli} is not set up and Git has no saved login for {host}. Use "Open link" to create it on the web page.', { cli: info.tools.cli, host: info.host }))
+  if (!web && !title) throw new GitError(say('A title is required'))
   // -u where a plain `git push` would not reach this branch afterwards (see publishedAt)
   if (info.needsPush) await git(repo, ['push', ...(info.setUpstream ? ['-u'] : []), info.remote, `refs/heads/${info.source}:refs/heads/${info.remoteSource}`], net)
   if (web) {
@@ -3776,7 +3777,12 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
   // it ends, and folders left by a terminal closed before that are removed here after a day
   removeOldLoginFolders()
   const dir = mkdtempSync(path.join(os.tmpdir(), LOGIN_PREFIX))
-  const say = 'Git asks for your Bitbucket user name, then the password: paste the API token. Then press Check again in Git Control.'
+  // what the terminal says, in the language chosen in Git Control (quoted for PowerShell's or sh's single quotes)
+  const ask = tr('Git asks for your Bitbucket user name, then the password: paste the API token. Then press Check again in Git Control.')
+  const removed = tr('The old saved login for {host} was removed.', { host })
+  const saved = tr('Saved.')
+  const psq = (t) => t.replace(/'/g, "''")
+  const shq = (t) => t.replace(/'/g, `'\\''`)
   const name = replace ? 'bitbucket-relogin' : 'bitbucket-login'
   if (process.platform === 'win32') {
     const file = path.join(dir, `${name}.ps1`)
@@ -3793,9 +3799,9 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
       lines.push(
         `if ((git config --get-all credential.helper) -match 'manager') { git config --global credential.https://${host}.provider generic }`,
         git('git credential reject < REQUEST'),
-        `Write-Host 'The old saved login for ${host} was removed.'`
+        `Write-Host '${psq(removed)}'`
       )
-    lines.push(`Write-Host '${say}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host 'Saved.' }`, 'Remove-Item -LiteralPath $PSScriptRoot -Recurse -Force -ErrorAction SilentlyContinue', '')
+    lines.push(`Write-Host '${psq(ask)}'`, git('git credential fill < REQUEST | git credential approve'), `if ($LASTEXITCODE -eq 0) { Write-Host '${psq(saved)}' }`, 'Remove-Item -LiteralPath $PSScriptRoot -Recurse -Force -ErrorAction SilentlyContinue', '')
     writeFileSync(file, lines.join('\r\n'))
     return `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`
   }
@@ -3805,22 +3811,22 @@ function bitbucketLoginCommand(host, { replace = false } = {}) {
   // Git on Linux comes with no credential helper: `git credential approve` then keeps nothing and still
   // succeeds, and the script said "Saved." for a token that was gone at once
   const lines = [
-    `if [ -z "$(git config --get-urlmatch credential.helper 'https://${host}')" ]; then echo 'Git has no credential helper here, so it cannot keep the token. Set one up first (git-scm.com/doc/credential-helpers), then press Check again in Git Control.'; ${rmDir}; exit 1; fi`
+    `if [ -z "$(git config --get-urlmatch credential.helper 'https://${host}')" ]; then echo '${shq(tr('Git has no credential helper here, so it cannot keep the token. Set one up first (git-scm.com/doc/credential-helpers), then press Check again in Git Control.'))}'; ${rmDir}; exit 1; fi`
   ]
   if (replace)
     lines.push(
       `if git config --get-all credential.helper | grep -q manager; then git config --global 'credential.https://${host}.provider' generic; fi`,
       `${input} | git credential reject`,
-      `echo 'The old saved login for ${host} was removed.'`
+      `echo '${shq(removed)}'`
     )
-  lines.push(`echo '${say}'`, `${input} | git credential fill | git credential approve && echo 'Saved.'`, rmDir, '')
+  lines.push(`echo '${shq(ask)}'`, `${input} | git credential fill | git credential approve && echo '${shq(saved)}'`, rmDir, '')
   writeFileSync(file, lines.join('\n'))
   return `sh '${file.replace(/'/g, `'\\''`)}'`
 }
 
 /** The terminal command for one setup step (install or sign in to gh / glab, or save a Bitbucket token in Git). */
 function setupCommand(step, host) {
-  if (!/^[\w.:-]+$/.test(String(host || ''))) throw new GitError('unexpected host name')
+  if (!/^[\w.:-]+$/.test(String(host || ''))) throw new GitError(say('unexpected host name'))
   const commands = {
     'glab-install': 'winget install --id GLab.GLab -e --accept-package-agreements --accept-source-agreements',
     'glab-login': `glab auth login --hostname ${host}`,
@@ -3830,7 +3836,7 @@ function setupCommand(step, host) {
     'bb-relogin': () => bitbucketLoginCommand(host, { replace: true })
   }
   const command = commands[step]
-  if (!command) throw new GitError('unknown setup step')
+  if (!command) throw new GitError(say('unknown setup step'))
   return typeof command === 'function' ? command() : command
 }
 async function runSetup(orca, repo, step, host, title) {
@@ -3855,7 +3861,7 @@ async function runSetup(orca, repo, step, host, title) {
 async function mrSetup(orca, repo, { step }) {
   const info = await mrInfo(repo, 'HEAD').catch(() => null)
   const host = info?.host || (/^gh-/.test(step) ? 'github.com' : /^bb-/.test(step) ? 'bitbucket.org' : 'gitlab.com')
-  return runSetup(orca, repo, step, host, 'Merge request setup')
+  return runSetup(orca, repo, step, host, tr('Merge request setup'))
 }
 
 // ---------- review inbox: pull/merge requests waiting for you, across every repository ----------
@@ -3921,7 +3927,7 @@ async function ghSearch(host, key, fn) {
   const until = ghPausedUntil.get(host) || 0
   if (Date.now() < until) {
     if (hit) return hit.value
-    throw new GitError(`GitHub limits how often it can be searched; trying again at ${new Date(until).toLocaleTimeString()}`)
+    throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: new Date(until).toLocaleTimeString() }))
   }
   try {
     const value = await fn()
@@ -3931,7 +3937,7 @@ async function ghSearch(host, key, fn) {
     if (RATE_LIMIT.test(e.message)) {
       ghPausedUntil.set(host, Date.now() + (e.resetAt ? Math.max(30_000, e.resetAt - Date.now()) : 90_000))
       if (hit) return hit.value
-      throw new GitError(`GitHub limits how often it can be searched; trying again at ${new Date(ghPausedUntil.get(host)).toLocaleTimeString()}`)
+      throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: new Date(ghPausedUntil.get(host)).toLocaleTimeString() }))
     }
     throw e
   }
@@ -3950,7 +3956,7 @@ async function githubInbox(h, where, via, { page = 1, mergedOnly = false, merged
     const env = h.host === 'github.com' ? undefined : { GH_HOST: h.host }
     // a failed gh search (rate limit included) becomes an error, so ghSearch can pause and fall back
     const ghRun = (args) =>
-      runProc('gh', args, { timeout: 30_000, env }).then((r) => (r.code === 0 ? r : Promise.reject(new GitError((r.stderr || r.stdout).trim() || 'gh could not search'))))
+      runProc('gh', args, { timeout: 30_000, env }).then((r) => (r.code === 0 ? r : Promise.reject(new GitError((r.stderr || r.stdout).trim() || say('gh could not search')))))
     const search = (...q) => ghSearch(h.host, `open ${q.join(' ')}`, () => ghRun(['search', 'prs', ...q, '--state=open', '--json', fields, '--limit', '50'])).catch((e) => ({ code: 1, stderr: e.message, stdout: '[]' }))
     // gh search has no page: ask for all up to this page, keep this page
     const merged = (...q) =>
@@ -3973,8 +3979,8 @@ async function githubInbox(h, where, via, { page = 1, mergedOnly = false, merged
       here ? done('--repo', here) : none,
       otherArgs.length ? open(...otherArgs) : none
     ])
-    if (!mergedOnly && rev.code !== 0 && asg.code !== 0) throw new GitError((rev.stderr || asg.stderr).trim() || 'gh could not list pull requests')
-    if (mergedOnly && dRepo.code !== 0) throw new GitError(dRepo.stderr || 'gh could not list merged pull requests')
+    if (!mergedOnly && rev.code !== 0 && asg.code !== 0) throw new GitError((rev.stderr || asg.stderr).trim() || say('gh could not list pull requests'))
+    if (mergedOnly && dRepo.code !== 0) throw new GitError(dRepo.stderr || say('gh could not list merged pull requests'))
     const roles = ['review', 'assigned', 'mine', 'repo']
     const more = [dRev, dAsg, dMine, dRepo].some((r) => jsonOf(r)?.length >= MERGED_PAGE)
     return withMore(more, collect([...[rev, asg, mine, repo, dRev, dAsg, dMine, dRepo].map((r, i) => [jsonOf(r), roles[i % 4]]), [jsonOf(oth), 'repo']], (p) => ({
@@ -3995,7 +4001,7 @@ async function githubInbox(h, where, via, { page = 1, mergedOnly = false, merged
   // the saved Git login: @me works only for user tokens, so ask who that is first
   const login = ghLogin.get(h.host)
   const me = login ? { login } : await forgeApi(h, 'GET', '/user') // who that is does not change
-  if (!me?.login) throw new GitError(`could not tell who is signed in to ${h.host}`)
+  if (!me?.login) throw new GitError(say('could not tell who is signed in to {host}', { host: h.host }))
   ghLogin.set(h.host, me.login)
   base.me = me.login
   const url = (s, st, n) => `/search/issues?per_page=${n}&sort=updated${st === 'merged' ? `&page=${page}` : ''}&q=${encodeURIComponent(`is:pr is:${st} ${s}`)}`
@@ -4098,7 +4104,7 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
   await factsReady
   const guess = answered ? null : gitlabUsers.get(meKey)
   const me = guess ? { username: guess } : await asking
-  if (!me?.username) throw new GitError(`${via === 'cli' ? 'glab is' : 'the saved Git login is'} not signed in to ${h.host}`)
+  if (!me?.username) throw new GitError(via === 'cli' ? say('glab is not signed in to {host}', { host: h.host }) : say('the saved Git login is not signed in to {host}', { host: h.host }))
   const q = 'merge_requests?state=opened&scope=all&per_page=50'
   const u = encodeURIComponent(me.username)
   const here = where?.kind === 'gitlab' && where.host === h.host ? `projects/${projectPath(where.path)}/merge_requests?state=opened&per_page=50` : null
@@ -4152,7 +4158,7 @@ async function gitlabInbox(h, where, via, { page = 1, mergedOnly = false, merged
     }
   } else if (gitlabUsers.get(meKey) !== me.username) gitlabUsers.set(meKey, me.username), saveFacts()
   const [rev, asg, mine, repo, dRev, dAsg, dMine, dRepo] = await listsAsked
-  if (mergedOnly ? dRepo === null : rev === null && asg === null && mine === null) throw new GitError(`could not list merge requests on ${h.host} (it did not answer); showing the last list`)
+  if (mergedOnly ? dRepo === null : rev === null && asg === null && mine === null) throw new GitError(say('could not list merge requests on {host} (it did not answer); showing the last list', { host: h.host }))
   const more = [dRev, dAsg, dMine, dRepo].some((l) => l?.length >= MERGED_PAGE)
   const [othersLists, recent, mergedTotal] = await Promise.all([othersAsked, recentAsked, totalAsked])
   const othersMore = mergedOnly && othersLists.some((l) => l.length >= MERGED_PAGE)
@@ -4175,7 +4181,7 @@ async function bitbucketUser(h, cwd) {
   const key = `${h.host}|${createHash('sha1').update(`${cred?.username}:${cred?.token}`).digest('hex')}`
   if (bbMe.has(key)) return bbMe.get(key)
   const me = await forgeApi(h, 'GET', '/user', { cwd })
-  if (!me?.uuid) throw new GitError(`could not tell who is signed in to ${h.host}`)
+  if (!me?.uuid) throw new GitError(say('could not tell who is signed in to {host}', { host: h.host }))
   bbMe.set(key, me)
   return me
 }
@@ -4191,7 +4197,7 @@ const bbNext = (u) => {
 /** Every value of a Bitbucket list, following "next" up to `pages` pages; rejects when the first page fails. */
 async function bbValues(h, url, pages = 5, opts = {}) {
   let r = await forgeApi(h, 'GET', url, opts)
-  if (!Array.isArray(r?.values)) throw new GitError(`${h.host} answered without a list`)
+  if (!Array.isArray(r?.values)) throw new GitError(say('{host} answered without a list', { host: h.host }))
   const out = [...r.values]
   for (let i = 1; i < pages && r.next; i++) {
     const next = bbNext(r.next)
@@ -4286,11 +4292,11 @@ async function bitbucketInbox(h, where, via, { page = 1, mergedOnly = false, mer
   // without the pull request scope, say): not signed in for this, so the page offers to replace it
   const denied = failed.find((f) => f.e.status === 401 || f.e.status === 403)
   if (denied && !answered && (mergedOnly || mine === null))
-    throw Object.assign(new GitError(`The saved Git login for ${h.host} cannot read pull requests (HTTP ${denied.e.status}). Replace it with a Bitbucket API token that may read repositories and pull requests.`), { data: { kind: 'git-login-denied', status: denied.e.status } })
+    throw Object.assign(new GitError(say('The saved Git login for {host} cannot read pull requests (HTTP {status}). Replace it with a Bitbucket API token that may read repositories and pull requests.', { host: h.host, status: denied.e.status })), { data: { kind: 'git-login-denied', status: denied.e.status } })
   if (repos.length ? repoLists.every((l) => l === null) && (mergedOnly || mine === null) : !mergedOnly && mine === null) {
     const f = repoFails[0] || failed[0] || (meErr && { e: meErr })
     if (f?.e.data?.kind === 'git-login-denied' && !repos.length) throw f.e
-    throw new GitError(`could not list pull requests on ${h.host}: ${f ? String(f.e.message).replace(new RegExp(`^${h.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `), '') : 'no answer'}`)
+    throw new GitError(say('could not list pull requests on {host}: {error}', { host: h.host, error: f ? String(f.e.message).replace(new RegExp(`^${h.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `), '') : say('no answer') }))
   }
   // some lists failed while others came: shown, with what failed and why
   const warnings = repoFails.map((f) => `${f.what}: ${String(f.e.message).replace(`${h.host}: `, '')}${lastProjectLists.has(`${h.host}|${mergedOnly ? mergedUrl(f.what) : openUrl(f.what)}`) ? ' (showing the last list)' : ''}`)
@@ -4319,7 +4325,7 @@ async function bitbucketDetail(w, it) {
     values(`${base}/statuses?pagelen=100`),
     bitbucketUser(w).catch((e) => ((meErr = e), null))
   ])
-  if (!pr) throw new GitError('could not read the pull request')
+  if (!pr) throw new GitError(say('could not read the pull request'))
   const v = bbVotes(pr, me)
   const sum = (k) => stat.reduce((n, f) => n + (f[k] || 0), 0)
   const ci = rollup(statuses.map((x) => x.state))
@@ -4352,7 +4358,7 @@ async function bitbucketDetail(w, it) {
     canUnapprove: true,
     // Bitbucket tells what else blocks a merge (its merge checks) only when asked to merge; while its
     // pipeline runs the merge queue waits for it (Bitbucket has no merge-when-it-passes in its API)
-    merge: { ready: open && !pr.draft && ci !== 'running', canAuto: false, autoSet: false, reason: !open ? 'It is not open' : pr.draft ? 'Mark it as ready first: it is a draft' : ci === 'running' ? 'The pipeline is still running' : null, ci, squash: false, removeSource: !!pr.close_source_branch },
+    merge: { ready: open && !pr.draft && ci !== 'running', canAuto: false, autoSet: false, reason: !open ? say('It is not open') : pr.draft ? say('Mark it as ready first: it is a draft') : ci === 'running' ? say('The pipeline is still running') : null, ci, squash: false, removeSource: !!pr.close_source_branch },
     commentsUnavailable: !Array.isArray(comments),
     comments: (comments || [])
       .filter((c) => !c.deleted && String(c.content?.raw || '').trim())
@@ -4382,14 +4388,14 @@ async function bitbucketMerge(w, it) {
   const base = bbPr(w.path, w.number)
   const before = await forgeApi(w, 'GET', base).catch(() => null)
   if (before?.state === 'MERGED') return { ok: true, state: 'merged' }
-  if (before && before.state !== 'OPEN') throw new GitError(`It is ${bbState(before.state)}`)
+  if (before && before.state !== 'OPEN') throw new GitError(say('It is {state}', { state: bbState(before.state) }))
   // the strategies the target branch allows (a repository can allow only squash or fast-forward, say)
   const target = before?.destination?.branch?.name
   const br = target ? await forgeApi(w, 'GET', `/repositories/${w.path}/refs/branches/${encodeURIComponent(target)}`).catch(() => null) : null
   const allowed = Array.isArray(br?.merge_strategies) && br.merge_strategies.length ? br.merge_strategies : null
   const want = o.squash ? ['squash', 'squash_fast_forward'] : ['merge_commit']
   const strategy = allowed ? want.find((s) => allowed.includes(s)) : want[0]
-  if (o.squash && !strategy) throw new GitError(`${target} does not allow a squash merge on Bitbucket (it allows ${allowed.join(', ')})`)
+  if (o.squash && !strategy) throw new GitError(say('{branch} does not allow a squash merge on Bitbucket (it allows {strategies})', { branch: target, strategies: allowed.join(', ') }))
   // "type" is required by Bitbucket's schema; with no strategy the branch's own default is used
   const body = { type: 'pullrequest_merge_parameters', ...(strategy ? { merge_strategy: strategy } : {}), ...(o.removeSource !== undefined ? { close_source_branch: !!o.removeSource } : {}) }
   let r = await forgeApi(w, 'POST', `${base}/merge`, { body })
@@ -4406,7 +4412,7 @@ async function bitbucketMerge(w, it) {
     await sleep(poll)
     r = (await forgeApi(w, 'GET', base).catch(() => null)) || r
   }
-  if (r?.state !== 'MERGED') throw new GitError('Bitbucket has not merged it yet: look on its page')
+  if (r?.state !== 'MERGED') throw new GitError(say('Bitbucket has not merged it yet: look on its page'))
   return { ok: true, state: 'merged' }
 }
 
@@ -4414,12 +4420,12 @@ async function bitbucketMerge(w, it) {
 // A pipeline and a step are known by uuid ({…}); a step is passed as "<pipeline uuid>~<step uuid>".
 const BB_ID = /^\{[0-9a-f-]{8,64}\}$/i
 const bbPipeId = (v) => {
-  if (!BB_ID.test(String(v))) throw new GitError('bad pipeline id')
+  if (!BB_ID.test(String(v))) throw new GitError(say('bad pipeline id'))
   return String(v)
 }
 const bbStepId = (v) => {
   const [p, st] = String(v).split('~')
-  if (!BB_ID.test(p || '') || !BB_ID.test(st || '')) throw new GitError('bad step id')
+  if (!BB_ID.test(p || '') || !BB_ID.test(st || '')) throw new GitError(say('bad step id'))
   return { p, st }
 }
 /** A pipeline's or a step's state in the words the Pipelines tab uses. */
@@ -4528,7 +4534,7 @@ async function bitbucketStepLog(w, repo, id) {
     // 404: no log yet (the step has not started), or Bitbucket no longer gives it (a step that ran)
     const step = await forgeApi(w, 'GET', stepPath, { cwd: repo }).catch(() => null)
     if (!step?.started_on) return ''
-    throw new GitError(`Bitbucket did not give this step's log (${e.message.replace(/^.*?: /, '')}). Open the step on Bitbucket to see it.`)
+    throw new GitError(say('Bitbucket did not give this step\'s log ({error}). Open the step on Bitbucket to see it.', { error: e.message.replace(/^.*?: /, '') }))
   })
   const clean = String(text || '')
     // eslint-disable-next-line no-control-regex
@@ -4547,8 +4553,8 @@ async function bitbucketPipelineAct(w, repo, id, action) {
     shortMemo.clear()
     return { ok: true }
   }
-  if (action === 'retryJob' || action === 'retryFailed') throw new GitError('Bitbucket runs a pipeline again as a whole: use Retry all')
-  if (action !== 'retry') throw new GitError('unknown pipeline action')
+  if (action === 'retryJob' || action === 'retryFailed') throw new GitError(say('Bitbucket runs a pipeline again as a whole: use Retry all'))
+  if (action !== 'retry') throw new GitError(say('unknown pipeline action'))
   const x = await forgeApi(w, 'GET', `${P}${encodeURIComponent(uuid)}`, { cwd: repo })
   const t = x?.target || {}
   const commit = t.commit?.hash ? { type: 'commit', hash: t.commit.hash } : undefined
@@ -4561,7 +4567,7 @@ async function bitbucketPipelineAct(w, repo, id, action) {
       : t.type === 'pipeline_commit_target'
         ? { type: 'pipeline_commit_target', ...(commit ? { commit } : {}), ...(selector ? { selector } : {}) }
         : { type: 'pipeline_ref_target', ref_type: t.ref_type || 'branch', ref_name: t.ref_name, ...(commit ? { commit } : {}), ...(selector ? { selector } : {}) }
-  if (target.type === 'pipeline_ref_target' && !target.ref_name) throw new GitError('Bitbucket did not say which branch this pipeline ran on')
+  if (target.type === 'pipeline_ref_target' && !target.ref_name) throw new GitError(say('Bitbucket did not say which branch this pipeline ran on'))
   const r = await forgeApi(w, 'POST', P, { cwd: repo, body: { target } })
   shortMemo.clear()
   return { ok: true, id: r?.uuid || null }
@@ -4783,10 +4789,10 @@ async function fetchBranch(repo, branch) {
 }
 
 async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = false } = {}) {
-  if (!TAG_PATTERN.test(String(pattern || ''))) throw new GitError('Pick a tag pattern like v* or dev_v*')
+  if (!TAG_PATTERN.test(String(pattern || ''))) throw new GitError(say('Pick a tag pattern like v* or dev_v*'))
   // branches: { repo: branch } picks a branch per repository (the tag window's per-row choice)
   for (const b of Object.values(branches)) req(b, 'branch')
-  if (base.kind === 'tag' && !TAG_PATTERN.test(String(base.pattern || ''))) throw new GitError('Pick the pattern of the tag to start from')
+  if (base.kind === 'tag' && !TAG_PATTERN.test(String(base.pattern || ''))) throw new GitError(say('Pick the pattern of the tag to start from'))
   if (base.kind === 'branch') req(base.name, 'branch')
   // each repository where it is (a locator: on its server); the row names it as the panel does
   const rows = await pool(repos.slice(0, 100), 4, (named) => inRepo(named, async (repo) => {
@@ -4809,15 +4815,15 @@ async function tagPlan({ repos = [], pattern, base = {}, branches = {}, fetch = 
       let ref = null // what row.at stands for, in full
       if (base_.kind === 'branch') {
         ref = await branchRef(repo, base_.name, await defaultRemote(repo).catch(() => null))
-        if (!ref) throw new GitError(`no branch ${base_.name}`)
+        if (!ref) throw new GitError(say('no branch {branch}', { branch: base_.name }))
         row.at = ref.replace(/^refs\/(heads|remotes)\//, '')
       } else if (base_.kind === 'tag') {
         row.at = (await g(['tag', '--list', base_.pattern, '--sort=-v:refname'])).split('\n').filter(Boolean)[0] || null
-        if (!row.at) throw new GitError(`no tag like ${base_.pattern}`)
+        if (!row.at) throw new GitError(say('no tag like {pattern}', { pattern: base_.pattern }))
         ref = `refs/tags/${row.at}`
       } else (row.at = (await g(['branch', '--show-current'])) || 'HEAD'), (ref = 'HEAD') // the checked-out branch, by name
       row.hash = await g(['rev-list', '-n1', ref])
-      if (!row.hash) throw new GitError(`cannot read ${row.at}`)
+      if (!row.hash) throw new GitError(say('cannot read {ref}', { ref: row.at }))
       row.subject = await g(['log', '-1', '--format=%s', row.hash])
       // already done: that commit carries a tag of this pattern
       row.already = (await g(['tag', '--points-at', row.hash, '--list', pattern])).split('\n').filter(Boolean)
@@ -4836,11 +4842,11 @@ async function tagApply({ items = [], push = true, message = '' } = {}) {
     const it = { ...item, repo }
     try {
       const name = req(it.name, 'tag name')
-      if (!/^[\w.\/-]{1,120}$/.test(name) || name.includes('..')) throw new GitError(`${name} is not a valid tag name`)
+      if (!/^[\w.\/-]{1,120}$/.test(name) || name.includes('..')) throw new GitError(say('{name} is not a valid tag name', { name }))
       const hash = req(it.hash, 'commit')
-      if (!/^[0-9a-f]{7,40}$/i.test(hash)) throw new GitError('bad commit')
+      if (!/^[0-9a-f]{7,40}$/i.test(hash)) throw new GitError(say('bad commit'))
       const exists = (await gitOnce(it.repo, ['tag', '--list', name], { timeout: 15_000 })).trim()
-      if (exists) throw new GitError(`${name} already exists`)
+      if (exists) throw new GitError(say('{name} already exists', { name }))
       await git(it.repo, message ? ['tag', '-a', '-m', String(message), name, hash] : ['tag', name, hash])
       let pushed = false
       if (push) {
@@ -5008,7 +5014,7 @@ function barTip(lines, last) {
   let used = last.length + 1
   for (let k = 0; k < lines.length; k++) {
     const l = lines[k].length > 70 ? lines[k].slice(0, 69) + '…' : lines[k]
-    const more = `…and ${lines.length - k} more`
+    const more = tr('…and {n} more', { n: lines.length - k })
     if (used + l.length + 1 + (k < lines.length - 1 ? more.length + 1 : 0) > 256) {
       out.push(more)
       break
@@ -5199,27 +5205,27 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
 /** A review item as an API target, and how to reach it (gh/glab or the saved Git login). */
 async function itemTarget(it) {
   const host = String(it.host || (it.provider === 'github' ? 'github.com' : ''))
-  if (!/^[\w.-]+(:\d+)?$/.test(host)) throw new GitError('bad host')
+  if (!/^[\w.-]+(:\d+)?$/.test(host)) throw new GitError(say('bad host'))
   const w = { kind: FORGES.includes(it.provider) ? it.provider : 'gitlab', host, hostname: host.replace(/:\d+$/, ''), protocol: it.protocol === 'http' ? 'http' : 'https', path: '' }
   if (w.kind === 'bitbucket') {
     const m = String(it.url).match(/^https?:\/\/([^/]+)\/([\w.-]+\/[\w.-]+)\/pull-requests\/(\d+)\/?$/)
-    if (!m || m[1].toLowerCase() !== host.toLowerCase()) throw new GitError('not a Bitbucket pull request link')
+    if (!m || m[1].toLowerCase() !== host.toLowerCase()) throw new GitError(say('not a Bitbucket pull request link'))
     w.path = m[2]
     w.number = +m[3]
   } else if (w.kind === 'github') {
     const m = String(it.url).match(/^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/(\d+)$/)
-    if (!m || m[1].toLowerCase() !== host.toLowerCase()) throw new GitError('not a GitHub pull request link')
+    if (!m || m[1].toLowerCase() !== host.toLowerCase()) throw new GitError(say('not a GitHub pull request link'))
     w.path = m[2]
     w.number = +m[3]
   } else {
-    if (!Number.isInteger(+it.projectId) || !Number.isInteger(+it.number)) throw new GitError('bad merge request')
+    if (!Number.isInteger(+it.projectId) || !Number.isInteger(+it.number)) throw new GitError(say('bad merge request'))
     w.projectId = +it.projectId
     w.mr = `projects/${w.projectId}/merge_requests/${+it.number}`
   }
   const via = await viaFor(w, undefined, it.via === 'git' ? 'git' : undefined)
   const notice = !via && (await httpNotice(w))
   if (notice) throw httpError(notice)
-  if (!via) throw new GitError(w.kind === 'bitbucket' ? `There is no saved Git login for ${host}: save your Bitbucket user name and an API token in Git` : `Neither ${cliFor(w.kind)} nor a saved Git login can reach ${host}`)
+  if (!via) throw new GitError(w.kind === 'bitbucket' ? say('There is no saved Git login for {host}: save your Bitbucket user name and an API token in Git', { host }) : say('Neither {cli} nor a saved Git login can reach {host}', { cli: cliFor(w.kind), host }))
   return { w, via }
 }
 const cliFail = (r, what) => new GitError((r.stderr || r.stdout).trim() || what)
@@ -5262,16 +5268,16 @@ function setReviewers(it) {
 async function saveReviewers(it) {
   const { ids, previous } = it
   const valid = (a) => Array.isArray(a) && a.every((id) => Number.isSafeInteger(id) && id > 0) && new Set(a).size === a.length
-  if (it.provider !== 'gitlab' || !valid(ids) || !valid(previous)) throw new GitError('Invalid reviewer selection')
+  if (it.provider !== 'gitlab' || !valid(ids) || !valid(previous)) throw new GitError(say('Invalid reviewer selection'))
   const { w, via } = await itemTarget(it)
-  if (ids.length > 1 && await gitlabSingleReviewer(w, via)) throw new GitError('This GitLab server allows only one reviewer')
+  if (ids.length > 1 && await gitlabSingleReviewer(w, via)) throw new GitError(say('This GitLab server allows only one reviewer'))
   // GitLab replaces the whole list. Refuse to overwrite edits made since the picker opened.
   const matches = (mr, expected) => mr?.reviewers?.length === expected.length && mr.reviewers.every((r) => expected.includes(r.id))
   const mr = await forgeCall(w, via, 'GET', `/${w.mr}`)
-  if (mr?.state !== 'opened' || !matches(mr, previous)) throw new GitError('The merge request changed. Refresh it before editing reviewers.')
+  if (mr?.state !== 'opened' || !matches(mr, previous)) throw new GitError(say('The merge request changed. Refresh it before editing reviewers.'))
   const updated = await forgeCall(w, via, 'PUT', `/${w.mr}`, { reviewer_ids: ids })
   listShared.clear()
-  if (!Array.isArray(updated?.reviewers)) throw new GitError('GitLab did not confirm the selected reviewers. Refresh the merge request.')
+  if (!Array.isArray(updated?.reviewers)) throw new GitError(say('GitLab did not confirm the selected reviewers. Refresh the merge request.'))
   return { partial: !matches(updated, ids), reviewers: updated.reviewers.map((u) => ({ id: u.id, name: u.username })) }
 }
 
@@ -5287,13 +5293,13 @@ async function reviewAct(it) {
   listShared.clear() // an approval or a merge changes the list: the next one is read fresh
   const { action } = it
   const text = String(it.body || '').trim()
-  if (!['approve', 'unapprove', 'merge', 'changes', 'comment'].includes(action)) throw new GitError('unknown review action')
-  if ((action === 'changes' || action === 'comment') && !text) throw new GitError('Write a comment first')
+  if (!['approve', 'unapprove', 'merge', 'changes', 'comment'].includes(action)) throw new GitError(say('unknown review action'))
+  if ((action === 'changes' || action === 'comment') && !text) throw new GitError(say('Write a comment first'))
   const { w, via } = await itemTarget(it)
   if (action === 'merge') return reviewMerge(w, via, it)
   if (w.kind === 'bitbucket') return bitbucketAct(w, action, text)
   if (action === 'unapprove') {
-    if (w.kind === 'github') throw new GitError('GitHub does not let you take back an approval: request changes or comment instead')
+    if (w.kind === 'github') throw new GitError(say('GitHub does not let you take back an approval: request changes or comment instead'))
     await forgeCall(w, via, 'POST', `/${w.mr}/unapprove`)
     return { ok: true }
   }
@@ -5301,7 +5307,7 @@ async function reviewAct(it) {
     if (via === 'cli') {
       const flag = { approve: '--approve', changes: '--request-changes', comment: '--comment' }[action]
       const r = await runProc('gh', ['pr', 'review', it.url, flag, ...(text ? ['--body', text] : [])], { timeout: 60_000 })
-      if (r.code !== 0) throw cliFail(r, 'gh could not submit the review')
+      if (r.code !== 0) throw cliFail(r, say('gh could not submit the review'))
     } else {
       const event = { approve: 'APPROVE', changes: 'REQUEST_CHANGES', comment: 'COMMENT' }[action]
       await forgeApi(w, 'POST', `/repos/${w.path}/pulls/${w.number}/reviews`, { body: { event, ...(text ? { body: text } : {}) } })
@@ -5311,7 +5317,7 @@ async function reviewAct(it) {
   const post = async (p, fields = {}) => {
     if (via === 'git') return forgeApi(w, 'POST', `/${p}`, { body: fields })
     const r = await runProc('glab', ['api', '--hostname', w.host, '-X', 'POST', ...Object.entries(fields).flatMap(([k, v]) => ['-f', `${k}=${v}`]), p], { timeout: 60_000 })
-    if (r.code !== 0) throw Object.assign(cliFail(r, `could not post to ${p}`), { status: /404|not found/i.test(r.stderr + r.stdout) ? 404 : undefined })
+    if (r.code !== 0) throw Object.assign(cliFail(r, say('could not post to {path}', { path: p })), { status: /404|not found/i.test(r.stderr + r.stdout) ? 404 : undefined })
     return jsonOf(r)
   }
   const note = text && await post(`${w.mr}/notes`, { body: action === 'changes' ? `**Changes requested**\n\n${text}` : text })
@@ -5335,7 +5341,7 @@ async function reviewMerge(w, via, it) {
   if (w.kind === 'github') {
     const pr = await forgeCall(w, via, 'GET', `/repos/${w.path}/pulls/${w.number}`)
     const r = await forgeCall(w, via, 'PUT', `/repos/${w.path}/pulls/${w.number}/merge`, { merge_method: o.squash ? 'squash' : 'merge', sha: pr?.head?.sha })
-    if (r && r.merged === false) throw new GitError(r.message || 'GitHub did not merge it')
+    if (r && r.merged === false) throw new GitError(r.message || say('GitHub did not merge it'))
     if (o.removeSource && pr?.head?.ref && pr.head.repo?.full_name === pr.base?.repo?.full_name)
       await forgeCall(w, via, 'DELETE', `/repos/${w.path}/git/refs/heads/${pr.head.ref.split('/').map(encodeURIComponent).join('/')}`).catch(() => null)
     return { ok: true, state: 'merged' }
@@ -5351,13 +5357,13 @@ async function reviewMerge(w, via, it) {
   if (before && o.squash !== undefined && !!before.squash !== !!o.squash) fix.squash = !!o.squash
   if (Object.keys(fix).length) before = (await forgeCall(w, via, 'PUT', `/${w.mr}`, fix).catch(() => null)) || before
   if (!o.auto && (before?.has_conflicts || before?.detailed_merge_status === 'conflict' || before?.detailed_merge_status === 'broken_status'))
-    throw new GitError('It has merge conflicts: resolve them first (on GitLab, or merge the target branch into it and push)')
+    throw new GitError(say('It has merge conflicts: resolve them first (on GitLab, or merge the target branch into it and push)'))
   let r = await forgeCall(w, via, 'PUT', `/${w.mr}/merge`, body)
   // GitLab can answer before the merge is done, or not merge at all: only "merged" counts
   if (!o.auto && r?.state !== 'merged') {
     await new Promise((res) => setTimeout(res, 1500))
     r = (await forgeCall(w, via, 'GET', `/${w.mr}`).catch(() => null)) || r
-    if (r?.state !== 'merged') throw new GitError(`GitLab did not merge it${r?.merge_error ? `: ${r.merge_error}` : r?.detailed_merge_status ? ` (${String(r.detailed_merge_status).replace(/_/g, ' ')})` : ''}`)
+    if (r?.state !== 'merged') throw new GitError(r?.merge_error ? say('GitLab did not merge it: {error}', { error: r.merge_error }) : r?.detailed_merge_status ? say('GitLab did not merge it ({status})', { status: String(r.detailed_merge_status).replace(/_/g, ' ') }) : say('GitLab did not merge it'))
   }
   // "Delete source branch" was asked for and the branch is still there after the merge: delete it
   const src = before?.source_branch
@@ -5388,7 +5394,7 @@ function queueMerges(items, { approve = true } = {}) {
     const options = it.options && typeof it.options === 'object' ? { squash: it.options.squash === undefined ? undefined : !!it.options.squash, removeSource: it.options.removeSource === undefined ? undefined : !!it.options.removeSource } : null
     const clean = { ...it, ci: undefined, action: undefined, options: undefined, locator: undefined }
     // the machine of this request: its job runs there even when it joins a queue another machine started
-    mergeJobs.set(it.url, { it: clean, host: currentHost(), options, approve: approve && !!it.wantApprove, state: 'queued', note: 'Waiting for its turn', at: Date.now() })
+    mergeJobs.set(it.url, { it: clean, host: currentHost(), options, approve: approve && !!it.wantApprove, state: 'queued', note: say('Waiting for its turn'), at: Date.now() })
   }
   for (const lane of new Set(items.map(laneOf))) if (!mergeLanes.has(lane)) runLane(lane)
   return mergeQueueState()
@@ -5417,11 +5423,11 @@ async function runLane(lane) {
       try {
         await onHost(job.host, () => runMergeJob(job))
       } catch (e) {
-        Object.assign(job, { state: 'failed', note: 'Not merged', error: e?.message || String(e), at: Date.now() })
+        Object.assign(job, { state: 'failed', note: say('Not merged'), error: e?.message || String(e), at: Date.now() })
       }
       const ref = `${job.it.repo} ${job.it.provider === 'gitlab' ? '!' : '#'}${job.it.number}`
       if (ORCA?.host?.has?.('notifications.show'))
-        await ORCA.host.call('notifications.show', job.state === 'merged' ? { title: 'Merged', body: `${ref}: ${job.it.title}` } : job.state === 'auto' ? { title: 'Will merge when the pipeline passes', body: `${ref}: ${job.it.title}` } : { title: 'Could not merge', body: `${ref}: ${job.error}` }).catch(() => {})
+        await ORCA.host.call('notifications.show', job.state === 'merged' ? { title: tr('Merged'), body: `${ref}: ${job.it.title}` } : job.state === 'auto' ? { title: tr('Will merge when the pipeline passes'), body: `${ref}: ${job.it.title}` } : { title: tr('Could not merge'), body: `${ref}: ${trSaid(job.error)}` }).catch(() => {})
     }
   } finally {
     mergeLanes.delete(lane)
@@ -5432,7 +5438,7 @@ async function runMergeJob(job) {
   const set = (state, note) => (listShared.clear(), Object.assign(job, { state, note, at: Date.now() })) // each step changes the list
   const it = job.it
   if (job.approve) {
-    set('approving', 'Approving')
+    set('approving', say('Approving'))
     await reviewAct({ ...it, action: 'approve' }).catch((e) => {
       if (!/already|approved/i.test(e.message)) throw e
     })
@@ -5444,21 +5450,21 @@ async function runMergeJob(job) {
   // GitLab and GitHub need a moment after each change (merge, rebase, approval) to say what is possible
   while (Date.now() - started < 60 * 60_000) {
     const d = await reviewDetail(it)
-    if (d.state === 'merged') return set('merged', 'Merged')
-    if (d.state !== 'open') throw new GitError(`It is ${d.state}`)
+    if (d.state === 'merged') return set('merged', say('Merged'))
+    if (d.state !== 'open') throw new GitError(say('It is {state}', { state: d.state }))
     const m = d.merge || {}
     const st = d.mergeable || ''
     if (m.ready) {
-      set('merging', 'Merging')
+      set('merging', say('Merging'))
       const r = await reviewMerge(w, via, { ...it, options: { squash: job.options?.squash ?? m.squash, removeSource: job.options?.removeSource ?? m.removeSource } })
-      if (r.state === 'merged') return set('merged', 'Merged')
+      if (r.state === 'merged') return set('merged', say('Merged'))
     } else if (d.provider === 'bitbucket' && st === 'ci_still_running') {
-      set('pipeline', 'Merges when the pipeline passes')
+      set('pipeline', say('Merges when the pipeline passes'))
     } else if (['checking', 'unchecked', 'unknown', 'preparing'].includes(st)) {
-      set('waiting', 'Waiting for ' + forgeName(d.provider) + ' to check it')
+      set('waiting', say('Waiting for {forge} to check it', { forge: forgeName(d.provider) }))
     } else if ((st === 'need_rebase' || st === 'behind') && !rebased) {
       // the target moved on (often: the one merged just before): bring the branch up to date
-      set('rebasing', d.provider === 'github' ? 'Updating the branch' : 'Rebasing onto the target')
+      set('rebasing', d.provider === 'github' ? say('Updating the branch') : say('Rebasing onto the target'))
       if (w.kind === 'github') await forgeCall(w, via, 'PUT', `/repos/${w.path}/pulls/${w.number}/update-branch`, {})
       else await forgeCall(w, via, 'PUT', `/${w.mr}/rebase`, {})
       rebased = true
@@ -5468,15 +5474,15 @@ async function runMergeJob(job) {
         await reviewMerge(w, via, { ...it, options: { squash: job.options?.squash ?? m.squash, removeSource: job.options?.removeSource ?? m.removeSource, auto: true } }).catch(() => null)
         autoSet = true
       }
-      set('pipeline', 'Merges when the pipeline passes')
+      set('pipeline', say('Merges when the pipeline passes'))
     } else if (st === 'need_rebase' && rebased) {
-      set('rebasing', 'Waiting for the rebase')
-    } else throw new GitError(m.reason || 'It cannot be merged')
+      set('rebasing', say('Waiting for the rebase'))
+    } else throw new GitError(m.reason || say('It cannot be merged'))
     await sleep(+process.env.GITX_QUEUE_POLL || (job.state === 'pipeline' ? 15_000 : 4_000))
   }
   // an hour on: it is set to merge by itself, let the next one go
-  if (autoSet) return set('auto', 'Merges when the pipeline passes')
-  throw new GitError('Waited an hour and it still cannot be merged')
+  if (autoSet) return set('auto', say('Merges when the pipeline passes'))
+  throw new GitError(say('Waited an hour and it still cannot be merged'))
 }
 
 /**
@@ -5502,7 +5508,7 @@ async function reviewDetail(it) {
       soft(all(`${base}/pulls/${w.number}/commits`)),
       soft(get('/user'))
     ])
-    if (!pr) throw new GitError('could not read the pull request')
+    if (!pr) throw new GitError(say('could not read the pull request'))
     const meG = meU?.login || it.me || ''
     // each person's latest review decides their state
     const latest = new Map()
@@ -5556,7 +5562,7 @@ async function reviewDetail(it) {
     soft(forgePages(w, via, `/${w.mr}/commits`, { newestFirst: true, stamp })),
     soft(gitlabGet(w, via, 'user'))
   ])
-  if (!mr) throw new GitError('could not read the merge request')
+  if (!mr) throw new GitError(say('could not read the merge request'))
   const meL = meU?.username || it.me || ''
   const approvedBy = new Set((approvals?.approved_by || []).map((a) => a.user?.username).filter(Boolean))
   const reviewers = (mr.reviewers || []).map((u) => ({ id: u.id, name: u.username, state: approvedBy.has(u.username) ? 'approved' : 'pending' }))
@@ -5596,20 +5602,20 @@ function glMergeInfo(mr, approvals) {
   const pipe = mr.head_pipeline?.status || mr.pipeline?.status || null
   const ci = pipe === 'success' ? 'passed' : pipe === 'failed' ? 'failed' : ['running', 'pending', 'created', 'waiting_for_resource', 'preparing', 'scheduled'].includes(pipe) ? 'running' : pipe ? pipe : null
   const why = {
-    draft_status: 'Mark it as ready first: it is a draft',
-    not_approved: `Needs approval${approvals?.approvals_left ? ` (${approvals.approvals_left} more)` : ''}`,
-    conflict: 'Merge conflicts must be resolved first',
-    broken_status: 'Merge conflicts must be resolved first',
-    need_rebase: 'The source branch must be rebased onto the target first',
-    discussions_not_resolved: 'All threads must be resolved first',
-    ci_must_pass: 'The pipeline must pass first',
-    ci_still_running: 'The pipeline is still running',
-    blocked_status: 'Blocked by another merge request',
-    not_open: 'It is not open',
-    requested_changes: 'A reviewer requested changes',
-    jira_association_missing: 'A Jira issue must be linked first',
-    checking: 'GitLab is still checking whether it can be merged',
-    unchecked: 'GitLab is still checking whether it can be merged'
+    draft_status: say('Mark it as ready first: it is a draft'),
+    not_approved: approvals?.approvals_left ? say('Needs approval ({n} more)', { n: approvals.approvals_left }) : say('Needs approval'),
+    conflict: say('Merge conflicts must be resolved first'),
+    broken_status: say('Merge conflicts must be resolved first'),
+    need_rebase: say('The source branch must be rebased onto the target first'),
+    discussions_not_resolved: say('All threads must be resolved first'),
+    ci_must_pass: say('The pipeline must pass first'),
+    ci_still_running: say('The pipeline is still running'),
+    blocked_status: say('Blocked by another merge request'),
+    not_open: say('It is not open'),
+    requested_changes: say('A reviewer requested changes'),
+    jira_association_missing: say('A Jira issue must be linked first'),
+    checking: say('GitLab is still checking whether it can be merged'),
+    unchecked: say('GitLab is still checking whether it can be merged')
   }[st]
   const can = mr.user?.can_merge !== false
   const ready = mr.state === 'opened' && (st ? st === 'mergeable' : !mr.has_conflicts && mr.merge_status !== 'cannot_be_merged')
@@ -5618,7 +5624,7 @@ function glMergeInfo(mr, approvals) {
     // GitLab merges a running pipeline's MR when it passes: offered when only the pipeline is in the way
     canAuto: can && mr.state === 'opened' && (st === 'ci_still_running' || (ready && ci === 'running')),
     autoSet: !!mr.merge_when_pipeline_succeeds,
-    reason: !can ? 'You are not allowed to merge here' : ready ? null : why || (mr.has_conflicts ? 'Merge conflicts must be resolved first' : 'GitLab says it cannot be merged yet'),
+    reason: !can ? say('You are not allowed to merge here') : ready ? null : why || (mr.has_conflicts ? say('Merge conflicts must be resolved first') : say('GitLab says it cannot be merged yet')),
     ci,
     squash: !!mr.squash || mr.squash_on_merge === true,
     removeSource: !!(mr.force_remove_source_branch ?? mr.should_remove_source_branch)
@@ -5626,9 +5632,9 @@ function glMergeInfo(mr, approvals) {
 }
 function ghMergeInfo(pr) {
   const st = pr.mergeable_state || ''
-  const why = { dirty: 'Merge conflicts must be resolved first', blocked: 'Blocked: needs approvals or passing checks', behind: 'The branch is out of date with the base branch', draft: 'Mark it as ready first: it is a draft', unknown: 'GitHub is still checking whether it can be merged', unstable: null, clean: null, has_hooks: null }[st]
+  const why = { dirty: say('Merge conflicts must be resolved first'), blocked: say('Blocked: needs approvals or passing checks'), behind: say('The branch is out of date with the base branch'), draft: say('Mark it as ready first: it is a draft'), unknown: say('GitHub is still checking whether it can be merged'), unstable: null, clean: null, has_hooks: null }[st]
   const ready = pr.state === 'open' && !pr.merged && pr.mergeable !== false && !pr.draft && !why
-  return { ready, canAuto: false, autoSet: !!pr.auto_merge, reason: ready ? null : pr.draft ? 'Mark it as ready first: it is a draft' : why || 'GitHub says it cannot be merged yet', ci: null, squash: false, removeSource: true }
+  return { ready, canAuto: false, autoSet: !!pr.auto_merge, reason: ready ? null : pr.draft ? say('Mark it as ready first: it is a draft') : why || say('GitHub says it cannot be merged yet'), ci: null, squash: false, removeSource: true }
 }
 
 /** Quote a path in git's C-style form when it holds a quote, backslash, control char or non-ASCII byte. */
@@ -5714,7 +5720,7 @@ async function reviewMaterial(it) {
         runProc('gh', ['pr', 'diff', it.url], { timeout: 90_000 })
       ])
       const big = diff.code !== 0 && GH_DIFF_TOO_BIG.test(diff.stderr + diff.stdout)
-      if (diff.code !== 0 && !big) throw new GitError(diff.stderr.trim() || 'gh could not read the diff')
+      if (diff.code !== 0 && !big) throw new GitError(diff.stderr.trim() || say('gh could not read the diff'))
       const v = jsonOf(view) || {}
       const headRepo = v.headRepositoryOwner?.login && v.headRepository?.name ? `${v.headRepositoryOwner.login}/${v.headRepository.name}` : null
       return { title: v.title || '', body: v.body || '', source: v.headRefName, target: v.baseRefName, diff: diff.stdout, headSha: v.headRefOid, headRepo, ...(big ? await ghFilesDiff(w, via) : {}) }
@@ -5724,7 +5730,7 @@ async function reviewMaterial(it) {
     return { title: v.title || '', body: v.body || '', source: v.head?.ref, target: v.base?.ref, diff, headSha: v.head?.sha, headRepo: v.head?.repo?.full_name || null, ...(diff === null ? await ghFilesDiff(w, via) : {}) }
   }
   const m = await gitlabDiffs(w, via)
-  if (!m) throw new GitError('could not read the merge request')
+  if (!m) throw new GitError(say('could not read the merge request'))
   const rawChanges = m.changes || []
   const diff = rawChanges.map(gitlabChangeDiff).join('\n')
   const cutFiles = rawChanges.filter((c) => c.too_large || c.collapsed).map((c) => c.new_path || c.old_path).filter(Boolean)
@@ -5751,19 +5757,19 @@ const CLI_NOT_FOUND = /\b(?:HTTP\s+404|status\s*:?\s*404|404\s+(?:File\s+)?Not\s
 function validateForgeRepo(kind, repo) {
   if (kind === 'gitlab') {
     const ok = typeof repo === 'number' ? Number.isInteger(repo) && repo > 0 : typeof repo === 'string' && /^[1-9]\d*$/.test(repo)
-    if (!ok) throw new GitError('invalid repository')
+    if (!ok) throw new GitError(say('invalid repository'))
   } else {
-    if (typeof repo !== 'string') throw new GitError('invalid repository')
+    if (typeof repo !== 'string') throw new GitError(say('invalid repository'))
     const parts = repo.split('/')
-    if (parts.length !== 2 || !SAFE_REPO_SEG.test(parts[0]) || !SAFE_REPO_SEG.test(parts[1])) throw new GitError('invalid repository')
+    if (parts.length !== 2 || !SAFE_REPO_SEG.test(parts[0]) || !SAFE_REPO_SEG.test(parts[1])) throw new GitError(say('invalid repository'))
   }
 }
 /** Validate `path` and `head` before sending any request to a forge API or CLI. */
 function validateForgeFile(kind, head, filePath) {
-  if (typeof filePath !== 'string' || !filePath || filePath.startsWith('/') || /[\x00-\x1f\x7f]/.test(filePath)) throw new GitError('invalid file path')
+  if (typeof filePath !== 'string' || !filePath || filePath.startsWith('/') || /[\x00-\x1f\x7f]/.test(filePath)) throw new GitError(say('invalid file path'))
   const segs = filePath.split('/')
-  if (segs.some((s) => !s || s === '.' || s === '..')) throw new GitError('invalid file path')
-  if (!head || typeof head !== 'object' || typeof head.sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(head.sha)) throw new GitError('invalid commit')
+  if (segs.some((s) => !s || s === '.' || s === '..')) throw new GitError(say('invalid file path'))
+  if (!head || typeof head !== 'object' || typeof head.sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(head.sha)) throw new GitError(say('invalid commit'))
   if (head.repo != null) validateForgeRepo(kind, head.repo)
 }
 
@@ -5771,11 +5777,11 @@ function validateForgeFile(kind, head, filePath) {
 const rawReviewDiffs = new Map()
 async function gitlabFilePatch(input) {
   const { head, diffRefs, path } = input
-  if (input.provider !== 'gitlab') throw new GitError('expected a GitLab merge request')
+  if (input.provider !== 'gitlab') throw new GitError(say('expected a GitLab merge request'))
   validateForgeFile('gitlab', head, path)
   const refs = ['base_sha', 'start_sha', 'head_sha']
   if (head.sha !== diffRefs?.head_sha || !refs.every((k) => typeof diffRefs[k] === 'string' && /^[0-9a-f]{7,64}$/i.test(diffRefs[k]))) {
-    throw new GitError('invalid merge request revision')
+    throw new GitError(say('invalid merge request revision'))
   }
   const { w, via } = await itemTarget(input)
   const key = [w.protocol, w.host, via, w.mr, ...refs.map((k) => diffRefs[k])].join('|')
@@ -5797,7 +5803,7 @@ async function gitlabFilePatch(input) {
       if (r.tooLarge) return { tooLarge: true }
       mr = JSON.parse(r.bytes.toString('utf8'))
     }
-    if (!Array.isArray(mr?.changes)) throw new GitError('could not load the expanded GitLab diff')
+    if (!Array.isArray(mr?.changes)) throw new GitError(say('could not load the expanded GitLab diff'))
     if (refs.some((k) => mr.diff_refs?.[k] !== diffRefs[k])) return { changed: true }
     const changes = new Map(mr.changes.filter((c) => c.diff && !c.too_large && !c.collapsed).map((c) => [c.new_path || c.old_path, c]))
     return { changes }
@@ -5826,7 +5832,7 @@ async function forgeFileText(w, via, head, filePath) {
         if (r.tooLarge) return { tooLarge: true }
         if (r.code !== 0) {
           const err = (r.stderr || (Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : r.stdout) || '').trim()
-          throw Object.assign(new GitError(err || `gh could not read ${filePath}`), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
+          throw Object.assign(new GitError(err || say('gh could not read {file}', { file: filePath })), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
         }
         return { bytes: r.stdout }
       }
@@ -5842,7 +5848,7 @@ async function forgeFileText(w, via, head, filePath) {
       if (r.tooLarge) return { tooLarge: true }
       if (r.code !== 0) {
         const err = (r.stderr || (Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : r.stdout) || '').trim()
-        throw Object.assign(new GitError(err || `glab could not read ${filePath}`), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
+        throw Object.assign(new GitError(err || say('glab could not read {file}', { file: filePath })), { notFound: CLI_NOT_FOUND.test(r.stderr || '') })
       }
       return { bytes: r.stdout }
     }
@@ -5872,8 +5878,8 @@ async function aiResolveFile(repo, file, agent) {
   const a = agentOf(agent)
   const full = await workPath(repo, file)
   const text = await fsx.read(full, 'utf8')
-  if (!/^<<<<<<< /m.test(text)) throw new GitError(`${file} has no conflict markers`)
-  if (text.length > 200_000) throw new GitError(`${file} is too large for AI (over 200 KB)`)
+  if (!/^<<<<<<< /m.test(text)) throw new GitError(say('{file} has no conflict markers', { file }))
+  if (text.length > 200_000) throw new GitError(say('{file} is too large for AI (over 200 KB)', { file }))
   const st = await status(repo, { untracked: 'normal' }).catch(() => null)
   const s = st?.sides || {}
   const logins = hideLogins(text)
@@ -5893,10 +5899,10 @@ async function aiResolveFile(repo, file, agent) {
   try {
     out = logins.restore(out)
   } catch {
-    throw new GitError(`${a.name} changed or dropped a login placeholder in an address of ${file}, so its answer was not used and nothing was written. Resolve this file by hand or try again.`)
+    throw new GitError(say('{agent} changed or dropped a login placeholder in an address of {file}, so its answer was not used and nothing was written. Resolve this file by hand or try again.', { agent: a.name, file }))
   }
-  if (/^(<<<<<<<|>>>>>>>) /m.test(out)) throw new GitError(`${a.name} left conflict markers in ${file}`)
-  if (!out.trim() && text.trim()) throw new GitError(`${a.name} returned nothing for ${file}`)
+  if (/^(<<<<<<<|>>>>>>>) /m.test(out)) throw new GitError(say('{agent} left conflict markers in {file}', { agent: a.name, file }))
+  if (!out.trim() && text.trim()) throw new GitError(say('{agent} returned nothing for {file}', { agent: a.name, file }))
   if (text.endsWith('\n') && !out.endsWith('\n')) out += '\n'
   if (text.includes('\r\n') && !out.includes('\r\n')) out = out.replace(/\n/g, '\r\n')
   return { text: out, agent: a.name }
@@ -5920,10 +5926,10 @@ async function commitCheck(repo) {
   const st = await status(repo, { untracked: 'normal' })
   const staged = st.files.filter((f) => f.x && f.x !== '.' && f.x !== '?' && !f.conflict).map((f) => f.path)
   const warnings = []
-  for (const f of staged) if (SECRET_FILE.test(f)) warnings.push({ kind: 'secret', code: 'secretFile', file: f, text: `${f} looks like a secrets file` })
+  for (const f of staged) if (SECRET_FILE.test(f)) warnings.push({ kind: 'secret', code: 'secretFile', file: f, text: say('{file} looks like a secrets file', { file: f }) })
   // big files: their size in the index
   const sizes = await Promise.all(staged.slice(0, 400).map((f) => git(repo, ['cat-file', '-s', `:${f}`]).then((s) => [f, +s.trim()], () => [f, 0])))
-  for (const [f, s] of sizes) if (s > 5 * 1024 * 1024) warnings.push({ kind: 'big', code: 'big', mb: (s / 1048576).toFixed(1), file: f, text: `${f} is ${(s / 1048576).toFixed(1)} MB (big files make the repository slow for everyone)` })
+  for (const [f, s] of sizes) if (s > 5 * 1024 * 1024) warnings.push({ kind: 'big', code: 'big', mb: (s / 1048576).toFixed(1), file: f, text: say('{file} is {mb} MB (big files make the repository slow for everyone)', { file: f, mb: (s / 1048576).toFixed(1) }) })
   // secret-looking lines being added
   const diff = await git(repo, ['diff', '--cached', '--no-color', '-U0', '--diff-filter=AM']).catch(() => '')
   let file = ''
@@ -5934,14 +5940,14 @@ async function commitCheck(repo) {
       for (const [re, what] of SECRET_LINE)
         if (re.test(l) && !seen.has(file + what)) {
           seen.add(file + what)
-          warnings.push({ kind: 'secret', code: 'secretLine', what, file, text: `${file} adds what looks like ${what}` })
+          warnings.push({ kind: 'secret', code: 'secretLine', what, file, text: say('{file} adds what looks like {what}', { file, what }) })
         }
   }
   // straight to a shared main branch: only when it tracks a branch on a server (not a folder or a solo repo)
   if (st.branch && st.upstream && /^(main|master|production|prod|release)$/.test(st.branch)) {
     const remote = st.upstream.split('/')[0]
     const url = (await git(repo, ['config', '--get', `remote.${remote}.url`]).catch(() => '')).trim()
-    if (/^(https?:\/\/|ssh:\/\/|git@)/.test(url)) warnings.push({ kind: 'branch', code: 'branch', branch: st.branch, text: `You are committing straight to ${st.branch}, which others pull from` })
+    if (/^(https?:\/\/|ssh:\/\/|git@)/.test(url)) warnings.push({ kind: 'branch', code: 'branch', branch: st.branch, text: say('You are committing straight to {branch}, which others pull from', { branch: st.branch }) })
   }
   return { warnings, branch: st.branch }
 }
@@ -5960,7 +5966,7 @@ async function aiExplain(input, agent) {
     const hash = req(input.hash, 'hash')
     diff = await git(repo, ['show', '--no-color', '--stat', '--patch', '-U2', '--format=%s%n%n%b', hash], { upTo: true })
   }
-  if (!diff.trim()) throw new GitError('Nothing to explain')
+  if (!diff.trim()) throw new GitError(say('Nothing to explain'))
   const prompt = [
     `Explain this ${input.item ? 'pull/merge request' : 'commit'} to a teammate who has not seen it.`,
     'Write Markdown with exactly these parts, short and concrete:',
@@ -5978,7 +5984,7 @@ async function aiExplain(input, agent) {
 async function aiReview(input, agent) {
   const a = agentOf(agent)
   const mat = await reviewMaterial(input)
-  if (!mat.diff.trim()) throw new GitError('This request has no changes to review')
+  if (!mat.diff.trim()) throw new GitError(say('This request has no changes to review'))
   const diff = mat.diff.length > 90_000 ? mat.diff.slice(0, 90_000) + '\n… (diff truncated)' : mat.diff
   const prompt = [
     'You are a careful senior engineer reviewing a pull request. Review the diff below.',
@@ -6022,12 +6028,12 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
       for (const f of untracked) diff += await git(repo, ['diff', '--no-index', '--no-color', '-U3', '--', '/dev/null', f], { okCodes: [0, 1] }).catch(() => '')
       what = 'changes about to be committed'
     }
-    if (!diff.trim()) throw new GitError('There are no changes to review')
+    if (!diff.trim()) throw new GitError(say('There are no changes to review'))
   } else {
     // plain git, no GitHub/GitLab needed: works in any repository, with or without a remote
     const tgt = req(req(target, 'target branch').replace(/^refs\/heads\//, ''), 'target branch')
     const src = source ? await plainName(repo, req(source, 'branch')) : (await headInfo(repo)).branch
-    if (!src) throw new GitError('HEAD is detached; pick the branch to review')
+    if (!src) throw new GitError(say('HEAD is detached; pick the branch to review'))
     const exists = async (ref) => !!(await git(repo, ['rev-parse', '--verify', '-q', ref], { okCodes: [0, 1] })).trim()
     // where the merge request goes, and both branches as it will take them
     const dest = await publishedAt(repo, src)
@@ -6037,11 +6043,11 @@ async function aiReviewLocal(repo, { source, target, staged, instructions } = {}
     const base = (await named(tgt)) || (await named(await plainName(repo, tgt))) || (await listed(tgt)) // as written first: a branch can really be named heads/x
     const from = await sourceOn(repo, src, dest)
     const head = (await exists(from)) ? from : await listed(src)
-    if (!base) throw new GitError(`There is no branch ${tgt}`)
-    if (!head) throw new GitError(`There is no branch ${src}`)
+    if (!base) throw new GitError(say('There is no branch {branch}', { branch: tgt }))
+    if (!head) throw new GitError(say('There is no branch {branch}', { branch: src }))
     // from where the branch split off: exactly what the merge request will show
     diff = await git(repo, ['diff', '--no-color', '-U3', `${base}...${head}`]).catch(() => '')
-    if (!diff.trim()) throw new GitError(`${src} has no changes compared with ${tgt}`)
+    if (!diff.trim()) throw new GitError(say('{source} has no changes compared with {target}', { source: src, target: tgt }))
     what = `branch ${src} before it is merged into ${tgt}`
   }
   // a very big diff: say which files were left out instead of cutting silently
@@ -6086,7 +6092,7 @@ async function aiMrDescription(repo, { target, source, instructions }, agent) {
   const info = await mrInfo(repo, req(target, 'target branch'), source)
   const base = (await branchRef(repo, info.target, info.remote)) || info.target
   let diff = await git(repo, ['diff', '--no-color', '-U2', `${base}...${info.sourceRef}`], { upTo: true }).catch(() => '')
-  if (!diff.trim() && !info.commits.length) throw new GitError(`${info.source} has no changes compared with ${info.target}`)
+  if (!diff.trim() && !info.commits.length) throw new GitError(say('{source} has no changes compared with {target}', { source: info.source, target: info.target }))
   if (diff.length > 80_000) diff = diff.slice(0, 80_000) + '\n… (diff truncated)'
   const prompt = [
     `Write the title and description for a ${info.kind === 'github' ? 'GitHub pull request' : info.kind === 'bitbucket' ? 'Bitbucket pull request' : 'GitLab merge request'} from ${info.source} into ${info.target}.`,
@@ -6187,17 +6193,17 @@ function reviewCi(it, ttl = 60_000) {
 // ---------- line comments on a pull/merge request ----------
 async function reviewLineComment(it, { path: file, line, side, body, headSha }) {
   const text = String(body || '').trim()
-  if (!text) throw new GitError('Write a comment first')
-  if (!Number.isInteger(+line) || +line < 1) throw new GitError('bad line')
+  if (!text) throw new GitError(say('Write a comment first'))
+  if (!Number.isInteger(+line) || +line < 1) throw new GitError(say('bad line'))
   const f = String(file || '')
-  if (!f) throw new GitError('file is required')
+  if (!f) throw new GitError(say('file is required'))
   const { w, via } = await itemTarget(it)
   // the line number is only right on the revision the reviewer saw
   // (Bitbucket only needs the head, not the whole diff; it gives short hashes, so compare by prefix)
   const mat = w.kind === 'bitbucket' ? null : await reviewMaterial(it)
   const now = w.kind === 'bitbucket' ? (headSha ? (await forgeApi(w, 'GET', bbPr(w.path, w.number)))?.source?.commit?.hash : null) : mat.headSha
   const same = (a, b) => a.startsWith(b) || b.startsWith(a)
-  if (headSha && now && !same(String(headSha), String(now))) throw new GitError('New commits arrived since this diff was opened. Reopen the diff to comment on the latest version.')
+  if (headSha && now && !same(String(headSha), String(now))) throw new GitError(say('New commits arrived since this diff was opened. Reopen the diff to comment on the latest version.'))
   if (w.kind === 'bitbucket') {
     // the new side's line ("to"), or the old side's ("from")
     const inline = { path: f, [side === 'old' ? 'from' : 'to']: +line }
@@ -6210,7 +6216,7 @@ async function reviewLineComment(it, { path: file, line, side, body, headSha }) 
     if (via === 'git') await forgeApi(w, 'POST', '/' + p, { body: fields })
     else {
       const r = await runProc('gh', ['api', '--hostname', w.host, p, '-f', `body=${text}`, '-f', `commit_id=${mat.headSha}`, '-f', `path=${f}`, '-F', `line=${+line}`, '-f', `side=${fields.side}`], { timeout: 60_000 })
-      if (r.code !== 0) throw cliFail(r, 'could not post the comment')
+      if (r.code !== 0) throw cliFail(r, say('could not post the comment'))
     }
     return { ok: true }
   }
@@ -6223,7 +6229,7 @@ async function reviewLineComment(it, { path: file, line, side, body, headSha }) 
   else {
     const args = ['api', '--hostname', w.host, '-X', 'POST', p, '-f', `body=${text}`, ...Object.entries(position).flatMap(([k, v]) => [typeof v === 'number' ? '-F' : '-f', `position[${k}]=${v}`])]
     const r = await runProc('glab', args, { timeout: 60_000 })
-    if (r.code !== 0) throw cliFail(r, 'could not post the comment')
+    if (r.code !== 0) throw cliFail(r, say('could not post the comment'))
     discussion = jsonOf(r)
   }
   const note = discussion?.notes?.[0]
@@ -6240,7 +6246,7 @@ async function workPath(repo, file) {
   const top = await fsx.realpath(P.resolve((await paths(repo)).toplevel))
   const real = await fsx.realpath(P.resolve(top, String(file)))
   const cmp = (x) => (process.platform === 'win32' && !currentHost() ? x.toLowerCase() : x)
-  if (!cmp(real + P.sep).startsWith(cmp(top + P.sep)) || cmp(real) === cmp(top)) throw new GitError('That file is outside the repository')
+  if (!cmp(real + P.sep).startsWith(cmp(top + P.sep)) || cmp(real) === cmp(top)) throw new GitError(say('That file is outside the repository'))
   return real
 }
 
@@ -6297,7 +6303,7 @@ const ops = {
     if (a.all) args.push('-a')
     if (a.allowEmpty) args.push('--allow-empty')
     const msg = String(a.message || '')
-    if (!msg.trim()) throw new GitError('commit message is empty')
+    if (!msg.trim()) throw new GitError(say('commit message is empty'))
     const out = await git(r, args, { input: msg })
     if (a.push) {
       // the commit is made: a failed push must not look like a failed commit
@@ -6370,9 +6376,9 @@ const ops = {
         if (kept) e.message += `\nCould not restore your changes: ${kept}.`
       }
       const inUse = e.message.match(/(?:already (?:checked out|used by worktree) at|is already used by worktree at) '([^']+)'/)
-      if (inUse) throw Object.assign(new GitError(`${ref} is checked out in another worktree:\n${inUse[1]}`), { data: { kind: 'in-worktree', path: inUse[1] } })
+      if (inUse) throw Object.assign(new GitError(say('{ref} is checked out in another worktree:\n{path}', { ref, path: inUse[1] })), { data: { kind: 'in-worktree', path: inUse[1] } })
       if (/would be overwritten|Please commit your changes or stash them/i.test(e.message))
-        throw Object.assign(new GitError('You have changes that this checkout would overwrite.'), { data: { kind: 'dirty' } })
+        throw Object.assign(new GitError(say('You have changes that this checkout would overwrite.')), { data: { kind: 'dirty' } })
       throw e
     }
     // Reset with "also delete untracked files": only once the switch worked
@@ -6408,19 +6414,19 @@ const ops = {
   rebase: (r, a) => git(r, ['rebase', req(a.onto, 'branch')]),
   abort: async (r) => {
     const s = await repoState(r)
-    if (!s) throw new GitError('nothing to abort')
+    if (!s) throw new GitError(say('nothing to abort'))
     return git(r, [s, '--abort'])
   },
   continue: async (r) => {
     const s = await repoState(r)
-    if (!s) throw new GitError('nothing to continue')
+    if (!s) throw new GitError(say('nothing to continue'))
     // core.editor=true keeps git from opening an editor for the merge message (GIT_EDITOR too: see editorEnv)
     return git(r, ['-c', 'core.editor=true', s, '--continue'])
   },
   skip: async (r) => {
     const s = await repoState(r)
     if (s !== 'rebase' && s !== 'cherry-pick' && s !== 'revert')
-      throw new GitError('skip only applies to rebase, cherry-pick or revert')
+      throw new GitError(say('skip only applies to rebase, cherry-pick or revert'))
     return git(r, [s, '--skip'])
   },
   // noCommit applies the change without committing; a merge commit is picked or reverted against its first parent.
@@ -6485,7 +6491,7 @@ const ops = {
     const listed = async () => (await worktrees(r)).find((x) => norm(x.path) === norm(p, r)) || null
     const w = await listed()
     if (!w) return { removed: true, alreadyGone: true } // removed elsewhere meanwhile: nothing to do
-    if (w.main) throw new GitError('The main worktree cannot be removed')
+    if (w.main) throw new GitError(say('The main worktree cannot be removed'))
     const reasons = []
     const done = async (extra = {}) => {
       // Git's own list is the truth: never report success while git still has the worktree.
@@ -6494,7 +6500,7 @@ const ops = {
         await git(r, ['worktree', 'prune']).catch(() => {})
         still = await listed()
       }
-      if (still) throw new GitError(`Git still lists this worktree.\n${reasons.join('\n') || 'It may be locked or in use by another program.'}`)
+      if (still) throw new GitError(say('Git still lists this worktree.') + '\n' + (reasons.join('\n') || say('It may be locked or in use by another program.')))
       // force removes a dirty worktree; only forceBranch deletes an unmerged branch (-D)
       if (a.deleteBranch && w.branch) {
         try {
@@ -6525,7 +6531,7 @@ const ops = {
       } catch {}
       const msg = out?.ok ? '' : out?.error?.message || res.stderr.trim()
       if (!a.force && /modified|untracked|dirty|uncommitted|changes/i.test(msg))
-        throw new GitError(`${msg}\nTick "Force" to remove it anyway.`)
+        throw new GitError(say('{error}\nTick "Force" to remove it anyway.', { error: msg }))
       if (msg) reasons.push(`Orca: ${msg}`)
       if (!(await listed())) return done({ viaOrca: true })
       // Orca dropped its record (or could not find it) but git still has the worktree: git removes it.
@@ -6570,7 +6576,7 @@ const ops = {
   readWorkFile: async (r, a) => {
     const p = await workPath(r, a.file)
     const buf = await fsx.read(p)
-    if (buf.length > 4 * 1024 * 1024) throw new GitError('The file is too large to resolve here')
+    if (buf.length > 4 * 1024 * 1024) throw new GitError(say('The file is too large to resolve here'))
     return buf.toString('utf8')
   },
   writeWorkFile: async (r, a) => {
@@ -6609,13 +6615,13 @@ const ops = {
     return results
   },
   undoInfo: async (r) => {
-    if (await repoState(r)) return { blocked: 'Finish or abort the operation in progress first' }
+    if (await repoState(r)) return { blocked: say('Finish or abort the operation in progress first') }
     const raw = await git(r, ['reflog', '-2', `--format=%H${SEP}%gs${SEP}%ct`], { okCodes: [0, 128] }).catch(() => '')
     const [now, prev] = raw.split('\n').filter(Boolean).map((l) => {
       const [hash, subject, time] = l.split(SEP)
       return { hash, subject, time: +time }
     })
-    if (!now || !prev) return { blocked: 'Nothing to undo' }
+    if (!now || !prev) return { blocked: say('Nothing to undo') }
     const s = now.subject
     const base = { what: s, at: now.time, head: now.hash }
     const short = (h) => h.slice(0, 7)
@@ -6625,27 +6631,27 @@ const ops = {
       const from = co[1]
       const isBranch = !from.startsWith('-') && !!(await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${from}`], { okCodes: [0, 1] })).trim()
       const switchTo = isBranch ? from : prev.hash
-      return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? `Switches back to ${from}. No branch moves; uncommitted changes go along.` : `Checks out ${short(prev.hash)} again (detached). No branch moves.` }
+      return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? say('Switches back to {branch}. No branch moves; uncommitted changes go along.', { branch: from }) : say('Checks out {sha} again (detached). No branch moves.', { sha: short(prev.hash) }) }
     }
     // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog
     if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s)) {
       const { branch } = await headInfo(r)
-      if (!branch) return { blocked: 'The rebase left HEAD detached; use the Reflog tab to go back' }
+      if (!branch) return { blocked: say('The rebase left HEAD detached; use the Reflog tab to go back') }
       const top = (await git(r, ['reflog', '-1', `--format=%gs`, `refs/heads/${branch}`]).catch(() => '')).trim()
-      if (!/rebase/.test(top)) return { blocked: `Can't find where ${branch} was before the rebase; use the Reflog tab` }
+      if (!/rebase/.test(top)) return { blocked: say('Can\'t find where {branch} was before the rebase; use the Reflog tab', { branch }) }
       const to = (await git(r, ['rev-parse', '--verify', '-q', `refs/heads/${branch}@{1}`], { okCodes: [0, 1] })).trim()
-      if (!to) return { blocked: `Can't find where ${branch} was before the rebase; use the Reflog tab` }
-      return { ...base, to, mode: 'keep', description: `${branch} goes back to ${short(to)}, where it was before the rebase. Uncommitted changes are kept.` }
+      if (!to) return { blocked: say('Can\'t find where {branch} was before the rebase; use the Reflog tab', { branch }) }
+      return { ...base, to, mode: 'keep', description: say('{branch} goes back to {sha}, where it was before the rebase. Uncommitted changes are kept.', { branch, sha: short(to) }) }
     }
-    if (/^commit/.test(s)) return { ...base, to: prev.hash, mode: 'soft', description: `The branch goes back to ${short(prev.hash)}. The commit's changes stay staged, ready to commit again.` }
-    if (/^(reset|merge|pull)\b/.test(s)) return { ...base, to: prev.hash, mode: 'keep', description: `The branch goes back to ${short(prev.hash)}. Uncommitted changes are kept.` }
-    return { blocked: `"${s.split(':')[0]}" can't be undone automatically; use the Reflog tab` }
+    if (/^commit/.test(s)) return { ...base, to: prev.hash, mode: 'soft', description: say('The branch goes back to {sha}. The commit\'s changes stay staged, ready to commit again.', { sha: short(prev.hash) }) }
+    if (/^(reset|merge|pull)\b/.test(s)) return { ...base, to: prev.hash, mode: 'keep', description: say('The branch goes back to {sha}. Uncommitted changes are kept.', { sha: short(prev.hash) }) }
+    return { blocked: say('"{what}" can\'t be undone automatically; use the Reflog tab', { what: s.split(':')[0] }) }
   },
   undoLast: async (r) => {
     const u = await ops.undoInfo(r)
     if (u.blocked) throw new GitError(u.blocked)
     const cur = (await git(r, ['rev-parse', 'HEAD'])).trim()
-    if (cur !== u.head) throw new GitError('The repository changed meanwhile; look again before undoing')
+    if (cur !== u.head) throw new GitError(say('The repository changed meanwhile; look again before undoing'))
     if (u.mode === 'switch') await git(r, ['switch', ...(u.detach ? ['--detach'] : []), u.switchTo])
     else await git(r, ['reset', `--${u.mode}`, u.to])
     return u
@@ -6676,8 +6682,8 @@ const ops = {
   ignore: async (r, a) => {
     // a path from the list (`path`, from the top; `folder` for its folder) is that one name, not a pattern
     const line = a.path != null ? '/' + ignoreLiteral(String(a.path)) + (a.folder ? '/' : '') : String(a.pattern || '').trim()
-    if (!line) throw new GitError('pattern is required')
-    if (/[\r\n]/.test(line)) throw new GitError('one pattern per line, please')
+    if (!line) throw new GitError(say('pattern is required'))
+    if (/[\r\n]/.test(line)) throw new GitError(say('one pattern per line, please'))
     const file = hpath().join((await paths(r)).toplevel, '.gitignore')
     const cur = await fsx.read(file, 'utf8').catch(() => '')
     if (!cur.split(/\r?\n/).includes(line)) await fsx.write(file, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
@@ -6736,7 +6742,7 @@ const ops = {
 
   bisect: (r, a) => {
     const act = a.action
-    if (!['start', 'good', 'bad', 'skip', 'reset'].includes(act)) throw new GitError('invalid bisect action')
+    if (!['start', 'good', 'bad', 'skip', 'reset'].includes(act)) throw new GitError(say('invalid bisect action'))
     const args = ['bisect', act]
     if (a.rev && act !== 'reset') args.push(req(a.rev, 'revision'))
     return git(r, args)
@@ -6771,13 +6777,13 @@ const ops = {
   formatPatch: (r, a) => git(r, ['format-patch', '-1', '--stdout', req(a.hash, 'hash')]),
   rewordLast: async (r, a) => {
     const msg = String(a.message || '')
-    if (!msg.trim()) throw new GitError('message is empty')
+    if (!msg.trim()) throw new GitError(say('message is empty'))
     const amend = ['commit', '--amend', '--only', '-F', '-']
     if (!a.expect) return git(r, amend, { input: msg })
     // from a commit view: amend only the commit it shows, never the one HEAD moved to since. HEAD is checked
     // again before each try, as a locked index means another command (a commit, maybe) is running meanwhile.
     for (let attempt = 0; ; attempt++) {
-      if ((await git(r, ['rev-parse', 'HEAD'])).trim() !== String(a.expect)) throw new GitError('That commit is no longer the last one: refresh and try again')
+      if ((await git(r, ['rev-parse', 'HEAD'])).trim() !== String(a.expect)) throw new GitError(say('That commit is no longer the last one: refresh and try again'))
       try {
         return await gitOnce(r, amend, { input: msg })
       } catch (e) {
@@ -6790,11 +6796,11 @@ const ops = {
     const base = req(a.base, 'base commit')
     // exit 0 = ancestor; 1 = not (git() rejects on 1 since only 0 is ok)
     const isAncestor = await git(r, ['merge-base', '--is-ancestor', base, 'HEAD']).then(() => true, () => false)
-    if (!isAncestor) throw new GitError('That commit is not in the current branch, so there is nothing to squash onto it')
+    if (!isAncestor) throw new GitError(say('That commit is not in the current branch, so there is nothing to squash onto it'))
     const msg = String(a.message || '')
-    if (!msg.trim()) throw new GitError('message is empty')
+    if (!msg.trim()) throw new GitError(say('message is empty'))
     if ((await git(r, ['status', '--porcelain', '--untracked-files=no'])).trim())
-      throw new GitError('Commit or stash your changes before squashing')
+      throw new GitError(say('Commit or stash your changes before squashing'))
     const before = (await git(r, ['rev-parse', 'HEAD'])).trim()
     await git(r, ['reset', '--soft', base])
     try {
@@ -6806,7 +6812,7 @@ const ops = {
   },
   conflictText: async (r, a) => {
     const f = String(a.file || '')
-    if (!f || f.startsWith('-')) throw new GitError('bad file')
+    if (!f || f.startsWith('-')) throw new GitError(say('bad file'))
     const stage = (n) => git(r, ['show', `:${n}:${f}`]).catch(() => '')
     const [base, ours, theirs] = await Promise.all([stage(1), stage(2), stage(3)])
     // the three sides as files where git runs (a temp folder there)
@@ -6837,8 +6843,8 @@ const ops = {
     const base = req(a.base, 'base')
     const ACTIONS = new Set(['pick', 'squash', 'fixup', 'drop', 'reword'])
     // kept until the rebase is over: a reword after a conflict still needs its message file
-    for (const t of a.todo || []) if (!ACTIONS.has(t.action) || !/^[0-9a-f]{7,40}$/.test(t.hash)) throw new GitError('invalid rebase plan')
-    if (!(a.todo || []).length) throw new GitError('nothing to rebase')
+    for (const t of a.todo || []) if (!ACTIONS.has(t.action) || !/^[0-9a-f]{7,40}$/.test(t.hash)) throw new GitError(say('invalid rebase plan'))
+    if (!(a.todo || []).length) throw new GitError(say('nothing to rebase'))
     // kept where git runs (this machine or the remote host) until the rebase is over
     const P = hpath()
     const dir = await fsx.mkdtemp('orca-git-rebase-')
@@ -6893,7 +6899,7 @@ function unwrapRequest(input) {
   const strip = (v) => {
     if (!isLocator(v)) return v
     const l = parseLocator(v)
-    if (host !== undefined && host !== l.host) throw new GitError('One request cannot work on two machines at once')
+    if (host !== undefined && host !== l.host) throw new GitError(say('One request cannot work on two machines at once'))
     host = l.host
     return l.path
   }
@@ -6936,13 +6942,13 @@ export default function activate(orca) {
   const tooLarge = (name, raw, text) => {
     const mb = (Buffer.byteLength(text) / 1048576).toFixed(1)
     const op = name === 'git' ? raw?.op : name
-    if (op === 'refs') return `The repository has too many branches and tags to show (${mb} MB)`
-    if (op === 'status') return `The answer was too large to show (${mb} MB). If the repository has many new files, add their folder (build output, node_modules…) to .gitignore.`
-    return `The answer was too large to show (${mb} MB)`
+    if (op === 'refs') return say('The repository has too many branches and tags to show ({mb} MB)', { mb })
+    if (op === 'status') return say('The answer was too large to show ({mb} MB). If the repository has many new files, add their folder (build output, node_modules…) to .gitignore.', { mb })
+    return say('The answer was too large to show ({mb} MB)', { mb })
   }
   handle('answer.part', ({ id, index } = {}) => {
     const p = parts.get(id)
-    if (!p || !Number.isInteger(index) || index < 1 || index >= p.chunks.length) throw new GitError('That answer is no longer available; refresh')
+    if (!p || !Number.isInteger(index) || index < 1 || index >= p.chunks.length) throw new GitError(say('That answer is no longer available; refresh'))
     p.at = Date.now()
     const part = p.chunks[index]
     if (p.sent.add(index).size === p.chunks.length - 1) parts.delete(id)
@@ -6974,10 +6980,10 @@ export default function activate(orca) {
     const { op, repo } = input || {}
     const args = input?.args || {}
     const fn = ops[op]
-    if (!fn) throw Object.assign(new Error(`unknown operation: ${op}`), { code: 'invalid_params' })
+    if (!fn) throw Object.assign(new Error(say('unknown operation: {op}', { op })), { code: 'invalid_params' })
     const scopeGlobal = args.scope === 'global'
     if (!repo && !(NO_REPO_OK.has(op) && (scopeGlobal || op === 'init' || op === 'clone')))
-      throw new GitError('no repository selected')
+      throw new GitError(say('no repository selected'))
     if (args.fresh) shortMemo.clear(), laterPages.clear() // an explicit Refresh: nothing from the short cache
     if (READ_ONLY_OPS.has(op)) return fn(repo, args)
     // Anything that may change the repository: drop the shared short-lived answers before and after.
@@ -7050,7 +7056,7 @@ export default function activate(orca) {
     return serverList()
   })
   orca.panels.handle('servers.remove', async ({ id } = {}) => {
-    if ((await sshTargets()).some((t) => t.id === id)) throw new GitError("This server comes from Orca's SSH hosts: remove it in Orca's settings, or hide it here")
+    if ((await sshTargets()).some((t) => t.id === id)) throw new GitError(say('This server comes from Orca\'s SSH hosts: remove it in Orca\'s settings, or hide it here'))
     await serverUpdate(req(id, 'server'), { remove: true })
     return serverList()
   })
@@ -7059,9 +7065,9 @@ export default function activate(orca) {
   // Status bar: "⎇ branch ↑1 ↓2 • 3" for the focused worktree; pressing it opens Git Control in a tab.
   orca.commands.register('openGraph', async () => {
     const repo = await barRepo()
-    if (!repo) return 'No Git repository for the focused workspace'
+    if (!repo) return tr('No Git repository for the focused workspace')
     await openTabRetry(repo)
-    return 'Opened Git Control'
+    return tr('Opened Git Control')
   })
   // Opening the tab goes through Orca's CLI, which can miss once while Orca is busy: try again.
   async function openTabRetry(repo) {
@@ -7090,7 +7096,7 @@ export default function activate(orca) {
   let lastGood = null // { repo, item }
   let lastSent = 0
   async function updateStatusBarOnce() {
-    const plain = { id: 'branch', text: 'Git', tone: 'neutral', tooltip: 'Open Git Control', visible: true }
+    const plain = { id: 'branch', text: 'Git', tone: 'neutral', tooltip: tr('Open Git Control'), visible: true }
     let item = plain
     let focused = null
     try {
@@ -7099,7 +7105,7 @@ export default function activate(orca) {
     if (focused) {
       try {
         const st = await inRepo(focused, (p) => status(p, { untracked: 'normal' })) // a count is enough: no walk into new folders
-        const parts = [st.branch || `detached ${(st.oid || '').slice(0, 7)}`]
+        const parts = [st.branch || tr('detached {sha}', { sha: (st.oid || '').slice(0, 7) })]
         if (st.ahead) parts.push(`↑${st.ahead}`)
         if (st.behind) parts.push(`↓${st.behind}`)
         if (st.files.length) parts.push(`• ${st.files.length}`)
@@ -7108,8 +7114,8 @@ export default function activate(orca) {
           ...plain,
           text: parts.join(' '),
           tone: conflicts || st.state ? 'warning' : 'neutral',
-          tooltip: `${path.posix.basename(String(st.toplevel).replace(/\\/g, '/'))}${st.state ? ` · ${st.state} in progress` : ''}
-Click to open Git Control`
+          tooltip: `${path.posix.basename(String(st.toplevel).replace(/\\/g, '/'))}${st.state ? ` · ${opInProgress(st.state)}` : ''}
+${tr('Click to open Git Control')}`
         }
         lastGood = { repo: focused, item }
       } catch {
@@ -7137,8 +7143,16 @@ Click to open Git Control`
       scheduleBar()
     }, barDelay)
   }
-  updateStatusBar()
+  // Orca's own texts (status bar, notifications, terminal titles) in the language chosen in Git Control
+  storageGet('ui.lang').then((l) => setLang(l), () => {}).finally(() => updateStatusBar())
   scheduleBar()
+  /** The language changed: the status bar items again, in it. */
+  function relabel() {
+    lastBar = ''
+    updateStatusBar().catch(() => {})
+    pollRepos().catch(() => {})
+    pollReviews().catch(() => {})
+  }
 
   // Orca keeps editor tabs per workspace, so the Git Control tab cannot follow the person from one
   // workspace to the next. Instead, each workspace they switch to gets its own Git Control tab:
@@ -7229,7 +7243,7 @@ Click to open Git Control`
   orca.panels.handle('ai.commitMessage', async (input = {}) => aiCommitMessage(reqPath(input.repo, 'repo'), await pickAgent(input), { instructions: input.instructions, scope: input.scope }))
   // What the Model picker offers for an agent; asked when a dialog shows that agent, kept for the day
   orca.panels.handle('ai.models', async ({ agent, fresh } = {}) => {
-    if (!AI[agent]) throw new GitError('Unknown agent')
+    if (!AI[agent]) throw new GitError(say('Unknown agent'))
     if (fresh) modelLists.delete(agent)
     return agentModels(agent)
   })
@@ -7237,7 +7251,10 @@ Click to open Git Control`
   orca.panels.handle('ui.language', async (input) => {
     const lang = input?.lang
     if (typeof lang === 'string' && /^[a-zA-Z-]{2,10}$/.test(lang)) await storageSet('ui.lang', lang).catch(() => {})
-    return { lang: (await storageGet('ui.lang')) || null }
+    const now = (await storageGet('ui.lang')) || null
+    // what Orca shows (the status bar, later notifications) in the same language, at once
+    if (setLang(now)) relabel()
+    return { lang: now }
   })
   orca.panels.handle('ai.settings', async (input) => {
     const agent = input?.agent
@@ -7293,7 +7310,7 @@ Click to open Git Control`
   orca.panels.handle('ai.reviewLocal', async (input = {}) => aiReviewLocal(reqPath(input.repo, 'repo'), input, await pickAgent(input, 'review')))
   orca.panels.handle('reviews.act', (input = {}) => reviewAct(input))
   orca.panels.handle('reviews.members', async (input = {}) => {
-    if (input.provider !== 'gitlab') throw new GitError('Expected a GitLab merge request')
+    if (input.provider !== 'gitlab') throw new GitError(say('Expected a GitLab merge request'))
     const { w, via } = await itemTarget(input)
     const [people, singleReviewer] = await Promise.all([
       gitlabMembers(w, via, w.projectId, String(input.query || '').slice(0, 60)),
@@ -7310,7 +7327,7 @@ Click to open Git Control`
   orca.panels.handle('forge.httpAllow', (input = {}) => setHttpAllowed(input))
   orca.panels.handle('reviews.setup', async ({ host, step } = {}) => {
     // same terminal setup as the merge request dialog, for a host instead of a repository
-    return runSetup(orca, null, step, host, 'Review inbox setup')
+    return runSetup(orca, null, step, host, tr('Review inbox setup'))
   })
   orca.panels.handle('ai.mrDescription', async (input = {}) => aiMrDescription(reqPath(input.repo, 'repo'), input, await pickAgent(input)))
   orca.panels.handle('reviews.diff', async (input = {}) => {
@@ -7369,10 +7386,10 @@ Click to open Git Control`
         // always there once signed in: how many are open (the Open tab's count), and how many of them
         // wait for you when some do; a click opens MR / PR
         visible: true,
-        text: `MR/PR ${openNow.length}${waiting.length ? ` · ${waiting.length} for you` : ''}`,
+        text: `MR/PR ${openNow.length}${waiting.length ? ` · ${tr('{n} for you', { n: waiting.length })}` : ''}`,
         tone: waiting.length ? 'accent' : 'neutral',
         // Orca takes at most 256 characters here: the lines that fit, then how many more
-        tooltip: barTip([...(waiting.length ? [`${waiting.length} waiting for you:`, ...waiting.map(line)] : ['Nothing waits for you']), `${openNow.length} open:`, ...openNow.filter((i) => !waiting.includes(i)).map(line)], 'Click to open MR / PR')
+        tooltip: barTip([...(waiting.length ? [tr('{n} waiting for you:', { n: waiting.length }), ...waiting.map(line)] : [tr('Nothing waits for you')]), tr('{n} open:', { n: openNow.length }), ...openNow.filter((i) => !waiting.includes(i)).map(line)], tr('Click to open MR / PR'))
       }).catch((e) => {
         orca.log(`status bar: ${e.message}`)
         // Orca refuses while it (re)starts the plugin: try again in a few seconds, not at the next poll
@@ -7389,14 +7406,14 @@ Click to open Git Control`
       const notify = await notifySetting()
       if (knownReviews && knownStates && notify !== 'off' && orca.host.has('notifications.show')) {
         const out = []
-        for (const i of waiting.filter((x) => !knownReviews.has(x.url))) out.push({ title: i.roles.includes('review') ? 'Review requested' : 'Assigned to you', body: `${ref(i)}: ${i.title}` })
+        for (const i of waiting.filter((x) => !knownReviews.has(x.url))) out.push({ title: i.roles.includes('review') ? tr('Review requested') : tr('Assigned to you'), body: `${ref(i)}: ${i.title}` })
         for (const i of items) {
           const was = knownStates.get(i.url)
           const mine = i.roles.includes('mine') || (i.me && i.author === i.me)
           // someone else's new one only with "all": a repository open in Orca may be an upstream project
-          if (notify === 'all' && !was && i.state === 'open' && i.inOrca && !mine && !urls.has(i.url)) out.push({ title: `New merge request · ${i.repo.split('/').pop()}`, body: `${ref(i)}: ${i.title} (${i.author})` })
-          if (was && ['running', 'pending'].includes(was.ci) && ['passed', 'failed'].includes(i.ci) && mineOrMe(i)) out.push({ title: i.ci === 'failed' ? 'Pipeline failed' : 'Pipeline passed', body: `${ref(i)}: ${i.title}` })
-          if (was?.state === 'open' && i.state === 'merged' && mine) out.push({ title: 'Merged', body: `${ref(i)}: ${i.title}` })
+          if (notify === 'all' && !was && i.state === 'open' && i.inOrca && !mine && !urls.has(i.url)) out.push({ title: tr('New merge request · {repo}', { repo: i.repo.split('/').pop() }), body: `${ref(i)}: ${i.title} (${i.author})` })
+          if (was && ['running', 'pending'].includes(was.ci) && ['passed', 'failed'].includes(i.ci) && mineOrMe(i)) out.push({ title: i.ci === 'failed' ? tr('Pipeline failed') : tr('Pipeline passed'), body: `${ref(i)}: ${i.title}` })
+          if (was?.state === 'open' && i.state === 'merged' && mine) out.push({ title: tr('Merged'), body: `${ref(i)}: ${i.title}` })
         }
         for (const n of out.slice(0, 5)) await orca.host.call('notifications.show', n).catch(() => {})
       }
@@ -7420,7 +7437,7 @@ Click to open Git Control`
     // Orca's status bar has no spinning icon: a spinner drawn with characters while it checks
     const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
     let f = 0
-    const spin = () => orca.host.has('statusBar.update') && orca.host.call('statusBar.update', { id: 'reviews-check', text: `${frames[f++ % frames.length]} Checking`, tooltip: 'Checking merge and pull requests…', tone: 'accent' }).catch(() => {})
+    const spin = () => orca.host.has('statusBar.update') && orca.host.call('statusBar.update', { id: 'reviews-check', text: `${frames[f++ % frames.length]} ${tr('Checking')}`, tooltip: tr('Checking merge and pull requests…'), tone: 'accent' }).catch(() => {})
     spin()
     const spinner = setInterval(spin, 120)
     try {
@@ -7428,17 +7445,17 @@ Click to open Git Control`
     } finally {
       clearInterval(spinner)
     }
-    orca.host.has('statusBar.update') && (await orca.host.call('statusBar.update', { id: 'reviews-check', text: '', tooltip: `Checked at ${new Date().toLocaleTimeString()}. Click to check again`, tone: 'neutral' }).catch(() => {}))
+    orca.host.has('statusBar.update') && (await orca.host.call('statusBar.update', { id: 'reviews-check', text: '', tooltip: tr('Checked at {time}. Click to check again', { time: new Date().toLocaleTimeString(langTag()) }), tone: 'neutral' }).catch(() => {}))
     orca.panels.post?.('reviews.changed', {})
-    return 'Checked merge and pull requests'
+    return tr('Checked merge and pull requests')
   })
   orca.commands.register('openReviews', async () => {
     const repo = await barRepo()
-    if (!repo) return 'No Git repository for the focused workspace'
+    if (!repo) return tr('No Git repository for the focused workspace')
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
     await openTabRetry(repo)
-    return 'Opened Reviews'
+    return tr('Opened Reviews')
   })
   // Several repositories open (or scanned): "⎇ 3 of 5 repos" in the status bar while some have
   // changes, commits to push or pull; a click opens Repos overview. Hidden with a single repo.
@@ -7456,14 +7473,14 @@ Click to open Git Control`
       const ok = repos.filter((r) => !r.error)
       const busy = ok.filter((r) => r.changes || r.ahead || r.behind || r.conflicts || r.state)
       const bad = ok.some((r) => r.conflicts || r.state)
-      const line = (r) => `${r.name} (${r.branch || 'detached'})${r.ahead ? ` ↑${r.ahead}` : ''}${r.behind ? ` ↓${r.behind}` : ''}${r.conflicts ? ` · ${r.conflicts} conflicts` : r.changes ? ` · ${r.changes} changed` : ''}`
+      const line = (r) => `${r.name} (${r.branch || tr('detached')})${r.ahead ? ` ↑${r.ahead}` : ''}${r.behind ? ` ↓${r.behind}` : ''}${r.conflicts ? ` · ${tr('{n} conflicts', { n: r.conflicts })}` : r.changes ? ` · ${tr('{n} changed', { n: r.changes })}` : ''}`
       await orca.host.call('statusBar.update', {
         id: 'repos',
         // always there: a click opens Repo Overview; how many repos need you when some do
         visible: ok.length > 0,
-        text: busy.length ? `Overview ${busy.length}/${ok.length}` : 'Overview',
+        text: busy.length ? `${tr('Overview')} ${busy.length}/${ok.length}` : tr('Overview'),
         tone: bad ? 'warning' : busy.length ? 'accent' : 'neutral',
-        tooltip: barTip(busy.length ? [`${busy.length} of ${ok.length} repos need you:`, ...busy.map(line)] : [`${ok.length} repos, every one clean and up to date`], 'Click to open Repo Overview')
+        tooltip: barTip(busy.length ? [tr('{n} of {total} repos need you:', { n: busy.length, total: ok.length }), ...busy.map(line)] : [tr('{n} repos, every one clean and up to date', { n: ok.length })], tr('Click to open Repo Overview'))
       }).catch(() => {})
     } catch (e) {
       orca.log(`repos poll: ${e.message}`)
@@ -7478,12 +7495,12 @@ Click to open Git Control`
     orca.panels.post?.('ui.show', { overview: true })
     const { focused } = await resolveFocused().catch(() => ({}))
     if (focused || lastRepo) await openTabRetry(focused || lastRepo)
-    return 'Opened Repos overview'
+    return tr('Opened Repos overview')
   })
   // open a repository file as an Orca editor tab (in its worktree)
   orca.panels.handle('file.open', async ({ repo, file } = {}) => {
     const p = await workPath(reqPath(repo, 'repo'), req(file, 'file'))
-    if (!(await fsx.exists(p))) throw new GitError('That file is not in the working tree (deleted or on another branch)')
+    if (!(await fsx.exists(p))) throw new GitError(say('That file is not in the working tree (deleted or on another branch)'))
     const { toplevel } = await paths(repo)
     await openInOrca(p, toplevel)
     return { opened: true }

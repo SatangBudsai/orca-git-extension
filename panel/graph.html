@@ -3897,7 +3897,7 @@ async function request(name, input, timeoutMs = 30000) {
   try {
     const out = await send(name, input)
     // An answer over Orca's 1 MiB limit (refs with many tags) comes in parts: fetch the rest and join them
-    if (!out || typeof out !== 'object' || !out.__parts) return out
+    if (!out || typeof out !== 'object' || !out.__parts) return wtAnswer(out)
     const { id, count } = out.__parts
     const parts = [out.part]
     let next = 1
@@ -3907,16 +3907,17 @@ async function request(name, input, timeoutMs = 30000) {
         parts[index] = (await send('answer.part', { id, index })).part
       }
     }))
-    return JSON.parse(parts.join(''))
+    return wtAnswer(JSON.parse(parts.join('')))
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
     if (typeof e?.message === 'string' && MODEL_REFUSED.test(e.message)) e.modelRefused = true
     if (typeof e?.message === 'string') e.message = maskLogin(e.message)
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
+    if (typeof e?.message === 'string') e.english = e.message // what the worker wrote, for the checks that read its words
     if (said != null) {
       e.message = said
       e.refusal = true // the worker's own words: never read as git's conflict text
-    }
+    } else if (typeof e?.message === 'string') e.message = wt(e.message)
     throw e
   } finally {
     if (changes) aheadReads.clear(), (repoAhead = null)
@@ -3977,6 +3978,59 @@ const errorBox = (e, retry) => h('div', { class: 'empty' }, icon('alert', 28), e
  * The ones that end in a file name are matched by that ending first: the name may hold any text.
  */
 const MODEL_REFUSED = /^The model (\S+) is not available for (.+?) with this account\. Choose "Agent default" under Model, or another model\.(\n[\s\S]*)?$/
+// The worker's texts (say() and tr() in worker/*.mjs; tools/build.mjs puts them here): a message the worker wrote in
+// English is found again by its template and shown in this page's language, with its values; Git's, gh's or a server's
+// own words inside it stay as they are.
+const WORKER_TEXTS = /*@workerTexts*/ ["Not a valid remote repository: {repo}","{command} timed out after {n} s","{command} was cancelled","{command} output too large","Not a usable ssh destination: \"{dest}\"","the request was given up","no answer","Could not reach {dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key with: ssh-keygen -R \"{name}\"\nThen try again: the next connection asks you to check the new key.","Could not reach {dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key from ~/.ssh/known_hosts\nThen try again: the next connection asks you to check the new key.","Could not reach {dest} over SSH: this computer does not know the server's key yet ({detail}).\n\nTo fix it:\n1. In a terminal on this computer, run: ssh {dest} 'git --version'\n2. It shows the server's key fingerprint. Compare it with the one whoever runs the server gives you, and answer yes only when they match.\n3. Then try again.","<its address>","In a terminal on this computer, run: ssh -o BatchMode=yes {dest} 'git --version'","If it cannot connect: check the address and that the server is on (and your VPN, if it needs one).","If it asks for a password or says \"Permission denied\": add your key to the server with ssh-copy-id {dest}.","If you log in to it with another name, user or key, put it in ~/.ssh/config, e.g.\n     Host my-server\n       HostName {address}\n       User <you>\n       IdentityFile ~/.ssh/<key>\n   Git Control then uses that entry by itself.","Then try again.","Could not reach {dest} over SSH ({detail}).\n\nTo fix it:\n{steps}","The connection to {dest} dropped while the change was being made ({detail}). The change may already have been made there: refresh and look before you do it again.","The connection to {dest} dropped ({detail}). Try again.","exit {code}","{path} is a symbolic link; Git Control does not write through it","could not stat {path}","could not read {path}","could not write {path}","could not touch {path}","findRepos runs on a remote host","could not list repositories (exit {code})","fatal: cannot change to '{cwd}': No such file or directory","git was not found on {host} ({error})","git {command} failed (exit {code})","{name} is required","{name} may not start with \"-\"","no files given","Orca's workspace list is unavailable. Try again.","\"{folder}\" is not a folder on the server: start it with / or ~","{server} is already a server (from Orca)","{server} answers over ssh, but git is not installed there ({error})","file is required","not an image","bad revision","Image is larger than 3 MB: open it in the editor to view","This file goes through a Git filter, so only its changes are shown","HEAD is detached; check out a branch to push","bad commit","this repository has no remote; add one in Settings → Remotes","\"{key}\" is not a valid config key","invalid stash ref","stash not found","the tab","the file","This Orca version cannot open {what} on a remote host; update Orca","Orca has no workspace for {folder} on this host: add the folder in Orca to open {what} there","Orca could not open {what}","The tab folder {folder} cannot be used: {why}","it is a symbolic link","it is not a folder","the repository tracks files in it","Git does not ignore it","Nothing to detach","A model ID may hold only letters, digits and . _ - / : @, may not start with -, and has at most 100 characters","{agent} CLI ({bin}) was not found on PATH. Install it, or restart Orca if you installed it after Orca started.","OpenCode did not load the answer-only agent of Git Control. Update OpenCode (opencode upgrade) and try again; if it still fails, stop the OpenCode background service and try again.","The model {model} is not available for {agent} with this account. Choose \"Agent default\" under Model, or another model.","Nothing is staged","There are no changes to describe","This repository is not an Orca workspace, so a terminal cannot be opened for it","AI rebase ({agent})","AI cherry-pick ({agent})","AI revert ({agent})","AI merge ({agent})","bad host","too many redirects","redirected to an address that is not http or https","{host} rate limit reached (HTTP {status}); it lifts at {time}","There is no saved Git login for {host}","Could not reach {host} ({error}). Check the network or VPN, then try again.","{host} rate limit reached (HTTP {status})","An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com","{host} refused the saved Git login (HTTP {status}): you are not signed in, or the login expired.","The saved Git login for {host} is not allowed to do this (HTTP {status}). It may lack the API scope; use the web page instead.","{host}: HTTP {status}","Check out the branch you want to merge first (HEAD is detached)","bad branch name","This repository has no remote to open a merge request on","Could not tell where the remote is hosted","This repository has no remote","Could not read project members","The original project cannot be reached","Save a Bitbucket API token in Git first (MR / PR tab: Connect {host})","Sign in to {host} first: {cli}, or a saved Git login with API access","bad pipeline or job id","not found","could not read the job log","unknown pipeline action","{host} answered without a list","Pick a different branch to merge into","{cli} is not set up and Git has no saved login for {host}. Use \"Open link\" to create it on the web page.","A title is required","Git asks for your Bitbucket user name, then the password: paste the API token. Then press Check again in Git Control.","The old saved login for {host} was removed.","Saved.","Git has no credential helper here, so it cannot keep the token. Set one up first (git-scm.com/doc/credential-helpers), then press Check again in Git Control.","unexpected host name","unknown setup step","Merge request setup","GitHub limits how often it can be searched; trying again at {time}","gh could not search","gh could not list pull requests","gh could not list merged pull requests","could not tell who is signed in to {host}","glab is not signed in to {host}","the saved Git login is not signed in to {host}","could not list merge requests on {host} (it did not answer); showing the last list","The saved Git login for {host} cannot read pull requests (HTTP {status}). Replace it with a Bitbucket API token that may read repositories and pull requests.","could not list pull requests on {host}: {error}","could not read the pull request","It is not open","Mark it as ready first: it is a draft","The pipeline is still running","It is {state}","{branch} does not allow a squash merge on Bitbucket (it allows {strategies})","Bitbucket has not merged it yet: look on its page","bad pipeline id","bad step id","Bitbucket did not give this step's log ({error}). Open the step on Bitbucket to see it.","Bitbucket runs a pipeline again as a whole: use Retry all","Bitbucket did not say which branch this pipeline ran on","Pick a tag pattern like v* or dev_v*","Pick the pattern of the tag to start from","no branch {branch}","no tag like {pattern}","cannot read {ref}","{name} is not a valid tag name","{name} already exists","…and {n} more","not a Bitbucket pull request link","not a GitHub pull request link","bad merge request","There is no saved Git login for {host}: save your Bitbucket user name and an API token in Git","Neither {cli} nor a saved Git login can reach {host}","Invalid reviewer selection","This GitLab server allows only one reviewer","The merge request changed. Refresh it before editing reviewers.","GitLab did not confirm the selected reviewers. Refresh the merge request.","unknown review action","Write a comment first","GitHub does not let you take back an approval: request changes or comment instead","gh could not submit the review","could not post to {path}","GitHub did not merge it","It has merge conflicts: resolve them first (on GitLab, or merge the target branch into it and push)","GitLab did not merge it: {error}","GitLab did not merge it ({status})","GitLab did not merge it","Waiting for its turn","Not merged","Merged","Will merge when the pipeline passes","Could not merge","Approving","Merging","Merges when the pipeline passes","Waiting for {forge} to check it","Updating the branch","Rebasing onto the target","Waiting for the rebase","It cannot be merged","Waited an hour and it still cannot be merged","could not read the merge request","Needs approval ({n} more)","Needs approval","Merge conflicts must be resolved first","The source branch must be rebased onto the target first","All threads must be resolved first","The pipeline must pass first","Blocked by another merge request","A reviewer requested changes","A Jira issue must be linked first","GitLab is still checking whether it can be merged","You are not allowed to merge here","GitLab says it cannot be merged yet","Blocked: needs approvals or passing checks","The branch is out of date with the base branch","GitHub is still checking whether it can be merged","GitHub says it cannot be merged yet","gh could not read the diff","invalid repository","invalid file path","invalid commit","expected a GitLab merge request","invalid merge request revision","could not load the expanded GitLab diff","gh could not read {file}","glab could not read {file}","{file} has no conflict markers","{file} is too large for AI (over 200 KB)","{agent} changed or dropped a login placeholder in an address of {file}, so its answer was not used and nothing was written. Resolve this file by hand or try again.","{agent} left conflict markers in {file}","{agent} returned nothing for {file}","{file} looks like a secrets file","{file} is {mb} MB (big files make the repository slow for everyone)","{file} adds what looks like {what}","You are committing straight to {branch}, which others pull from","Nothing to explain","This request has no changes to review","There are no changes to review","HEAD is detached; pick the branch to review","There is no branch {branch}","{source} has no changes compared with {target}","bad line","New commits arrived since this diff was opened. Reopen the diff to comment on the latest version.","could not post the comment","That file is outside the repository","commit message is empty","{ref} is checked out in another worktree:\n{path}","You have changes that this checkout would overwrite.","nothing to abort","nothing to continue","skip only applies to rebase, cherry-pick or revert","The main worktree cannot be removed","Git still lists this worktree.","It may be locked or in use by another program.","{error}\nTick \"Force\" to remove it anyway.","The file is too large to resolve here","Finish or abort the operation in progress first","Nothing to undo","Switches back to {branch}. No branch moves; uncommitted changes go along.","Checks out {sha} again (detached). No branch moves.","The rebase left HEAD detached; use the Reflog tab to go back","Can't find where {branch} was before the rebase; use the Reflog tab","{branch} goes back to {sha}, where it was before the rebase. Uncommitted changes are kept.","The branch goes back to {sha}. The commit's changes stay staged, ready to commit again.","The branch goes back to {sha}. Uncommitted changes are kept.","\"{what}\" can't be undone automatically; use the Reflog tab","The repository changed meanwhile; look again before undoing","pattern is required","one pattern per line, please","invalid bisect action","message is empty","That commit is no longer the last one: refresh and try again","That commit is not in the current branch, so there is nothing to squash onto it","Commit or stash your changes before squashing","bad file","invalid rebase plan","nothing to rebase","One request cannot work on two machines at once","The repository has too many branches and tags to show ({mb} MB)","The answer was too large to show ({mb} MB). If the repository has many new files, add their folder (build output, node_modules…) to .gitignore.","The answer was too large to show ({mb} MB)","That answer is no longer available; refresh","unknown operation: {op}","no repository selected","This server comes from Orca's SSH hosts: remove it in Orca's settings, or hide it here","No Git repository for the focused workspace","Opened Git Control","Open Git Control","detached {sha}","Click to open Git Control","Unknown agent","Expected a GitLab merge request","Review inbox setup","{n} for you","{n} waiting for you:","Nothing waits for you","{n} open:","Click to open MR / PR","Review requested","Assigned to you","New merge request · {repo}","Pipeline failed","Pipeline passed","Checking","Checking merge and pull requests…","Checked at {time}. Click to check again","Checked merge and pull requests","Opened Reviews","detached","{n} conflicts","{n} changed","Overview","{n} of {total} repos need you:","{n} repos, every one clean and up to date","Click to open Repo Overview","Opened Repos overview","That file is not in the working tree (deleted or on another branch)","Could not reach {host}","rebase in progress","cherry-pick in progress","revert in progress","merge in progress"] /*@end*/
+let wtList = null
+function wtMatchers() {
+  if (wtList) return wtList
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  wtList = WORKER_TEXTS.filter((k) => /[A-Za-z]{2}/.test(k.replace(/\{\w+\}/g, '')))
+    .map((k) => {
+      const names = []
+      const en = k.replace(/\|[a-z-]+$/, '')
+      const re = new RegExp('^' + esc(en).replace(/\\\{(\w+)\\\}/g, (m, n) => (names.push(n), '([^]*?)')) + '$')
+      return { k, re, names, fixed: en.replace(/\{\w+\}/g, '').length }
+    })
+    // the template with the most words of its own first: "{error}" alone never wins over a fuller one
+    .sort((a, b) => b.fixed - a.fixed)
+  return wtList
+}
+// The fields of an answer that hold the worker's words (a repository's error in Repo Overview, a provider's problem,
+// a merge queue note, why undo cannot), in this page's language. Not "reason": the merge views read its English
+// words (mergeReason, mergeShort). Only the first levels, and no long lists: big answers (refs, history) hold none.
+const WT_FIELDS = new Set(['error', 'problem', 'note', 'blocked'])
+function wtAnswer(v, depth = 0) {
+  if (LANG === 'en' || !v || typeof v !== 'object' || depth > 3) return v
+  if (Array.isArray(v)) {
+    if (v.length <= 300) for (const x of v) wtAnswer(x, depth + 1)
+    return v
+  }
+  for (const k of Object.keys(v)) {
+    if (WT_FIELDS.has(k) && typeof v[k] === 'string') v[k] = wt(v[k])
+    else if (v[k] && typeof v[k] === 'object') wtAnswer(v[k], depth + 1)
+  }
+  return v
+}
+/** A worker text in this page's language; anything else (Git's own words, a name) as it is. */
+function wt(m, depth = 0) {
+  if (typeof m !== 'string' || !m || depth > 3 || LANG === 'en') return m
+  for (const x of wtMatchers()) {
+    const r = x.re.exec(m)
+    if (!r) continue
+    const vars = {}
+    x.names.forEach((n, i) => (vars[n] = wtValue(r[i + 1], depth + 1)))
+    return t(x.k, vars)
+  }
+  return m
+}
+// a value may itself be a worker text ("{error}" from another of ours), or numbered steps of them ("1. ...\n2. ...")
+function wtValue(v, depth) {
+  const one = wt(v, depth)
+  if (one !== v || !/^1\. /.test(v)) return one
+  return v.split(/\n(?=\d+\. )/).map((step) => step.replace(/^(\d+\. )([^]*)$/, (m, n, rest) => n + wt(rest, depth))).join('\n')
+}
 function workerText(m) {
   const ends = {
     ' is a folder now; nothing was discarded': (name) => t('{name} is a folder now; nothing was discarded', { name }),
@@ -10316,7 +10370,7 @@ function mergeReason(reason) {
     'A Jira issue must be linked first': t('A Jira issue must be linked first'),
     'GitLab is still checking whether it can be merged': t('GitLab is still checking whether it can be merged')
   }
-  return words[reason] || reason
+  return words[reason] || wt(reason)
 }
 /** Round 7, item 6: the reason in a few words, for the bottom bar (the whole reason is its tooltip and accessible name). */
 const mergeLongOf = new Map()
@@ -11395,7 +11449,7 @@ const checkout = repoAction(async (name, opts = {}) => {
     out = await call('checkout', { ref: name, ...rest })
   } catch (e) {
     setBusy(-1)
-    const inUse = e.message.match(/checked out in another worktree:\s*(.+)$/)
+    const inUse = (e.english || e.message).match(/checked out in another worktree:\s*(.+)$/)
     if (inUse) {
       const where = inUse[1].trim()
       const r = await dialog({
@@ -11409,7 +11463,7 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
       if (r) openWorktree(where, { fallback: true })
       return
     }
-    if (/changes that this checkout would overwrite/.test(e.message)) {
+    if (/changes that this checkout would overwrite/.test(e.english || e.message)) {
       // "Don't change" collided with the other branch: ask again, without that option
       const r = await checkoutChangesDialog(label, state.status?.files?.length || 1, { collided: true })
       if (!r) return
@@ -11899,7 +11953,7 @@ ${t('Git no longer finds this worktree. Its record is removed; any files left in
                       out = await call('worktreeRemove', { path: w.path, force: r.force, deleteBranch: r.deleteBranch || r.forceBranch, forceBranch: r.forceBranch })
                     } catch (err) {
                       // Uncommitted or untracked files: say so plainly and offer to remove it anyway.
-                      if (!r.force && !/still lists/.test(err.message) && /modified|untracked|use --force/i.test(err.message)) {
+                      if (!r.force && !/still lists/.test(err.english || err.message) && /modified|untracked|use --force/i.test(err.english || err.message)) {
                         setBusy(-1)
                         const yes = await confirmBox(t('This worktree has uncommitted changes'), `${w.path}
 
@@ -13865,7 +13919,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       busy = false
       targetInput.disabled = aiWriting
       setPair(info)
-      if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.message))) {
+      if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.english || e.message))) {
         // the saved Git login may push but not create merge requests: fall back to the web page
         toast(e.message + ' ' + t('Opening {service} in your browser instead.', { service }), 'error', 7000)
         fallback = true // started after the finally below, so it is not unlocked under the web create
@@ -14559,7 +14613,7 @@ function paintQueueRow(row) {
     return
   }
   badge.dataset.q = '1'
-  badge.title = j.error || j.note || ''
+  badge.title = wt(j.error || j.note || '')
   const pill = (cls, ...kids) => h('span', { class: `rv-q ${cls}` }, ...kids)
   clear(badge).append(
     j.state === 'queued'
@@ -14568,7 +14622,7 @@ function paintQueueRow(row) {
         ? pill('bad', icon('alert', 11), t('Not merged'))
         : j.state === 'auto'
           ? pill('wait', icon('pipeline', 11), t('Merges when CI passes'))
-          : pill('run', h('span', { class: 'spinner' }), j.note)
+          : pill('run', h('span', { class: 'spinner' }), wt(j.note))
   )
 }
 const paintQueueRows = () => document.querySelectorAll('.review-row[data-url]').forEach(paintQueueRow)
@@ -14593,7 +14647,7 @@ async function doReviewAction(it, action, options) {
   if (action === 'merge' && !options) {
     const d = await request('reviews.detail', { ...it, ci: undefined }, 90000)
     if (d.state !== 'open') throw new Error(t('it is already {state}', { state: d.state }))
-    if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason || t('it cannot be merged yet'))
+    if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason ? mergeReason(d.merge.reason) : t('it cannot be merged yet'))
     options = { squash: d.merge.squash, removeSource: d.merge.removeSource, auto: !d.merge.ready }
   }
   const r = await request('reviews.act', { ...it, ci: undefined, action, options }, 90000)
@@ -16111,7 +16165,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         one = await call('pipeline', { id, project: target || data.project })
       } catch (e) {
         if (!alive() || seq !== showSeq) return
-        if (sheet.base && e.message === 'not found') return notLoaded('pipeline')
+        if (sheet.base && (e.english || e.message) === 'not found') return notLoaded('pipeline')
         if (sheet.base) return append(clear(body), [errorBox(e, () => showList())])
       }
       if (!alive() || seq !== showSeq) return
@@ -16211,7 +16265,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       if (!alive() || seq !== showSeq) return
       pipeJobsLast.delete(key)
       // the tab's own run, gone since the list was read: not loaded, as for an unknown run
-      if (sheet.base && !shown && e.message === 'not found') return notLoaded('pipeline')
+      if (sheet.base && !shown && (e.english || e.message) === 'not found') return notLoaded('pipeline')
       return append(clear(body), [errorBox(e, () => showList())])
     }
     if (!alive() || seq !== showSeq) return
@@ -16568,7 +16622,7 @@ const undoLast = repoAction(async () => {
   } catch (e) {
     return toast(e.message, 'error')
   }
-  if (u.blocked) return toast(u.blocked, 'error')
+  if (u.blocked) return toast(wt(u.blocked), 'error')
   const keep = u.mode === 'soft' ? t('Its changes stay staged, ready to commit again.') : u.mode === 'switch' ? '' : t('Uncommitted changes are kept.')
   // round 9m: in the panel's language (the worker's description is English); Git's own reflog line is named as Git's
   const what = u.mode === 'switch' ? (u.detach ? t('Checks out {sha} again (detached). No branch moves.', { sha: u.to.slice(0, 7) }) : t('Switches back to {branch}. No branch moves; uncommitted changes go along.', { branch: u.switchTo })) : t('The branch goes back to {sha}.', { sha: u.to.slice(0, 7) }) + ' ' + keep

@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { say } from './texts.mjs'
 
 const CTX = new AsyncLocalStorage()
 const PREFIX = 'ssh://'
@@ -37,7 +38,7 @@ export function parseLocator(s) {
   try {
     host = decodeURIComponent(m[1])
   } catch {
-    throw new HostError(`Not a valid remote repository: ${s}`)
+    throw new HostError(say('Not a valid remote repository: {repo}', { repo: s }))
   }
   return { host, path: m[2].replace(/\/+$/, '') || '/' }
 }
@@ -126,8 +127,8 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
       else child.kill()
       setTimeout(finish, STOP_GRACE) // a pipe held open by something that outlived it does not keep us waiting
     }
-    const timer = setTimeout(() => stop(`${what} timed out after ${Math.round(timeout / 1000)} s`), timeout)
-    const onAbort = () => stop(`${what} was cancelled`)
+    const timer = setTimeout(() => stop(say('{command} timed out after {n} s', { command: what, n: Math.round(timeout / 1000) })), timeout)
+    const onAbort = () => stop(say('{command} was cancelled', { command: what }))
     signal?.addEventListener('abort', onAbort)
     child.stdout.on('data', (d) => {
       if (settled) return // answered already: what still comes is read and dropped
@@ -138,7 +139,7 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
         capped = true
         out.push(d.subarray(0, d.length - (size - maxBytes)))
       }
-      stop(`${what} output too large`)
+      stop(say('{command} output too large', { command: what }))
     })
     child.stderr.on('data', (d) => settled || err.push(d))
     child.on('error', (e) => (spawnError = e))
@@ -436,7 +437,7 @@ export function setDestinationResolver(fn) {
 /** "host:port" and "user@host:port" (how Orca shows targets) become ssh:// URLs ssh understands. */
 export function sshDestination(s) {
   const v = String(s || '').trim()
-  if (!v || v.startsWith('-') || /\s/.test(v)) throw new HostError(`Not a usable ssh destination: "${v}"`)
+  if (!v || v.startsWith('-') || /\s/.test(v)) throw new HostError(say('Not a usable ssh destination: "{dest}"', { dest: v }))
   if (/^ssh:\/\//.test(v)) return v
   const m = v.match(/^((?:[^@\s]+@)?)([^:@\s]+):(\d+)$/)
   return m ? `ssh://${m[1]}${m[2]}:${m[3]}` : v
@@ -554,13 +555,13 @@ function slot(dest, signal) {
     }
   })
 }
-const cancelled = () => new HostError('the request was given up')
+const cancelled = () => new HostError(say('the request was given up'))
 /** Wait for `p` unless `signal` gives up first; `p` itself goes on (it may be shared). */
 const unless = (p, signal) =>
   !signal ? p : signal.aborted ? (Promise.resolve(p).catch(() => {}), Promise.reject(cancelled())) : Promise.race([p, new Promise((_, rej) => signal.addEventListener('abort', () => rej(cancelled()), { once: true }))])
 
 function unreachable(dest, why) {
-  const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
+  const detail = (why || '').split('\n').filter(Boolean).pop() || say('no answer')
   // the name known_hosts holds the key under, as ssh says it ("[build.example.com]:2222" for another port), not
   // our alias; ours only when ssh names none. Only host characters, brackets, colon and digits go in the line
   const said = (why || '').match(/Host key for (\S+) has changed/)?.[1]
@@ -568,25 +569,25 @@ function unreachable(dest, why) {
   const bare = plainName(said) || plainName(dest.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, ''))
   // a host key that is not the known one: never a step that skips the check
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(why || ''))
-    return new HostError(`Could not reach ${dest} over SSH: the server's key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key${bare ? ` with: ssh-keygen -R "${bare}"` : ' from ~/.ssh/known_hosts'}\nThen try again: the next connection asks you to check the new key.`)
+    return new HostError(bare ? say('Could not reach {dest} over SSH: the server\'s key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key with: ssh-keygen -R "{name}"\nThen try again: the next connection asks you to check the new key.', { dest, name: bare }) : say('Could not reach {dest} over SSH: the server\'s key is not the one this computer knows for it.\n\nThat happens when the server was reinstalled or got a new key, but it can also mean that somebody is between you and the server. Ask whoever runs the server whether its key changed. Only when they say so, remove the old key from ~/.ssh/known_hosts\nThen try again: the next connection asks you to check the new key.', { dest }))
   if (/host key verification failed/i.test(why || ''))
-    return new HostError(`Could not reach ${dest} over SSH: this computer does not know the server's key yet (${detail}).\n\nTo fix it:\n1. In a terminal on this computer, run: ssh ${dest} 'git --version'\n2. It shows the server's key fingerprint. Compare it with the one whoever runs the server gives you, and answer yes only when they match.\n3. Then try again.`)
+    return new HostError(say('Could not reach {dest} over SSH: this computer does not know the server\'s key yet ({detail}).\n\nTo fix it:\n1. In a terminal on this computer, run: ssh {dest} \'git --version\'\n2. It shows the server\'s key fingerprint. Compare it with the one whoever runs the server gives you, and answer yes only when they match.\n3. Then try again.', { dest, detail }))
   // what to do, step by step: shown only here, when a server cannot be reached
   const auth = /permission denied|publickey|password/i.test(detail)
   const net = /could not resolve|timed out|timeout|no route|refused|unreachable|no answer/i.test(detail)
   // an address (10.0.4.17, build.example.com) goes in HostName as is; a bare name is already an alias
   const host = dest.replace(/^.*@/, '').replace(/^ssh:\/\//, '')
-  const address = /^[\d.:[\]]+$|^[\w-]+(\.[\w-]+)+(:\d+)?$/.test(host) ? host.replace(/:\d+$/, '') : '<its address>'
+  const address = /^[\d.:[\]]+$|^[\w-]+(\.[\w-]+)+(:\d+)?$/.test(host) ? host.replace(/:\d+$/, '') : say('<its address>')
   const steps = [
-    `In a terminal on this computer, run: ssh -o BatchMode=yes ${dest} 'git --version'`,
-    ...(net && !auth ? ['If it cannot connect: check the address and that the server is on (and your VPN, if it needs one).'] : []),
+    say('In a terminal on this computer, run: ssh -o BatchMode=yes {dest} \'git --version\'', { dest }),
+    ...(net && !auth ? [say('If it cannot connect: check the address and that the server is on (and your VPN, if it needs one).')] : []),
     ...(!net || auth
-      ? [`If it asks for a password or says "Permission denied": add your key to the server with ssh-copy-id ${dest}.`]
+      ? [say('If it asks for a password or says "Permission denied": add your key to the server with ssh-copy-id {dest}.', { dest })]
       : []),
-    `If you log in to it with another name, user or key, put it in ~/.ssh/config, e.g.\n     Host my-server\n       HostName ${address}\n       User <you>\n       IdentityFile ~/.ssh/<key>\n   Git Control then uses that entry by itself.`,
-    'Then try again.'
+    say('If you log in to it with another name, user or key, put it in ~/.ssh/config, e.g.\n     Host my-server\n       HostName {address}\n       User <you>\n       IdentityFile ~/.ssh/<key>\n   Git Control then uses that entry by itself.', { address }),
+    say('Then try again.')
   ]
-  return new HostError(`Could not reach ${dest} over SSH (${detail}).\n\nTo fix it:\n${steps.map((t, k) => `${k + 1}. ${t}`).join('\n')}`)
+  return new HostError(say('Could not reach {dest} over SSH ({detail}).\n\nTo fix it:\n{steps}', { dest, detail, steps: steps.map((t, k) => `${k + 1}. ${t}`).join('\n') }))
 }
 
 /**
@@ -594,11 +595,11 @@ function unreachable(dest, why) {
  * been done there before its answer was lost.
  */
 function dropped(dest, why, write) {
-  const detail = (why || '').split('\n').filter(Boolean).pop() || 'no answer'
+  const detail = (why || '').split('\n').filter(Boolean).pop() || say('no answer')
   return new HostError(
     write
-      ? `The connection to ${dest} dropped while the change was being made (${detail}). The change may already have been made there: refresh and look before you do it again.`
-      : `The connection to ${dest} dropped (${detail}). Try again.`
+      ? say('The connection to {dest} dropped while the change was being made ({detail}). The change may already have been made there: refresh and look before you do it again.', { dest, detail })
+      : say('The connection to {dest} dropped ({detail}). Try again.', { dest, detail })
   )
 }
 
@@ -792,15 +793,15 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
       resolve({ code: null, out: out.bytes(), err: err.bytes().toString('utf8').trim(), killedFor: null, capped: false, spawnError: null, ...r })
     }
     const stop = (why) => finish({ killedFor: why }, false)
-    const tooLarge = (reuse) => finish(keepFirst ? { out: out.bytes().subarray(0, maxBytes), capped: true } : { killedFor: `${what} output too large` }, reuse)
+    const tooLarge = (reuse) => finish(keepFirst ? { out: out.bytes().subarray(0, maxBytes), capped: true } : { killedFor: say('{command} output too large', { command: what }) }, reuse)
     const timer = setTimeout(() => {
       // a new shell that never answered: this server gets a login per read again, not one wait per shell
       if (fresh && pre) noShells.set(dest, Date.now() + NO_SHELLS_FOR)
-      stop(`${what} timed out after ${Math.round(timeout / 1000)} s`)
+      stop(say('{command} timed out after {n} s', { command: what, n: Math.round(timeout / 1000) }))
     }, timeout)
     // quiet for a while and no answer now: a line that died without a word. Read again in a new shell
     const silence = quiet && setTimeout(() => (dropShells(dest), finish({ code: 255, err: 'no answer' }, false)), ANSWER_IN)
-    const onAbort = () => stop(`${what} was cancelled`)
+    const onAbort = () => stop(say('{command} was cancelled', { command: what }))
     const done = () => {
       if (out.end === null || err.end === null) return
       if (out.size() > maxBytes) tooLarge(true)
@@ -882,7 +883,7 @@ const sh = (script, ...args) => `sh -c ${shq(script)} sh ${args.map(shq).join(' 
 
 async function remoteOk(cmd, opts) {
   const r = await remote(currentHost(), cmd, opts)
-  if (r.code !== 0) throw Object.assign(new HostError(r.killedFor || r.err || `exit ${r.code}`), { exitCode: r.code })
+  if (r.code !== 0) throw Object.assign(new HostError(r.killedFor || r.err || say('exit {code}', { code: r.code })), { exitCode: r.code })
   return r.out
 }
 
@@ -892,7 +893,7 @@ const notFound = (p) => Object.assign(new Error(`ENOENT: no such file or directo
 
 // O_NOFOLLOW: opening a symlink fails (ELOOP) instead of writing to where it points
 const NO_FOLLOW_WRITE = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0)
-const symlinkRefused = (p) => new HostError(`${p} is a symbolic link; Git Control does not write through it`)
+const symlinkRefused = (p) => new HostError(say('{path} is a symbolic link; Git Control does not write through it', { path: p }))
 
 export const fsx = {
   async exists(p) {
@@ -914,9 +915,9 @@ export const fsx = {
     }
     const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; wc -c < "$1"', p), { again: true })
     if (r.code === 3) throw notFound(p)
-    if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not stat ${p}`)
+    if (r.code !== 0) throw new HostError(r.killedFor || r.err || say('could not stat {path}', { path: p }))
     const n = Number(r.out.toString('utf8').trim())
-    if (!Number.isFinite(n)) throw new HostError(`could not stat ${p}`)
+    if (!Number.isFinite(n)) throw new HostError(say('could not stat {path}', { path: p }))
     return n
   },
   /** File contents: a string with `encoding`, else a Buffer. */
@@ -924,7 +925,7 @@ export const fsx = {
     if (!currentHost()) return fs.readFileSync(p, encoding)
     const r = await remote(currentHost(), sh('[ -f "$1" ] || exit 3; cat -- "$1"', p), { maxBytes: 64 * 1024 * 1024, again: true })
     if (r.code === 3) throw notFound(p)
-    if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not read ${p}`)
+    if (r.code !== 0) throw new HostError(r.killedFor || r.err || say('could not read {path}', { path: p }))
     return encoding ? r.out.toString(encoding) : r.out
   },
   /**
@@ -944,7 +945,7 @@ export const fsx = {
     }
     const r = await remote(currentHost(), sh('[ -L "$1" ] && exit 4; cat > "$1"', p), { input: data })
     if (r.code === 4) throw symlinkRefused(p)
-    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not write ${p}`)
+    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || say('could not write {path}', { path: p }))
   },
   async mkdirp(p) {
     if (!currentHost()) return void fs.mkdirSync(p, { recursive: true })
@@ -988,7 +989,7 @@ export const fsx = {
     const r = await remote(currentHost(), sh('[ -L "$1" ] && exit 4; [ -f "$1" ] || exit 3; touch -c -- "$1"', p))
     if (r.code === 4) throw symlinkRefused(p)
     if (r.code === 3) throw notFound(p)
-    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not touch ${p}`)
+    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || say('could not touch {path}', { path: p }))
   },
   /** What is at a path, links not followed: 'file', 'dir', 'link', 'other' or null. */
   async kind(p) {
@@ -1103,7 +1104,7 @@ const SKIP = ['node_modules', 'vendor', 'venv', '__pycache__', 'site-packages', 
  */
 export async function findRepos(roots, depth = 4) {
   const host = currentHost()
-  if (!host) throw new HostError('findRepos runs on a remote host')
+  if (!host) throw new HostError(say('findRepos runs on a remote host'))
   const prune = SKIP.map((n) => `-name ${shq(n)}`).join(' -o ')
   const script = [
     'd=$1; shift',
@@ -1115,7 +1116,7 @@ export async function findRepos(roots, depth = 4) {
     'exit 0'
   ].join('\n')
   const r = await remote(host, sh(script, String(Math.max(1, Math.min(8, +depth || 4))), ...roots), { timeout: 60_000, again: true })
-  if (r.code !== 0) throw new HostError(r.killedFor || r.err || `could not list repositories (exit ${r.code})`)
+  if (r.code !== 0) throw new HostError(r.killedFor || r.err || say('could not list repositories (exit {code})', { code: r.code }))
   const dirs = new Set()
   for (const line of r.out.toString('utf8').split('\n')) if (line.endsWith('/.git')) dirs.add(line.slice(0, -5))
   return [...dirs].sort()

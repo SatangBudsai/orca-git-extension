@@ -1,4 +1,5 @@
-// Translation keys: every t('English text') in panel/app.js is a key; panel/locales/<lang>.json maps it to
+// Translation keys: every t('English text') in panel/app.js is a key, and so is every say('...') and tr('...') in worker/*.mjs
+// (tools/worker-texts.mjs); panel/locales/<lang>.json maps it to
 // that language. An empty value means "not translated yet" and shows the English.
 //   node tools/i18n.mjs          report what each language is missing
 //   node tools/i18n.mjs --sync   add new keys (empty) and drop keys the code no longer uses, in code order
@@ -10,6 +11,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workerKeys, unwrapped } from './worker-texts.mjs'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const locDir = path.join(root, 'panel', 'locales')
@@ -30,6 +32,14 @@ for (const m of src.matchAll(re)) {
   if (!seen.has(key)) seen.add(key), keys.push(key)
 }
 
+// the worker's texts (say() and tr() in worker/*.mjs) are keys too, after the panel's
+const wk = workerKeys()
+for (const b of wk.bad) bad.push(b)
+const panelCount = keys.length
+for (const k of wk.keys) if (!seen.has(k)) seen.add(k), keys.push(k)
+// and a text a person reads that goes through neither fails the check (tools/worker-texts.mjs lists the exceptions, each with its reason)
+const loose = unwrapped()
+
 const TERMS = JSON.parse(readFileSync(path.join(root, 'tools', 'terms.json'), 'utf8'))
 const holders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
 const mode = process.argv[2] || ''
@@ -39,7 +49,10 @@ if (mode === '--keys') {
 }
 let failed = bad.length > 0
 for (const b of bad) console.log('✗ ' + b)
-console.log(`${keys.length} keys in panel/app.js`)
+console.log(`${keys.length} keys: ${panelCount} in panel/app.js, ${keys.length - panelCount} more from worker/`)
+console.log(`worker/: ${loose.length} texts a person reads without a key`)
+for (const l of loose.slice(0, mode === '--check' ? 1000 : 30)) console.log('  ✗ ' + l)
+if (mode === '--check' && loose.length) failed = true
 for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
   const file = path.join(locDir, f)
   const dict = JSON.parse(readFileSync(file, 'utf8'))
