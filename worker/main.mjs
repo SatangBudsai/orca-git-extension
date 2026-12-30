@@ -692,8 +692,13 @@ async function storageGet(key) {
 async function storageSet(key, value) {
   if (ORCA?.host.has('storage.set')) await ORCA.host.call('storage.set', { key, value })
 }
-async function serverConfig() {
-  const c = (await storageGet(SERVERS_KEY)) || {}
+/** A stored value to change and write back: a read that fails is an error, never "nothing saved yet". */
+async function storageGetToChange(key) {
+  if (!ORCA?.host.has('storage.get')) return null
+  return (await ORCA.host.call('storage.get', { key })).value ?? null
+}
+async function serverConfig({ toChange = false } = {}) {
+  const c = (await (toChange ? storageGetToChange : storageGet)(SERVERS_KEY)) || {}
   return { manual: Array.isArray(c.manual) ? c.manual.map(String) : [], prefs: c.prefs && typeof c.prefs === 'object' ? c.prefs : {} }
 }
 const cleanRoots = (roots) => {
@@ -780,7 +785,7 @@ async function serverRepos({ refresh = false, wait = 1500 } = {}) {
 }
 
 async function serverUpdate(id, change) {
-  const cfg = await serverConfig()
+  const cfg = await serverConfig({ toChange: true })
   if (change.remove) {
     cfg.manual = cfg.manual.filter((d) => d !== id)
     delete cfg.prefs[id]
@@ -1807,6 +1812,20 @@ const TAB_FILE = 'Git.control'
 const OLD_TAB_FILES = ['.orca-git-graph.gitgraph', 'Git.Control']
 
 /**
+ * A text file's contents, '' when there is no such file. Any other failure (no permission, a OneDrive file that is
+ * locked or online only, an SSH read that failed) is an error that names the file: read as empty and written back,
+ * it would replace everything the file had.
+ */
+export async function readOrNone(file) {
+  try {
+    return await fsx.read(file, 'utf8')
+  } catch (e) {
+    if (e?.code === 'ENOENT') return ''
+    throw new GitError(`Could not read ${file}, so it was left as it is: ${e?.message || e}`)
+  }
+}
+
+/**
  * Keep Git Control tab files (this one and the "untitled.gitgraph" the + menu creates) out of
  * `git status` in every worktree of the repo, through .git/info/exclude: never committed or shared.
  */
@@ -1816,7 +1835,11 @@ async function ignoreGraphFiles(repo, { top } = {}) {
   const common = await commonDir(repo)
   const P = hpath()
   const exclude = P.join(common, 'info', 'exclude')
-  let cur = await fsx.read(exclude, 'utf8').catch(() => '')
+  // one at a time per file: the side panel and a tab both ask when they load, and two appends that each read
+  // "not there yet" would add the block twice
+  return inFolder(hostKey(exclude), async () => {
+  const was = await readOrNone(exclude)
+  let cur = was
   // only the one at the top: "Git.control" alone (before 0.28.2) also hid a project's own in any folder
   const old = cur.split(/\r?\n/).includes(TAB_FILE)
   const lines = cur.split(/\r?\n/).filter((l) => l !== TAB_FILE && (top || l !== `/${TAB_FILE}`))
@@ -1824,7 +1847,11 @@ async function ignoreGraphFiles(repo, { top } = {}) {
   const add = ['*.gitgraph', ...(top ? [`/${TAB_FILE}`] : []), `/${TAB_DIR}/`].filter((x) => !lines.includes(x))
   if (add.length) await fsx.mkdirp(P.dirname(exclude))
   const next = add.length ? cur + (cur && !cur.endsWith('\n') ? '\n' : '') + (lines.includes('*.gitgraph') ? '' : '# Git Control tabs\n') + add.join('\n') + '\n' : cur
-  if (next !== (await fsx.read(exclude, 'utf8').catch(() => ''))) await fsx.write(exclude, next)
+  if (next === was) return
+  // only lines added: appended, so the lines there are never rewritten; else replaced whole, never cut short
+  if (next.startsWith(was)) await fsx.append(exclude, next.slice(was.length))
+  else await fsx.replace(exclude, next)
+  })
 }
 
 /**
@@ -2664,7 +2691,9 @@ async function setHttpAllowed({ host, allow } = {}) {
   const h = String(host || '')
   if (!/^[\w.-]+(:\d{1,5})?$/.test(h)) throw new GitError('bad host')
   const key = httpServer({ hostname: h.replace(/:\d+$/, ''), host: h })
-  const set = new Set(await httpServers())
+  // read again for the change: the kept list may be the empty one a failed read left
+  const saved = await storageGetToChange(HTTP_KEY)
+  const set = new Set(Array.isArray(saved) ? saved.filter((x) => typeof x === 'string' && x.length < 300) : [])
   if (allow) set.add(key)
   else set.delete(key)
   await storageSet(HTTP_KEY, [...set])
@@ -6679,9 +6708,13 @@ const ops = {
     if (!line) throw new GitError('pattern is required')
     if (/[\r\n]/.test(line)) throw new GitError('one pattern per line, please')
     const file = hpath().join((await paths(r)).toplevel, '.gitignore')
-    const cur = await fsx.read(file, 'utf8').catch(() => '')
-    if (!cur.split(/\r?\n/).includes(line)) await fsx.write(file, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
-    return ''
+    // one at a time per file, so two quick calls never both append the same line
+    return inFolder(hostKey(file), async () => {
+      const cur = await readOrNone(file)
+      // appended, never rewritten: a write cut off part way leaves every line that was there
+      if (!cur.split(/\r?\n/).includes(line)) await fsx.append(file, (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
+      return ''
+    })
   },
 
   blame: async (r, a) => {
