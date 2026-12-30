@@ -1157,6 +1157,8 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   }
   const tabBtn = (l) => `[...document.querySelectorAll('.reviews .rv-tabs button')].find((b) => b.textContent.startsWith('${l}'))`
   const seg2 = async (label, want, not) => {
+    // round 9n: Open | All shows once there is a list (not over one that could not be loaded)
+    await until(() => page.evaluate(`!!${tabBtn(label)}`), `${label} tab`, 20000)
     await page.evaluate(`${tabBtn(label)}.click()`)
     await until(() => page.$eval('.reviews', (r, w) => r.textContent.includes(w), want), `${label} lists ${want}`, 20000)
     if (not && (await page.$eval('.reviews .rv-list', (r, n) => r.textContent.includes(n), not))) throw new Error(`${label} also lists ${not}`)

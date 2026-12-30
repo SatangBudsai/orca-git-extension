@@ -1013,7 +1013,7 @@ function menu(anchor, items, parent = null) {
           }
         },
         it.icon ? icon(it.icon) : h('span', { style: { width: '14px' } }),
-        h('span', { class: 'grow ellipsis', title: (it.full || it.label).replace(/…$/, '') }, it.label.replace(/…$/, '')),
+        h('span', { class: 'grow ellipsis', title: (it.full || it.label).replace(/…$/, '') }, it.label), // round 9n: an entry that opens a dialog keeps its …
         it.badge && h('span', { class: 'menu-badge' }, it.badge),
         it.hint && h('span', { class: 'dim', style: { fontSize: '11px' } }, it.hint),
         it.items && h('span', { class: 'dim sub-arrow', 'aria-hidden': 'true' }, '›')
@@ -6820,7 +6820,10 @@ function fitMrBar(bar, measured) {
   // the merge state (Approve, Merge and its words) shares the line when everything fits, else it takes its own row
   const st = bar.querySelector(':scope > .mrd-bar-state')
   const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
-  if (one + stW <= avail + 0.5) return
+  // round 9n: measured, not only summed: the bar's items on one line (by their tops) and none cut
+  const kids = () => [...bar.children].filter((c) => c.getClientRects().length)
+  const oneRow = () => new Set(kids().map((c) => Math.round(c.getBoundingClientRect().top / 4))).size <= 1 && bar.scrollWidth <= bar.clientWidth + 1
+  if (one + stW <= avail + 0.5 && oneRow()) return
   // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
   let more = bar.querySelector(':scope > .mrd-more')
   if (!more) {
@@ -6833,6 +6836,7 @@ function fitMrBar(bar, measured) {
   const fixed = [...bar.querySelectorAll(':scope > .btn')].filter(vis).concat(st && !st.hidden ? [...st.children].filter((c) => vis(c) && !c.matches('.mrd-bar-t, .sr-only')) : [])
   const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
   if (need > avail + 0.5) bar.classList.add('acts-notext')
+  if (!oneRow()) bar.classList.add('acts-notext')
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -7462,7 +7466,7 @@ function commitBody(c, { inline = false } = {}) {
         h('dt', null, t('Date')),
         h('dd', null, fullDate(c.time)),
         c.committer !== c.author && [h('dt', null, t('Committer')), h('dd', null, c.committer)],
-        h('dt', null, t('Commit')),
+        h('dt', null, t('Commit|hash')), // round 9n: not the sheet's title word again (ja: コミット ID)
         h('dd', { class: 'mono' }, c.hash),
         c.parents.length ? [h('dt', null, c.parents.length > 1 ? t('Parents') : t('Parent')), h('dd', { class: 'mono' }, c.parents.map((p) => p.slice(0, 7)).join(' '))] : null
       ),
@@ -7620,7 +7624,7 @@ function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
       items: [
         ...local.filter((b) => !isCur(b)).map((b) => ({ label: t('Branch {branch}', { branch: b }), icon: 'branch', onClick: () => checkout(b) })),
         ...remote.map((b) => ({ label: state.localNames?.has(remoteBranch(b)) ? t('Remote {branch}…', { branch: b }) : t('Remote {branch}', { branch: b }), icon: 'globe', onClick: () => checkout(b, { track: true }) })),
-        { label: t('This commit (detached HEAD)'), icon: 'commit', onClick: () => checkoutCommit(c.hash) }
+        { label: t('This commit (detached HEAD)…'), icon: 'commit', onClick: () => checkoutCommit(c.hash) }
       ]
     },
     ...local.map((b) => ({ label: isCur(b) && state.status?.ahead ? t('Push {branch} ({n})', { branch: b, n: state.status.ahead }) : t('Push {branch}', { branch: b }), icon: 'push', onClick: () => run('push', isCur(b) ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) })),
@@ -7675,7 +7679,7 @@ function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
               { label: t('Skip'), icon: 'right', onClick: () => run('bisect', { action: 'skip', rev: c.hash }, { success: t('Skipped') }) },
               { label: t('Stop bisect'), icon: 'x', onClick: () => run('bisect', { action: 'reset' }, { success: t('Bisect stopped') }) }
             ] }
-          : { label: t('Start bisect (this is good, HEAD is bad)'), icon: 'search', onClick: () => startBisect(c.hash) }
+          : { label: t('Start bisect… (this is good, HEAD is bad)'), icon: 'search', onClick: () => startBisect(c.hash) }
       ]
     }
   ])
@@ -9275,8 +9279,8 @@ async function viewReflog() {
         h(
           'div',
           { class: 'hover-actions reflog-acts', onClick: (ev) => ev.stopPropagation() },
-          h('button', { class: 'btn sm', title: t('Create a branch at this point (recovers lost commits)'), 'aria-label': t('Branch here'), onClick: () => newBranch(e.hash) }, icon('plus', 12), h('span', { class: 'btn-words' }, t('Branch here'))),
-          h('button', { class: 'btn sm', title: t('Move the current branch back to this point'), 'aria-label': t('Reset here'), onClick: () => resetTo(e.hash) }, icon('undo', 12), h('span', { class: 'btn-words' }, t('Reset here')))
+          h('button', { class: 'btn sm', title: t('Create a branch at this point (recovers lost commits)'), 'aria-label': t('Branch here…'), onClick: () => newBranch(e.hash) }, icon('plus', 12), h('span', { class: 'btn-words' }, t('Branch here…'))),
+          h('button', { class: 'btn sm', title: t('Move the current branch back to this point'), 'aria-label': t('Reset here…'), onClick: () => resetTo(e.hash) }, icon('undo', 12), h('span', { class: 'btn-words' }, t('Reset here…')))
         )
       )
     )
@@ -9881,7 +9885,7 @@ function withAiReview(mr) {
     label: t('Review with AI'),
     icon: 'sparkle',
     cls: 'ai-item',
-    items: mr.items.map((x) => ({ label: x.label.replace(/…$/, ''), full: t('Review with AI: {source} → {target}', { source: x.dir[0], target: x.dir[1] }), icon: 'sparkle', cls: 'ai-item', onClick: () => localReviewModal({ source: x.dir[0], target: x.dir[1] }) }))
+    items: mr.items.map((x) => ({ label: x.label, full: t('Review with AI: {source} → {target}', { source: x.dir[0], target: x.dir[1] }), icon: 'sparkle', cls: 'ai-item', onClick: () => localReviewModal({ source: x.dir[0], target: x.dir[1] }) }))
   }
   return [mr, ai]
 }
@@ -10007,7 +10011,7 @@ async function localReviewModal({ source, target, staged = false, onNext } = {})
 /** A branch name short enough for a menu line: the middle gives way, both ends stay readable. */
 const nm = (b, max = 30) => ((b = /^[0-9a-f]{40}$/i.test(b) ? b.slice(0, 7) : b), b.length > max ? b.slice(0, Math.ceil(max / 2) - 1) + '…' + b.slice(-Math.floor(max / 2) + 1) : b)
 /** Merge in menus, always written source → target, the way git and GitLab say it. */
-const mergeLabel = (src, dst) => t('Merge {source} → {target}', { source: nm(src), target: nm(dst) })
+const mergeLabel = (src, dst) => t('Merge {source} → {target}…', { source: nm(src), target: nm(dst) })
 /** Merge request with another branch, in either direction, each written source → target. */
 function mrBoth(ref, cur) {
   const other = ref && plainName(ref)
@@ -12116,7 +12120,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // round 9, item 1: author on the title line and approvals in the merge box, each once
       h('div', { class: 'mrd-box mrd-reviewers' },
         h('div', { class: 'mrd-label' }, t('Reviewers'),
-          it.provider === 'gitlab' && d.state === 'open' && h('button', { type: 'button', class: 'link-btn mrd-edit-reviewers', 'aria-label': t('Edit reviewers'), onClick: editReviewers }, t('Edit'))),
+          it.provider === 'gitlab' && d.state === 'open' && h('button', { type: 'button', class: 'link-btn mrd-edit-reviewers', 'aria-label': t('Edit reviewers'), onClick: editReviewers }, t('Edit…'))),
         d.reviewers.length ? d.reviewers.map((r) => person(r.name, stateIcon(r.state))) : h('div', { class: 'dim' }, t('None'))),
       // Bitbucket has no assignees
       it.provider !== 'bitbucket' && h('div', { class: 'mrd-box' }, h('div', { class: 'mrd-label' }, t('Assignees')), d.assignees.length ? d.assignees.map((a) => person(a)) : h('div', { class: 'dim' }, t('None'))),
@@ -14405,12 +14409,12 @@ function commandPalette() {
     [t('Merge request…'), 'pr', () => mergeRequestDialog()],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
     [t('Search commits'), 'search', () => (setTab('history'), setTimeout(() => searchBox?.focus(), 50))],
-    [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
+    [t('Undo the last action… ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
     [t('Undo history: go back to any earlier point'), 'history', () => setTab('reflog')],
     [t('Refresh'), 'refresh', () => manualRefresh()],
     // round 9n: offered only where it can change the rows (not with touch, where they are 40 px)
     ...(TOUCH_MQ.matches ? [] : [[ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')]]),
-    [t('Keyboard shortcuts'), 'keyboard', () => shortcutsHelp()],
+    [t('Keyboard shortcuts…'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
     ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id)])
   ].filter((c) => !c[3])

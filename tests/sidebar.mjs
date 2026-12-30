@@ -3187,7 +3187,7 @@ try {
     const bar = async (item) => {
       await pressPill(item)
       await until(() => page.$('.sheet .mrd-bar'), 'decision bar')
-      const out = await page.$eval('.sheet .mrd-bar', (b) => ({ text: b.textContent, buttons: [...b.querySelectorAll('button')].map((x) => x.textContent.trim()) }))
+      const out = await page.$eval('.sheet .mrd-bar', (b) => ({ text: b.textContent, buttons: [...b.querySelectorAll('button')].map((x) => x.textContent.trim().replace(/…$/, '')) })) // round 9n: Comment… and Request changes… open dialogs
       await closeSheets()
       return out
     }

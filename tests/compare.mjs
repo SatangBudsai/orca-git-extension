@@ -2796,7 +2796,7 @@ try {
     }
 
     await openTab('MR / PR')
-    await until(() => page.$('.reviews .history-bar button'), 'MR / PR view rendered')
+    await until(() => page.$('.reviews .history-bar'), 'MR / PR view rendered')
     const alreadyListed = await page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Large GitHub PR')))
     if (!alreadyListed) await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Large GitHub PR'))), 'mock MRs listed')
@@ -4117,7 +4117,7 @@ try {
     }
 
     await openTab('MR / PR')
-    await until(() => page.$('.reviews .history-bar button'), 'MR / PR view rendered for 5.1')
+    await until(() => page.$('.reviews .history-bar'), 'MR / PR view rendered for 5.1')
     await page.$eval('#toolbar [data-op="refresh"]', (b) => b.click())
     await until(() => page.$$eval('.review-row', (rs) => rs.some((r) => r.textContent.includes('Phase 5 Wrap & Open PR'))), 'Phase 5 PR listed')
     await openMrDiff('Phase 5 Wrap & Open PR')

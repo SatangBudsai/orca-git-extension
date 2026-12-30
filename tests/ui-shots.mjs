@@ -911,6 +911,9 @@ try {
   // ---- round 6, item 23: states (STATE=loading|offline|signedout|bulk|gitfail, ONLY=states). One picture per view,
   // and the words each view shows, to read what is going on and what to do next.
   if (want('states')) {
+    // round 9n: these checks run in every language: the words come from the locale
+    const W_TRY = TRL('Try again'), W_NOOPEN = TRL('No open merge requests'), W_HOW = (TRL(Object.keys(TRL_D).find((k) => k.startsWith('To replace the saved login')) || 'To replace the saved login') || '').slice(0, 12) || 'To replace the saved login'
+    const openOf = (host) => TRL('Open {host}').replace('{host}', host)
     const tag = process.env.STATE || 'normal'
     const words = () => page.evaluate(() => [...document.querySelectorAll('.empty, [role=status], [role=alert], .toast, .banner, .rv-error, .err, .error, .rov-err, .note, .dim.pp-note')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top < innerHeight }).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 6).join(' | '))
     const sfail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
@@ -919,7 +922,7 @@ try {
       await page.screenshot({ path: path.join(OUT, `state-${tag}-${view}.png`) })
       console.log('STATE', tag, view, '::', await words())
       // round 9, item 1: when every server failed, one message and one Try again; no time of an update that did not happen
-      if (tag === 'offline' && view === 'mr') { const o = await page.evaluate(() => ({ tries: [...document.querySelectorAll('#main button')].filter((b) => b.getClientRects().length && /Try again/.test(b.textContent)).length, updated: !!document.querySelector('#main .rv-updated'), head: !!document.querySelector('#main .rv-head') })); if (o.tries !== 1 || o.updated || o.head) sfail(`R9-offline ${VW}x${VH} ${THEME}: ${o.tries} Try again buttons${o.updated ? ', an Updated time' : ''}${o.head ? ', a list heading' : ''} (want one Try again only)`); else console.log('CHECK ok R9-offline one message, one Try again') }
+      if (tag === 'offline' && view === 'mr') { const o = await page.evaluate((W_TRY) => ({ tries: [...document.querySelectorAll('#main button')].filter((b) => b.getClientRects().length && b.textContent.includes(W_TRY)).length, updated: !!document.querySelector('#main .rv-updated'), head: !!document.querySelector('#main .rv-head') }), W_TRY); if (o.tries !== 1 || o.updated || o.head) sfail(`R9-offline ${VW}x${VH} ${THEME}: ${o.tries} Try again buttons${o.updated ? ', an Updated time' : ''}${o.head ? ', a list heading' : ''} (want one Try again only)`); else console.log('CHECK ok R9-offline one message, one Try again') }
       // round 7: the same drawing checks as the tour, in every state
       const r6 = await page.evaluate(r6Scan, { phone: VW <= 820, narrow: VW <= 400 })
       const r7 = await page.evaluate(r7Scan)
@@ -949,19 +952,19 @@ try {
       // round 9h, item 4: signed out: one line and one "Open …" link per failing server, the repository's own server first,
       // how to sign in said once, one Try again
       if (tag === 'signedout' && /^(mr|pipelines)$/.test(view)) {
-        const p = await page.evaluate(() => {
+        const p = await page.evaluate((W_TRY, W_HOW, OPEN) => {
           const m = document.querySelector('#main')
           const vis = (e) => e.getClientRects().length > 0
-          const links = [...m.querySelectorAll('a')].filter(vis).map((a) => a.textContent.trim()).filter((x) => /^Open \S+\.\S+/.test(x))
+          const links = [...m.querySelectorAll('a')].filter(vis).map((a) => a.textContent.trim()).filter((x) => new RegExp('^' + OPEN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{host\\}', '\\S+\\.\\S+')).test(x))
           const text = m.innerText
-          return { links, how: (text.match(/To replace the saved login/g) || []).length, tries: [...m.querySelectorAll('button')].filter((b) => vis(b) && /Try again/.test(b.textContent)).length, hosts: [...new Set((text.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(test|com|org)\b/g) || []))] }
-        })
+          return { links, how: text.split(W_HOW).length - 1, tries: [...m.querySelectorAll('button')].filter((b) => vis(b) && b.textContent.includes(W_TRY)).length, hosts: [...new Set((text.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(test|com|org)\b/g) || []))] }
+        }, W_TRY, W_HOW, TRL('Open {host}'))
         const bad = []
         if (!p.links.length) bad.push('no Open link')
-        else if (p.links[0] !== 'Open gitlab.example.test') bad.push(`the first link is "${p.links[0]}"`)
+        else if (p.links[0] !== openOf('gitlab.example.test')) bad.push(`the first link is "${p.links[0]}"`)
         if (new Set(p.links).size !== p.links.length) bad.push(`a link twice: ${p.links.join(', ')}`)
         const failing = p.hosts.filter((x) => !/^(example\.test)$/.test(x))
-        for (const host of failing) if (!p.links.includes(`Open ${host}`)) bad.push(`no link for ${host}`)
+        for (const host of failing) if (!p.links.includes(openOf(host))) bad.push(`no link for ${host}`)
         if (p.how > 1) bad.push(`how to sign in said ${p.how} times`)
         if (p.tries !== 1) bad.push(`${p.tries} Try again buttons`)
         if (bad.length) sfail(`R9h-4 ${at}: ${bad.join('; ')} (links: ${p.links.join(', ')})`)
@@ -989,14 +992,14 @@ try {
       await tab('MR / PR'); await snap('mr')
       if (tag === 'offline' || tag === 'signedout') {
         // round 6, items 24 and 29: a failed lookup says which server and offers Try again; never "nothing open"; no Create MR
-        const st = await page.evaluate(() => ({ text: document.querySelector('#main')?.innerText || '', retry: [...document.querySelectorAll('#main button')].some((b) => /Try again/.test(b.textContent)), create: !!document.querySelector('.mr-create-btn'), link: !!document.querySelector('#main a[href^="https://"]') }))
+        const st = await page.evaluate((W_TRY) => ({ text: document.querySelector('#main')?.innerText || '', retry: [...document.querySelectorAll('#main button')].some((b) => b.textContent.includes(W_TRY)), create: !!document.querySelector('.mr-create-btn'), link: !!document.querySelector('#main a[href^="https://"]') }), W_TRY)
         const bad = []
-        if (/No open merge requests/.test(st.text)) bad.push('says "No open merge requests"')
+        if (st.text.includes(W_NOOPEN)) bad.push('says "No open merge requests"')
         if (!/gitlab\.example\.test/.test(st.text)) bad.push('does not name the server')
         if (!st.retry) bad.push('no Try again')
         if (st.create) bad.push('offers Create MR')
         if (tag === 'signedout' && !st.link) bad.push('no link to the web page')
-        if (tag === 'signedout' && !/replace the saved login/.test(st.text)) bad.push('does not say how to replace the saved login')
+        if (tag === 'signedout' && !st.text.includes(W_HOW)) bad.push('does not say how to replace the saved login')
         if (bad.length) (checkFails.push(`R6-24 ${tag}: ${bad.join(', ')}`), console.log('CHECK FAIL R6-24', tag, bad.join(', '))); else console.log('CHECK ok R6-24', tag)
       }
       if (tag === 'http') {
@@ -1942,7 +1945,8 @@ try {
     let sliceAt = 0
     const mine = () => sliceAt++ % sliceN === sliceI
     // round 9n: a button or menu entry that opens a dialog says so with …
-    const dots = (where, words, ov) => { if (ov && !ov.palette && words && words !== '-' && !/…/.test(words)) fail(`R9n-dots ${tag}: "${words.slice(0, 40)}" (${where}) opens the dialog "${ov.title.slice(0, 40)}" without …`) }
+    const DATA_NAME = /^(main|(feature|fix|release|origin|r9c)[\w./-]*|theme-tokens|v\d[\w.]*)$/ // a branch or tag picked from a list is data, not a command
+    const dots = (where, words, ov) => { if (ov && !ov.palette && words && words !== '-' && !/…/.test(words) && !DATA_NAME.test(words.trim())) fail(`R9n-dots ${tag}: "${words.slice(0, 40)}" (${where}) opens the dialog "${ov.title.slice(0, 40)}" without …`) }
     const unitFail = (name, e) => { const m = `R9m-sweep "${name}" stopped: ${String(e?.message || e).split('\n')[0]}`; checkFails.push(m); console.log('CHECK FAIL', m) }
     if (PART !== 'scenes') for (const [where, before, open] of SOURCES) { if (mine()) await crawlMenu(where, before, open).catch((e) => unitFail(where, e)) }
     // the buttons of every view that open something
