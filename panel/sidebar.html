@@ -2927,7 +2927,7 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 }
 .review-row .btn.sm { font-size: var(--text-sm) !important; }
 @media (pointer: coarse) { .item { padding-top: 0 !important; padding-bottom: 0 !important; } }
-@media (max-width: 400px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
+@media (max-width: 560px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
 .rov-pick-hit { display: contents; }
 @media (pointer: coarse) { .rov-pick-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: -12px -12px -12px -12px; cursor: pointer; } }
 /* main 0.29.0's Start from list (New branch): the menu's look, 40 px rows and a 40 px caret on touch */
@@ -5778,7 +5778,7 @@ async function tagManyModal(repos, onDone) {
             sel,
             row.error
               ? h('span', { class: 'bad' }, icon('alert', 11), row.error)
-              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, row.fetchError ? t('not fetched (as last fetched) · ').trimEnd() + '\u00a0' : '', fallback ? t('no {branch} here · ', { branch: top }).trimEnd() + '\u00a0' : '', `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`)
+              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, (row.fetchError ? t('not fetched (as last fetched) · ').trimEnd() + '\u00a0' : '') + (fallback ? t('no {branch} here · ', { branch: top }).trimEnd() + '\u00a0' : '') + `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`) // one text: the · goes to a new line only with the id after it
           ),
           h('span', { class: 'tm-latest mono' }, row.latest || h('span', { class: 'dim' }, t('none yet'))),
           h('span', { class: 'tm-new' }, done ? h('span', { class: 'pill tm-already', title: t('That commit already has {tag}: nothing to do', { tag: row.already[0] }) }, icon('check', 10), t('Already {tag}', { tag: row.already[0] })) : row.error ? h('span', { class: 'dim' }, '–') : [h('span', { class: 'tm-arrow dim' }, '→'), name])

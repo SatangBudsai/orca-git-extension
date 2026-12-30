@@ -2919,7 +2919,7 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 }
 .review-row .btn.sm { font-size: var(--text-sm) !important; }
 @media (pointer: coarse) { .item { padding-top: 0 !important; padding-bottom: 0 !important; } }
-@media (max-width: 400px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
+@media (max-width: 560px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
 .rov-pick-hit { display: contents; }
 @media (pointer: coarse) { .rov-pick-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: -12px -12px -12px -12px; cursor: pointer; } }
 /* main 0.29.0's Start from list (New branch): the menu's look, 40 px rows and a 40 px caret on touch */

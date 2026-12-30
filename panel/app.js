@@ -2109,7 +2109,7 @@ async function tagManyModal(repos, onDone) {
             sel,
             row.error
               ? h('span', { class: 'bad' }, icon('alert', 11), row.error)
-              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, row.fetchError ? t('not fetched (as last fetched) · ').trimEnd() + '\u00a0' : '', fallback ? t('no {branch} here · ', { branch: top }).trimEnd() + '\u00a0' : '', `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`)
+              : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, (row.fetchError ? t('not fetched (as last fetched) · ').trimEnd() + '\u00a0' : '') + (fallback ? t('no {branch} here · ', { branch: top }).trimEnd() + '\u00a0' : '') + `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`) // one text: the · goes to a new line only with the id after it
           ),
           h('span', { class: 'tm-latest mono' }, row.latest || h('span', { class: 'dim' }, t('none yet'))),
           h('span', { class: 'tm-new' }, done ? h('span', { class: 'pill tm-already', title: t('That commit already has {tag}: nothing to do', { tag: row.already[0] }) }, icon('check', 10), t('Already {tag}', { tag: row.already[0] })) : row.error ? h('span', { class: 'dim' }, '–') : [h('span', { class: 'tm-arrow dim' }, '→'), name])
