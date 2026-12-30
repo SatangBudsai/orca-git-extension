@@ -450,6 +450,9 @@ export function r9kLook() {
     if (lefts.some((x) => Math.abs(x - tx.left) > 1.5)) out.push(`R9l-3 the totals line starts at ${Math.round(tx.left)} px, its neighbours at ${lefts.map(Math.round).join(', ')}`)
     const above = prev ? tx.top - R(prev).bottom : 99, below = nextEl ? R(nextEl).top - R(tl).bottom : 99
     if (Math.abs(above - below) > 2.5 || Math.min(above, below) < 6) out.push(`R9l-3 the totals line has ${Math.round(above)} px above and ${Math.round(below)} px below`) } }
+  // round 9n: no totals line under Repo Overview's counts; each count's name says its total
+  if ([...document.querySelectorAll('.rov-totals')].some(vis)) out.push('R9n-totals a totals line under the Repo Overview counts')
+  for (const c of [...document.querySelectorAll('.rov-count[data-k=changes], .rov-count[data-k=behind], .rov-count[data-k=ahead]')].filter(vis)) if (!/\d.*\d/.test(c.getAttribute('aria-label') || '')) out.push(`R9n-totals the count "${c.textContent.trim()}" does not name its total`)
   // 1: a commit's details name its hash once (in the Commit row), not again in the head
   for (const hd of [...document.querySelectorAll('.sheet.dock .sheet-title, .commit-inline .inline-head')].filter(vis))
     if (/\b[0-9a-f]{7}\b/.test(hd.textContent)) out.push(`R9k-1 the details head repeats the hash: "${hd.textContent.trim().slice(0, 40)}"`)
@@ -478,7 +481,8 @@ export function r9kLook() {
   if (rovCounts && vis(rovCounts)) {
     const txt = document.getElementById('main').innerText
     const tot = [...document.querySelectorAll('.rov-totals')].find(vis)
-    if (!/\d+ files? changed/.test(txt) && !tot) out.push('R9k-5 Repo Overview shows no totals line')
+    // round 9n replaced the line: the totals are in the counts' tooltips and names (R9n-totals)
+    void txt
     if (tot && /(^|\D)0 /.test(tot.textContent)) out.push(`R9k-5 a zero in the totals: "${tot.textContent}"`)
   }
   // 6: no lone divider in the toolbar: each visible divider stands between two visible buttons

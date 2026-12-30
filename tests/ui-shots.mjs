@@ -700,7 +700,7 @@ try {
         writeFileSync(path.join(OUT, `key-${FCP}.json`), JSON.stringify(fcKey, null, 1))
       }
       const n = await page.evaluate(r6Scrollers)
-      const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set() }
+      const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set(), mono: new Set(), pane: new Set() }
       const f7 = { overlap: new Set(), past: new Set(), drawing: new Set(), count: new Set(), msg: new Set() }
       let first7 = null
       for (const [pos, p] of [['top', 0], ['middle', 0.5], ['end', 1]]) {
@@ -737,6 +737,8 @@ try {
       say('R6-cut', 'text cut without …', found.cut)
       say('R6-20ch', 'fewer than 20 characters shown', found.short)
       say('R6-edge', 'field edge under 3:1', found.edge)
+      say('R9n-F5', 'a branch name in monospace', found.mono)
+      say('R9n-F5', 'buttons of two sizes in one pane', found.pane)
       // round 7
       say('R7-overlap', 'overlapping', f7.overlap)
       say('R7-past', 'reaching past', f7.past)
@@ -935,7 +937,7 @@ try {
             const n = [...e.querySelectorAll('.count, .rv-n, .tab-count, .n, .badge, .cnt')].filter(vis).map((x) => x.textContent.trim()).filter((x) => /^\d+\+?$/.test(x))
             if (n.length) counts.push((e.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30))
           }
-          const filters = view === 'overview' ? [] : [...(scope?.querySelectorAll('.rv-filters input, .rv-who button, .rv-filters select, .pipes-tab input[type=text], .pipes-tab .history-bar .segmented button:not(.on)') || [])].filter((e) => vis(e) && !e.disabled).map((e) => (e.getAttribute('aria-label') || e.placeholder || e.textContent || '').trim().slice(0, 24))
+          const filters = view === 'overview' ? [] : [...(scope?.querySelectorAll('.rv-tabs button, .rv-filters input, .rv-who button, .rv-filters select, .pipes-tab input[type=text], .pipes-tab .history-bar .segmented button:not(.on)') || [])].filter((e) => vis(e) && !e.disabled).map((e) => (e.getAttribute('aria-label') || e.placeholder || e.textContent || '').trim().slice(0, 24))
           const listed = !!scope?.querySelector('.review-row, .pipe-row, .pp-row, .rov-row')
           return { counts, filters, listed }
         }, view)
@@ -3012,6 +3014,31 @@ try {
       if (pageBlocked && r42.now) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row offers Merge now`)
       else if (pageBlocked && !r42.blocked) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row does not`)
       else ok(`R9n-mergenow ${tg}: list and page agree (${pageBlocked ? 'blocked' : 'mergeable'}); rows offering Merge now: ${rows.filter((r) => r.now).length}`)
+    })
+    // F6: a long branch name: the commit box's placeholder fits (short words, Ctrl+Enter kept with a keyboard)
+    await step('F6', async () => {
+      const long = 'feature/a-really-long-branch-name-for-the-commit-box-check'
+      const g = (...a) => { try { return execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return '' } }
+      const was = g('rev-parse', '--abbrev-ref', 'HEAD')
+      g('checkout', '-q', '-b', long)
+      try {
+        await esc(); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1200)
+        await clickTab('Commit'); await until(() => page.$('.commit-box textarea'), 'commit box', 8000); await sleep(800)
+        const P = await page.evaluate(() => { const el = document.querySelector('.commit-box textarea'); const cs = getComputedStyle(el); const c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; return { ph: el.placeholder, w: c.measureText(el.placeholder).width, room: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), coarse: matchMedia('(pointer: coarse)').matches } })
+        const f = []
+        if (P.w > P.room + 1) f.push(`"${P.ph}" is ${Math.round(P.w)} px in ${Math.round(P.room)} px`)
+        if (!P.coarse && !/Ctrl\+Enter/.test(P.ph)) f.push(`"${P.ph}" lost Ctrl+Enter`)
+        f.length ? say(`R9n-F6 ${tg}: ${f.join('; ')}`) : ok(`R9n-F6 ${tg}: "${P.ph}" fits`)
+      } finally { g('checkout', '-q', was); g('branch', '-q', '-D', long); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(800) }
+    })
+    // F4: in a short window the MR page shows its title and first lines of the description on the first screen
+    if (VH <= 420) await step('F4', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mrd-bar'), 'mr page', 8000); await sleep(1000)
+      const F = await page.evaluate(() => { const bar = document.querySelector('.mrd-bar').getBoundingClientRect(); const seen = (e) => { if (!e) return 0; const r = e.getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, bar.top) - Math.max(r.top, 0)) }; const title = [...document.querySelectorAll('.mr-detail h2, .mrd-title, .sheet h2')].find((e) => e.getClientRects().length); const desc = [...document.querySelectorAll('.mrd-desc *')].find((e) => !e.closest('.mrd-label') && !e.children.length && e.textContent.trim() && e.getClientRects().length); return { title: seen(title), desc: seen(desc) } })
+      await page.screenshot({ path: path.join(OUT, `r9n-f4-mr-${VW}x${VH}.png`) })
+      await esc()
+      F.title >= 14 && F.desc >= 14 ? ok(`R9n-F4 ${tg}: title ${Math.round(F.title)} px, description ${Math.round(F.desc)} px on the first screen`) : say(`R9n-F4 ${tg}: on the first screen: title ${Math.round(F.title)} px, description ${Math.round(F.desc)} px`)
     })
     // P3-2: with the conflicts panel open, "theme-tokens → main" shows once (the panel's head), not in the banner too
     await step('P3-2', async () => {

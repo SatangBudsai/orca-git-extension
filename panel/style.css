@@ -3614,3 +3614,25 @@ input[type='radio']:checked::before { transform: scale(1); }
 .mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) ~ .mrd-comment { margin-left: auto; }
 .mrd-bar > .mrd-more svg, .mr-detail .mrd-bar > .mrd-more svg { display: inline !important; }
 .mrd-bar.acts-menu > .mrd-more, .mr-detail .mrd-bar.acts-menu > .mrd-more { min-width: 40px; padding: 0 8px !important; justify-content: center; }
+
+/* round 9n, F5: one look per kind. Branch and tag names: the Graph's label (sans, 11 px, its weight, radius 4, its
+   icon); the Repo Overview switcher and tag stay buttons, in the same font. Monospace is for hashes, paths,
+   addresses, code and config keys only. */
+.rov-branch, .rov-tag, .folder-tab-branch, .tm-chip, .side-chip .side-n { font-family: inherit !important; font-size: var(--text-xs) !important; font-weight: 600; }
+.rov-branch, .rov-tag { border-radius: var(--radius-xs); }
+.rv-route { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; max-width: 100%; min-width: 0; }
+.rv-route .ref { max-width: 160px; }
+.stash-meta .ref { max-width: 220px; }
+.ref, .ref.current, .ref.laned.current, .ref-name, .rov-branch, .rov-tag, .folder-tab-branch, .tm-chip, .side-chip .side-n { font-weight: 500 !important; }
+/* one heading style for every group that folds: the sidebar's Branches / Remotes, MR / PR's project groups, Repo
+   Overview's groups and the Commit tab's folds */
+.side-head > .side-fold, .rv-repo-head, .rov-group-head, .fold-head .fold-btn { font-size: var(--text-sm) !important; font-weight: 600 !important; text-transform: none !important; letter-spacing: normal !important; }
+/* the segmented control keeps its size when details open (and in every view) */
+@media (pointer: fine) {
+  .segmented { height: 28px !important; min-height: 0 !important; box-sizing: border-box; align-items: stretch; }
+  .segmented > button { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0 !important; display: inline-flex; align-items: center; }
+}
+/* Explain has its icon wherever it is; the MR bar keeps its buttons' icons */
+.mrd-bar > .btn svg, .mr-detail .mrd-bar > .btn svg { display: inline !important; }
+/* the buttons of one pane are one size: the commit box and the operation banner use the row's 30 px */
+
