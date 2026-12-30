@@ -5,6 +5,7 @@
 // that does not know /diffs. Each check runs with the saved Git login and with the CLI (gh / glab),
 // each in its own process: node tests/large-requests.mjs <github|gitlab> <git|cli>
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -140,7 +141,7 @@ g(repo, 'remote', 'add', 'origin', `http://${host}/${KIND === 'github' ? 'o/r' :
 const handlers = {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 const call = (n, a) => handlers[n](a)
 const asked = (re) => log.filter((x) => re.test(x.split('?')[0]))
 

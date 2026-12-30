@@ -2,6 +2,7 @@
 // Chrome, wired to the real worker (worker/main.mjs) in this Node process. The test only clicks, types
 // and reads the page, then checks the repository from outside with plain git.
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -47,7 +48,8 @@ g('switch', '-q', 'main')
 const REPO = repo.replace(/\\/g, '/')
 
 // ---------- the worker, with a stand-in Orca host ----------
-const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const activate = (o) => activateRaw(frozenOrca(o))
 const handlers = {}
 handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 const settings = { aiAgent: 'claude', keepGraphOpen: false }
@@ -1670,7 +1672,7 @@ await step('reset explains each kind and how to get commits back', async () => {
   await tab('Reflog')
   await until(() => page.$$eval('.view button', (b) => b.filter((x) => x.textContent.trim() === 'Reset here…').length > 1), 'reflog rows')
   const short = await page.evaluate(() => {
-    const b = [...document.querySelectorAll('.view button')].filter((x) => x.textContent.trim() === 'Reset here')[1]
+    const b = [...document.querySelectorAll('.view button')].filter((x) => x.textContent.trim() === 'Reset here…')[1]
     const hash = b.closest('.item, .reflog-row, .row, div').parentElement.textContent.match(/[0-9a-f]{7}/)[0]
     b.click()
     return hash

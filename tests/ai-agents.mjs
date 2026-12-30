@@ -9,6 +9,7 @@
 // through a shell on Windows are found on PATH as .cmd files (shell scripts elsewhere), so cmd.exe
 // itself reads their command line.
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -111,7 +112,7 @@ const orca = {
   }
 }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 
 let fails = 0
 const ok = (c, name, extra = '') => {

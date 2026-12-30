@@ -4,6 +4,7 @@
 // and .mcp.json server, and the same two in the folder that holds the agent's own folder, must not run,
 // and Claude Code must accept every option Git Control starts it with.
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -65,7 +66,7 @@ const orca = {
   host: { has: (n) => n === 'settings.get', async call(n) { return n === 'settings.get' ? { settings: { aiAgent: 'claude' } } : {} } }
 }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 
 let fails = 0
 const ok = (c, name, extra = '') => {

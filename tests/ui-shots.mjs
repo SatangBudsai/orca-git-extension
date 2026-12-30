@@ -1,6 +1,7 @@
 // UI review pictures: the same made-up project as screenshots.mjs (fake GitLab, fake Orca), one PNG per view.
 //   node ui-shots.mjs <plugin folder> <output folder>   env: THEME=dark|light  SIZE=1500x900  ONLY=graph,commit,...
 // Also prints rows visible in the graph and the Changes list (density).
+import { frozenOrca } from './frozen-orca.mjs'
 import { atCleanup } from './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
 import { githubFake, bitbucketFake } from './ui-forges.mjs'
 import { SETS, scanValues, SCALE, scanScale } from './ui-values.mjs'
@@ -336,11 +337,12 @@ try {
 
   // ---------- worker + browser ----------
   process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
+  process.env.GITX_FIRST_POLL ??= '300' // main 65: background polls start late; the scenes want them soon after the panel opens
   process.env.FAKE_ORCA_HOSTS = '[]'
   const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
   const handlers = {}
   handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
-  activate({
+  activate(frozenOrca({
     api: { major: 1, minor: 3 },
     log() {},
     panels: { handle: (n, f) => (handlers[n] = f), post() {} },
@@ -354,7 +356,7 @@ try {
           ? { workspaces: ['acme-web', 'acme-api', 'acme-admin'].map((n) => ({ name: n, path: path.join(code, n), kind: 'folder', hostId: 'local' })) }
           : { settings: { aiAgent: 'claude', scanFolders: code } }
     }
-  })
+  }))
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true }); atCleanup(() => browser?.close())
   const page = await browser.newPage()
   const pageErrors = []

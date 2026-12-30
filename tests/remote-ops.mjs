@@ -3,6 +3,7 @@
 // the remote command line with sh on this machine, so quoting, the remote file helpers and the
 // routing are all exercised without a server. Run: node tests/remote-ops.mjs
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -82,6 +83,11 @@ const canSymlink = (() => {
   }
 })()
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+// a new repository on its first branch: `git init -b` is git 2.28+, and the old-git job runs git 2.25
+const initOn = (cwd, branch, dir) => {
+  g(cwd, 'init', '-q', dir)
+  g(path.resolve(cwd, dir), 'symbolic-ref', 'HEAD', `refs/heads/${branch}`)
+}
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
 
@@ -152,7 +158,7 @@ const orca = {
   log() {}
 }
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-worker.default(orca)
+frozenActivate(worker)(orca)
 const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 
@@ -306,7 +312,7 @@ try {
       // the repository picker goes by the same rule (issue 51): repo.resolve marks such a folder plain
       const mainRepo = at('main-repo')
       fs.mkdirSync(mainRepo)
-      g(mainRepo, 'init', '-q', '-b', 'main')
+      initOn(mainRepo, 'main', '.')
       g(mainRepo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
       g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-a', at('wt-a'))
       g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-b', at('wt-b'))
@@ -432,6 +438,24 @@ try {
     ok(hookPath.split(':').includes('/rc/only/bin'), 'that PATH has what the shell\'s rc file adds (nvm, pnpm setup)', hookPath)
   }
 
+  // a repository's common git dir on the server, wherever the folder is (as git 2.31+ says it with --path-format=absolute)
+  {
+    const { commonDirCases, removeCommonDirCases, same } = await import('./common-dir-cases.mjs')
+    for (const [name, dir, want] of commonDirCases(path.join(W, 'common-dirs'))) {
+      const got = await worker.commonDirOf(loc(dir)).catch((e) => 'error: ' + e.message)
+      ok(same(got, sp(want)), `the common git dir over ssh: ${name}`, JSON.stringify([got, sp(want)]))
+    }
+    removeCommonDirCases(path.join(W, 'common-dirs'))
+  }
+  // the worker's own git settings go to the server as -c on the command line; nothing of this computer's
+  // GIT_CONFIG_PARAMETERS is sent in their place
+  {
+    const before = fs.readFileSync(sshCmds, 'utf8').length
+    await op('commitShow', { hash: 'HEAD' })
+    const sent = fs.readFileSync(sshCmds, 'utf8').slice(before)
+    ok(/log\.diffMerges=separate/.test(sent) && /diff\.relative=false/.test(sent) && !/GIT_CONFIG_PARAMETERS/.test(sent), 'commit details send their git settings as -c, not through GIT_CONFIG_PARAMETERS', sent.slice(0, 400))
+  }
+
   // log and diff
   const log = await op('log', { limit: 10 })
   const commits = log.commits || log
@@ -542,9 +566,9 @@ try {
   // a folder of repositories on a server: looked for there, each answered by locator
   {
     const fr = path.join(W, 'folder-of-repos')
-    for (const k of ['kid', 'two', 'three']) g(W, 'init', '-q', '-b', `${k}main`, path.join(fr, k))
+    for (const k of ['kid', 'two', 'three']) initOn(W, `${k}main`, path.join(fr, k))
     g(W, 'init', '-q', path.join(fr, 'kid', 'inner')) // inside a repository: that repository's business
-    g(W, 'init', '-q', '-b', 'x/ymain', path.join(fr, 'x', 'y')) // two folders down: found
+    initOn(W, 'x/ymain', path.join(fr, 'x', 'y')) // two folders down: found
     g(W, 'init', '-q', path.join(fr, 'a', 'b', 'c')) // three folders down: further than a folder is searched
     const trips = dests().length
     const ans = await handlers['repo.inside']({ path: loc(fr), fresh: true })
@@ -563,7 +587,7 @@ try {
     // more than 50 repositories, some with a quote in the name: two branch questions, each branch in its place
     const many = path.join(W, 'many-repos')
     const names = Array.from({ length: 52 }, (_, i) => `r${String(i).padStart(2, '0')}${i % 5 ? '' : "'q"}`)
-    for (const [i, n] of names.entries()) g(W, 'init', '-q', '-b', `b${i}`, path.join(many, n))
+    for (const [i, n] of names.entries()) initOn(W, `b${i}`, path.join(many, n))
     const before = dests().length
     const lot = await handlers['repo.inside']({ path: loc(many), fresh: true })
     const asked = dests().length - before
@@ -763,6 +787,48 @@ try {
   if (canSymlink) await linkGuard(repo, R, 'on the host')
   else console.log('SKIP Git.control / .gitignore symlink checks (symlinks need Developer Mode on Windows)')
 
+  // Ignore on the host: a read of .gitignore that fails (the line drops, twice) is never taken for an empty file
+  {
+    const drop = process.env.FAKE_SSH_DROP
+    const gi = path.join(repo, '.gitignore')
+    const kept = 'node_modules/\r\n.env\r\nsecrets/'
+    fs.writeFileSync(gi, kept)
+    fs.writeFileSync(drop, JSON.stringify({ match: 'cat --.*\\.gitignore', when: 'before', times: 2 }))
+    const e = await op('ignore', { pattern: 'dist/' }).then(() => null, (x) => x)
+    fs.rmSync(drop, { force: true })
+    ok(e && /Could not read .*\.gitignore/.test(e.message) && fs.readFileSync(gi, 'utf8') === kept, 'ignore on the host with a failed read rejects and the file keeps its lines', e?.message ?? JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    const ex = path.join(repo, '.git', 'info', 'exclude')
+    const exKept = fs.readFileSync(ex, 'utf8')
+    fs.writeFileSync(drop, JSON.stringify({ match: 'cat --.*info/exclude', when: 'before', times: 2 }))
+    const e2 = await handlers['repo.ignoreGraphFiles']({ repo: R }).then(() => null, (x) => x)
+    fs.rmSync(drop, { force: true })
+    ok(e2 && /Could not read .*exclude/.test(e2.message) && fs.readFileSync(ex, 'utf8') === exKept, 'a failed read of .git/info/exclude on the host is not written over', e2?.message)
+    // as before: CRLF lines and a missing last line break kept, one line added; a missing file made
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === kept + '\ndist/\n', 'ignore on the host appends one line and keeps CRLF and the missing last line break', JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    if (process.platform !== 'win32') {
+      fs.chmodSync(gi, 0o640)
+      await op('ignore', { pattern: 'out/' })
+      ok((fs.statSync(gi).mode & 0o777) === 0o640, 'ignore on the host keeps the file mode', (fs.statSync(gi).mode & 0o777).toString(8))
+    }
+    fs.rmSync(gi)
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === 'dist/\n', 'ignore on the host makes a missing .gitignore', fs.readFileSync(gi, 'utf8'))
+    fs.rmSync(gi)
+    fs.rmSync(drop + '.log', { force: true }) // the drop checks further down count their own
+  }
+
+  // asked several times at once (the side panel and a tab both load): each line is added once
+  {
+    const fr = path.join(W, 'ignore-at-once')
+    g(W, 'init', '-q', fr)
+    const at = loc(fr)
+    await Promise.all([...Array(6)].flatMap(() => [handlers['repo.ignoreGraphFiles']({ repo: at }), handlers.git({ repo: at, op: 'ignore', args: { pattern: 'dist/' } })]))
+    const count = (f, l) => fs.readFileSync(path.join(fr, f), 'utf8').split(/\r?\n/).filter((x) => x === l).length
+    const n = { gitgraph: count('.git/info/exclude', '*.gitgraph'), dist: count('.gitignore', 'dist/') }
+    ok(n.gitgraph === 1 && n.dist === 1, 'ignoreGraphFiles and ignore called at once on the host: each line once', JSON.stringify(n))
+    fs.rmSync(fr, { recursive: true, force: true })
+  }
   // repo.check gives a locator back
   const chk = await handlers['repo.check']({ path: R })
   ok(chk.ok && chk.toplevel === R, 'repo.check answers with a locator', JSON.stringify(chk))

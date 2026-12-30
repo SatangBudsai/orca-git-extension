@@ -6,6 +6,7 @@
 // the pull request list, merged ones, a pull request's page, Pipelines with their steps and a step's log.
 // node tests/bitbucket-live.mjs <plugin folder> <shots folder> [workspace/repo]
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -102,7 +103,8 @@ const handlers = {}
 handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
-const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const activate = (o) => activateRaw(frozenOrca(o))
 activate({
   api: { major: 1, minor: 3 },
   log() {},

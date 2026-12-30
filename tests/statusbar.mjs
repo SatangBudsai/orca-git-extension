@@ -3,12 +3,14 @@
 // 2. A folder workspace holding two repositories: the Repos item counts both, and shows how many
 //    need you ("1 of 2 repos").
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import path from 'node:path'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 process.env.GITX_NO_BROWSER = '1'
+process.env.GITX_FIRST_POLL = '50' // the Repo Overview poll at once, not a minute after the start
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-bar-'))
 process.env.GIT_CONFIG_GLOBAL = path.join(W, 'global.gitconfig')
 fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = T\n\temail = t@example.test\n')
@@ -46,7 +48,7 @@ const orca = {
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 let fails = 0
 const t0 = Date.now()
 while ((!sent.some((s) => s.id === 'branch') || !sent.some((s) => s.id === 'repos')) && Date.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 100))

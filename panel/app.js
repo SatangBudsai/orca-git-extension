@@ -1068,7 +1068,7 @@ function menu(anchor, items, parent = null) {
           }
         },
         it.icon ? icon(it.icon) : h('span', { style: { width: '14px' } }),
-        h('span', { class: 'grow ellipsis', title: (it.full || it.label).replace(/…$/, '') }, it.label), // round 9n: an entry that opens a dialog keeps its …
+        h('span', { class: 'grow ellipsis', title: it.full || it.label }, it.label), // round 9n: an entry that opens a dialog keeps its …
         it.badge && h('span', { class: 'menu-badge' }, it.badge),
         it.hint && h('span', { class: 'dim', style: { fontSize: '11px' } }, it.hint),
         it.items && h('span', { class: 'dim sub-arrow', 'aria-hidden': 'true' }, '›')

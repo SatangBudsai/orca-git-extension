@@ -1,6 +1,7 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fsp from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
@@ -212,7 +213,7 @@ export function gitReadsOnly(args) {
 }
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
-function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
+function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo, config = [] } = {}) {
   const t0 = Date.now()
   const sub = gitSub(args)
   const host = currentHost()
@@ -234,7 +235,8 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   // of an ordinary clone, and git started there would read its config. Git Control does not open bare
   // repositories itself (status needs a work tree); a worktree of one, a linked worktree and a submodule
   // are found through their .git file and still work. An older git ignores the setting.
-  const argv = ['-c', 'safe.bareRepository=explicit', ...args]
+  // config: settings of ours for this one call, as -c (sent as they are to a server, never this computer's own values)
+  const argv = ['-c', 'safe.bareRepository=explicit', ...config.flatMap((c) => ['-c', c]), ...args]
   const run = host
     ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: gitReadsOnly(args) }) // a read may be sent again on a dropped line
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
@@ -254,8 +256,23 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     if (host && r.code === 127 && !r.out.length) throw new GitError(say('git was not found on {host} ({error})', { host, error: r.err || 'command not found' }))
     if (okCodes.includes(r.code)) return raw ? r.out : r.out.toString('utf8')
     const stdout = r.out.toString('utf8')
-    throw new GitError(r.err || stdout.trim() || say('git {command} failed (exit {code})', { command: sub, code: r.code }))
+    throw new GitError(newerGit(r.err, host) || r.err || stdout.trim() || say('git {command} failed (exit {code})', { command: sub, code: r.code }))
   })
+}
+
+/**
+ * The newest git commands and options the worker uses, with the git version each came in. Where git says it
+ * does not know one, the message says which git is needed, not only "unrecognized argument". Read from git's
+ * own words, so a new git runs no extra process. (Ones every supported git has, such as -m --first-parent in
+ * place of --diff-merges, are used instead where that costs nothing; see the old-git job in tests.yml.)
+ */
+const NEWER_GIT = { switch: '2.23', restore: '2.23', '--show-current': '2.22', '--end-of-options': '2.24', '--path-format': '2.31', '--diff-merges': '2.31', '--no-relative': '2.28', '--is-shallow-repository': '2.15', '--type': '2.18', '--show-stash': '2.14' }
+export function newerGit(err, host) {
+  const m = /unrecognized argument: (--[a-z-]+)|unknown option [`'](?:--)?([a-z-]+)'|git: '([a-z-]+)' is not a git command/.exec(err || '')
+  if (!m) return null
+  const name = m[1] || (m[2] && `--${m[2]}`) || m[3]
+  const v = NEWER_GIT[name]
+  return v ? `${String(err).trim()}\n${host ? say('This needs Git {version} or newer ({name}); the Git on {host} is older. Update Git there.', { version: v, name, host }) : say('This needs Git {version} or newer ({name}); the Git on this computer is older. Update Git there.', { version: v, name })}` : null
 }
 
 /** Git commands of ours running on this machine now: the commit-graph write waits for none. */
@@ -296,6 +313,31 @@ const trunc = (s, max = 400_000, cut = s.length > max) => {
 
 /** git's answer as lines, without trimming: a folder name may end in a space. */
 const gitLines = (out) => String(out).replace(/\r?\n$/, '').split(/\r?\n/)
+/**
+ * The one way to ask for a repository's common git dir as an absolute path, on every git. Git 2.31+ answers
+ * --path-format=absolute itself (the first line is then that path). Older git prints the option back as a
+ * line, then --git-common-dir as it knows it: absolute, or relative to the folder git runs in. Relative, it is
+ * resolved against that folder: through --git-dir when that one is relative too (both from the same folder,
+ * and --absolute-git-dir is --git-dir made absolute, with links resolved as git does), else against the
+ * folder's real path (a subfolder, where --git-dir is absolute). One git process on a new git.
+ * `extra` rev-parse options follow; their lines come back as `rest`. Throws as gitOnce does.
+ */
+async function gitCommonAbsolute(dir, extra = [], opts = { timeout: 8000 }) {
+  const lines = gitLines(await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--absolute-git-dir', ...extra], opts))
+  const P = hpath()
+  if (lines[0] !== '--path-format=absolute') {
+    const [common, , , ...rest] = lines
+    return { common: common ? P.normalize(common) : '', rest }
+  }
+  const [, cd, gd, abs, ...rest] = lines
+  if (!abs || !cd || !gd) return { common: '', rest }
+  if (P.isAbsolute(cd)) return { common: P.normalize(cd), rest }
+  if (!P.isAbsolute(gd)) {
+    const base = P.resolve(P.sep)
+    return { common: P.resolve(abs, P.relative(P.resolve(base, gd), P.resolve(base, cd))), rest }
+  }
+  return { common: P.resolve(await fsx.realpath(dir), cd), rest }
+}
 
 // --git-dir and --show-toplevel never change for a folder: ask git once per repository.
 const repoPaths = new Map()
@@ -429,11 +471,12 @@ async function namedWorkspaces(orca, rows) {
   return Promise.all(list.map(async (w) => {
     // Orca's CLI already named it, or a paired server's plain folder: nothing to ask Git.
     if (w.repoName || (w.kind === 'folder' && w.hostId?.startsWith('runtime:'))) return w
-    const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
-      // Plain folders and unavailable hosts also get a cache entry for this minute.
-      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
-      const [common, top] = gitLines(out)
-      if (!common) return { repoName: null }
+    // a local repository's name changes with its config's place: kept as its remotes are (configStamp); anything
+    // else (a plain folder that may become a repository, a server) for a minute
+    const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async (e) => {
+      // Plain folders and unavailable hosts also get a cache entry for this minute, and so does a read that failed.
+      const { common, rest: [top] } = await gitCommonAbsolute(dir, ['--show-toplevel']).catch(() => ({ common: '', rest: [] }))
+      if (!common) return (e.ms = 60_000), { repoName: null }
       const P = hpath()
       const c = common.replace(/[\\/]+$/, '')
       const repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
@@ -472,7 +515,7 @@ async function plainFolder(w, { onlyNew = false } = {}) {
   const seen = plainFolders.get(p)
   const changed = seen?.m !== m
   if (onlyNew && !changed) return seen.plain
-  if (changed) workspaceNames.delete(hostKey(p)) // named again too, now that it may be a repository
+  if (changed) for (const k of workspaceNames.keys()) if (k.startsWith(hostKey(p) + '|')) workspaceNames.delete(k) // named again too, now that it may be a repository
   testHooks.plainLook?.(p)
   const plain = isPlainFolder(w, await reposInside(p, { fresh: changed }).catch(() => null))
   remember(plainFolders, p, { m, plain }, 200)
@@ -544,9 +587,12 @@ function lasting(ms, ask) {
   let has = false
   let at = 0
   let pending = null
-  return () => {
-    if (!pending && Date.now() - at >= ms) {
+  const keep = typeof ms === 'function' ? ms : () => ms // ms(value): how long this answer lasts
+  let soon = Infinity // forget(min): asked again once the last ask is `min` old, if that is sooner
+  const get = () => {
+    if (!pending && Date.now() - at >= (has ? Math.min(keep(value), soon) : 0)) {
       at = Date.now() // asked again `ms` later, whether it answered or not
+      soon = Infinity
       pending = Promise.resolve()
         .then(ask)
         .then((v) => (value = v), () => {}) // a failed ask keeps the last answer
@@ -554,13 +600,17 @@ function lasting(ms, ask) {
     }
     return has ? value : pending.then(() => value)
   }
+  get.forget = (min) => (soon = Math.min(soon, min)) // asked again at the next call once the last ask is `min` old (the last answer still serves)
+  return get
 }
 /**
  * Paired Orca servers that ssh can reach, { [environment id]: host }: the SSH target Orca deployed the
  * server over, else the address it is paired at. The worker runs on the desktop for these too, and the
  * plugin API cannot run a command there, so git goes over ssh as for any other server.
  */
-const pairedServers = lasting(60_000, async () => {
+// Asked once a minute by someone with a paired server; with none, every ten minutes and when a workspace event says
+// something changed (pairedServers.forget there): most people have none, and each ask is an Orca CLI process.
+const pairedServers = lasting((v) => (v === undefined || (v && (Object.keys(v.map).length || v.wsl.size)) ? 60_000 : 10 * 60_000), async () => {
   const r = await runProc(ORCA_BIN, ['environment', 'list', '--json'], { timeout: 15_000 })
   const map = Object.create(null)
   const wsl = new Set()
@@ -693,8 +743,13 @@ async function storageGet(key) {
 async function storageSet(key, value) {
   if (ORCA?.host.has('storage.set')) await ORCA.host.call('storage.set', { key, value })
 }
-async function serverConfig() {
-  const c = (await storageGet(SERVERS_KEY)) || {}
+/** A stored value to change and write back: a read that fails is an error, never "nothing saved yet". */
+async function storageGetToChange(key) {
+  if (!ORCA?.host.has('storage.get')) return null
+  return (await ORCA.host.call('storage.get', { key })).value ?? null
+}
+async function serverConfig({ toChange = false } = {}) {
+  const c = (await (toChange ? storageGetToChange : storageGet)(SERVERS_KEY)) || {}
   return { manual: Array.isArray(c.manual) ? c.manual.map(String) : [], prefs: c.prefs && typeof c.prefs === 'object' ? c.prefs : {} }
 }
 const cleanRoots = (roots) => {
@@ -781,7 +836,7 @@ async function serverRepos({ refresh = false, wait = 1500 } = {}) {
 }
 
 async function serverUpdate(id, change) {
-  const cfg = await serverConfig()
+  const cfg = await serverConfig({ toChange: true })
   if (change.remove) {
     cfg.manual = cfg.manual.filter((d) => d !== id)
     delete cfg.prefs[id]
@@ -1096,14 +1151,21 @@ async function commonDir(repo) {
 }
 /** Share an answer for a moment: one refresh asks the same question several times. */
 const shortMemo = new Map()
-function cached(map, key, ms, fn) {
+// Dropped wherever the short answers are (anything that may have changed the repository, a Refresh): the remotes kept longer too
+shortMemo.clear = function () {
+  Map.prototype.clear.call(this)
+  remoteMemo.clear()
+}
+// fn(entry): setting entry.ms keeps this one answer for another time than `ms` (a failed read, kept as briefly as before)
+function cached(map, key, ms, fn, max = 200) {
   key = hostKey(key) // the same path on two machines is two repositories
   const hit = map.get(key)
-  if (hit && Date.now() - hit.at < ms) return hit.p
-  const p = Promise.resolve().then(fn)
-  map.set(key, { at: Date.now(), p })
+  if (hit && Date.now() - hit.at < (hit.ms ?? ms)) return hit.p
+  const entry = { at: Date.now() }
+  const p = (entry.p = Promise.resolve().then(() => fn(entry)))
+  map.set(key, entry)
   p.catch(() => map.get(key)?.p === p && map.delete(key))
-  if (map.size > 200) map.delete(map.keys().next().value)
+  if (map.size > max) map.delete(map.keys().next().value)
   return p
 }
 const memo = (key, ms, fn) => cached(shortMemo, key, ms, fn)
@@ -1401,16 +1463,27 @@ function parseNameStatus(raw) {
   return out
 }
 
+/**
+ * A merge against its first parent, whatever the person's log.diffMerges says (-m follows it on git 2.31+;
+ * --diff-merges=first-parent is 2.31+ itself): separate with --first-parent is that diff on every git. An older
+ * git knows no such key and ignores it.
+ */
+const FIRST_PARENT = ['log.diffMerges=separate']
+/**
+ * Paths from the top of the repository whatever diff.relative says: --no-relative is git 2.28+, as diff.relative
+ * itself, so the setting is turned off for the call; an older git has no such setting to obey.
+ */
+const NOT_RELATIVE = ['diff.relative=false']
 async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
   const raw = await git(repo, [
-    'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
-    '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    'show', '-1', '--no-color', '--root', '-m', '--first-parent', '-M', '--raw', '--numstat', '-z',
+    '--no-textconv', '--ignore-submodules=none',
     '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
-  ])
+  ], { config: [...FIRST_PARENT, ...NOT_RELATIVE] })
   const fields = raw.split('\0')
   const [full, parents, author, email, atime, committer, ctime, refs, body] = fields
   // Only the first raw header has a leading newline. Paths are separate NUL-delimited fields.
@@ -1471,14 +1544,16 @@ async function refuseFolders(r, lists, verb) {
   }
   const holds = (n) => indexed.some((f) => f.startsWith(n + '/'))
   folders = [...new Set([...folders, ...named.flat().filter(holds)])]
+  let subs = []
   if (folders.length) {
     const gitlinks = (out) => out.split('\0').filter((e) => e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1))
-    const subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
+    subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
     // unstaging a submodule's staged removal brings back the one HEAD holds, unless files are staged in its place
     if (verb === 'unstaged') subs.push(...gitlinks(await git(r, ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', ...folders], { okCodes: [0, 128] })).filter((n) => !holds(n)))
     folders = folders.filter((n) => !subs.includes(n))
   }
   if (folders.length) throw new GitError(say({ discarded: '{name} is a folder now; nothing was discarded', staged: '{name} is a folder now; nothing was staged', unstaged: '{name} is a folder now; nothing was unstaged' }[verb] || '{name} is a folder now; nothing was discarded', { name: folders[0] }))
+  return subs // the names that are submodules
 }
 
 async function commitFileDiff(repo, { hash, file }) {
@@ -1488,11 +1563,12 @@ async function commitFileDiff(repo, { hash, file }) {
     '--no-color',
     '--format=',
     '-M',
-    '--diff-merges=first-parent', // merges: the diff against the first parent
+    '-m', // merges: the diff against the first parent (-m --first-parent: --diff-merges=first-parent is git 2.31+)
+    '--first-parent',
     h,
     '--',
     ...onePath(String(file))
-  ], { upTo: true })
+  ], { upTo: true, config: FIRST_PARENT })
   return trunc(out)
 }
 
@@ -1693,6 +1769,8 @@ const stashRef = (r) => {
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
 export const testHooks = {}
+/** For the tests: the common git dir of a folder or a server locator, as the worker works it out. */
+export const commonDirOf = (p) => inRepo(p, (dir) => gitCommonAbsolute(dir).then((x) => x.common))
 /**
  * The stash `a` names: by its commit (`hash`, checked to be a stash still) or by its place (`ref`). A commit is
  * passed to git as it is, never turned into a place that a newer stash would move.
@@ -1808,6 +1886,20 @@ const TAB_FILE = 'Git.control'
 const OLD_TAB_FILES = ['.orca-git-graph.gitgraph', 'Git.Control']
 
 /**
+ * A text file's contents, '' when there is no such file. Any other failure (no permission, a OneDrive file that is
+ * locked or online only, an SSH read that failed) is an error that names the file: read as empty and written back,
+ * it would replace everything the file had.
+ */
+export async function readOrNone(file) {
+  try {
+    return await fsx.read(file, 'utf8')
+  } catch (e) {
+    if (e?.code === 'ENOENT') return ''
+    throw new GitError(say('Could not read {file}, so it was left as it is: {reason}', { file, reason: e?.message || e }))
+  }
+}
+
+/**
  * Keep Git Control tab files (this one and the "untitled.gitgraph" the + menu creates) out of
  * `git status` in every worktree of the repo, through .git/info/exclude: never committed or shared.
  */
@@ -1817,7 +1909,11 @@ async function ignoreGraphFiles(repo, { top } = {}) {
   const common = await commonDir(repo)
   const P = hpath()
   const exclude = P.join(common, 'info', 'exclude')
-  let cur = await fsx.read(exclude, 'utf8').catch(() => '')
+  // one at a time per file: the side panel and a tab both ask when they load, and two appends that each read
+  // "not there yet" would add the block twice
+  return inFolder(hostKey(exclude), async () => {
+  const was = await readOrNone(exclude)
+  let cur = was
   // only the one at the top: "Git.control" alone (before 0.28.2) also hid a project's own in any folder
   const old = cur.split(/\r?\n/).includes(TAB_FILE)
   const lines = cur.split(/\r?\n/).filter((l) => l !== TAB_FILE && (top || l !== `/${TAB_FILE}`))
@@ -1825,7 +1921,11 @@ async function ignoreGraphFiles(repo, { top } = {}) {
   const add = ['*.gitgraph', ...(top ? [`/${TAB_FILE}`] : []), `/${TAB_DIR}/`].filter((x) => !lines.includes(x))
   if (add.length) await fsx.mkdirp(P.dirname(exclude))
   const next = add.length ? cur + (cur && !cur.endsWith('\n') ? '\n' : '') + (lines.includes('*.gitgraph') ? '' : '# Git Control tabs\n') + add.join('\n') + '\n' : cur
-  if (next !== (await fsx.read(exclude, 'utf8').catch(() => ''))) await fsx.write(exclude, next)
+  if (next === was) return
+  // only lines added: appended, so the lines there are never rewritten; else replaced whole, never cut short
+  if (next.startsWith(was)) await fsx.append(exclude, next.slice(was.length))
+  else await fsx.replace(exclude, next)
+  })
 }
 
 /**
@@ -2007,9 +2107,13 @@ async function safeTabDir(top, file, { kind, inRepo }) {
   if (inRepo) {
     const want = [TAB_DIR + '/', P.relative(top, file).split(P.sep).join('/')]
     const allIgnored = async () => {
-      // -z: names as they are, never quoted
-      const said = (await git(top, ['check-ignore', '--stdin', '-z'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
-      return want.every((p) => said.includes(p))
+      // -z: names as they are, never quoted. -v -n: each name with the pattern that decides it (source, line,
+      // pattern, name), as git 2.25 (seen in the old-git job) also lists a name that a ! pattern takes
+      // back in, without -v
+      const said = (await git(top, ['check-ignore', '--stdin', '-z', '-v', '-n'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
+      const ignored = new Set()
+      for (let i = 0; i + 3 < said.length; i += 4) if (said[i] && !said[i + 2].startsWith('!')) ignored.add(said[i + 3])
+      return want.every((p) => ignored.has(p))
     }
     const [tracked, ignored] = await Promise.all([tabFolderTracked(top), allIgnored()])
     if (tracked) throw tabFolderError(say('the repository tracks files in it'))
@@ -2511,7 +2615,9 @@ const cliFor = (kind) => (kind === 'github' ? 'gh' : kind === 'bitbucket' ? null
 /** What to set up for a service, in words: its CLI, or for Bitbucket a token Git keeps. */
 const setupName = (kind) => cliFor(kind) || 'a Bitbucket API token'
 const installed = (bin) => (bin ? slow('v|' + bin, () => toolOk(bin, ['--version'])) : Promise.resolve(false))
-const canInstall = () => (process.platform === 'win32' ? slow('winget', () => toolOk('winget', ['--version'])) : Promise.resolve(false))
+// whether winget is there: a yes for the session (runSetup forgets it when the person presses an install); a no, which
+// may be a slow start of winget, is asked again after five minutes
+const canInstall = () => (process.platform === 'win32' ? slow('winget', (e) => toolOk('winget', ['--version']).then((ok) => (ok || (e.ms = 5 * 60_000), ok)), Infinity) : Promise.resolve(false))
 const cliSignedIn = (kind, host) =>
   cliFor(kind) ? slow(`auth|${kind}|${host}`, async () => (await installed(cliFor(kind))) && toolOk(cliFor(kind), ['auth', 'status', '--hostname', host])) : Promise.resolve(false)
 
@@ -2530,61 +2636,128 @@ async function remoteWhere(repo, remote) {
 }
 
 /** The remote to use: `preferred` when given, else the branch's own, else origin, else the first one. */
-const configFiles = new Map() // a local repository -> its config file (a worktree's is its main repository's), or null
-/** A local repository's config file as it is now, or null when it cannot be looked at for free (a server, a bare path). */
-function configStamp(repo) {
-  if (currentHost()) return null
-  let file = configFiles.get(repo)
-  if (file === undefined) {
-    file = null
+const configFiles = new Map() // a local repository -> its config files: { common, own } (own: a worktree's config.worktree), or null
+/** The files Git reads a repository's settings from that the plugin can look at for free: null on a server or a bare path. */
+function configFilesOf(repo) {
+  let files = configFiles.get(repo)
+  if (files === undefined) {
+    files = null
     try {
       const dot = path.join(repo, '.git')
-      if (statSync(dot).isDirectory()) file = path.join(dot, 'config')
+      if (statSync(dot).isDirectory()) files = { common: path.join(dot, 'config'), own: path.join(dot, 'config.worktree') }
       else {
         const dir = path.resolve(repo, readFileSync(dot, 'utf8').match(/^gitdir: (.+)$/m)[1].trim())
         let common = dir
         try {
           common = path.resolve(dir, readFileSync(path.join(dir, 'commondir'), 'utf8').trim())
         } catch {}
-        file = path.join(common, 'config')
+        files = { common: path.join(common, 'config'), own: path.join(dir, 'config.worktree') }
       }
     } catch {}
     if (configFiles.size > 500) configFiles.clear()
-    configFiles.set(repo, file)
+    configFiles.set(repo, files)
   }
-  if (!file) return null
-  // the person's own config can rewrite an address (insteadOf) or name the provider: part of the stamp
-  const own = [process.env.GIT_CONFIG_GLOBAL || path.join(os.homedir(), '.gitconfig'), path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git', 'config')]
-  const stamp = (f) => {
-    try {
-      const st = statSync(f)
-      return `${st.mtimeMs}|${st.size}|${st.ino}`
-    } catch {
-      return '-'
-    }
+  return files
+}
+const fileStamp = (f) => {
+  try {
+    const st = statSync(f)
+    return `${st.mtimeMs}|${st.size}|${st.ino}`
+  } catch {
+    return '-'
   }
-  const mine = stamp(file)
-  return mine === '-' ? null : [mine, ...own.map(stamp)].join('/')
+}
+const includesOf = new Map() // config file -> { st, list }: its own includes, read again when its time or size changes
+/** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
+function includedFiles(file, depth = 0, out = []) {
+  if (depth > 5 || out.length > 40) return out
+  const st = fileStamp(file)
+  let hit = includesOf.get(file)
+  if (!hit || hit.st !== st) {
+    hit = { st, list: directIncludes(file) }
+    if (includesOf.size > 1000) includesOf.clear()
+    includesOf.set(file, hit)
+  }
+  for (const p of hit.list) out.push(p), includedFiles(p, depth + 1, out)
+  return out
+}
+function directIncludes(file) {
+  const out = []
+  let text = ''
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return out
+  }
+  let inInclude = false
+  for (const line of text.split(/\r?\n/)) {
+    const sec = line.match(/^\s*\[\s*([^\]\s]+)/)
+    if (sec) inInclude = /^include(if)?$/i.test(sec[1].replace(/["\s].*$/, ''))
+    const m = inInclude && line.match(/^\s*path\s*=\s*(.*?)\s*$/i)
+    if (!m) continue
+    let p = m[1].replace(/^"(.*)"$/, '$1')
+    if (!p) continue
+    if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2))
+    else if (!path.isAbsolute(p)) p = path.resolve(path.dirname(file), p)
+    out.push(p)
+  }
+  return out
 }
 /**
- * A repository's remote names, origin's address and the provider setting: three git reads at the same time, since
- * every request to a forge starts with them. Kept, for at most 30 seconds, while the repository's config file and
- * the person's own are unchanged. On a server, where a change cannot be seen without a trip, for 300 ms only: one
- * request to a forge asks for them twice in a row.
+ * A local repository's settings as they are now, or null when they cannot be looked at for free (a server, a bare path):
+ * the times of its config file, a worktree's own config.worktree, the person's global config (which can rewrite an
+ * address with url.*.insteadOf or name the provider) and every file these include. The system config is not looked at
+ * (where it is would take a git process to learn): REMOTE_KEEP bounds how long a change there goes unseen.
  */
+function configStamp(repo) {
+  if (currentHost()) return null
+  const files = configFilesOf(repo)
+  if (!files) return null
+  const mine = fileStamp(files.common)
+  if (mine === '-') return null
+  const own = [process.env.GIT_CONFIG_GLOBAL || path.join(os.homedir(), '.gitconfig'), path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git', 'config')]
+  if (process.env.GIT_CONFIG_SYSTEM) own.push(process.env.GIT_CONFIG_SYSTEM)
+  const all = [files.own, ...own]
+  for (const f of [files.common, files.own, ...own]) all.push(...includedFiles(f))
+  return [mine, ...all.map(fileStamp)].join('/')
+}
+/**
+ * What a repository's remotes are (names, origin's address, the provider setting, its common git dir): asked by every
+ * request to a forge and by every background poll, for every open repository. Kept while configStamp is unchanged,
+ * for REMOTE_KEEP at most (a change to the system config, or on a server, where looking costs a trip itself). Read
+ * again at once when anything in Git Control may have changed a remote or a setting (shortMemo.clear, below), on
+ * Refresh, and when the person opens another workspace.
+ */
+const REMOTE_KEEP = 10 * 60_000
+const remoteMemo = new Map()
+const remoteStamps = new Map() // what|repo -> the key last kept: a new stamp drops the old answer
+// A request from the panel (panelAsk) on a server, where no file time tells a change: an answer older than 30 s is read again
+const panelAsk = new AsyncLocalStorage()
+const remoteKept = (repo, what, fn) => {
+  const stamp = configStamp(repo)
+  const key = `${what}|${repo}|${stamp}`
+  const was = remoteStamps.get(hostKey(`${what}|${repo}`))
+  if (was && was !== hostKey(key)) remoteMemo.delete(was)
+  remember(remoteStamps, hostKey(`${what}|${repo}`), hostKey(key), 4000)
+  // a read that failed (a timeout while the machine is busy) is kept as briefly as before: 30 s here, 0.3 s on a server
+  const shaky = (e) => (e.ms = stamp ? 30_000 : 300)
+  return cached(remoteMemo, key, !stamp && panelAsk.getStore() ? 30_000 : REMOTE_KEEP, (e) => fn(() => shaky(e)), 2000)
+}
 /** The names `git remote` lists; one that Git would read as an option is left out. */
 const remoteNames = (out) => out.split(/\s+/).filter((n) => n && !n.startsWith('-'))
 function remoteFacts(repo) {
-  const stamp = configStamp(repo)
-  return memo(`rf|${repo}|${stamp}`, stamp ? 30_000 : 300, async () => {
+  return remoteKept(repo, 'rf', async (failed) => {
     const [names, origin, provider] = await Promise.all([
       git(repo, ['remote']),
-      git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => ''), // 2: no remote of that name
-      git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')
+      git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => (failed(), '')), // 2: no remote of that name, a real answer
+      git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => (failed(), '')) // 1: not set
     ])
     return { remotes: remoteNames(names), origin: origin.trim(), provider: provider.trim().toLowerCase() }
   })
 }
+/** A repository's common git dir as an absolute path ('' when git cannot tell), kept as remoteFacts are. */
+const commonAbsolute = (repo) =>
+  remoteKept(repo, 'ca', (failed) => gitCommonAbsolute(repo).then(({ common }) => common || (failed(), ''), () => (failed(), '')))
 async function defaultRemote(repo, preferred) {
   if (preferred) return req(preferred, 'remote')
   const { remotes } = await remoteFacts(repo)
@@ -2665,7 +2838,9 @@ async function setHttpAllowed({ host, allow } = {}) {
   const h = String(host || '')
   if (!/^[\w.-]+(:\d{1,5})?$/.test(h)) throw new GitError(say('bad host'))
   const key = httpServer({ hostname: h.replace(/:\d+$/, ''), host: h })
-  const set = new Set(await httpServers())
+  // read again for the change: the kept list may be the empty one a failed read left
+  const saved = await storageGetToChange(HTTP_KEY)
+  const set = new Set(Array.isArray(saved) ? saved.filter((x) => typeof x === 'string' && x.length < 300) : [])
   if (allow) set.add(key)
   else set.delete(key)
   await storageSet(HTTP_KEY, [...set])
@@ -2789,6 +2964,13 @@ function forgeError(where, res, text) {
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
+    // GitHub, GitLab: 401 is a login that expired or was revoked, not a missing scope (that is 403)
+    if (res.status === 401 && where.kind !== 'bitbucket') {
+      return Object.assign(
+        new GitError(detail ? say('The saved Git login for {host} was refused (HTTP 401: {detail}): it has expired or was revoked. Sign in again.', { host: where.host, detail }) : say('The saved Git login for {host} was refused (HTTP 401): it has expired or was revoked. Sign in again.', { host: where.host })),
+        { data: { kind: 'git-login-denied', status: 401 }, status: 401 }
+      )
+    }
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' ' + say('An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com') : ''
     return Object.assign(
@@ -4873,7 +5055,7 @@ async function tagApply({ items = [], push = true, message = '' } = {}) {
  * scanned folders, and, with `servers`, the ones found on the servers. A row's path is a locator when
  * the repo is on a server; its git runs there.
  */
-async function reposOverview(workspaces, scan, { servers = true } = {}) {
+async function reposOverview(workspaces, scan, { servers = true, tags = true } = {}) {
   const rows = new Map()
   // on a server, paths are told apart by case (Linux); on this computer they are not (Windows, macOS)
   const key = (p) => (isLocator(p) ? String(p).replace(/\/+$/, '') : path.resolve(p).toLowerCase())
@@ -4919,8 +5101,8 @@ async function reposOverview(workspaces, scan, { servers = true } = {}) {
       })
       const where = await repoWhere(rp)
       if (where) Object.assign(r, { remote: where.path, remoteHost: where.host })
-      // the newest tag (by when it was made), shown on the row
-      const t = (await gitOnce(rp, ['for-each-ref', 'refs/tags', '--sort=-creatordate', '--count=1', '--format=%(refname:short)%09%(creatordate:unix)'], { timeout: 8000 }).catch(() => '')).trim()
+      // the newest tag (by when it was made), shown on the row: the page's, not the status bar's
+      const t = tags && (await gitOnce(rp, ['for-each-ref', 'refs/tags', '--sort=-creatordate', '--count=1', '--format=%(refname:short)%09%(creatordate:unix)'], { timeout: 8000 }).catch(() => '')).trim()
       if (t) [r.tag, r.tagAt] = [t.split('	')[0], +t.split('	')[1] || null]
     } catch (e) {
       r.error = String(e.message || e).split('\n')[0].slice(0, 200)
@@ -4936,7 +5118,7 @@ async function reposOverview(workspaces, scan, { servers = true } = {}) {
   for (const r of out) if (r.host) r.group = { id: `server:${r.host}`, name: r.hostLabel, server: true, order: 1e8, repoOrder: 0 }
   if (byPath.size) {
     await pool(out.filter((r) => !r.host), 4, async (r) => {
-      const common = await gitOnce(r.path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim(), () => '')
+      const common = await commonAbsolute(r.path)
       const main = common ? path.dirname(common.replace(/[\\/]+$/, '')) : r.path
       const cands = [main, r.path].map((p) => path.resolve(p).toLowerCase())
       let hit = cands.map((c) => byPath.get(c)).find(Boolean)
@@ -5032,6 +5214,15 @@ function barTip(lines, last) {
 
 /** Where the repositories open in Orca live (host and project), kept for five minutes. */
 let remotesCache = null
+function forgetOpenedRemotes(workspaceId) {
+  const w = workspaceId && lastWorkspaceList.find((x) => x.id === workspaceId || x.identityId === workspaceId)
+  for (const k of remoteMemo.keys()) if (k.endsWith('|null') || (w?.path && k.includes(`|${w.path}|`))) remoteMemo.delete(k)
+}
+/** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
+function forgetRemotes() {
+  remoteMemo.clear()
+  remotesCache = hostsCache = null
+}
 async function orcaRemotes(workspaces) {
   if (remotesCache && Date.now() - remotesCache.at < 5 * 60_000) return remotesCache.value
   const { rows, scanFailed } = await workspaces()
@@ -5041,7 +5232,7 @@ async function orcaRemotes(workspaces) {
   // the groups are asked of Orca while the remotes are read, not before
   const groupsAsked = orcaGroups().catch(() => ({ byPath: new Map(), groups: new Map() }))
   const found = await pool(ws, 4, async (w) => {
-    const commonAsked = gitOnce(w.path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim(), () => '')
+    const commonAsked = commonAbsolute(w.path)
     const where = await repoWhere(w.path)
     if (!where) return null
     const { byPath, groups } = await groupsAsked
@@ -5166,6 +5357,9 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
             // Bitbucket: the saved login cannot read pull requests: not signed in for this, so the
             // page shows how to replace the login instead of an error
             if (p.provider === 'bitbucket' && e.data?.kind === 'git-login-denied') return Object.assign(p, { signedIn: false, via: null, problem: e.message })
+            // GitHub, GitLab: the login expired or was revoked (401): not signed in, so the page offers Sign in
+            // (with its own translated texts; the worker's English message is not shown there)
+            if (e.data?.kind === 'git-login-denied' && e.status === 401) return Object.assign(p, { signedIn: false, via: null })
             errors.push(e.message.includes(p.host) ? e.message : `${p.host}: ${e.message}`)
           }
         )
@@ -6272,11 +6466,13 @@ const ops = {
   stageAll: (r) => git(r, ['add', '-A']),
   unstage: async (r, a) => {
     const names = files(a.files)
-    if (a.single) await refuseFolders(r, [names], 'unstaged')
+    const subs = a.single ? await refuseFolders(r, [names], 'unstaged') : []
     const hasHead = await git(r, ['rev-parse', '--verify', '-q', 'HEAD'], { okCodes: [0, 1] })
-    // one file: never the files HEAD or the index keeps under a folder of the same name
+    // one file: never the files HEAD or the index keeps under a folder of the same name. A submodule has no
+    // files of its own there (refuseFolders said so), and git 2.25 (seen in the old-git job) restores none next
+    // to an exclude pathspec, so it is named alone.
     const lit = a.single ? [] : ['--literal-pathspecs']
-    const specs = a.single ? names.flatMap(onePath) : names
+    const specs = a.single ? names.flatMap((n) => (subs.includes(n) ? [`:(literal)${n}`] : onePath(n))) : names
     return hasHead.trim()
       ? git(r, [...lit, 'reset', '-q', '--', ...specs]) // restore --staged refuses f.txt with f.txt/new.txt in one list
       : git(r, [...lit, 'rm', '--cached', '-r', '-q', '--', ...specs])
@@ -6638,8 +6834,10 @@ const ops = {
       const switchTo = isBranch ? from : prev.hash
       return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? say('Switches back to {branch}. No branch moves; uncommitted changes go along.', { branch: from }) : say('Checks out {sha} again (detached). No branch moves.', { sha: short(prev.hash) }) }
     }
-    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog
-    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s)) {
+    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog.
+    // "rebase (finish): ..." is the merge backend's; before git 2.26 a plain rebase used the apply backend,
+    // which says "rebase finished: ..."
+    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s) || /^(rebase|pull --rebase) finished: /.test(s)) {
       const { branch } = await headInfo(r)
       if (!branch) return { blocked: say('The rebase left HEAD detached; use the Reflog tab to go back') }
       const top = (await git(r, ['reflog', '-1', `--format=%gs`, `refs/heads/${branch}`]).catch(() => '')).trim()
@@ -6690,9 +6888,13 @@ const ops = {
     if (!line) throw new GitError(say('pattern is required'))
     if (/[\r\n]/.test(line)) throw new GitError(say('one pattern per line, please'))
     const file = hpath().join((await paths(r)).toplevel, '.gitignore')
-    const cur = await fsx.read(file, 'utf8').catch(() => '')
-    if (!cur.split(/\r?\n/).includes(line)) await fsx.write(file, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
-    return ''
+    // one at a time per file, so two quick calls never both append the same line
+    return inFolder(hostKey(file), async () => {
+      const cur = await readOrNone(file)
+      // appended, never rewritten: a write cut off part way leaves every line that was there
+      if (!cur.split(/\r?\n/).includes(line)) await fsx.append(file, (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n')
+      return ''
+    })
   },
 
   blame: async (r, a) => {
@@ -6724,7 +6926,7 @@ const ops = {
   compare: async (r, a) => {
     // both sides as the commits they are now, first: the list, the counts and the file diffs (a detached
     // one too) are then all of this one comparison, whatever moves meanwhile
-    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', '--end-of-options', `${v}^{commit}`]).then((o) => o.trim(), () => null)))
+    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', `${v}^{commit}`]) /* req: no option; rev-parse --end-of-options is git 2.30+ */.then((o) => o.trim(), () => null)))
     const x = ha || req(a.a, 'first revision')
     const y = hb || req(a.b, 'second revision')
     const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', x, y]))
@@ -6981,6 +7183,45 @@ export default function activate(orca) {
   }
   ORCA = orca
   factsReady = loadFacts().catch(() => {})
+  // The background polls (Repo Overview, reviews) wait a minute or so after Orca starts, when it is busiest. What needs
+  // their answers starts them at once: Repo Overview, a status bar command. Any other request from the panel (it is
+  // open: its first page is loading) starts them about 10 s later, so they do not slow that first page. MR / PR is one
+  // of those: the panel asks reviews.list itself as it loads, and that answer does not wait for the poll.
+  // Orca's `orca` and its parts are frozen: wrapped in a new object of our own, never assigned to.
+  const wakers = [] // (ms) => start that poll within ms
+  const wakePolls = (ms) => wakers.forEach((w) => w(ms))
+  const NEEDS_POLLS = /^repos\.overview$/
+  {
+    const handle = orca.panels.handle.bind(orca.panels)
+    const register = orca.commands.register.bind(orca.commands)
+    orca = {
+      ...orca,
+      panels: { ...orca.panels, handle: (name, fn) => handle(name, (...a) => (wakePolls(NEEDS_POLLS.test(name) ? 0 : 10_000), panelAsk.run(true, () => fn(...a)))) },
+      commands: { ...orca.commands, register: (name, fn) => register(name, (...a) => (wakePolls(0), fn(...a))) }
+    }
+  }
+  // first: when the first poll runs; then every `every`. The next ones count from the first, not from the start.
+  const startPoll = (poll, first, every) => {
+    let started = false
+    let due = Date.now() + first
+    const run = () => {
+      if (started) return
+      started = true
+      clearTimeout(timer)
+      setInterval(poll, every)
+      poll()
+    }
+    let timer = setTimeout(run, first)
+    wakers.push((ms) => {
+      if (started || Date.now() + ms >= due) return
+      if (!ms) return run()
+      clearTimeout(timer)
+      due = Date.now() + ms
+      timer = setTimeout(run, ms)
+    })
+  }
+  // tests: GITX_FIRST_POLL ms (both polls); otherwise 60-90 s after the start, a little apart and not on the same second each time
+  const firstPoll = (min) => (process.env.GITX_FIRST_POLL ? +process.env.GITX_FIRST_POLL : min + Math.random() * 20_000)
   orca.panels.handle('git', async (input) => {
     const { op, repo } = input || {}
     const args = input?.args || {}
@@ -7187,6 +7428,8 @@ ${tr('Click to open Git Control')}`
   // Older Orca builds have no worker events; the rest of the plugin works without them.
   orca.events?.on?.('workspace.changed', (event) => {
     termCache = null
+    forgetOpenedRemotes(event?.context?.workspaceId) // another workspace: its remotes are read again, and the servers' (their file times cannot be seen)
+    pairedServers.forget(60_000) // a server paired or removed shows as a workspace change too: asked again, at most once a minute as before
     const id = event?.context?.workspaceId
     // Keep a fresh list only for one known local or SSH row, and only without WSL environments: a paired
     // or WSL workspace id can repeat across servers, and a changed WSL mapping can add rows with that id.
@@ -7295,7 +7538,7 @@ ${tr('Click to open Git Control')}`
   orca.panels.handle('repo.ignoreGraphFiles', async ({ repo } = {}) => ignoreGraphFiles(reqPath(repo, 'repo')).then(() => ({ ok: true })))
   orca.panels.handle('mr.info', async ({ repo, target, source, defaultTarget } = {}) => {
     shortMemo.delete(hostKey('head|' + repo)) // the dialog opens right after a checkout
-    shortMemo.delete(hostKey(`rf|${repo}|${configStamp(repo)}`)) // and names where the push goes: read now
+    remoteMemo.delete(hostKey(`rf|${repo}|${configStamp(repo)}`)) // and names where the push goes: read now
     return mrInfo(reqPath(repo, 'repo'), target, source, { defaultTarget: !!defaultTarget })
   })
   orca.panels.handle('mr.branch', ({ repo } = {}) => mrBranch(reqPath(repo, 'repo')))
@@ -7306,7 +7549,7 @@ ${tr('Click to open Git Control')}`
   orca.panels.handle('mr.people', async ({ repo, query } = {}) => mrPeople(reqPath(repo, 'repo'), { query }))
   orca.panels.handle('mr.setup', async ({ repo, step } = {}) => mrSetup(orca, reqPath(repo, 'repo'), { step }))
   orca.panels.handle('reviews.list', ({ repo, fresh, quick } = {}) => {
-    if (fresh) laterPages.clear() // the Refresh button: the approvals' later pages too
+    if (fresh) laterPages.clear(), forgetRemotes() // the Refresh button: the approvals' later pages too, and the remotes again
     return reviewsList(orca, repo, { fresh, quick: !!quick })
   })
   // Show more under All: the next page of merged ones only
@@ -7365,6 +7608,21 @@ ${tr('Click to open Git Control')}`
   let knownReviews = null
   let knownStates = null // url → { state, ci, seen } (for "new", "pipeline passed", "merged")
   const FORGET_AFTER = 24 * 3600_000
+  // What the last poll saw is saved, so the first poll after a start (a minute or so in) compares with it: a request
+  // that came while Orca was starting or closed still notifies, and one already notified does not again.
+  const KNOWN_KEY = 'reviews.known.v1' // { at, reviews: [[url, seen]], states: [[url, { state, ci, seen }]] }
+  const loadKnown = async () => {
+    const v = await storageGet(KNOWN_KEY)
+    if (!v || typeof v !== 'object' || !(Date.now() - +v.at < FORGET_AFTER) || !Array.isArray(v.reviews) || !Array.isArray(v.states)) return
+    const ok = (e) => Array.isArray(e) && typeof e[0] === 'string'
+    knownReviews = new Map(v.reviews.filter((e) => ok(e) && Number.isFinite(e[1])))
+    // a review asked of me while Orca was closed is news in the morning; "merged", "pipeline passed" and "new in this
+    // repository" from last night are not: those only when the saved list is less than 10 minutes old
+    statesStale = Date.now() - +v.at >= 10 * 60_000
+    knownStates = new Map(v.states.filter((e) => ok(e) && e[1] && typeof e[1] === 'object').map(([u, x]) => [u, { state: String(x.state || ''), ci: x.ci ? String(x.ci) : null, seen: +x.seen || 0 }]))
+  }
+  let knownLoaded = null
+  let statesStale = false // the first poll after a start compares only the reviews asked of me (see loadKnown)
   // Settings › Merge and pull request notifications: off, involved (the default: asked of me, assigned, mine)
   // or all (also every new one in a repository open in Orca, whoever opened it)
   const notifySetting = async () => {
@@ -7409,10 +7667,11 @@ ${tr('Click to open Git Control')}`
       const t = Date.now()
       const now = new Map(items.map((i) => [i.url, { state: i.state, ci: i.ci || null, seen: t }]))
       const notify = await notifySetting()
+      if (!knownReviews) await (knownLoaded ??= loadKnown().catch(() => {}))
       if (knownReviews && knownStates && notify !== 'off' && orca.host.has('notifications.show')) {
         const out = []
         for (const i of waiting.filter((x) => !knownReviews.has(x.url))) out.push({ title: i.roles.includes('review') ? tr('Review requested') : tr('Assigned to you'), body: `${ref(i)}: ${i.title}` })
-        for (const i of items) {
+        for (const i of statesStale ? [] : items) {
           const was = knownStates.get(i.url)
           const mine = i.roles.includes('mine') || (i.me && i.author === i.me)
           // someone else's new one only with "all": a repository open in Orca may be an upstream project
@@ -7426,19 +7685,22 @@ ${tr('Click to open Git Control')}`
       const keep = (m) => [...(m || [])].filter(([u, at]) => !now.has(u) && t - (at.seen ?? at) < FORGET_AFTER)
       knownReviews = new Map([...keep(knownReviews), ...waiting.map((i) => [i.url, t])])
       knownStates = new Map([...keep(knownStates), ...now])
+      statesStale = false
+      const last = (m) => [...m].slice(-1000)
+      storageSet(KNOWN_KEY, { at: t, reviews: last(knownReviews), states: last(knownStates) }).catch(() => {})
     } catch (e) {
       orca.log(`reviews poll: ${e.message}`)
     } finally {
       reviewsBusy = false
     }
   }
-  // every 3 minutes (tests: GITX_REVIEWS_POLL ms, starting at once)
+  // every 3 minutes, the first a minute or so after the start (tests: GITX_REVIEWS_POLL ms, starting at once)
   const pollEvery = +process.env.GITX_REVIEWS_POLL || 3 * 60_000
-  setTimeout(pollReviews, process.env.GITX_REVIEWS_POLL ? 50 : 15_000)
-  setInterval(pollReviews, pollEvery)
+  startPoll(pollReviews, process.env.GITX_REVIEWS_POLL ? 50 : firstPoll(70_000), pollEvery)
   // the status bar's ↻ beside MR/PR: ask GitHub and GitLab now, not at the next poll
   orca.commands.register('checkReviews', async () => {
     listShared.clear()
+    forgetRemotes()
     // Orca's status bar has no spinning icon: a spinner drawn with characters while it checks
     const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
     let f = 0
@@ -7473,8 +7735,8 @@ ${tr('Click to open Git Control')}`
       try {
         scan = (await orca.host.call('settings.get', {})).settings.scanFolders || ''
       } catch {}
-      // in the background: no ssh to the servers' found projects every two minutes
-      const { repos } = await reposOverview(await namedWorkspaces(orca).catch(() => []), scan, { servers: false })
+      // in the background: no ssh to the servers' found projects every two minutes, and no tags (only the page shows them)
+      const { repos } = await reposOverview(await namedWorkspaces(orca).catch(() => []), scan, { servers: false, tags: false })
       const ok = repos.filter((r) => !r.error)
       const busy = ok.filter((r) => r.changes || r.ahead || r.behind || r.conflicts || r.state)
       const bad = ok.some((r) => r.conflicts || r.state)
@@ -7493,8 +7755,7 @@ ${tr('Click to open Git Control')}`
       reposBusy = false
     }
   }
-  setTimeout(pollRepos, 5_000)
-  setInterval(pollRepos, 2 * 60_000)
+  startPoll(pollRepos, firstPoll(60_000), 2 * 60_000)
   orca.commands.register('openRepos', async () => {
     pendingUi = { overview: true }
     orca.panels.post?.('ui.show', { overview: true })

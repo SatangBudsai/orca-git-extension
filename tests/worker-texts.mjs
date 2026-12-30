@@ -7,6 +7,7 @@
 //    undo), read from the page as it shows them, in Thai and in Spanish: the translation with its {placeholders}
 //    filled, and no English words of ours left.
 // Never the person's Orca, gh, glab, accounts or stored logins: a temporary global Git config, the fake Orca CLI.
+import { frozenOrca } from './frozen-orca.mjs'
 import './run-cleanup.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
@@ -110,8 +111,9 @@ const orca = {
   events: { on: () => ({ dispose() {} }) },
   log() {}
 }
+process.env.GITX_FIRST_POLL ??= '300' // main 65: the background polls start late otherwise
 const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker', 'main.mjs')).href)
-activate(orca)
+activate(frozenOrca(orca))
 
 let browser
 try {

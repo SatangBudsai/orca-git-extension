@@ -4,6 +4,7 @@
 // Needs a POSIX shell (macOS, Linux): git runs through a small sh script that adds the delay.
 // Run it against two plugin folders to compare them: nothing here reaches a real service or Orca.
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -154,7 +155,8 @@ const gitCalls = () => gitLines().length
 // ---------- the worker, with a stand-in Orca host ----------
 let focused = repoA
 const setFocus = (r) => (focused = r)
-const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+const activate = (o) => activateRaw(frozenOrca(o))
 const handlers = {}
 if (signTab) handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) })
 const store = new Map(process.env.BENCH_STORE && fs.existsSync(process.env.BENCH_STORE) ? JSON.parse(fs.readFileSync(process.env.BENCH_STORE, 'utf8')) : [])

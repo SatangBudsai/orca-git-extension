@@ -6,6 +6,7 @@
 // menu (kept, the list stays shut); the keyboard (Enter picks without creating, Esc closes the list
 // first); a phone screen. The real worker answers on a repository made here; no outside server.
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -56,7 +57,8 @@ try {
   execFileSync('git', ['update-ref', '--stdin'], { cwd: repo, input: lines })
 
   // ---------- worker + browser ----------
-  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) })
   const storage = new Map()

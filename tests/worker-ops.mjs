@@ -1,4 +1,5 @@
 import './run-cleanup.mjs' // round 9j: its own temporary folders go also on a stop or crash
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChildProcess, execFileSync } from 'node:child_process'
@@ -37,10 +38,26 @@ const orcaLog = path.join(W, 'orca.log')
 fs.writeFileSync(orcaLog, '')
 process.env.FAKE_ORCA_LOG = orcaLog
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-worker.default(orca)
+frozenActivate(worker)(orca)
 delete process.env.GIT_EDITOR
 delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
+{
+  // a repository's common git dir, wherever the folder is: as git 2.31+ says it with --path-format=absolute
+  const { commonDirCases, removeCommonDirCases, same } = await import('./common-dir-cases.mjs')
+  for (const [name, dir, want] of commonDirCases(path.join(W, 'common-dirs'))) {
+    const got = await worker.commonDirOf(dir).catch((e) => 'error: ' + e.message)
+    ok(same(got, want), `the common git dir of a repository: ${name}`, JSON.stringify([got, want]))
+  }
+  removeCommonDirCases(path.join(W, 'common-dirs'))
+}
+{
+  // git that is too old for an option or command the worker uses: the message names the version it needs
+  const said = worker.newerGit('fatal: unrecognized argument: --diff-merges=first-parent\n', 'office')
+  const opt = worker.newerGit("error: unknown option `show-current'\nusage: git branch ...")
+  const cmd = worker.newerGit("git: 'switch' is not a git command. See 'git --help'.")
+  ok(/^fatal: unrecognized argument: --diff-merges=first-parent\nThis needs Git 2\.31 or newer \(--diff-merges\); the Git on office is older\./.test(said) && /Git 2\.22 or newer \(--show-current\); the Git on this computer/.test(opt) && /Git 2\.23 or newer \(switch\)/.test(cmd) && worker.newerGit('fatal: not a git repository') === null && worker.newerGit('unrecognized argument: --made-up') === null, 'a git too old for an option says which version it needs', JSON.stringify([said, opt, cmd]))
+}
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
 const write = (f, t) => fs.writeFileSync(path.join(repo, f), t)
 const commit = (f, t, m) => (write(f, t), g(repo, 'add', '.'), g(repo, 'commit', '-m', m))
@@ -172,8 +189,11 @@ try {
       ok(row.latest === '--all1' && row.latestHash === one, 'a tag named like an option is read as the tag', JSON.stringify(row))
       const plan = await handlers['repos.tagPlan']({ repos: [odd], pattern: '--merged' }).catch((e) => e)
       ok(/Pick a tag pattern/.test(plan.message), 'a tag pattern that is an option is refused', String(plan.message))
-      o('update-ref', 'refs/heads/--detach', one)
+      // the branch is moved to one through HEAD, so HEAD's reflog has one before the switch on every git
+      // (git 2.25 does not log the symbolic-ref itself)
+      o('update-ref', 'refs/heads/--detach', 'HEAD')
       o('symbolic-ref', 'HEAD', 'refs/heads/--detach')
+      o('update-ref', '-m', 'onto one', 'HEAD', one)
       o('switch', 'main')
       const undo = await ask('undoInfo')
       ok(undo.mode === 'switch' && undo.detach && undo.switchTo === one, 'undo goes back to the commit of a branch named like an option', JSON.stringify(undo))
@@ -227,8 +247,33 @@ try {
       git('merge', '--no-ff', 'topic', '-m', 'merge')
       const merge = await read('commitShow', { hash: 'HEAD' })
       ok(merge.parents.length === 2 && JSON.stringify(merge.files) === JSON.stringify([{ status: 'R', orig: odd, path: 'renamed', add: '0', del: '0' }]), 'merge against first parent retains both rename paths', JSON.stringify(merge.files))
+      // one file of the merge: its diff against the first parent too (on every git: no --diff-merges, which is 2.31+)
+      const mergeFile = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: 'renamed' }))
+      // (against the second parent, topic, the file is unchanged and there would be no diff; the path alone is asked, so it is new)
+      ok(/\+\+\+ b\/renamed\\n@@ -0,0 \+1 @@\\n\+base/.test(mergeFile) && !/only-main/.test(mergeFile), 'a file of a merge: its diff against the first parent', mergeFile)
 
+      // the person's log.diffMerges does not change it: still the first parent's files and diff (a new merge each, never one already read)
+      let prevName = 'renamed'
+      for (const dm of ['cc', 'remerge', 'off']) {
+        git('config', 'log.diffMerges', dm)
+        git('switch', '-q', '-c', `t-${dm}`)
+        git('mv', prevName, `renamed-${dm}`)
+        git('commit', '-qm', `rename ${dm}`)
+        git('switch', '-q', 'main')
+        fs.writeFileSync(path.join(dir, `main-${dm}`), dm)
+        git('add', '.')
+        git('commit', '-qm', `main ${dm}`)
+        git('merge', '-q', '--no-ff', `t-${dm}`, '-m', `merge ${dm}`)
+        const m = await read('commitShow', { hash: 'HEAD' })
+        const f = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: `renamed-${dm}` }))
+        ok(JSON.stringify(m.files) === JSON.stringify([{ status: 'R', orig: prevName, path: `renamed-${dm}`, add: '0', del: '0' }]) && f.includes(`+++ b/renamed-${dm}`) && !f.includes(`main-${dm}`), `a merge's files and file diff with log.diffMerges=${dm}`, JSON.stringify([m.files, f]))
+        prevName = `renamed-${dm}`
+      }
+      git('config', '--unset', 'log.diffMerges')
       git('commit', '--allow-empty', '-m', 'moved')
+      // Compare pins both sides to the commits they are now, on every git
+      const pinned = await read('compare', { a: 'main~1', b: 'topic' })
+      ok(pinned.a === git('rev-parse', 'main~1') && pinned.b === git('rev-parse', 'topic') && pinned.files.length > 0, 'compare names both sides by their commits', JSON.stringify(pinned))
       const empty = await read('commitShow', { hash: 'HEAD' })
       ok(empty.message === 'moved' && empty.files.length === 0, 'empty commit has metadata and no files')
       const subdir = path.join(dir, 'nested')
@@ -286,6 +331,28 @@ try {
   g(repo, 'rebase', 'main')
   u = await op('undoInfo')
   ok(u.mode === 'keep' && u.to === pre, 'undo rebase info', JSON.stringify(u))
+  {
+    // a plain rebase before git 2.26 used the apply backend, whose reflog says "rebase finished:" (git 2.25 in
+    // the old-git job); newer git says "rebase (finish):" for both backends. Undo works for each.
+    const ap = path.join(W, 'apply-rebase')
+    g(W, 'init', '-q', ap)
+    const a = (...x) => g(ap, ...x)
+    a('commit', '--allow-empty', '-m', 'base')
+    a('checkout', '-q', '-b', 'side')
+    fs.writeFileSync(path.join(ap, 's.txt'), 's\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'side work')
+    const before = a('rev-parse', 'HEAD')
+    a('checkout', '-q', 'main')
+    fs.writeFileSync(path.join(ap, 'm.txt'), 'm\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'main work')
+    a('checkout', '-q', 'side')
+    a('rebase', '-q', 'main')
+    const said = a('reflog', '-1', '--format=%gs')
+    const ua = await handlers.git({ repo: ap, op: 'undoInfo', args: {} })
+    ok(/^rebase (finished:|\(finish\):) /.test(said) && ua.mode === 'keep' && ua.to === before, 'undo a plain rebase, also as git before 2.26 logs it', JSON.stringify([said, ua]))
+  }
   await op('undoLast')
   ok(g(repo, 'rev-parse', 'HEAD') === pre, 'undo rebase')
   // not undoable
@@ -316,6 +383,57 @@ try {
   ok(cp.committed && cp.pushError, 'commit ok, push error returned', JSON.stringify(cp))
   // ignore newline rejected
   ok(await op('ignore', { pattern: 'a\nb' }).then(() => false, () => true), 'ignore rejects newline')
+  // Ignore never empties a .gitignore it could not read, and only appends: the lines there stay as they are
+  {
+    const gi = path.join(repo, '.gitignore')
+    const kept = 'node_modules/\n.env\nsecrets/\n'
+    fs.writeFileSync(gi, kept)
+    const deny = () => (process.platform === 'win32' ? execFileSync('icacls', [gi, '/deny', `${process.env.USERNAME}:(RD)`], { stdio: 'pipe' }) : fs.chmodSync(gi, 0o200))
+    const allow = () => (process.platform === 'win32' ? execFileSync('icacls', [gi, '/remove:d', process.env.USERNAME], { stdio: 'pipe' }) : fs.chmodSync(gi, 0o644))
+    deny()
+    let readable = true
+    try { fs.readFileSync(gi) } catch { readable = false }
+    if (readable) console.log('SKIP unreadable .gitignore (this user can read any file)')
+    else {
+      const e = await op('ignore', { pattern: 'dist/' }).then(() => null, (x) => x)
+      allow()
+      ok(e && /Could not read .*\.gitignore/.test(e.message) && fs.readFileSync(gi, 'utf8') === kept, 'ignore with an unreadable .gitignore rejects, naming the file, and the file keeps its lines', e?.message ?? fs.readFileSync(gi, 'utf8'))
+    }
+    allow()
+    // the exclude file Git Control keeps its tab names in: the same
+    const ex = path.join(repo, '.git', 'info', 'exclude')
+    const exKept = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : ''
+    const read0 = fsx.read
+    fsx.read = async (p, ...a) => (/[\\/]info[\\/]exclude$/.test(p) ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })) : read0(p, ...a))
+    const tabErr = await handlers['repo.ignoreGraphFiles']({ repo }).then(() => null, (x) => x)
+    fsx.read = read0
+    ok(tabErr && /Could not read .*exclude.*EBUSY/.test(tabErr.message) && (fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '') === exKept, 'a locked .git/info/exclude is not written over: hiding the tab files is refused and the file keeps its lines', tabErr?.message)
+    // as before: no file is made, a missing last line break gets one, CRLF lines stay CRLF
+    fs.rmSync(gi)
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === 'dist/\n', 'ignore makes a missing .gitignore', fs.readFileSync(gi, 'utf8'))
+    fs.writeFileSync(gi, 'a\r\nb')
+    await op('ignore', { pattern: 'c' })
+    await op('ignore', { pattern: 'b' })
+    ok(fs.readFileSync(gi, 'utf8') === 'a\r\nb\nc\n', 'ignore after a missing last line break and CRLF lines: those kept, one line added', JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    if (process.platform !== 'win32') {
+      fs.chmodSync(gi, 0o640)
+      await op('ignore', { pattern: 'd' })
+      ok((fs.statSync(gi).mode & 0o777) === 0o640, 'ignore keeps the file mode', (fs.statSync(gi).mode & 0o777).toString(8))
+    }
+    fs.rmSync(gi)
+  }
+  // asked several times at once (the side panel and a tab both load): each line is added once
+  {
+    const fr = path.join(W, 'ignore-at-once')
+    g(W, 'init', '-q', fr)
+    const at = fr
+    await Promise.all([...Array(6)].flatMap(() => [handlers['repo.ignoreGraphFiles']({ repo: at }), handlers.git({ repo: at, op: 'ignore', args: { pattern: 'dist/' } })]))
+    const count = (f, l) => fs.readFileSync(path.join(fr, f), 'utf8').split(/\r?\n/).filter((x) => x === l).length
+    const n = { gitgraph: count('.git/info/exclude', '*.gitgraph'), dist: count('.gitignore', 'dist/') }
+    ok(n.gitgraph === 1 && n.dist === 1, 'ignoreGraphFiles and ignore called at once: each line once', JSON.stringify(n))
+    fs.rmSync(fr, { recursive: true, force: true })
+  }
   // worktree remove: force without forceBranch keeps unmerged branch
   const wt = path.join(W, 'wt')
   g(repo, 'worktree', 'add', '-b', 'wtb', wt)
@@ -541,7 +659,7 @@ try {
       const hs = {}
       const sets = []
       const m = await import(new URL(`../worker/main.mjs?fresh=${n}`, import.meta.url).href)
-      m.default({ ...orca, panels: { handle: (k, f) => (hs[k] = f), post() {} }, host: { has: (x) => x === 'storage.get' || x === 'storage.set', call: async (x, p) => (x === 'storage.get' ? store.get(p) : x === 'storage.set' ? (sets.push(p.key), store.set(p)) : {}) } })
+      frozenActivate(m)({ ...orca, panels: { handle: (k, f) => (hs[k] = f), post() {} }, host: { has: (x) => x === 'storage.get' || x === 'storage.set', call: async (x, p) => (x === 'storage.get' ? store.get(p) : x === 'storage.set' ? (sets.push(p.key), store.set(p)) : {}) } })
       return { hs, sets }
     }
     const kept = new Map()
@@ -568,6 +686,20 @@ try {
     const w4 = await freshWorker(4, { get: async ({ key }) => { if (key === 'tabSecret.v1' && reads++ === 0) throw new Error('storage not ready'); return mem.get({ key }) }, set: mem.set })
     const early = await w4.hs['tab.verify']({ desc: madeDoc }).then((r) => r.ok, (e) => e.message)
     ok(early === 'storage not ready' && w4.sets.length === 0 && (await w4.hs['tab.verify']({ desc: madeDoc })).ok, 'a failed read of the secret makes no new one, and the next check reads it again', JSON.stringify({ early, sets: w4.sets }))
+    // saved settings changed and written back: a failed read is never "nothing saved", which would drop every server
+    // added and every http allowance at the next change
+    {
+      kept.set('servers.v1', { manual: ['me@kept-server'], prefs: { 'me@kept-server': { roots: ['/srv'] } } })
+      kept.set('httpLogin.v1', ['git.lan:80'])
+      const flaky = new Set(['servers.v1', 'httpLogin.v1'])
+      const w5 = await freshWorker(5, { get: async ({ key }) => { if (flaky.has(key)) throw new Error('storage not ready'); return mem.get({ key }) }, set: mem.set })
+      const upd = await w5.hs['servers.update']({ id: 'me@kept-server', hidden: true }).then(() => 'saved', (e) => e.message)
+      const http = await w5.hs['forge.httpAllow']({ host: 'other.lan', allow: true }).then(() => 'saved', (e) => e.message)
+      ok(upd === 'storage not ready' && http === 'storage not ready' && w5.sets.length === 0 && JSON.stringify(kept.get('servers.v1').manual) === '["me@kept-server"]' && JSON.stringify(kept.get('httpLogin.v1')) === '["git.lan:80"]', 'a failed read of saved servers or http allowances refuses the change and writes nothing over them', JSON.stringify({ upd, http, sets: w5.sets }))
+      flaky.clear()
+      await w5.hs['forge.httpAllow']({ host: 'other.lan', allow: true })
+      ok(JSON.stringify(kept.get('httpLogin.v1')) === '["git.lan:80","other.lan:80"]', 'once storage answers, an http allowance is added to the saved ones', JSON.stringify(kept.get('httpLogin.v1')))
+    }
     const d3 = await handlers['tab.detach']({ repo: tr, sheet: { ...sheet, title: 'new' }, label: 'Commit renamed' })
     ok(d3.file === d1.file && fs.readdirSync(dir).length === 1, 'a renamed item keeps its file (R5-S4)', JSON.stringify(fs.readdirSync(dir)))
     if (process.platform !== 'win32') {
@@ -1100,6 +1232,8 @@ try {
   }
 
   // ---------- a bare repository made of tracked files inside a clone is not used ----------
+  const gitV = (g(W, '--version').match(/(\d+)\.(\d+)/) || []).slice(1).map(Number)
+  const bareSafe = gitV[0] > 2 || (gitV[0] === 2 && gitV[1] >= 38)
   {
     const up = path.join(W, 'bare-up')
     fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
@@ -1115,9 +1249,12 @@ try {
     const cl = path.join(W, 'bare-clone')
     g(W, 'clone', '-q', up, cl)
     const sub = path.join(cl, 'sub')
-    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
-    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
-    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    if (!bareSafe) console.log(`SKIP a bare repository in a clone's subfolder (git ${gitV.join('.')}): needs git 2.38 (safe.bareRepository)`)
+    else {
+      const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+      ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+      ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    }
     // a worktree of a real bare repository, a linked worktree and a submodule still work
     const bare = path.join(W, 'real.git')
     g(W, 'clone', '-q', '--bare', repo, bare)
