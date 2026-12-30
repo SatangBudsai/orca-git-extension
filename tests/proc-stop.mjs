@@ -217,6 +217,7 @@ const t = setInterval(() => {
     fs.writeFileSync(sleeper, `import fs from 'node:fs'\nfs.writeFileSync(process.argv[2], String(process.pid))\nsetTimeout(() => {}, 20000)\n`)
     const host = path.join(W, 'worker-host.mjs')
     fs.writeFileSync(host, `import { pathToFileURL } from 'node:url'
+const { frozenActivate } = await import(pathToFileURL(${JSON.stringify(path.resolve(ROOT, 'frozen-orca.mjs'))}).href)
 const mod = await import(pathToFileURL(${JSON.stringify(path.resolve(ROOT, '../worker/main.mjs'))}).href)
 frozenActivate(mod)({ panels: { handle() {}, post() {} }, commands: { register() {} }, events: { on() {} }, log() {}, host: { has: () => false, async call() { return {} } } })
 mod.runProc(${JSON.stringify(sleeper)}, [process.argv[2]], { timeout: 30000 })
