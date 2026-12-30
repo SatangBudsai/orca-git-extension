@@ -296,6 +296,22 @@ const trunc = (s, max = 400_000, cut = s.length > max) => {
 
 /** git's answer as lines, without trimming: a folder name may end in a space. */
 const gitLines = (out) => String(out).replace(/\r?\n$/, '').split(/\r?\n/)
+/**
+ * The one way to ask for a repository's common git dir as an absolute path, on every git: rev-parse
+ * --path-format=absolute is git 2.31+ (older git prints the option back as a line of output), so this
+ * asks for --absolute-git-dir (2.13) beside --git-dir and --git-common-dir as git prints them (relative
+ * to dir, or absolute) and resolves the common one from the absolute one. One git process, any version.
+ * `extra` rev-parse options follow; their lines come back as `rest`. Throws as gitOnce does.
+ */
+async function gitCommonAbsolute(dir, extra = [], opts = { timeout: 8000 }) {
+  const [abs, gd, cd, ...rest] = gitLines(await gitOnce(dir, ['rev-parse', '--absolute-git-dir', '--git-dir', '--git-common-dir', ...extra], opts))
+  if (!abs || !cd || !gd) return { common: '', rest }
+  const P = hpath()
+  if (P.isAbsolute(cd)) return { common: P.normalize(cd), rest }
+  // --git-dir and --git-common-dir are relative to the same folder, and --absolute-git-dir is --git-dir made absolute
+  const base = P.resolve(P.sep)
+  return { common: P.resolve(abs, P.relative(P.resolve(base, gd), P.resolve(base, cd))), rest }
+}
 
 // --git-dir and --show-toplevel never change for a folder: ask git once per repository.
 const repoPaths = new Map()
@@ -433,8 +449,7 @@ async function namedWorkspaces(orca, rows) {
     // else (a plain folder that may become a repository, a server) for a minute
     const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async (e) => {
       // Plain folders and unavailable hosts also get a cache entry for this minute, and so does a read that failed.
-      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
-      const [common, top] = gitLines(out)
+      const { common, rest: [top] } = await gitCommonAbsolute(dir, ['--show-toplevel']).catch(() => ({ common: '', rest: [] }))
       if (!common) return (e.ms = 60_000), { repoName: null }
       const P = hpath()
       const c = common.replace(/[\\/]+$/, '')
@@ -1426,7 +1441,7 @@ async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
   const raw = await git(repo, [
-    'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
+    'show', '-1', '--no-color', '--root', '-m', '--first-parent', '-M', '--raw', '--numstat', '-z',
     '--no-textconv', '--no-relative', '--ignore-submodules=none',
     '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
@@ -1509,7 +1524,8 @@ async function commitFileDiff(repo, { hash, file }) {
     '--no-color',
     '--format=',
     '-M',
-    '--diff-merges=first-parent', // merges: the diff against the first parent
+    '-m', // merges: the diff against the first parent (-m --first-parent: --diff-merges=first-parent is git 2.31+)
+    '--first-parent',
     h,
     '--',
     ...onePath(String(file))
@@ -2606,8 +2622,8 @@ const fileStamp = (f) => {
     return '-'
   }
 }
-/** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
 const includesOf = new Map() // config file -> { st, list }: its own includes, read again when its time or size changes
+/** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
 function includedFiles(file, depth = 0, out = []) {
   if (depth > 5 || out.length > 40) return out
   const st = fileStamp(file)
@@ -2696,7 +2712,7 @@ function remoteFacts(repo) {
 }
 /** A repository's common git dir as an absolute path ('' when git cannot tell), kept as remoteFacts are. */
 const commonAbsolute = (repo) =>
-  remoteKept(repo, 'ca', (failed) => gitOnce(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim() || (failed(), ''), () => (failed(), '')))
+  remoteKept(repo, 'ca', (failed) => gitCommonAbsolute(repo).then(({ common }) => common || (failed(), ''), () => (failed(), '')))
 async function defaultRemote(repo, preferred) {
   if (preferred) return req(preferred, 'remote')
   const { remotes } = await remoteFacts(repo)
@@ -2903,6 +2919,13 @@ function forgeError(where, res, text) {
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
+    // GitHub, GitLab: 401 is a login that expired or was revoked, not a missing scope (that is 403)
+    if (res.status === 401 && where.kind !== 'bitbucket') {
+      return Object.assign(
+        new GitError(`The saved Git login for ${where.host} was refused (HTTP 401${detail ? `: ${detail}` : ''}): it has expired or was revoked. Sign in again.`),
+        { data: { kind: 'git-login-denied', status: 401 }, status: 401 }
+      )
+    }
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
     return Object.assign(
@@ -5136,11 +5159,11 @@ function barTip(lines, last) {
 
 /** Where the repositories open in Orca live (host and project), kept for five minutes. */
 let remotesCache = null
-/** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
 function forgetOpenedRemotes(workspaceId) {
   const w = workspaceId && lastWorkspaceList.find((x) => x.id === workspaceId || x.identityId === workspaceId)
   for (const k of remoteMemo.keys()) if (k.endsWith('|null') || (w?.path && k.includes(`|${w.path}|`))) remoteMemo.delete(k)
 }
+/** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
 function forgetRemotes() {
   remoteMemo.clear()
   remotesCache = hostsCache = null
@@ -5279,6 +5302,9 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
             // Bitbucket: the saved login cannot read pull requests: not signed in for this, so the
             // page shows how to replace the login instead of an error
             if (p.provider === 'bitbucket' && e.data?.kind === 'git-login-denied') return Object.assign(p, { signedIn: false, via: null, problem: e.message })
+            // GitHub, GitLab: the login expired or was revoked (401): not signed in, so the page offers Sign in
+            // (with its own translated texts; the worker's English message is not shown there)
+            if (e.data?.kind === 'git-login-denied' && e.status === 401) return Object.assign(p, { signedIn: false, via: null })
             errors.push(`${p.host}: ${e.message}`)
           }
         )
@@ -6841,7 +6867,7 @@ const ops = {
   compare: async (r, a) => {
     // both sides as the commits they are now, first: the list, the counts and the file diffs (a detached
     // one too) are then all of this one comparison, whatever moves meanwhile
-    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', '--end-of-options', `${v}^{commit}`]).then((o) => o.trim(), () => null)))
+    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', `${v}^{commit}`]) /* req: no option; rev-parse --end-of-options is git 2.30+ */.then((o) => o.trim(), () => null)))
     const x = ha || req(a.a, 'first revision')
     const y = hb || req(a.b, 'second revision')
     const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', x, y]))

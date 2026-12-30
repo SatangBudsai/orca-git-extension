@@ -236,6 +236,9 @@ try {
       ok(/\+\+\+ b\/renamed\\n@@ -0,0 \+1 @@\\n\+base/.test(mergeFile) && !/only-main/.test(mergeFile), 'a file of a merge: its diff against the first parent', mergeFile)
 
       git('commit', '--allow-empty', '-m', 'moved')
+      // Compare pins both sides to the commits they are now, on every git
+      const pinned = await read('compare', { a: 'main~1', b: 'topic' })
+      ok(pinned.a === git('rev-parse', 'main~1') && pinned.b === git('rev-parse', 'topic') && pinned.files.length > 0, 'compare names both sides by their commits', JSON.stringify(pinned))
       const empty = await read('commitShow', { hash: 'HEAD' })
       ok(empty.message === 'moved' && empty.files.length === 0, 'empty commit has metadata and no files')
       const subdir = path.join(dir, 'nested')
