@@ -45,6 +45,11 @@ try {
   ok(text(await read('cat; printf end')) === 'end', 'a command that reads its input gets none, and does not eat the next command')
   ok(text(await read(`printf %s 'it'"'"'s "$HOME" \\ é'`)) === `it's "$HOME" \\ é`, 'quotes and backslashes survive')
 
+  // something the command left running still prints into its own answer, never into the next one
+  const left = await read('(sleep 0.3; printf late; printf later >&2) & printf first; exit 4')
+  const next = await read('sleep 0.5; printf second')
+  ok(text(left) === 'firstlate' && left.err === 'later' && left.code === 4 && text(next) === 'second' && !next.err, 'late output of a background process stays with its command', JSON.stringify([text(left), left.err, left.code, text(next), next.err]))
+
   // stopped commands
   const t0 = Date.now()
   const slow = await read('printf some; sleep 20', { timeout: 500, what: 'git log' })
@@ -55,6 +60,11 @@ try {
   ok(/cancelled|given up/.test(cut.killedFor), 'a read given up is stopped', cut.killedFor)
   const large = await read('head -c 100000 /dev/zero; sleep 20', { maxBytes: 1000, what: 'git diff' })
   ok(large.killedFor === 'git diff output too large', 'too much output is stopped', JSON.stringify(large.killedFor))
+  // one byte over the limit is over it, also while the command goes on
+  const t1 = Date.now()
+  const over = await read('head -c 1001 /dev/zero; sleep 5', { maxBytes: 1000, what: 'git diff' })
+  const kept = await read('head -c 1001 /dev/zero; sleep 5', { maxBytes: 1000, keepFirst: true })
+  ok(over.killedFor === 'git diff output too large' && kept.capped && kept.out.length === 1000 && Date.now() - t1 < 4000, 'one byte too many is stopped at once', JSON.stringify([over.killedFor, kept.capped, kept.out.length, Date.now() - t1]))
   for (const n of [1000, 1001, 1050, 100000]) {
     const first = await read(`head -c ${n} /dev/zero`, { maxBytes: 1000, keepFirst: true })
     ok(first.out.length === 1000 && first.capped === n > 1000 && !first.killedFor, `keepFirst at 1000 of ${n} bytes: the first 1000${n > 1000 ? ', marked as cut' : ', whole'}`, `${first.out.length} ${first.capped}`)
@@ -63,7 +73,8 @@ try {
 
   // the line drops under a command: a read is sent once more, in a new shell (Git's ps on Windows cannot name a parent)
   if (process.platform !== 'win32') {
-    const drop = 'kill -9 $(ps -o ppid= -p $PPID); sleep 1' // the open shell, two up from the command
+    // the open shell: the process above the command that the stand-in for ssh started
+    const drop = 'p=$PPID; while q=$(ps -o ppid= -p $p | tr -d " "); do case $(ps -o args= -p $q) in *fake-ssh*) break;; esac; p=$q; done; kill -9 $p; sleep 1'
     const once = path.join(W, 'dropped')
     const again = await read(`[ -e '${once}' ] && { printf back; exit 0; }; : > '${once}'; ${drop}`)
     ok(text(again) === 'back' && again.code === 0, 'a read whose shell died is sent again and answers', JSON.stringify([again.code, text(again)]))

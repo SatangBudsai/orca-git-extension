@@ -655,6 +655,7 @@ function closeShell(s) {
   const idle = idleShells.get(s.dest) || []
   if (idle.includes(s)) idle.splice(idle.indexOf(s), 1)
   stopProgram(s.child)
+  release(s.child) // what it left running there may hold the pipes open
 }
 /** An idle shell does not keep the worker running. */
 const holdShell = (s, on) => [s.child, s.child.stdin, s.child.stdout, s.child.stderr].forEach((h) => (on ? h.ref?.() : h.unref?.()))
@@ -667,6 +668,7 @@ function openShell(dest) {
   child.stdin.on('error', () => {}) // the line may be gone; `close` says so
   child.on('error', (e) => s.run?.gone(e))
   child.on('close', () => (closeShell(s), s.run?.gone()))
+  child.stdin.write('exec 5>&1 6>&2\n') // the shell's own output, for the commands' (see inShell)
   return s
 }
 function takeShell(dest) {
@@ -692,8 +694,9 @@ function keepShell(s) {
 /**
  * Run a command line in an open shell of `dest`; resolves like `collect`, with code 255 when the connection
  * is lost, as ssh exits. The command is a process of its own there, with no input, so it leaves nothing behind
- * for the next one. Its output ends at a mark nobody can guess, printed after it on both streams. A command that
- * is stopped (time-out, cancel, too much output) takes its shell with it.
+ * for the next one. Its output goes through pipes of its own, read to their end: what it left running in the
+ * background cannot print into the next answer. After that comes a mark nobody can guess, on both streams. A
+ * command that is stopped (time-out, cancel, too much output) takes its shell with it.
  */
 function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, what = 'ssh', keepFirst = false } = {}) {
   let s
@@ -720,6 +723,14 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
           if (m) [u.end, size] = [+m[1], size - m[0].length]
         },
         size: () => size,
+        /** The bytes that are output for sure: without an end that may be the start of the mark. */
+        sure() {
+          const t = tail.toString('latin1')
+          const at = t.lastIndexOf(mark)
+          if (at >= 0 && /^\d*$/.test(t.slice(at + mark.length))) return size - (t.length - at)
+          for (let k = Math.min(mark.length - 1, t.length); k > 0; k--) if (t.endsWith(mark.slice(0, k))) return size - k
+          return size
+        },
         bytes: () => Buffer.concat(chunks).subarray(0, size)
       }
       return u
@@ -747,14 +758,16 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
     s.run = {
       out(d) {
         out.add(d)
-        if (out.end === null && out.size() - END_MAX > maxBytes) tooLarge(false)
+        if (out.end === null && out.sure() > maxBytes) tooLarge(false)
         else done()
       },
       err: (d) => (err.add(d), done()),
       gone: (e) => finish(e ? { spawnError: e } : { code: 255 }, false)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
-    s.child.stdin.write(`sh -c ${shq(cmd)} </dev/null; c=$?; printf %s "${mark}$c."; printf %s "${mark}$c." >&2\n`)
+    // 5 and 6 are the shell's own output and errors, 3 brings the exit code; the command itself gets none of them
+    const piped = `{ { { sh -c ${shq(cmd)} </dev/null 3>&- 5>&- 6>&-; echo $? >&3; } | cat >&5; } 2>&1 | cat >&6; } 3>&1`
+    s.child.stdin.write(`c=$(${piped}); printf %s "${mark}$c."; printf %s "${mark}$c." >&2\n`)
   })
 }
 
