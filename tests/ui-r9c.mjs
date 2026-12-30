@@ -440,7 +440,7 @@ export function r9kLook() {
     break
   }
   // round 9l, item 3: the Repo Overview totals line: its neighbours' left edge, even space above and below
-  { const tl = document.querySelector('.rov-totals'); if (tl && vis(tl)) { const r = R(tl); const prev = tl.previousElementSibling; const kids = [...document.querySelectorAll('.rov-filterbar > *')].filter(vis); const nextEl = kids.length ? { getBoundingClientRect: () => ({ top: Math.min(...kids.map((k) => R(k).top)), left: Math.min(...kids.map((k) => R(k).left)), bottom: 0 }) } : null
+  { const tl = document.querySelector('.rov-totals'); const scr = tl && tl.closest('#main'); if (tl && vis(tl) && !(scr && scr.scrollTop > 2)) { const r = R(tl); const prev = tl.previousElementSibling; const kids = [...document.querySelectorAll('.rov-filterbar > *')].filter(vis); const nextEl = kids.length ? { getBoundingClientRect: () => ({ top: Math.min(...kids.map((k) => R(k).top)), left: Math.min(...kids.map((k) => R(k).left)), bottom: 0 }) } : null
     const range = document.createRange(); range.selectNodeContents(tl); const tx = [...range.getClientRects()][0] || r
     const firstText = (el) => { const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let x; while ((x = tw.nextNode())) if (x.textContent.trim() && vis(x.parentElement)) { const q = document.createRange(); q.selectNodeContents(x); return q.getClientRects()[0]?.left } return R(el).left }
     const fb = document.querySelector('.rov-filterbar'); const lefts = [prev && R(prev.querySelector('button, .rov-chip, span') || prev).left, fb && vis(fb) && R(fb).left].filter((x) => x != null)
