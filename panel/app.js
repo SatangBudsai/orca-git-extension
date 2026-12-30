@@ -605,12 +605,34 @@ function watchToasts() {
 if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToasts) : watchToasts()
 // round 9g, item 5: a toolbar whose words do not fit (Japanese at 320) shows the icons of Fetch, Pull, Push and Stash
 // instead of their words (the names stay in their titles and accessible names), so nothing runs off the screen
+// round 9k, item 13: the tab rows' planned breaks (English lengths) give way to a second plan (Stash starts the last
+// row) when that makes fewer rows (Japanese at 320 got a fourth row with one tab)
+function fitTabs() {
+  const nav = document.getElementById('tabs')
+  if (!nav || !nav.getClientRects().length) return
+  const rows = () => new Set([...nav.querySelectorAll(':scope > .tab')].filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().top))).size
+  // decided once per width and language, so every view breaks its rows the same way
+  const key = `${innerWidth}|${document.documentElement.lang}`
+  if (fitTabs.key === key) return nav.classList.toggle('tabs-alt', fitTabs.flow)
+  fitTabs.key = key
+  nav.classList.remove('tabs-alt')
+  const planned = rows()
+  nav.classList.add('tabs-alt')
+  const plain = rows()
+  if (plain >= planned) nav.classList.remove('tabs-alt')
+  fitTabs.flow = nav.classList.contains('tabs-alt')
+}
+addEventListener('resize', () => requestAnimationFrame(fitTabs))
 function fitToolbar() {
   const tb = document.getElementById('toolbar')
   if (!tb || fitToolbar.busy) return
   fitToolbar.busy = true
-  tb.classList.remove('tb-icons')
-  if (tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1) tb.classList.add('tb-icons')
+  // round 9k, item 13 (replaces 9g's icons): the words Fetch, Pull, Push and Stash always show. Ways, in this order: the
+  // language button moves up to the header row, smaller side padding, then the word in 11 px under its icon
+  const STEPS = ['tb-lang-up', 'tb-tight', 'tb-stack', 'tb-cmd-up']
+  tb.classList.remove('tb-icons', ...STEPS)
+  const over = () => tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1
+  for (const s of STEPS) { if (!over()) break; tb.classList.add(s) }
   fitToolbar.busy = false
 }
 function watchToolbar() {
@@ -2166,7 +2188,14 @@ async function viewRepos() {
     const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
     const label = ROV_FILTERS.find(([x]) => x === filter)?.[1]
-    append(clear(summary), [counts])
+    // round 9k, item 5: the totals behind the counts, on one dim line (zeros left out)
+    const totals = [
+      sum('changes') && (sum('changes') === 1 ? t('{n} file changed', { n: 1 }) : t('{n} files changed', { n: sum('changes') })),
+      sum('behind') && (sum('behind') === 1 ? t('{n} commit to pull', { n: 1 }) : t('{n} commits to pull', { n: sum('behind') })),
+      sum('ahead') && (sum('ahead') === 1 ? t('{n} commit to push', { n: 1 }) : t('{n} commits to push', { n: sum('ahead') })),
+      branches.size && (branches.size === 1 ? t('{n} branch', { n: 1 }) : t('{n} branches', { n: branches.size }))
+    ].filter(Boolean)
+    append(clear(summary), [counts, totals.length ? h('div', { class: 'rov-totals dim' }, totals.join(' · ')) : null])
     append(clear(fbar), [
       h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), search)
     ])
@@ -2741,6 +2770,8 @@ function renderHeader() {
     branchMrChip(),
     ciBadge(),
     // round 9, item 2: where the toolbar has no room for it (320 px), Language sits at the end of this row
+    // round 9k, item 13: the last way to keep the toolbar's words: Commands moves up beside Language
+    iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { class: 'icon-btn tb-cmds-alt' }),
     Object.assign(langPicker(), { className: 'icon-btn lang-pick lang-pick-alt' }),
     // round 9, item 3: on a phone the branch stays on the repository row (shortened) and the pills start the next row
     h('span', { class: 'hdr-br', 'aria-hidden': 'true' })
@@ -2975,6 +3006,8 @@ function renderTabs() {
     if (id === 'changes') fresh.append(h('span', { class: 'tab-br br-commit', 'aria-hidden': 'true' }))
     if (id === 'reviews') fresh.append(h('span', { class: 'tab-br br-reviews', 'aria-hidden': 'true' }))
     if (id === 'stash') fresh.append(h('span', { class: 'tab-br br-stash', 'aria-hidden': 'true' }))
+    if (id === 'worktrees') fresh.append(h('span', { class: 'tab-br br-worktrees', 'aria-hidden': 'true' }))
+    requestAnimationFrame(fitTabs)
   }
   // on a narrow screen the tabs scroll: keep the chosen one in view
   // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
@@ -3558,7 +3591,7 @@ async function openDock(c) {
     top.el.classList.add('dock')
   }
   const title = top.el.querySelector('.sheet-title')
-  title.textContent = t('Commit {hash}', { hash: c.hash.slice(0, 7) })
+  title.textContent = t('Commit') // round 9k, item 1: the hash stands once, in the Commit row with its copy action
   title.title = c.subject || ''
   top.el.querySelector('.sheet-head > .detach-btn')?.remove()
   const detach = detachBtn(() => commitDesc(c.hash), () => H.open === c.hash && state.sheets[state.sheets.length - 1] === top && closeSheet())
@@ -3566,6 +3599,8 @@ async function openDock(c) {
   const body = clear(top.el.querySelector('.sheet-body'))
   body.append(h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')))
   syncDock()
+  // round 9k, item 17: details that open out of sight (a short window, 200 % zoom) are brought into view at their start
+  requestAnimationFrame(() => { const r = top.el.getBoundingClientRect(); if (r.top > innerHeight * 0.6 || r.bottom < 40) top.el.scrollIntoView({ block: 'start' }) })
   try {
     const full = await commitDetails(c.hash)
     if (H.open !== c.hash || !top.el.isConnected) return
@@ -5671,6 +5706,62 @@ function kbInstall() {
   })
 }
 
+/**
+ * Round 9k, item 11: a folder path that does not fit is cut in the middle, keeping the folder that tells two files of
+ * the same name apart ("src/…/region-001/…"), in every list that shows a file's folder beside its name.
+ */
+const PATH_DIR = '.file-dir, .cmp-dir'
+function fitPaths(root = document) {
+  const els = [...root.querySelectorAll(PATH_DIR)].filter((e) => e.getClientRects().length)
+  if (!els.length) return
+  const nameOf = (e) => (e.parentElement?.querySelector('.file-name, .cmp-name')?.textContent || '').trim()
+  const fullOf = (e) => (e.dataset.full ??= e.textContent)
+  const groups = new Map()
+  for (const e of els) {
+    const key = (e.closest('.view, .sheet, .dialog, .rv-list, .if-scroll') || document.body)
+    const k = nameOf(e)
+    if (!groups.has(key)) groups.set(key, new Map())
+    const g = groups.get(key)
+    g.set(k, [...(g.get(k) || []), e])
+  }
+  for (const g of groups.values())
+    for (const list of g.values()) {
+      const segsOf = (e) => fullOf(e).replace(/\/+$/, '').split('/')
+      const all = list.map(segsOf)
+      for (const [i, e] of list.entries()) {
+        const segs = all[i]
+        // the first folder that differs from another file of the same name, else the folder nearest the file
+        let k = segs.length - 1
+        if (all.length > 1) for (let j = 0; j < segs.length; j++) if (all.some((o, oi) => oi !== i && o[j] !== segs[j])) { k = j; break }
+        const slash = fullOf(e).endsWith('/') ? '/' : ''
+        const cands = [
+          fullOf(e),
+          k > 0 ? `${segs[0]}/…/${segs.slice(k).join('/')}${slash}` : null,
+          k > 0 && k < segs.length - 1 ? `${segs[0]}/…/${segs[k]}/…${slash}` : null,
+          k > 0 && k < segs.length - 1 ? `…/${segs[k]}/…${slash}` : null,
+          k > 0 ? `…/${segs[k]}${slash}` : null
+        ].filter(Boolean)
+        e.title ||= fullOf(e)
+        e.classList.toggle('dir-key', all.length > 1)
+        for (const c of cands) {
+          e.textContent = c
+          if (e.scrollWidth <= e.clientWidth + 0.5) break
+        }
+      }
+    }
+}
+// round 9k, item 16: a toast that must make room for a menu or a dialog stands under the header, never over the
+// repository and branch pickers people use next
+{
+  const setHdr = () => { const hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hdr-b', `${Math.max(0, hd.getBoundingClientRect().bottom)}px`) }
+  addEventListener('resize', setHdr)
+  addEventListener('DOMContentLoaded', setHdr)
+  new ResizeObserver(setHdr).observe(document.documentElement)
+}
+let fitPathsQueued = 0
+const fitPathsSoon = () => fitPathsQueued || (fitPathsQueued = requestAnimationFrame(() => ((fitPathsQueued = 0), fitPaths())))
+new MutationObserver((recs) => { for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches?.(PATH_DIR) || n.querySelector?.(PATH_DIR))) return fitPathsSoon() }).observe(document.documentElement, { childList: true, subtree: true })
+addEventListener('resize', fitPathsSoon)
 function fileRow(f, { staged, onClick, actions, depth }) {
   // Stage (+) and Unstage (−) stay on every row, muted; the rest wait for hover, focus or selection (always there with touch)
   for (const b of actions || []) if (b?.title === t('Stage') || b?.title === t('Unstage')) b.classList.add('fa-stage')
@@ -6091,7 +6182,8 @@ async function viewChanges() {
     if (!staged.length && !state.amend && !extra.allowEmpty) {
       if (!unstaged.length) return
       // Nothing staged: stage everything first, the usual "commit all".
-      if (!(await confirmBox(t('Nothing staged'), t('Stage all changes and commit them?'), t('Stage all & commit')))) return
+      // round 9k, item 15: the question says what the button said ("Commit all"), with the number of files
+      if (!(await confirmBox(unstaged.length === 1 ? t('Commit all {n} file?', { n: 1 }) : t('Commit all {n} files?', { n: unstaged.length }), t('Nothing is staged, so every change is staged and committed.'), t('Commit all')))) return
       try {
         await call('stageAll')
       } catch (e) {
@@ -6175,14 +6267,17 @@ async function viewChanges() {
 
   const folded = store.get('commitFolds', {}) || {}
   const foldHead = (key, ...kids) => {
-    const head = h('div', { class: `section-head fold-head ${folded[key] ? 'folded' : ''}`, role: 'button', tabindex: 0, 'aria-expanded': !folded[key], title: folded[key] ? t('Show the files') : t('Hide the files') }, h('span', { class: 'fold-chev' }, icon('down', 12)), ...kids)
+    // round 9k, item 8: a real button folds the section; the section's own buttons stand beside it, never inside it,
+    // so Enter and Space reach each of them
+    const acts = kids.filter((k) => k?.classList?.contains('actions'))
+    const label = kids.filter((k) => !acts.includes(k))
+    const head = h('div', { class: `section-head fold-head ${folded[key] ? 'folded' : ''}` }, h('button', { type: 'button', class: 'fold-btn', 'aria-expanded': String(!folded[key]), title: folded[key] ? t('Show the files') : t('Hide the files') }, h('span', { class: 'fold-chev' }, icon('down', 12)), ...label), ...acts)
     const toggle = (e) => {
       if (e.target.closest('.actions')) return
       store.set('commitFolds', { ...folded, [key]: !folded[key] })
       renderView({ force: true })
     }
     head.addEventListener('click', toggle)
-    head.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(e)))
     return head
   }
   const asTree = store.get('changesView', 'list') === 'tree'
@@ -6605,8 +6700,50 @@ function mergeShort(m) {
 }
 /** A merge request's pipeline ref as people know it: refs/merge-requests/142/head is !142, refs/pull/7/head is #7. */
 const refLabel = (ref) => String(ref || '').replace(/^refs\/merge-requests\/(\d+)\/(head|merge)$/, '!$1').replace(/^refs\/pull\/(\d+)\/(head|merge)$/, '#$1') || ref
+/**
+ * Round 9k, item 12: the merge request bar's actions keep each label on one line at the width of its text: all on one
+ * line when they fit, else two rows of two, else one per row. Nothing goes into a menu.
+ */
+const mrBarRO = new ResizeObserver((es) => es.forEach((e) => fitMrBar(e.target, true)))
+function fitMrBar(bar, measured) {
+  if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
+  if (!bar.isConnected) return mrBarRO.unobserve(bar)
+  const btns = [...bar.querySelectorAll(':scope > .btn')].filter((b) => b.getClientRects().length)
+  bar.classList.remove('acts-2x2', 'acts-1col')
+  if (!btns.length) return
+  const cs = getComputedStyle(bar)
+  const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+  const gap = parseFloat(cs.columnGap) || 8
+  const w = btns.map((b) => b.scrollWidth + 1)
+  const note = bar.querySelector(':scope > .grow')
+  const noteW = note && note.textContent.trim() && note.getClientRects().length ? Math.min(note.scrollWidth, 160) + gap : 0
+  const one = w.reduce((a, b) => a + b, 0) + gap * (btns.length - 1) + noteW
+  if (one <= avail + 0.5) return
+  bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
+}
+/** Round 9k, item 4: drop Date, then Author, then Commit only while Message would be under 320 px (by room). */
+function fitGraphCols() {
+  const main = document.getElementById('main')
+  const head = main?.querySelector('.graph-head')
+  if (!head) return
+  const KINDS = ['date', 'author', 'hash']
+  KINDS.forEach((k) => main.classList.remove('gfit-' + k))
+  const msg = head.querySelector('.commit-text')
+  for (const k of KINDS) {
+    if (!msg || msg.getBoundingClientRect().width / ZOOM >= 320) break
+    main.classList.add('gfit-' + k)
+  }
+}
+let fitGraphRO = null
+function watchGraphCols() {
+  const main = document.getElementById('main')
+  if (!main) return
+  if (!fitGraphRO) (fitGraphRO = new ResizeObserver(() => fitGraphCols())).observe(main)
+  requestAnimationFrame(fitGraphCols)
+}
 /** The graph's column titles, pinned while the list scrolls; their edges resize the columns. */
 function graphHead(hasGraph) {
+  watchGraphCols()
   const label = (text) => h('span', { class: 'ellipsis' }, text)
   return h(
     'div',
@@ -7119,12 +7256,14 @@ function toggleInline(c, row) {
     return
   }
   inlineBackTop = null
-  // keep the opened details in view without jumping
+  // keep the opened details in view without jumping; round 9k, item 17: their start always comes into sight
   requestAnimationFrame(() => {
     const main = $('#main')
     const r = el.getBoundingClientRect()
     const m = main.getBoundingClientRect()
-    if (r.bottom > m.bottom) main.scrollBy({ top: Math.min(r.bottom - m.bottom + 8, r.top - m.top - 40) / ZOOM, behavior: 'smooth' })
+    const visBottom = Math.min(m.bottom, innerHeight)
+    if (r.bottom > visBottom) main.scrollBy({ top: Math.min(r.bottom - visBottom + 8, r.top - m.top - 40) / ZOOM, behavior: 'smooth' })
+    if (r.top > innerHeight - 60) el.scrollIntoView({ block: 'start', behavior: 'smooth' })
   })
 }
 
@@ -7142,8 +7281,8 @@ function inlineDetail(c) {
     h(
       'div',
       { class: 'inline-head' },
-      h('span', { class: 'mono dim' }, c.hash.slice(0, 7)),
-      h('strong', { class: 'grow ellipsis', title: c.subject }, c.subject),
+      // round 9k, items 1 and 10: the head holds the whole subject, wrapped (the hash stands once, in the Commit row)
+      h('strong', { class: 'grow inline-subject' }, c.subject),
       iconBtn('open', t('Open in a side sheet'), () => openCommit(c.hash)),
       detachBtn(() => commitDesc(c.hash), () => el.isConnected && state.history.open === c.hash && close()),
       iconBtn('x', t('Close'), close)
@@ -7166,7 +7305,7 @@ function commitBody(c, { inline = false } = {}) {
     h(
       'div',
       { class: 'detail commit-detail', inert: !DETACHED && !refsReady },
-      !inline && h('div', { style: { fontWeight: 600 } }, subject),
+      !inline && h('div', { class: 'cd-subject' }, subject),
       rest.join('\n').trim() && h('div', { class: 'msg dim' }, rest.join('\n').trim()),
       c.refs.length ? h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, refPills(labelsOf(c), laneOfCommit.get(c.hash))) : null,
       h(
@@ -7184,17 +7323,17 @@ function commitBody(c, { inline = false } = {}) {
       h(
         'div',
         { class: 'actions-wrap' },
-        h('button', { class: 'btn sm', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
-        h('button', { class: 'btn sm', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
-        h('button', { class: 'btn sm ai-gen', title: t('AI explains what this commit changes and why'), onClick: () => explainSheet({ hash: c.hash, subject: (c.message || '').split('\n')[0] }) }, icon('wand', 12), t('Explain')),
+        h('button', { class: 'btn', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
+        h('button', { class: 'btn', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
+        h('button', { class: 'btn ai-gen', title: t('AI explains what this commit changes and why'), onClick: () => explainSheet({ hash: c.hash, subject: (c.message || '').split('\n')[0] }) }, icon('wand', 12), t('Explain')),
         // a branch of this commit that is not the one you are on: merge it in one click
         (() => {
           const cur = state.status?.branch
           const other = labelsOf(c).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && !matchesBranch(r, cur))
-          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn sm', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
+          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
         })(),
-        h('button', { class: 'btn sm cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert')),
-        h('button', { class: 'btn sm', onClick: async (e) => {
+        h('button', { class: 'btn cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert')),
+        h('button', { class: 'btn', onClick: async (e) => {
               const at = e.currentTarget
               let now = c
               if (DETACHED) {
@@ -7222,7 +7361,7 @@ function commitBody(c, { inline = false } = {}) {
     filesBox.append(
       h(
         'div',
-        { class: 'item', role: 'button', tabindex: 0, 'aria-label': t('Show the changes in {file}', { file: f.path }), onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && !e.repeat && (e.preventDefault(), e.currentTarget.click()), title: f.orig ? `${f.orig} → ${f.path}` : f.path, _aim: (pressed) => allowAhead(pressed) && commitFileDiffAt(c.hash, f.path).catch(() => {}), onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
+        { class: 'item', role: 'button', tabindex: 0, 'aria-label': t('Show the changes in {file}', { file: f.path }), onKeydown: (e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !e.repeat && (e.preventDefault(), e.currentTarget.click()), title: f.orig ? `${f.orig} → ${f.path}` : f.path, _aim: (pressed) => allowAhead(pressed) && commitFileDiffAt(c.hash, f.path).catch(() => {}), onClick: () => showDiff(`${basename(f.path)} @ ${short}`, () => commitFileDiffAt(c.hash, f.path), [], undefined, { old: c.parents?.length ? c.parents[0] : null, new: c.hash }, { ref: c.hash, spec: { kind: 'commitFile', rev: c.hash, parent: c.parents?.[0] || null, file: f.path } }) },
         h('span', { class: `status-letter s-${f.status}` }, f.status),
         h('span', { class: 'file-name' }, basename(f.path)),
         h('span', { class: 'file-dir grow' }, dirname(f.path)),
@@ -7238,7 +7377,7 @@ const commitDesc = (hash) => ({ sheet: { kind: 'commit', hash }, label: `Commit 
 async function openCommit(hash) {
   let sheet
   const detach = detachBtn(() => commitDesc(hash), () => state.sheets[state.sheets.length - 1] === sheet && closeSheet())
-  openSheet(t('Commit {hash}', { hash: hash.slice(0, 7) }), h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), detach ? [detach] : [])
+  openSheet(t('Commit'), h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), detach ? [detach] : [])
   sheet = state.sheets[state.sheets.length - 1]
   let c
   try {
@@ -7251,7 +7390,7 @@ async function openCommit(hash) {
     return toast(e.message, 'error')
   }
   if (!sheet.el.isConnected) return
-  sheet.el.querySelector('.sheet-title').textContent = sheet.el.querySelector('.sheet-title').title = t('Commit {hash}', { hash: hash.slice(0, 7) })
+  sheet.el.querySelector('.sheet-title').textContent = sheet.el.querySelector('.sheet-title').title = t('Commit')
   clear(sheet.el.querySelector('.sheet-body')).append(commitBody(c))
 }
 
@@ -8260,7 +8399,7 @@ const COMMON = [
  * it the global one, instead of typing them again. Kept in the plugin's own storage.
  */
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-async function identityProfiles(globalP, localP) {
+async function identityProfiles(globalP, localP, scope = 'global') {
   const [g, l] = await Promise.all([globalP, localP].map((p) => p.catch(() => [])))
   const get = (list, k) => list.find((e) => e.key.toLowerCase() === k)?.value || ''
   const cur = {
@@ -8319,6 +8458,27 @@ async function identityProfiles(globalP, localP) {
     save(p ? list.map((x) => (x.id === p.id ? item : x)) : [...list, item])
   }
 
+  // round 9k, item 3: the profile whose name and email the Identity fields below hold is no card of its own: its
+  // badges and actions stand with those fields (held), so each value shows once and no action is lost
+  const shown = scope === 'global' ? cur.global : cur.local
+  const heldP = shown.name || shown.email ? list.find((p) => same(p, shown)) : null
+  const badgesOf = (p) => {
+    const isGlobal = same(p, cur.global)
+    const isLocal = same(p, cur.local)
+    const inUse = same(p, effective)
+    return [isGlobal && scope !== 'global' && h('span', { class: 'pill idp-global' }, t('Global')), isLocal && scope !== 'local' && h('span', { class: 'pill idp-local' }, t('This repository')), inUse && state.repo && h('span', { class: 'pill idp-use' }, icon('check', 11), t('Commits use this'))]
+  }
+  const actionsOf = (p) => {
+    const isGlobal = same(p, cur.global)
+    const isLocal = same(p, cur.local)
+    return [
+      state.repo && !isLocal && h('button', { class: 'btn sm', title: t('Commit as this identity in this repository only'), onClick: () => apply(p, 'local') }, icon('check', 12), t('Use for this repository')),
+      !isGlobal && h('button', { class: 'btn sm', title: t('Make this the identity for every repository'), onClick: () => apply(p, 'global') }, icon('globe', 12), t('Set global')),
+      iconBtn('edit', t('Edit profile'), () => edit(p)),
+      iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)))
+    ]
+  }
+  const held = heldP ? h('span', { class: 'idp-held' }, heldP.label && h('span', { class: 'dim idp-held-label' }, heldP.label), ...badgesOf(heldP), h('span', { class: 'idp-held-acts' }, ...actionsOf(heldP))) : null
   const card = (p) => {
     const isGlobal = same(p, cur.global)
     const isLocal = same(p, cur.local)
@@ -8343,10 +8503,10 @@ async function identityProfiles(globalP, localP) {
       )
     )
   }
-  return h(
+  const sec = h(
     'div',
     { class: 'idp-section' },
-    h('div', { class: 'section-head' }, t('Identity profiles'), h('span', { class: 'count' }, list.length), h('div', { class: 'actions' }, iconBtn('plus', t('New profile'), () => edit(null)))),
+    h('div', { class: 'section-head' }, t('Identity profiles'), list.length - (heldP ? 1 : 0) > 0 && h('span', { class: 'count' }, list.length - (heldP ? 1 : 0)), h('div', { class: 'actions' }, iconBtn('plus', t('New profile'), () => edit(null)))),
     h(
       'div',
       { class: 'idp-now dim' },
@@ -8356,8 +8516,12 @@ async function identityProfiles(globalP, localP) {
           : null // the global identity: the card below already says Global and that commits use it
         : [t('Global identity: '), h('b', null, cur.global.name ? `${cur.global.name} <${cur.global.email}>` : t('(not set)'))]
     ),
-    list.length ? h('div', { class: 'idp-list' }, list.map(card)) : h('div', { class: 'dim idp-empty' }, t('No profiles yet. Add one with +, then switch with one click.'))
+    (() => {
+      const rest = list.filter((p) => p !== heldP)
+      return rest.length ? h('div', { class: 'idp-list' }, rest.map(card)) : heldP ? null : h('div', { class: 'dim idp-empty' }, t('No profiles yet. Add one with +, then switch with one click.'))
+    })()
   )
+  return Object.assign(sec, { held })
 }
 
 async function viewSettings() {
@@ -8365,8 +8529,8 @@ async function viewSettings() {
   // everything the page needs, asked at the same time (one after another was 4 round trips)
   const globalP = call('configList', { scope: 'global' })
   const localP = call('configList', { scope: 'local' })
-  const profilesP = identityProfiles(globalP, localP)
-  const remotesP = scope === 'global' ? null : call('remotes').catch(() => [])
+  const profilesP = identityProfiles(globalP, localP, scope)
+  const remotesP = scope === 'global' ? null : call('remotes').catch((e) => Object.assign([], { error: e }))
   const maintenanceP = scope === 'local' ? maintenanceSection() : null
   const [entries, globals] = await Promise.all([
     scope === 'global' ? globalP : localP,
@@ -8411,7 +8575,8 @@ async function viewSettings() {
     )
   )
 
-  root.append(await profilesP)
+  const profiles = await profilesP
+  root.append(profiles)
 
   // identity + common options
   if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '4px 16px 0', fontSize: '11px' } }, t('Empty fields use the global value shown in grey.')))
@@ -8419,7 +8584,7 @@ async function viewSettings() {
   const form = h('div', { class: 'form' })
   for (const f of COMMON) {
     if (f.group) {
-      form.append(h('div', { class: 'cfg-group' }, f.group))
+      form.append(h('div', { class: 'cfg-group' }, f.group, f.group === t('Identity') && profiles.held))
       continue
     }
     if (f.globalOnly && scope !== 'global') continue
@@ -8448,7 +8613,8 @@ async function viewSettings() {
     h(
       'div',
       { class: 'row cfg-save' },
-      h('span', { class: 'dim cfg-save-note' }, scope === 'global' ? t('Saves to your global git config') : t('Saves to this repository\'s .git/config')),
+      // round 9k, item 2: where it saves is said once, under the scope switch; the bar only tells that something is unsaved
+      h('span', { class: 'dim cfg-save-note', 'aria-live': 'polite' }),
       h('span', { class: 'grow' }),
       h(
         'button',
@@ -8477,12 +8643,22 @@ async function viewSettings() {
     )
   )
   root.append(form)
+  {
+    const fields = [...form.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select, textarea')]
+    const was = new Map(fields.map((x) => [x, x.value]))
+    const note = form.querySelector('.cfg-save-note')
+    const mark = () => (note.textContent = fields.some((x) => x.isConnected && x.value !== was.get(x)) ? t('Unsaved changes') : '')
+    form.addEventListener('input', mark)
+    form.addEventListener('change', mark)
+  }
 
   // remotes
   if (scope === 'local') {
-    const remotes = await (remotesP || call('remotes').catch(() => []))
-    root.append(h('div', { class: 'section-head' }, t('Remotes'), h('span', { class: 'count' }, remotes.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add remote'), addRemote))))
-    if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet. Add one with + to fetch, pull and push.')))
+    const remotes = await (remotesP || call('remotes').catch((e) => Object.assign([], { error: e })))
+    root.append(h('div', { class: 'section-head' }, t('Remotes'), !remotes.error && h('span', { class: 'count' }, remotes.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add remote'), addRemote))))
+    // round 9k, item 9: a list that could not be read is not an empty one
+    if (remotes.error) root.append(errorBox(remotes.error, () => renderView({ force: true })))
+    else if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet. Add one with + to fetch, pull and push.')))
     for (const r of remotes)
       root.append(
         h(
@@ -8523,8 +8699,11 @@ async function viewSettings() {
   if (scope === 'local') root.append(await maintenanceP)
 
   // every entry
-  root.append(h('div', { class: 'section-head' }, t('All entries'), h('span', { class: 'count' }, entries.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add entry'), () => editEntry(scope)))))
-  for (const e of entries)
+  // round 9k: a key that has its field above is not listed again here (each value once in the pane)
+  const inForm = new Set(Object.keys(inputs).map((k) => k.toLowerCase()))
+  const others = entries.filter((e) => !inForm.has(e.key.toLowerCase()))
+  root.append(h('div', { class: 'section-head' }, t('Other entries'), h('span', { class: 'count' }, others.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add entry'), () => editEntry(scope)))))
+  for (const e of others)
     root.append(
       h(
         'div',
@@ -10333,14 +10512,15 @@ async function viewReviews() {
       where,
       seg,
       // whose: For me · Mine · Everyone (the Open tab)
-      filter === 'todo' &&
+      filter === 'todo' && !noList &&
         h(
           'div',
           { class: `segmented rv-who${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
           [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
-      h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
+      // round 9k, item 9: nothing loaded: no time of an update that did not happen, no filters over a list that is not there
+      !noList && h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
       viewReloadSet('reviews', root, async () => { await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) })
     )
   )
@@ -10371,7 +10551,7 @@ async function viewReviews() {
   root.append(
     h(
       'div',
-      { class: `rv-filters${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
+      { class: `rv-filters${noList ? ' off' : ''}`, hidden: noList ? '' : null, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
       (rvSelSlot = h('span', { class: 'rv-sel-slot' })),
       h('div', { class: 'rv-search-wrap' }, icon('search', 12), liveSlot(rvSearch)),
       pickSel('repo', t('All projects'), allRepos ? repos : []),
@@ -10381,7 +10561,8 @@ async function viewReviews() {
   )
 
   // hosts that are not connected yet
-  for (const p of data.providers.filter((x) => !x.signedIn)) {
+  const httpHosts = noList ? data.providers.filter((x) => !x.signedIn && x.http) : []
+  for (const p of data.providers.filter((x) => !x.signedIn && !httpHosts.includes(x))) {
     const step = (name) => () =>
       request('reviews.setup', { host: p.host, step: name }, 30000).then(
         (r) => toast(r.ran ? t('Running in a new terminal: {command}\nFollow it there, then press Refresh.', { command: r.command }) : t('Run this in a terminal, then press Refresh:\n{command}', { command: r.command }), 'ok', 10000),
@@ -10461,7 +10642,9 @@ async function viewReviews() {
   // nothing came back because every server failed: say so, not "nothing open"
   if (allFailed)
     root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), serverProblems(data.errors, data.repoHost, retryReviews)))
-  else if (!items.length && (data.errors || []).length)
+  else if (httpHosts.length)
+    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))))
+  else if (!items.length && ((data.errors || []).length || noList))
     root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
   else if (!items.length)
     root.append(
@@ -11816,7 +11999,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const rows = []
     if (ci)
       rows.push(
-        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', null, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn sm', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
+        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', null, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
       )
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
@@ -11911,6 +12094,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
       d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
     )
+    fitMrBar(bar)
     // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
     const state = h('div', { class: 'mrd-bar-state', hidden: true, role: 'group', 'aria-label': t('Merge') })
     bar.prepend(state)
@@ -12401,7 +12585,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
               .map((j) =>
                 h(
                   'div',
-                  { class: `pipe-job s-${j.state}`, role: 'button', tabindex: 0, onClick: () => showLog(p, j, data), onKeydown: (e) => e.key === 'Enter' && showLog(p, j, data), _aim: (pressed) => !(JOB_ENDED.has(j.state) && jobLogLast.get(jobLogKey(j.id, target))) && readAhead(jobLogKey(j.id, target), () => call('jobLog', { id: j.id, project: target }), pressed) },
+                  { class: `pipe-job s-${j.state}`, role: 'button', tabindex: 0, onClick: () => showLog(p, j, data), onKeydown: (e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !e.repeat && (e.preventDefault(), showLog(p, j, data)), _aim: (pressed) => !(JOB_ENDED.has(j.state) && jobLogLast.get(jobLogKey(j.id, target))) && readAhead(jobLogKey(j.id, target), () => call('jobLog', { id: j.id, project: target }), pressed) },
                   h('span', { class: `ci ci-${j.state} pipe-dot`, title: PIPE_LABEL[j.state] || j.state }, ciIcon(j.state)),
                   h('span', { class: 'pipe-job-name' }, j.name, j.allowFailure && h('span', { class: 'dim' }, ' ' + t('(allowed to fail)'))),
                   h('span', { class: 'dim mono' }, dur(j.duration)),

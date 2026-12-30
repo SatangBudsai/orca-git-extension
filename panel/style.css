@@ -2426,7 +2426,6 @@ body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lea
 .ref-more-pop { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; max-height: 240px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
 .ref-more-pop[hidden] { display: none; }
 /* Round 5, decision 10: with commit details docked beside the list up to 1200px, Author and Commit give their width to the message (both are in the details) */
-@media (max-width: 1200px) { body:has(.sheet.dock) .col-author, body:has(.sheet.dock) .col-hash { display: none; } }
 /* empty repository: the graph bar (search, This branch / All branches, HEAD, density) has nothing to work on; the first-commit icon keeps its place */
 body.unborn .history-bar { display: none; }
 .empty .btn svg, .empty .icon-btn svg { margin-bottom: 0; color: inherit; }
@@ -2759,8 +2758,6 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
 }
 /* round 7, item 2: in a narrow graph the message is the last column to go: date first, then author and hash */
 #main { container: gmain / inline-size; }
-@container gmain (max-width: 820px) { .commit-row > .col-date, .graph-head > .col-date { display: none !important; } }
-@container gmain (max-width: 640px) { .commit-row > :is(.col-author, .col-hash), .graph-head > :is(.col-author, .col-hash) { display: none !important; } }
 .commit-row > .commit-text, .graph-head > .commit-text { min-width: 120px; }
 /* round 7, item 4: every count sits on the middle of its text line: the label's own font (tabular digits), its line height */
 .tab .badge, .section-head .count, .side-head .count, .rv-n, .tb-count, .count { font-family: inherit !important; line-height: normal !important; font-variant-numeric: tabular-nums; align-self: center; vertical-align: middle; }
@@ -2936,8 +2933,6 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 /* item 6: a wide panel (conflicts, pipeline, job log) leaves the graph 440 px at wide sizes, so its bar keeps every word (HEAD, Graph | Message); 9b: not the merge request page, which keeps round 8's list of 360 px */
 @media (min-width: 1200px) { .wide-sheet:not(.fill):not(.mr-detail), .wide-sheet.cf-sheet:not(.fill) { width: max(560px, min(800px, calc(100% - 440px))); } }
 /* item 6: beside docked details the graph keeps Author while it has room: the hash goes at 640 px, Author only at 500 */
-@container gmain (max-width: 640px) { .commit-row > .col-author, .graph-head > .col-author { display: flex !important; } }
-@container gmain (max-width: 500px) { .commit-row > .col-author, .graph-head > .col-author { display: none !important; } }
 /* item 3 (report B's touch probe): the drawer's section heads, and check boxes with their words, 40 px on touch */
 @media (max-width: 820px), (pointer: coarse) {
   .side-head { min-height: 40px; }
@@ -3393,3 +3388,75 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 @media (max-width: 360px) {
   .pl-errnav > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+/* round 9k, item 8: the fold button of a section head looks like the head itself */
+.fold-head > .fold-btn { all: unset; display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; align-self: stretch; cursor: pointer; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; }
+.fold-head > .fold-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; border-radius: var(--radius-sm); }
+/* round 9k, items 1 and 10: the commit's whole subject and message, wrapped, at every width */
+.inline-head { align-items: flex-start; }
+.inline-head > .inline-subject { white-space: normal; overflow-wrap: anywhere; min-width: 0; line-height: 1.35; padding-top: 4px; }
+.commit-detail > .cd-subject { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.commit-detail > .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* round 9k, item 3: the identity the fields hold: its badges and actions in the Identity head */
+.cfg-group:has(> .idp-held) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.idp-held { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; min-width: 0; text-transform: none; letter-spacing: normal; font-weight: 400; }
+.idp-held-acts { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex-wrap: nowrap; }
+/* round 9k, item 7: a focused segment's ring is whole, never half hidden under its chosen neighbour */
+.segmented > button:focus-visible { position: relative; z-index: 1; outline-offset: -2px !important; }
+/* round 9k, item 6: on the Stash tab the divider before the hidden Stash button goes with it (kept in place: nothing shifts) */
+body:has(.stash-view) #toolbar .tb-sep:has(+ button[data-op="stash"]) { visibility: hidden; }
+/* round 9k, item 5: Repo Overview's totals under its counts */
+.rov-totals { padding: 0 12px 4px; font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+/* round 9k, item 4: the graph's columns go by room, not by window width: Date, then Author, then Commit go only while
+   Message would have less than 320 px (fitGraphCols); on a phone the narrow rules below 520 px still apply */
+#main.gfit-date :is(.commit-row, .graph-head) > .col-date,
+#main.gfit-author :is(.commit-row, .graph-head) > .col-author,
+#main.gfit-hash :is(.commit-row, .graph-head) > .col-hash { display: none !important; }
+/* round 9k, item 11: two files of the same name: the folder that tells them apart keeps its room, the name gives way */
+.file-dir.dir-key, .cmp-dir.dir-key { flex: 0 1 auto; min-width: min(14ch, 45%); max-width: 60%; }
+:is(.item, .cmp-file-main):has(> .dir-key) > :is(.file-name, .cmp-name) { min-width: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+:is(.item):has(> .dir-key) > .dir-key + .grow, :is(.item):has(> .dir-key) > .dir-key { margin-right: auto; }
+/* round 9k, item 18: reflog rows on the phone breathe: 6 px above and below, the badge clear of the line under it */
+@media (max-width: 820px) { #main .reflog-row { padding-top: 6px !important; padding-bottom: 6px !important; row-gap: 4px !important; align-items: center; } }
+/* round 9k, item 16: making room for a menu or a dialog, toasts stand under the header, not over its pickers */
+body:has(.overlay) #toasts, body:has(.menu) #toasts, body:has(.mrd-bar) #toasts, body:has(.cfg-save) #toasts { top: calc(var(--hdr-b, 0px) + 8px); }
+/* round 9k, item 12: the bar's actions: one line each, the width of their text; one row when they fit (fitMrBar),
+   else two rows of two, else one per row; the state row (Approve, Merge) keeps its own line */
+.mrd-bar, .mr-detail .mrd-bar, .mr-detail .mrd-bar.with-state { flex-wrap: wrap !important; column-gap: 8px !important; row-gap: 8px !important; }
+.mrd-bar > .btn, .mr-detail .mrd-bar > .btn { white-space: nowrap !important; flex: 0 0 auto !important; min-width: 0 !important; width: auto; justify-content: center; text-align: center; line-height: normal; overflow: visible; }
+.mrd-bar > .grow, .mr-detail .mrd-bar > .grow:not(:empty) { flex: 1 1 auto !important; min-width: 0; }
+.mrd-bar.acts-2x2 > .grow, .mrd-bar.acts-1col > .grow { flex-basis: 100% !important; }
+.mrd-bar.acts-2x2 > .grow:empty, .mrd-bar.acts-1col > .grow:empty { display: none !important; }
+.mrd-bar.acts-2x2 > .btn { flex: 1 1 calc(50% - 4px) !important; }
+.mrd-bar.acts-1col > .btn { flex: 1 1 100% !important; }
+/* round 9k, item 13: the toolbar keeps its words in every language (fitToolbar's steps, in order) */
+body:has(#toolbar.tb-lang-up) #toolbar > .lang-pick { display: none !important; }
+body:has(#toolbar.tb-lang-up) #branchLine .lang-pick-alt { display: inline-flex !important; order: 1 !important; margin-left: auto; min-width: 40px; justify-content: center; }
+#toolbar.tb-tight { gap: 0 !important; column-gap: 0 !important; }
+#toolbar.tb-tight > .icon-btn, #toolbar.tb-tight > button { padding-left: 2px !important; padding-right: 2px !important; }
+#toolbar.tb-tight > .tb-sep { margin-left: 1px !important; margin-right: 1px !important; }
+#toolbar.tb-stack :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) { display: inline-grid !important; grid-template-columns: auto auto; grid-template-rows: auto auto; justify-items: center; align-content: center; column-gap: 2px; row-gap: 0; }
+#toolbar.tb-stack :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > :is(svg, span[style]:has(> svg)) { display: inline-flex !important; grid-column: 1 / span 2; grid-row: 1; width: 14px; height: 14px; }
+#toolbar.tb-stack :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > .tb-label { display: inline !important; grid-row: 2; font-size: 11px !important; line-height: 13px; }
+#toolbar.tb-stack :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > .tb-count { grid-row: 2; font-size: 11px; line-height: 13px; }
+#toolbar.tb-stack :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]):not(:has(> .tb-count)) > .tb-label { grid-column: 1 / span 2; }
+#tabs.tabs-alt .tab-br.br-stash { display: none !important; }
+#tabs.tabs-alt .tab-br.br-worktrees { display: block !important; flex-basis: 100%; height: 0; }
+#branchLine .tb-cmds-alt { display: none !important; }
+body:has(#toolbar.tb-cmd-up) #toolbar > .tb-cmds { display: none !important; }
+body:has(#toolbar.tb-cmd-up) #branchLine .tb-cmds-alt { display: inline-flex !important; min-width: 40px; justify-content: center; margin-left: auto; }
+/* round 9k, item 14: one size per kind of button, as tokens:
+   action rows of a page, pane or dialog 30 px / 13 px; buttons in a list row or a card's own line 24 px / 12 px;
+   primary 12 px side padding everywhere (the MR bar too), the others 8 px; one icon-button radius; one look for counts;
+   pipeline job cards the same height with and without their retry button. Touch screens keep their 40 px targets. */
+:root { --btn-h: 30px; --btn-fs: 13px; --btn-row-h: 24px; --btn-row-fs: 12px; --btn-pad: 8px; --btn-pad-primary: 12px; --icon-btn-radius: var(--radius-sm); }
+.btn { padding-left: var(--btn-pad) !important; padding-right: var(--btn-pad) !important; }
+.btn.primary { padding-left: var(--btn-pad-primary) !important; padding-right: var(--btn-pad-primary) !important; }
+.icon-btn, .history-bar .density-btn { border-radius: var(--icon-btn-radius) !important; }
+.tab .badge, .count { font-size: 11px !important; font-weight: 500 !important; border-radius: var(--radius-full) !important; }
+.pipe-job { box-sizing: border-box; height: 36px; }
+.pipe-job > .icon-btn { width: 24px; height: 22px !important; min-height: 0 !important; margin: -4px 0; }
+@media (max-width: 820px), (hover: none) {
+  .pipe-job { height: 44px; }
+  .pipe-job > .icon-btn { width: 40px; height: 40px !important; margin: -8px -6px -8px 0; }
+}
+.btn.ai-gen { font-weight: 500; }

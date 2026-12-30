@@ -3561,7 +3561,7 @@ try {
     await oneLookup(async () => {
       await clickNow('.commit-box [title="More commit options"]')
       await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((e) => e.textContent.trim() === 'Commit & push'); return b ? (b.click(), true) : false }), 'Commit & push in the menu')
-      await confirmPress('Stage all & commit').catch(() => {})
+      await confirmPress('Commit all').catch(() => {})
     }, 'Commit & push')
   })
   await step('row: plain polls do not ask again', async () => {

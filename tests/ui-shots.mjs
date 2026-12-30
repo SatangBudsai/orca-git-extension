@@ -8,7 +8,7 @@ import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
-import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook } from './ui-r9c.mjs'
+import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -122,6 +122,8 @@ try {
   // the checked-out branch: search filters, with changes still being made
   g('switch', '-q', 'feature/search-filters')
   if (process.env.LONG_BRANCH) g('switch', '-qc', 'feature/JIRA-12345-' + 'make-the-checkout-page-remember-the-chosen-shipping-option-'.repeat(2).slice(0, 81))
+  // round 9k, item 10: a commit whose title is far too long for one line (and a body), to read in full on a phone
+  if (process.env.LONG_TITLE) { write('src/search/long.ts', 'export const long = 1\n'); commit('feat(search): ' + 'keep every chosen filter, the sort order and the page in the address so that a shared link opens exactly the same results '.repeat(2).slice(0, 276) + '\n\nThe body says why, in a few lines that also must be readable on a phone.', 1, 1800) }
   if (process.env.MANY_REFS) for (let i = 1; i <= 13; i++) g('branch', 'release/2026-' + String(i).padStart(2, '0'))
   // round 6, item 23: the big state (a 120-character branch, 60 branches, 120 changed files, a very long path)
   const STATE = process.env.STATE || ''
@@ -360,12 +362,14 @@ try {
     try {
       const name = path.basename(o.path || 'shot')
       if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await page.waitForTimeout(1500)
-      for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis], ['R9j', r9jLook]]) {
+      for (const [tag, fn] of [['R9i-2', r9iBare], ['R9i-1', r9iGraph], ['R9i-4', r9iAxis], ['R9j', r9jLook], ['R9k', r9kLook]]) {
         const got = await page.evaluate(fn)
         for (const g of got) { const m = `${tag} ${name}: ${g}`; if (!shotSeen.has(m)) { shotSeen.add(m); checkFails.push(m); console.log('CHECK FAIL', m) } }
         if (!got.length && process.env.R9I_OK) console.log('CHECK ok', tag, name)
       }
     } catch {}
+    // the checks above may scroll the list (which shows the date hint for a moment): the picture waits until it rests
+    if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await page.waitForTimeout(1500)
     return shotRaw(o)
   }
   page.on('pageerror', (e) => pageErrors.push(String(e.message)) && console.log('PAGEERROR', String(e.message).slice(0, 300), String(e.stack || '').split('\n').slice(1, 5).join(' / ').slice(0, 500)))
@@ -707,7 +711,7 @@ try {
       say('R7-drawing', 'drawn wrong', f7.drawing)
       say('R7-count', 'count off its text line', f7.count)
       say('R7-msg', 'no message column', f7.msg)
-      if (VW === 390 && VH === 844 && first7) for (const [k, y] of Object.entries(first7)) if (y > 420 && /MR \/ PR list|Pipelines list|Repo Overview/.test(view)) fail(`R7-first ${sizeTag} · ${view}: the first ${k} row starts at ${y} px (want 420 or less)`)
+      if (VW === 390 && VH === 844 && first7) for (const [k, y] of Object.entries(first7)) if (y > (/Repo Overview/.test(view) ? 445 : 420) && /MR \/ PR list|Pipelines list|Repo Overview/.test(view)) // round 9k, item 5: the totals line under the counts takes 20 px fail(`R7-first ${sizeTag} · ${view}: the first ${k} row starts at ${y} px (want 420 or less)`)
       if (c.length && process.env.LOCALE !== 'qps') fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
       { stopNo = (stopNo || 0) + 1; await page.screenshot({ path: path.join(OUT, `stop-${String(stopNo).padStart(2, '0')}-${view.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.png`) }) } // round 9j: every stop can be looked at
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
@@ -967,7 +971,7 @@ try {
     execFileSync('git', ['-C', repo, 'add', 'src/search/sort.ts'])
     await page.evaluate(() => [...document.querySelectorAll('.commit-box button')].find((b) => /^Commit/.test(b.textContent.trim()))?.click())
     await sleep(2500)
-    const asked = await page.evaluate(() => [...document.querySelectorAll('.overlay, .dialog')].some((d) => /Nothing staged|Stage all/.test(d.textContent)))
+    const asked = await page.evaluate(() => [...document.querySelectorAll('.overlay, .dialog')].some((d) => /Nothing staged|Stage all|Commit all \d/.test(d.textContent)))
     await page.keyboard.press('Escape')
     const after = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim()
     const files = after !== before ? execFileSync('git', ['-C', repo, 'show', '--name-only', '--format=', 'HEAD']).toString().trim().split('\n') : []
@@ -1514,7 +1518,7 @@ try {
       await key('Tab')
       await tabTo(isBtn('/^Commit/'), 'Commit', 200)
       await key('Enter'); await settleK()
-      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Stage all & commit/'), 'Stage all & commit', 20); await key('Enter'); await settleK() }
+      if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^Commit all$/'), 'Commit all', 20); await key('Enter'); await settleK() }
       if (!/kb: all/.test(T('log', '-1', '--format=%s'))) lost.push('commit all and push: no commit')
       await page.evaluate(() => document.querySelector('#toolbar button')?.focus())
       await tabTo(isBtn('/^Push/'), 'Push', 200)
@@ -2592,6 +2596,88 @@ try {
     await page.screenshot({ path: path.join(OUT, `r9j-focus-${VW}.png`) })
     if (bad.length) (checkFails.push(`R9j-15 ${VW}x${VH}: ${bad.slice(0, 8).join('; ')}`), console.log('CHECK FAIL R9j-15', VW, bad.slice(0, 8).join('; ')))
     else console.log(`CHECK ok R9j-15 ${VW}x${VH} after each mouse click and key the focus stays in the region used, no stray ring`)
+  }
+  if (want('r9k')) {
+    // Round 9k: the checks that need clicks and keys. Every picture also runs r9kLook.
+    const bad = []
+    const say = (m) => (bad.push(m), console.log('CHECK FAIL', m))
+    const tabEl = (k) => page.evaluateHandle((k) => document.querySelector(`#tabs .tab[data-tab="${k}"]`) || [...document.querySelectorAll('#tabs .tab')].find((x) => x.dataset.id === k), k)
+    const goTab = async (label) => { await clickText('#tabs .tab', label); await sleep(900) }
+    // 1, 10, 4, 17: open a commit with the mouse (the long one with LONG_TITLE)
+    await goTab('Graph')
+    await until(() => page.$$eval('#main .commit-row', (r) => r.length > 3), 'graph rows')
+    const row = await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row')].find((x) => /keep every chosen filter/.test(x.textContent)) || [...document.querySelectorAll('#main .commit-row')].find((x) => !x.querySelector('.ref')); r.scrollIntoView({ block: 'center' }); const b = r.getBoundingClientRect(); return { x: b.left + Math.min(b.width / 2, 200), y: b.top + b.height / 2 } })
+    await page.mouse.click(row.x, row.y)
+    await sleep(1500)
+    await page.screenshot({ path: path.join(OUT, `r9k-commit-${VW}.png`) })
+    const det = await page.evaluate(() => { const d = [...document.querySelectorAll('.commit-inline, .sheet.dock, .sheet')].find((e) => e.getClientRects().length); if (!d) return null; const r = d.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight } })
+    if (!det) say(`R9k-17 ${VW}x${VH}: no details opened`)
+    else if (det.top > det.h - 40 || det.bottom < 40) say(`R9k-17 ${VW}x${VH}: the details start at ${Math.round(det.top)} px, out of sight (window ${det.h} px)`)
+    else console.log(`CHECK ok R9k-17 ${VW}x${VH} the details start in sight (${Math.round(det.top)} px)`)
+    if (process.env.LONG_TITLE) {
+      const whole = await page.evaluate(() => { const want = [...document.querySelectorAll('#main .commit-row')].map((x) => x.querySelector('.commit-subject, .subject')?.title || '').find((t) => /keep every chosen filter/.test(t)) || ''; const d = [...document.querySelectorAll('.commit-inline, .sheet.dock, .sheet')].find((e) => e.getClientRects().length); if (!d) return 'none'; const els = [...d.querySelectorAll('*')].filter((e) => e.childNodes.length && [...e.childNodes].every((n) => n.nodeType === 3) && /keep every chosen filter/.test(e.textContent)); const ok = els.some((e) => e.textContent.trim().length >= 250 && e.scrollWidth <= e.clientWidth + 1 && e.getClientRects().length); return ok ? '' : els.map((e) => e.textContent.trim().length + ':' + e.scrollWidth + '/' + e.clientWidth).join(' ') || 'not shown' })
+      if (whole) say(`R9k-10 ${VW}x${VH}: the long subject cannot be read in full in the details (${whole})`)
+      else console.log(`CHECK ok R9k-10 ${VW}x${VH} the whole subject shows, wrapped`)
+    }
+    for (let i = 0; i < 3 && (await page.$('.sheet, .commit-inline')); i++) { await page.keyboard.press('Escape'); await sleep(300) }
+    // 8: Enter and Space on every button of every view do what a click does: no container swallows them
+    const keySweep = async (view) => page.evaluate((view) => {
+      const out = []
+      const btns = [...document.querySelectorAll('#main button, .sheet button')].filter((b) => !b.disabled && b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').slice(0, 80)
+      for (const b of btns) for (const key of ['Enter', ' ']) {
+        let atTarget = null
+        const own = (e) => { atTarget = e.defaultPrevented }
+        const last = (e) => { if (e.target === b && e.defaultPrevented && !atTarget) out.push(`${view}: "${(b.getAttribute('aria-label') || b.title || b.textContent).trim().slice(0, 30)}" (${key === ' ' ? 'Space' : key})`); e.stopImmediatePropagation() }
+        b.addEventListener('keydown', own)
+        addEventListener('keydown', last, { once: true })
+        const realClick = b.click
+        b.click = () => {} // only the key's way is under test: nothing runs
+        try { b.dispatchEvent(new KeyboardEvent('keydown', { key, code: key === ' ' ? 'Space' : 'Enter', bubbles: true, cancelable: true })) } finally { b.click = realClick; b.removeEventListener('keydown', own); removeEventListener('keydown', last) }
+      }
+      return [...new Set(out)]
+    }, view)
+    for (const [label, view] of [['Commit', 'Commit'], ['Graph', 'Graph'], ['MR / PR', 'MR list'], ['Pipelines', 'Pipelines'], ['Stash', 'Stash'], ['Worktrees', 'Worktrees'], ['Reflog', 'Reflog'], ['Settings', 'Settings'], ['Repo Overview', 'Repo Overview']]) {
+      await goTab(label)
+      const got = await keySweep(view)
+      for (const g of got) say(`R9k-8 ${VW}x${VH} Enter/Space swallowed: ${g}`)
+    }
+    if (!bad.some((m) => m.startsWith('R9k-8'))) console.log(`CHECK ok R9k-8 ${VW}x${VH} Enter and Space reach every button of every view`)
+    // 15: with nothing staged the question matches the button ("Commit all")
+    await goTab('Commit')
+    await page.evaluate(() => { const ta = document.querySelector('#main textarea'); ta.value = 'chore: try'; ta.dispatchEvent(new Event('input', { bubbles: true })) })
+    await sleep(300)
+    const btnText = await page.evaluate(() => { const b = [...document.querySelectorAll('#main button')].find((x) => /^Commit all/.test(x.textContent.trim())); if (b) b.click(); return b ? b.textContent.trim() : '' })
+    if (btnText) {
+      await until(() => page.$('.overlay .dialog').then(Boolean), 'commit question').catch(() => {})
+      await sleep(300)
+      const q = await page.evaluate(() => document.querySelector('.overlay .dialog')?.innerText || '')
+      if (!/Commit all/.test(q.split('\n')[0] || '')) say(`R9k-15 ${VW}x${VH}: the button says "${btnText}" but the question says "${(q.split('\n')[0] || '').trim()}"`)
+      else console.log(`CHECK ok R9k-15 ${VW}x${VH} the question says "${q.split('\n')[0].trim()}"`)
+      await page.keyboard.press('Escape'); await sleep(300)
+    } else console.log('R9K note: no Commit all button')
+    // 2, 7: Settings: "Unsaved changes" only while something is unsaved; a focused segment's ring is whole
+    await goTab('Settings')
+    await until(() => page.$('.cfg-save').then(Boolean), 'settings')
+    const note0 = await page.evaluate(() => document.querySelector('.cfg-save')?.innerText.replace(/Save/g, '').trim())
+    await page.evaluate(() => { const i = document.querySelector('.form .cfg-field input'); i.value += ' x'; i.dispatchEvent(new Event('input', { bubbles: true })) })
+    await sleep(200)
+    const note1 = await page.evaluate(() => document.querySelector('.cfg-save')?.innerText.replace(/Save/g, '').trim())
+    if (note0) say(`R9k-2 ${VW}x${VH}: the save bar says "${note0}" with nothing unsaved`)
+    if (!/Unsaved changes/.test(note1)) say(`R9k-2 ${VW}x${VH}: the save bar does not say "Unsaved changes" after an edit ("${note1}")`)
+    if (!note0 && /Unsaved changes/.test(note1)) console.log(`CHECK ok R9k-2 ${VW}x${VH} the save bar speaks only while something is unsaved`)
+    await page.evaluate(() => { const i = document.querySelector('.form .cfg-field input'); i.value = i.value.replace(/ x$/, ''); i.dispatchEvent(new Event('input', { bubbles: true })) })
+    await page.evaluate(() => document.querySelector('.cfg-scope .segmented > button')?.focus())
+    await page.keyboard.press('Tab')
+    const ring = await page.evaluate(() => { const a = document.activeElement; if (!a?.closest('.segmented')) return 'none'; const cs = getComputedStyle(a); return parseFloat(cs.outlineOffset) <= 0 || (cs.zIndex !== 'auto' && +cs.zIndex > 0) ? '' : `offset ${cs.outlineOffset}, z ${cs.zIndex}` })
+    if (ring && ring !== 'none') say(`R9k-7 ${VW}x${VH}: the focused segment's ring can hide under its neighbour (${ring})`)
+    else console.log(`CHECK ok R9k-7 ${VW}x${VH} a focused segment's ring is whole (${ring || 'ok'})`)
+    // 3: no action lost: Use for this repository, edit, delete and new stay one click away in the Global scope
+    const acts = await page.evaluate(() => ({ use: [...document.querySelectorAll('button')].some((b) => b.getClientRects().length && /Use for this repository/.test(b.textContent)), edit: !!document.querySelector('[title="Edit profile"], [aria-label="Edit profile"]'), del: !!document.querySelector('[title^="Delete profile"], [aria-label^="Delete profile"]'), add: !!document.querySelector('[title="New profile"], [aria-label="New profile"]') }))
+    const lost = Object.entries(acts).filter(([, v]) => !v).map(([k]) => k)
+    if (lost.length) say(`R9k-3 ${VW}x${VH}: identity actions not one click away: ${lost.join(', ')}`)
+    else console.log(`CHECK ok R9k-3 ${VW}x${VH} every identity action is there`)
+    await page.screenshot({ path: path.join(OUT, `r9k-settings-${VW}.png`) })
+    checkFails.push(...bad)
   }
   if (want('r9igraph')) {
     // round 9i, item 1: the graph drawn in the two places that draw it (the Graph tab, a branch's history); every picture

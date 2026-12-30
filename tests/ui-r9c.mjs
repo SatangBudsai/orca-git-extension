@@ -194,6 +194,8 @@ export function r9gTwice() {
   const ALLOW = new Map([
     // Settings: the segment names the scope being edited, the pill marks the profile written to the global config
     ['Global', 'scope segment and the profile pill mean two things'],
+    // round 9k, item 1: the details pane's head names what it shows; the Commit row holds the hash
+    ['Commit', 'the pane head and the row label of the hash'],
   ])
   const SKIP = '.mrd-bar-state, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
@@ -350,10 +352,15 @@ export function r9jLook() {
     const foot = [...dlg.querySelectorAll(':scope > .buttons, .buttons:last-child')].filter(vis).at(-1)
     if (foot) { const fb = R(foot).bottom; const dr = R(dlg); for (const e of dlg.querySelectorAll('input, textarea, label, .field')) { if (!vis(e) || foot.contains(e)) continue; const r = R(e); const seen = document.elementFromPoint(r.left + Math.min(r.width / 2, 8), Math.min(r.top + 4, innerHeight - 1)); if (r.top >= fb - 1 && r.top < Math.min(dr.bottom, innerHeight) && seen && (seen === e || e.contains(seen))) { out.push('R9j-4 a field shows below the footer'); break } } }
   }
-  // 5: the MR page's actions on a narrow phone: one row of four, 40 px targets
-  if (W <= 460) for (const bar of [...document.querySelectorAll('.mr-detail .mrd-bar')].filter(vis)) {
+  // 5 (round 9k, item 12 replaces 9j's one row of four): every action of the MR bar keeps its label on one line inside
+  // its button; one row when they fit, otherwise rows of two (never three and one); 40 px targets on a phone
+  for (const bar of [...document.querySelectorAll('.mr-detail .mrd-bar')].filter(vis)) {
     const btns = [...bar.querySelectorAll(':scope > .btn')].filter(vis)
-    if (btns.length >= 3) { const rows = btns.map(R).sort((x, y) => x.top - y.top), tops = new Set(); let lastBottom = -1; for (const r of rows) { if (r.top >= lastBottom - 1) tops.add(r.top); lastBottom = Math.max(lastBottom, r.bottom) } if (tops.size > 1) out.push(`R9j-5 the ${btns.length} actions take ${tops.size} rows`); for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break } }
+    for (const b of btns) { const lh = parseFloat(getComputedStyle(b).lineHeight) || 16; if (b.scrollWidth > b.clientWidth + 1 || b.getClientRects().length > 1 || [...b.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() && (() => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects().length > 1 })())) { out.push(`R9j-5 "${b.textContent.trim()}" breaks or runs out of its button`); break } }
+    const rows = new Map(); for (const b of btns) { const k = Math.round(R(b).top); rows.set(k, (rows.get(k) || 0) + 1) }
+    const sizes = [...rows.values()]
+    if (sizes.length > 1 && sizes.some((n) => n !== 2) && !sizes.every((n) => n === 1)) out.push(`R9j-5 the ${btns.length} actions stand in rows of ${sizes.join('+')}`)
+    if (W <= 460) for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break }
   }
   // 7: no date hint at rest
   const df = document.querySelector('.date-float.on'); if (df && vis(df)) out.push(`R9j-7 the date hint "${df.textContent}" shows at rest`)
@@ -390,4 +397,106 @@ export function r9jLook() {
   // 14: an identity card has four borders, its inner line as wide as the card
   for (const c of [...document.querySelectorAll('.idp')].filter(vis)) { const cs = getComputedStyle(c); const sides = ['Top', 'Right', 'Bottom', 'Left'].filter((s) => parseFloat(cs[`border${s}Width`]) > 0 && cs[`border${s}Style`] !== 'none'); if (sides.length < 4) out.push(`R9j-14 identity card borders: ${sides.join(', ')}`); const ac = c.querySelector('.idp-actions'); if (ac && vis(ac)) { const d = R(c).width - 2 - R(ac).width; if (Math.abs(d) > 1.5) out.push(`R9j-14 the inner line ${Math.round(R(ac).width)} px in a ${Math.round(R(c).width)} px card`) } }
   return [...new Set(out)].slice(0, 12)
+}
+
+// Round 9k: checks on every picture. Each one reads only what was on screen before the round (no new classes), so it
+// fails on bb088fd where the fault was there.
+export function r9kLook() {
+  const out = []
+  const W = innerWidth, H = innerHeight
+  const R = (e) => e.getBoundingClientRect()
+  const vis = (e) => { if (!e) return false; const r = R(e); if (!(r.width > 0 && r.height > 0)) return false; for (let x = e; x && x !== document.body; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false } return true }
+  const touch = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
+  // 1: a commit's details name its hash once (in the Commit row), not again in the head
+  for (const hd of [...document.querySelectorAll('.sheet.dock .sheet-title, .commit-inline .inline-head')].filter(vis))
+    if (/\b[0-9a-f]{7}\b/.test(hd.textContent)) out.push(`R9k-1 the details head repeats the hash: "${hd.textContent.trim().slice(0, 40)}"`)
+  // 10: the whole subject can be read in the details (no cut with …, at every width)
+  for (const s of [...document.querySelectorAll('.commit-inline .inline-head strong, .sheet.dock .commit-detail > div:first-child')].filter(vis))
+    if (s.scrollWidth > s.clientWidth + 1 && getComputedStyle(s).textOverflow === 'ellipsis') out.push(`R9k-10 the subject is cut: "${s.textContent.slice(0, 30)}…"`)
+  // 2: Settings says where it saves once (under the scope switch), the save bar has no second sentence about it
+  for (const n of [...document.querySelectorAll('.cfg-save')].filter(vis)) { const tx = n.textContent; if (/global git config|\.git\/config|configuración global|\.gitconfig/i.test(tx)) out.push('R9k-2 the save bar repeats where it saves') }
+  // 3: the identity the fields hold is not a card too
+  const fields = [...document.querySelectorAll('.form .cfg-field input')].filter(vis).map((i) => i.value.trim()).filter(Boolean)
+  for (const card of [...document.querySelectorAll('.idp')].filter(vis)) {
+    const tx = card.textContent
+    const name = fields[0], mail = fields.find((v) => v.includes('@'))
+    if (name && mail && tx.includes(name) && tx.includes(mail)) out.push(`R9k-3 the card "${name}" repeats the Identity fields`)
+  }
+  // 4: with details docked the graph keeps Commit while Message keeps 320 px (by room, not by window width)
+  const gh = document.querySelector('#main .graph-head')
+  if (gh && vis(gh) && document.querySelector('.sheet.dock') && W > 820) {
+    const msg = gh.querySelector('.commit-text'), hash = gh.querySelector('.col-hash'), auth = gh.querySelector('.col-author')
+    const hw = 64
+    if (msg && hash && !vis(hash) && R(msg).width - hw >= 320) out.push(`R9k-4 Commit column hidden with ${Math.round(R(msg).width)} px for Message`)
+    if (msg && ((hash && vis(hash)) || (auth && vis(auth))) && R(msg).width < 319) out.push(`R9k-4 Message only ${Math.round(R(msg).width)} px`)
+  }
+  // 5: Repo Overview's totals (files changed, commits to pull and push, branches) are on screen
+  const rovCounts = document.querySelector('.rov-counts')
+  if (rovCounts && vis(rovCounts)) {
+    const txt = document.getElementById('main').innerText
+    const tot = [...document.querySelectorAll('.rov-totals')].find(vis)
+    if (!/\d+ files? changed/.test(txt) && !tot) out.push('R9k-5 Repo Overview shows no totals line')
+    if (tot && /(^|\D)0 /.test(tot.textContent)) out.push(`R9k-5 a zero in the totals: "${tot.textContent}"`)
+  }
+  // 6: no lone divider in the toolbar: each visible divider stands between two visible buttons
+  const tb = document.getElementById('toolbar')
+  if (tb && vis(tb)) {
+    const kids = [...tb.children].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== 'none')
+    kids.forEach((e, i) => { if (!e.matches('.tb-sep') || getComputedStyle(e).visibility === 'hidden') return; const prev = kids[i - 1], next = kids[i + 1]; if (!prev || !next || getComputedStyle(prev).visibility === 'hidden' || getComputedStyle(next).visibility === 'hidden' || next.matches('.tb-sep')) out.push('R9k-6 a lone divider stands in the toolbar') })
+    // 13: Fetch, Pull, Push and Stash keep their words, inside the screen, and the toolbar does not run past it
+    for (const b of [...tb.querySelectorAll('[data-op=fetch], [data-op=pull], [data-op=push], [data-op=stash]')]) {
+      if (getComputedStyle(b).visibility === 'hidden' || !b.getClientRects().length) continue
+      const l = b.querySelector('.tb-label')
+      if (!l || !vis(l) || !l.textContent.trim()) out.push(`R9k-13 "${b.dataset.op}" shows no word`)
+      else if (R(l).right > W + 0.5 || R(l).left < -0.5) out.push(`R9k-13 the word of "${b.dataset.op}" is outside the screen`)
+    }
+    if (tb.scrollWidth > tb.clientWidth + 1) out.push(`R9k-13 the toolbar runs past its width (${tb.scrollWidth} > ${tb.clientWidth})`)
+  }
+  // 9: a list that could not be loaded never says it is empty
+  const empties = [...document.querySelectorAll('#main .empty, .sheet .empty')].filter(vis).map((e) => e.textContent)
+  const problem = [...document.querySelectorAll('#main .http-notice, #main .setup-problem, #main [role=alert]')].some(vis)
+  if (problem && empties.some((x) => /^.{0,4}(No open merge requests|No merge requests|No stashes|No worktrees|No pipelines)/.test(x.trim()))) out.push('R9k-9 a list that could not be loaded says it is empty')
+  if (problem && empties.length && [...document.querySelectorAll('#main .rv-updated')].some(vis) && empties.some((x) => /Could not load|No open/.test(x))) out.push('R9k-9 "Updated" shown over a list that was not loaded')
+  // 11: two rows of the same file name in one list never look the same
+  for (const list of [...document.querySelectorAll('#main .view, .sheet-body, .if-scroll')].filter(vis)) {
+    const seen = new Map()
+    for (const row of [...list.querySelectorAll('.item')].filter(vis).slice(0, 80)) {
+      const name = row.querySelector('.file-name')?.textContent.trim(); if (!name) continue
+      const look = row.innerText.replace(/\s+/g, ' ').trim()
+      const k = name + '|' + look
+      if (seen.has(k) && seen.get(k) !== row.getAttribute('data-path')) { out.push(`R9k-11 two "${name}" rows look the same`); break }
+      seen.set(k, row.getAttribute('data-path'))
+    }
+  }
+  // 14: one size per kind of button (desktop; touch keeps 40 px targets)
+  if (W > 820 && matchMedia('(hover: hover)').matches) {
+    const px = (e, p) => parseFloat(getComputedStyle(e)[p])
+    for (const b of [...document.querySelectorAll('.actions-wrap > .btn, .mrd-bar > .btn, .mrd-bar-state .btn, .mrw .btn, .cfg-save .btn, .overlay .buttons .btn')].filter(vis)) {
+      if (b.closest('.item, .rov-row, .review-row, .cf-file, .pipe-row, .idp')) continue
+      if (Math.abs(R(b).height - 30) > 1 || px(b, 'fontSize') !== 13) { out.push(`R9k-14 action "${b.textContent.trim().slice(0, 20)}" is ${Math.round(R(b).height)} px / ${px(b, 'fontSize')} px (want 30 / 13)`); break }
+    }
+    for (const b of [...document.querySelectorAll('.btn')].filter(vis)) {
+      const want = b.matches('.primary') ? 12 : 8
+      if (Math.abs(px(b, 'paddingLeft') - want) > 0.5) { out.push(`R9k-14 "${b.textContent.trim().slice(0, 20)}" has ${px(b, 'paddingLeft')} px side padding (want ${want})`); break }
+    }
+    const radii = new Set([...document.querySelectorAll('.icon-btn, .density-btn')].filter(vis).map((e) => getComputedStyle(e).borderTopLeftRadius))
+    if (radii.size > 1) out.push(`R9k-14 icon buttons with ${radii.size} radii (${[...radii].join(', ')})`)
+    const looks = new Set([...document.querySelectorAll('.tab .badge, .side-head .count, .section-head .count')].filter(vis).map((e) => { const cs = getComputedStyle(e); return cs.fontSize + '/' + cs.fontWeight + '/' + cs.borderTopLeftRadius }))
+    if (looks.size > 1) out.push(`R9k-14 counts in ${looks.size} looks (${[...looks].join(' · ')})`)
+  }
+  for (const stage of [...document.querySelectorAll('.pipe-stage, .pipe-stages > *')].filter(vis)) {
+    const hs = new Set([...stage.querySelectorAll('.pipe-job')].filter(vis).map((j) => Math.round(R(j).height)))
+    if (hs.size > 1) { out.push(`R9k-14 job cards of ${[...hs].join(' and ')} px in one pipeline`); break }
+  }
+  const allJobs = new Set([...document.querySelectorAll('.pipe-job')].filter(vis).map((j) => Math.round(R(j).height)))
+  if (allJobs.size > 1 && !out.some((x) => x.includes('job cards'))) out.push(`R9k-14 job cards of ${[...allJobs].join(' and ')} px`)
+  // 16: a toast never lies over the repository or branch picker
+  const pickers = [...document.querySelectorAll('#repoBtn, header .branch-chip')].filter(vis).map(R)
+  for (const ts of [...document.querySelectorAll('#toasts > .toast')].filter(vis)) if (pickers.some((p) => touch(p, R(ts)))) out.push(`R9k-16 a toast covers the repository or branch picker`)
+  // 18: reflog rows on the phone: 6 px above and below, nothing touching the line under the row
+  if (W <= 820) for (const row of [...document.querySelectorAll('#main .item:has(> .rk)')].filter(vis).slice(0, 8)) {
+    const rr = R(row), bottom = Math.max(...[...row.children].filter(vis).map((c) => R(c).bottom)), top = Math.min(...[...row.children].filter(vis).map((c) => R(c).top))
+    if (rr.bottom - bottom < 5.5 || top - rr.top < 5.5) { out.push(`R9k-18 reflog row content ${Math.round(top - rr.top)} px from its top, ${Math.round(rr.bottom - bottom)} px from its bottom (want 6)`); break }
+  }
+  return out
 }
