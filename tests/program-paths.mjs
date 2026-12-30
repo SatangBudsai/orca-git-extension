@@ -5,6 +5,7 @@
 // (stand-in) Codex is not on PATH at all but where its installer puts it (npm's folder on Windows,
 // in a path with spaces and "&"; ~/.local/bin elsewhere): it must be found, offered in the picker,
 // answer, and be named by its full path in the conflict terminal. Then the PATH helpers themselves.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -121,7 +122,7 @@ const runs = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n'
 
 try {
   const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-  mod.default(orca)
+  frozenActivate(mod)(orca)
 
   // git in the repository, the agent in an empty folder of its own
   const s = await said(handlers['ai.settings']({}))

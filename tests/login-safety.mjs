@@ -6,6 +6,7 @@
 //    and stays visible to git status, and the tab opens from .git-control/ instead.
 // 4. A login inside an address is hidden in the command list, in error messages and in tab file names.
 // Fake servers on 127.0.0.1 only, a fake Orca, a test-only credential helper; no real server or login.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -81,7 +82,7 @@ const orca = {
 }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 const hosts = await import(pathToFileURL(path.resolve(ROOT, '../worker/hosts.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 const op = (o, repo, args = {}) => handlers.git({ op: o, repo, args })
 const reset = () => ((seenA.length = 0), (seenB.length = 0))
 

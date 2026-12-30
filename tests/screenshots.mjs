@@ -2,6 +2,7 @@
 // ("acme-web") with a fake GitLab API. No real account, host or repository is ever used.
 //   node screenshots.mjs <plugin folder> <output folder>
 // Writes 1440×900 PNGs (16:10) for orca-plugin.json "screenshots" and the README.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -272,7 +273,8 @@ try {
   // ---------- worker + browser ----------
   process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
   process.env.FAKE_ORCA_HOSTS = '[]'
-  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   activate({

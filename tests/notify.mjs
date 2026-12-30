@@ -4,6 +4,7 @@
 // me notify once; someone else's new MR does not. With "all" it does. A search that leaves MRs out for a
 // while (as a rate-limited one does) does not make them notify again when they are back. With "off",
 // nothing notifies. No request is made for notifications beyond the poll.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -88,7 +89,7 @@ const orca = makeOrca(notes, bar)
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} notify ${n}${!c && x ? ' :: ' + x : ''}`))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -149,11 +150,26 @@ try {
   db[7] = mr(7, 'eve', { reviewers: [{ username: 'me' }] })
   const notes2 = []
   const bar2 = []
-  mod.default(makeOrca(notes2, bar2))
+  frozenActivate(mod)(makeOrca(notes2, bar2))
   await soon(() => notes2.length > 0)
   await sleep(1500)
   ok(notes2.some((n) => n.title === 'Review requested' && /!7/.test(n.body)), 'after a restart, one asked of me meanwhile notifies on the first poll', JSON.stringify(notes2))
   ok(!notes2.some((n) => /!4\b|!6\b/.test(n.body)), 'after a restart, the ones seen before do not notify again', JSON.stringify(notes2))
+
+  // a restart after a night (the saved list is more than 10 minutes old): a review asked of me still notifies, but
+  // "merged" and a finished pipeline from last night are not news
+  await sleep(1500)
+  const saved = JSON.parse(store.get('reviews.known.v1'))
+  store.set('reviews.known.v1', JSON.stringify({ ...saved, at: Date.now() - 11 * 60_000 }))
+  db[8] = mr(8, 'fay', { reviewers: [{ username: 'me' }] })
+  db[1].state = 'merged'
+  db[1].merged_at = new Date().toISOString()
+  const notes3 = []
+  frozenActivate(mod)(makeOrca(notes3, []))
+  await soon(() => notes3.length > 0)
+  await sleep(1500)
+  ok(notes3.some((n) => n.title === 'Review requested' && /!8/.test(n.body)), 'after a night, one asked of me notifies', JSON.stringify(notes3))
+  ok(!notes3.some((n) => n.title === 'Merged'), 'after a night, "Merged" from then does not', JSON.stringify(notes3))
 } catch (e) {
   fails++
   console.log('CRASH', e.stack)

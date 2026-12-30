@@ -8,6 +8,7 @@
 // tags:    the background Repo Overview poll reads no tags; the Overview page does.
 // cli:     with no paired server, `orca environment list` is asked about every ten minutes, not every minute, and
 //          again after a workspace event; `winget --version` once (Windows). Time is moved on by a fake clock.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import cp from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import fs from 'node:fs'
@@ -19,7 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const part = process.argv[2]
 if (!part) {
   let failed = 0
-  for (const p of ['remotes', 'start', 'tags', 'cli']) {
+  for (const p of ['names', 'remotes', 'start', 'tags', 'cli', 'winget-no']) {
     const r = cp.spawnSync(process.execPath, [fileURLToPath(import.meta.url), p], { stdio: 'inherit', env: process.env })
     if (r.status !== 0) failed++
   }
@@ -35,7 +36,7 @@ fs.writeFileSync(gcfg, `[user]\n\tname = T\n\temail = t@e\n[init]\n\tdefaultBran
 const fakeBin = path.join(W, 'bin')
 fs.mkdirSync(fakeBin)
 // a fake winget: the count is what matters, never the real one
-fs.writeFileSync(path.join(fakeBin, 'winget.cmd'), '@echo v1.0.0\r\n')
+fs.writeFileSync(path.join(fakeBin, 'winget.cmd'), part === 'winget-no' ? '@exit /b 1\r\n' : '@echo v1.0.0\r\n')
 Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: gcfg,
   GIT_CONFIG_NOSYSTEM: '1',
@@ -52,8 +53,11 @@ if (part === 'remotes') process.env.GITX_FIRST_POLL = '600000' // the Repo Overv
 if (part === 'tags') process.env.GITX_FIRST_POLL = '50'
 if (part === 'cli') process.env.GITX_REVIEWS_POLL = '400'
 if (part === 'cli') process.env.GITX_FIRST_POLL = '600000'
+if (part === 'names') process.env.GITX_FIRST_POLL = process.env.GITX_REVIEWS_POLL = '600000'
+if (part === 'winget-no') process.env.GITX_REVIEWS_POLL = '400'
+if (part === 'winget-no') process.env.GITX_FIRST_POLL = '600000'
 
-const N = { remotes: 5, start: 11, tags: 5, cli: 1 }[part]
+const N = { names: 2, remotes: 5, start: 11, tags: 5, cli: 1, 'winget-no': 1 }[part]
 const repos = []
 for (let i = 0; i < N; i++) {
   const d = path.join(W, 'r' + i)
@@ -73,6 +77,7 @@ for (let i = 0; i < N; i++) {
 // every process the worker starts, once counting is on
 const procs = []
 let counting = false
+let failRead = null // (cmd, args, cwd) => true: that process fails to start
 for (const fn of ['spawn', 'execFile']) {
   const orig = cp[fn]
   cp[fn] = function (cmd, args, ...rest) {
@@ -80,8 +85,10 @@ for (const fn of ['spawn', 'execFile']) {
       const a = Array.isArray(args) ? args.map(String) : []
       const plain = []
       for (let i = 0; i < a.length; i++) a[i] === '-c' ? i++ : plain.push(a[i]) // git's -c name=value options left out
-      procs.push({ cmd: path.basename(String(cmd)).replace(/\.(exe|cmd)$/i, '').toLowerCase(), args: plain, line: [cmd, ...a].join(' ') })
+      procs.push({ cwd: rest[0]?.cwd, cmd: path.basename(String(cmd)).replace(/\.(exe|cmd)$/i, '').toLowerCase(), args: plain, line: [cmd, ...a].join(' ') })
     }
+    // a read made to fail (as a timeout while the machine is busy)
+    if (failRead && failRead(path.basename(String(cmd)).replace(/\.exe$/i, '').toLowerCase(), Array.isArray(args) ? args.map(String) : [], rest[0]?.cwd || '')) args = ['--no-such-option'] // git stops with an error
     return orig.call(this, cmd, args, ...rest)
   }
 }
@@ -136,7 +143,7 @@ const check = (ok, name, detail = '') => {
 
 const t0 = realNow()
 counting = true
-mod.default(orca)
+frozenActivate(mod)(orca)
 const polls = () => bar.filter((b) => b.id === 'reviews').length
 
 if (part === 'remotes') {
@@ -170,10 +177,37 @@ if (part === 'remotes') {
   ahead += 6 * 60_000
   await handlers.get('repos.overview')()
   check(count(gitIs('remote')) - quiet === N, 'after ten minutes every repository is read again', String(count(gitIs('remote')) - quiet))
-  const quiet2 = count(gitIs('remote'))
+  let quiet2 = count(gitIs('remote'))
+  // a read that fails (a timeout while Windows is busy) is not kept for ten minutes: a minute later it is read again
+  const inR1 = (cwd) => path.resolve(cwd || '.').toLowerCase() === path.resolve(repos[1]).toLowerCase()
+  const provR1 = (p) => p.cmd === 'git' && p.args.join(' ') === 'config --get gitcontrol.provider'
+  await handlers.get('repos.overview')()
+  failRead = (cmd, args, cwd) => cmd === 'git' && inR1(cwd) && args.join(' ').endsWith('config --get gitcontrol.provider')
+  await handlers.get('git')({ op: 'status', repo: repos[0], args: { fresh: true } }) // a Refresh: everything read again, r1's reads fail
+  await handlers.get('repos.overview')()
+  failRead = null
+  const prov0 = count(provR1)
+  ahead += 61_000
+  await handlers.get('repos.overview')()
+  check(count(provR1) > prov0, 'a failed provider read is read again a minute later, not kept ten minutes', String(count(provR1) - prov0))
   // Refresh in the reviews: read again at once
+  quiet2 = count(gitIs('remote'))
   await handlers.get('reviews.list')({ fresh: true })
   check(count(gitIs('remote')) - quiet2 === N, `Refresh reads every repository's remotes again (${count(gitIs('remote')) - quiet2})`, String(count(gitIs('remote')) - quiet2))
+}
+
+if (part === 'names') {
+  // a repository's name read fails once (a timeout while Windows is busy): read again a minute later, not kept ten minutes
+  const nameOf = (i) => (p) => p.cmd === 'git' && p.args.includes('--show-toplevel') && path.resolve(p.cwd || '.').toLowerCase() === path.resolve(repos[i]).toLowerCase()
+  failRead = (cmd, args, cwd) => cmd === 'git' && args.includes('--show-toplevel') && path.resolve(cwd || '.').toLowerCase() === path.resolve(repos[1]).toLowerCase()
+  await handlers.get('repos.overview')()
+  await handlers.get('repos.overview')() // a retry at once (a folder Git does not answer for is looked at again) fails too
+  failRead = null
+  const [a0, a1] = [count(nameOf(0)), count(nameOf(1))]
+  ahead += 61_000
+  await handlers.get('repos.overview')()
+  check(count(nameOf(1)) > a1, 'a failed name read is read again a minute later', String(count(nameOf(1)) - a1))
+  check(count(nameOf(0)) === a0, 'a good one is kept', String(count(nameOf(0)) - a0))
 }
 
 if (part === 'start') {
@@ -183,11 +217,15 @@ if (part === 'start') {
   check(!!b && b.at - t0 < 10_000, 'the focused repository\'s status bar text comes at once', JSON.stringify(b))
   check(gits <= 10, `at most 10 git processes in the first 20 s with ${N} repositories (${gits})`, procs.filter((p) => p.cmd === 'git').map((p) => p.args.slice(0, 2).join(' ')).join(', '))
   check(!bar.some((x) => x.id === 'repos' || x.id === 'reviews'), 'no background poll in the first 20 s', bar.map((x) => x.id).join(','))
-  // the panel asks something: both polls start now
-  const t1 = realNow()
+  // the panel's first page asks something: the polls follow about 10 s later, not during that page
   await handlers.get('git')({ op: 'status', repo: repos[0] })
+  await sleep(3000)
+  check(!bar.some((x) => x.id === 'repos' || x.id === 'reviews'), 'a request from the panel that does not need them: the polls wait about 10 s', bar.map((x) => x.id).join(','))
+  // Repo Overview needs them: both start at once
+  const t1 = realNow()
+  await handlers.get('repos.overview')()
   const both = await until(() => bar.some((x) => x.id === 'repos') && bar.some((x) => x.id === 'reviews'), 20_000)
-  check(both, `opening the panel starts both polls at once (${realNow() - t1} ms)`, bar.map((x) => x.id).join(','))
+  check(both && realNow() - t1 < 6000, `Repo Overview starts both polls at once (${realNow() - t1} ms)`, bar.map((x) => x.id).join(','))
 }
 
 if (part === 'tags') {
@@ -211,10 +249,30 @@ if (part === 'cli') {
   check(n >= 1 && n <= 4, `no paired server: \`orca environment list\` at most every ten minutes (${n} in ~20 min)`, String(n))
   if (process.platform === 'win32') check(count(winget) === 1, `\`winget --version\` once a session (${count(winget)})`, String(count(winget)))
   // a workspace event: asked again at the next look
+  ahead += 61_000
   const before = count(envs)
   events.get('workspace.changed')?.({ context: { workspaceId: 'w0' } })
   await until(() => count(envs) > before, 20_000)
   check(count(envs) > before, 'a workspace event asks again', String(count(envs) - before))
+  // many switches within a minute: at most one more ask, as on main
+  const b2 = count(envs)
+  for (let i = 0; i < 5; i++) {
+    events.get('workspace.changed')?.({ context: { workspaceId: 'w0' } })
+    await sleep(1000)
+  }
+  await sleep(2000)
+  check(count(envs) - b2 <= 1, `five workspace switches in a minute: at most one more \`orca environment list\` (${count(envs) - b2})`, String(count(envs) - b2))
+}
+
+if (part === 'winget-no') {
+  // winget answers no (as on a slow first start): asked again after some minutes, so the install button can come back
+  const winget = (p) => /winget/i.test(p.line)
+  for (let i = 0; i < 20; i++) {
+    await sleep(1000)
+    ahead += 60_000
+  }
+  if (process.platform === 'win32') check(count(winget) >= 2, `a "no" from winget is asked again within the session (${count(winget)} in ~20 min)`, String(count(winget)))
+  else check(true, 'winget is Windows only')
 }
 
 counting = false

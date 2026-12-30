@@ -2,6 +2,7 @@
 // Project 42 has !1 and !2 (same target), project 43 has !5. After !1 merges, GitLab first "checks"
 // !2, then says it needs a rebase; the queue must rebase it and merge it only after !1. !5 (another
 // project) must not wait for project 42. !1 is approved first; nothing is merged twice.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -99,7 +100,7 @@ const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host:
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 
 const item = (p, n, extra = {}) => ({ provider: 'gitlab', host: `127.0.0.1:${port}`, protocol: 'http', via: 'git', projectId: p, number: n, repo: `group/p${p}`, url: `http://127.0.0.1:${port}/group/p${p}/-/merge_requests/${n}`, title: `MR ${p}/${n}`, ...extra })
 try {

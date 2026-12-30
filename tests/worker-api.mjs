@@ -1,4 +1,5 @@
 // Worker test against a fake GitHub/GitLab/Bitbucket Cloud API: node tests/worker-api.mjs github|gitlab|bitbucket
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import assert from 'node:assert'
 import fs from 'node:fs'
@@ -310,7 +311,7 @@ const hostCall = async (m, a) =>
       : m === 'storage.set' && a?.key === FACTS ? (kept.set(FACTS, structuredClone(a.value)), {}) : {}
 const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: (m) => m === 'storage.get' || m === 'storage.set', call: hostCall }, commands: { register() {} }, events: { on() {} }, log() {} }
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 const call = (n, a) => handlers[n](a)
 const callFull = async (n, a) => {
   const out = await call(n, a)
@@ -419,7 +420,7 @@ try {
       kept.set(FACTS, { auth: { ...facts.auth, 'https://other.example': 'pat' }, users })
       const again = {}
       const restarted = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href + '?restarted')
-      restarted.default({ ...orca, panels: { handle: (n, f) => (again[n] = f), post() {} } })
+      frozenActivate(restarted)({ ...orca, panels: { handle: (n, f) => (again[n] = f), post() {} } })
       log.length = 0
       await again['mr.create']({ repo, target: 'main', title: 'Again', body: 'Body' })
       ok(log.length > 0 && log.every((x) => x.pt === 'TESTTOKEN' && !x.auth), 'after a restart the first request is sent the way the host takes it', JSON.stringify(log.map((x) => [x.method, x.url, !!x.auth, !!x.pt])))
@@ -433,7 +434,7 @@ try {
       let release
       const loading = new Promise((resolve) => { release = resolve })
       const setup = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href + '?setup')
-      setup.default({
+      frozenActivate(setup)({
         ...orca, panels: { handle: (n, f) => (cold[n] = f), post() {} },
         host: { ...orca.host, call: (m, a) => m === 'storage.get' && a.key === FACTS ? loading : hostCall(m, a) }
       })

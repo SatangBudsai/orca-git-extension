@@ -1,3 +1,4 @@
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChildProcess, execFileSync } from 'node:child_process'
@@ -36,7 +37,7 @@ const orcaLog = path.join(W, 'orca.log')
 fs.writeFileSync(orcaLog, '')
 process.env.FAKE_ORCA_LOG = orcaLog
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-worker.default(orca)
+frozenActivate(worker)(orca)
 delete process.env.GIT_EDITOR
 delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
@@ -591,7 +592,7 @@ try {
       const hs = {}
       const sets = []
       const m = await import(new URL(`../worker/main.mjs?fresh=${n}`, import.meta.url).href)
-      m.default({ ...orca, panels: { handle: (k, f) => (hs[k] = f), post() {} }, host: { has: (x) => x === 'storage.get' || x === 'storage.set', call: async (x, p) => (x === 'storage.get' ? store.get(p) : x === 'storage.set' ? (sets.push(p.key), store.set(p)) : {}) } })
+      frozenActivate(m)({ ...orca, panels: { handle: (k, f) => (hs[k] = f), post() {} }, host: { has: (x) => x === 'storage.get' || x === 'storage.set', call: async (x, p) => (x === 'storage.get' ? store.get(p) : x === 'storage.set' ? (sets.push(p.key), store.set(p)) : {}) } })
       return { hs, sets }
     }
     const kept = new Map()

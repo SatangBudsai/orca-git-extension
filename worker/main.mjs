@@ -1,6 +1,7 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fsp from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
@@ -430,11 +431,11 @@ async function namedWorkspaces(orca, rows) {
     if (w.repoName || (w.kind === 'folder' && w.hostId?.startsWith('runtime:'))) return w
     // a local repository's name changes with its config's place: kept as its remotes are (configStamp); anything
     // else (a plain folder that may become a repository, a server) for a minute
-    const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async () => {
-      // Plain folders and unavailable hosts also get a cache entry for this minute.
+    const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async (e) => {
+      // Plain folders and unavailable hosts also get a cache entry for this minute, and so does a read that failed.
       const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
       const [common, top] = gitLines(out)
-      if (!common) return { repoName: null }
+      if (!common) return (e.ms = 60_000), { repoName: null }
       const P = hpath()
       const c = common.replace(/[\\/]+$/, '')
       const repoName = P.basename(/[\\/]\.git$/i.test(c) ? P.dirname(c) : c).replace(/\.git$/i, '')
@@ -546,9 +547,11 @@ function lasting(ms, ask) {
   let at = 0
   let pending = null
   const keep = typeof ms === 'function' ? ms : () => ms // ms(value): how long this answer lasts
+  let soon = Infinity // forget(min): asked again once the last ask is `min` old, if that is sooner
   const get = () => {
-    if (!pending && Date.now() - at >= (has ? keep(value) : 0)) {
+    if (!pending && Date.now() - at >= (has ? Math.min(keep(value), soon) : 0)) {
       at = Date.now() // asked again `ms` later, whether it answered or not
+      soon = Infinity
       pending = Promise.resolve()
         .then(ask)
         .then((v) => (value = v), () => {}) // a failed ask keeps the last answer
@@ -556,7 +559,7 @@ function lasting(ms, ask) {
     }
     return has ? value : pending.then(() => value)
   }
-  get.forget = () => (at = 0) // asked again at the next call (the last answer still serves until then)
+  get.forget = (min) => (soon = Math.min(soon, min)) // asked again at the next call once the last ask is `min` old (the last answer still serves)
   return get
 }
 /**
@@ -1112,14 +1115,16 @@ shortMemo.clear = function () {
   Map.prototype.clear.call(this)
   remoteMemo.clear()
 }
-function cached(map, key, ms, fn) {
+// fn(entry): setting entry.ms keeps this one answer for another time than `ms` (a failed read, kept as briefly as before)
+function cached(map, key, ms, fn, max = 200) {
   key = hostKey(key) // the same path on two machines is two repositories
   const hit = map.get(key)
-  if (hit && Date.now() - hit.at < ms) return hit.p
-  const p = Promise.resolve().then(fn)
-  map.set(key, { at: Date.now(), p })
+  if (hit && Date.now() - hit.at < (hit.ms ?? ms)) return hit.p
+  const entry = { at: Date.now() }
+  const p = (entry.p = Promise.resolve().then(() => fn(entry)))
+  map.set(key, entry)
   p.catch(() => map.get(key)?.p === p && map.delete(key))
-  if (map.size > 200) map.delete(map.keys().next().value)
+  if (map.size > max) map.delete(map.keys().next().value)
   return p
 }
 const memo = (key, ms, fn) => cached(shortMemo, key, ms, fn)
@@ -2549,8 +2554,9 @@ const cliFor = (kind) => (kind === 'github' ? 'gh' : kind === 'bitbucket' ? null
 /** What to set up for a service, in words: its CLI, or for Bitbucket a token Git keeps. */
 const setupName = (kind) => cliFor(kind) || 'a Bitbucket API token'
 const installed = (bin) => (bin ? slow('v|' + bin, () => toolOk(bin, ['--version'])) : Promise.resolve(false))
-// whether winget is there: once a session (runSetup forgets it when the person presses an install)
-const canInstall = () => (process.platform === 'win32' ? slow('winget', () => toolOk('winget', ['--version']), Infinity) : Promise.resolve(false))
+// whether winget is there: a yes for the session (runSetup forgets it when the person presses an install); a no, which
+// may be a slow start of winget, is asked again after five minutes
+const canInstall = () => (process.platform === 'win32' ? slow('winget', (e) => toolOk('winget', ['--version']).then((ok) => (ok || (e.ms = 5 * 60_000), ok)), Infinity) : Promise.resolve(false))
 const cliSignedIn = (kind, host) =>
   cliFor(kind) ? slow(`auth|${kind}|${host}`, async () => (await installed(cliFor(kind))) && toolOk(cliFor(kind), ['auth', 'status', '--hostname', host])) : Promise.resolve(false)
 
@@ -2601,8 +2607,21 @@ const fileStamp = (f) => {
   }
 }
 /** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
+const includesOf = new Map() // config file -> { st, list }: its own includes, read again when its time or size changes
 function includedFiles(file, depth = 0, out = []) {
   if (depth > 5 || out.length > 40) return out
+  const st = fileStamp(file)
+  let hit = includesOf.get(file)
+  if (!hit || hit.st !== st) {
+    hit = { st, list: directIncludes(file) }
+    if (includesOf.size > 1000) includesOf.clear()
+    includesOf.set(file, hit)
+  }
+  for (const p of hit.list) out.push(p), includedFiles(p, depth + 1, out)
+  return out
+}
+function directIncludes(file) {
+  const out = []
   let text = ''
   try {
     text = readFileSync(file, 'utf8')
@@ -2620,7 +2639,6 @@ function includedFiles(file, depth = 0, out = []) {
     if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2))
     else if (!path.isAbsolute(p)) p = path.resolve(path.dirname(file), p)
     out.push(p)
-    includedFiles(p, depth + 1, out)
   }
   return out
 }
@@ -2651,25 +2669,34 @@ function configStamp(repo) {
  */
 const REMOTE_KEEP = 10 * 60_000
 const remoteMemo = new Map()
+const remoteStamps = new Map() // what|repo -> the key last kept: a new stamp drops the old answer
+// A request from the panel (panelAsk) on a server, where no file time tells a change: an answer older than 30 s is read again
+const panelAsk = new AsyncLocalStorage()
 const remoteKept = (repo, what, fn) => {
   const stamp = configStamp(repo)
-  return cached(remoteMemo, `${what}|${repo}|${stamp}`, REMOTE_KEEP, fn)
+  const key = `${what}|${repo}|${stamp}`
+  const was = remoteStamps.get(hostKey(`${what}|${repo}`))
+  if (was && was !== hostKey(key)) remoteMemo.delete(was)
+  remember(remoteStamps, hostKey(`${what}|${repo}`), hostKey(key), 4000)
+  // a read that failed (a timeout while the machine is busy) is kept as briefly as before: 30 s here, 0.3 s on a server
+  const shaky = (e) => (e.ms = stamp ? 30_000 : 300)
+  return cached(remoteMemo, key, !stamp && panelAsk.getStore() ? 30_000 : REMOTE_KEEP, (e) => fn(() => shaky(e)), 2000)
 }
 /** The names `git remote` lists; one that Git would read as an option is left out. */
 const remoteNames = (out) => out.split(/\s+/).filter((n) => n && !n.startsWith('-'))
 function remoteFacts(repo) {
-  return remoteKept(repo, 'rf', async () => {
+  return remoteKept(repo, 'rf', async (failed) => {
     const [names, origin, provider] = await Promise.all([
       git(repo, ['remote']),
-      git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => ''), // 2: no remote of that name
-      git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => '')
+      git(repo, ['remote', 'get-url', 'origin'], { okCodes: [0, 2] }).catch(() => (failed(), '')), // 2: no remote of that name, a real answer
+      git(repo, ['config', '--get', 'gitcontrol.provider'], { okCodes: [0, 1] }).catch(() => (failed(), '')) // 1: not set
     ])
     return { remotes: remoteNames(names), origin: origin.trim(), provider: provider.trim().toLowerCase() }
   })
 }
 /** A repository's common git dir as an absolute path ('' when git cannot tell), kept as remoteFacts are. */
 const commonAbsolute = (repo) =>
-  remoteKept(repo, 'ca', () => gitOnce(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim(), () => ''))
+  remoteKept(repo, 'ca', (failed) => gitOnce(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim() || (failed(), ''), () => (failed(), '')))
 async function defaultRemote(repo, preferred) {
   if (preferred) return req(preferred, 'remote')
   const { remotes } = await remoteFacts(repo)
@@ -5110,6 +5137,10 @@ function barTip(lines, last) {
 /** Where the repositories open in Orca live (host and project), kept for five minutes. */
 let remotesCache = null
 /** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
+function forgetOpenedRemotes(workspaceId) {
+  const w = workspaceId && lastWorkspaceList.find((x) => x.id === workspaceId || x.identityId === workspaceId)
+  for (const k of remoteMemo.keys()) if (k.endsWith('|null') || (w?.path && k.includes(`|${w.path}|`))) remoteMemo.delete(k)
+}
 function forgetRemotes() {
   remoteMemo.clear()
   remotesCache = hostsCache = null
@@ -7067,19 +7098,27 @@ export default function activate(orca) {
   }
   ORCA = orca
   factsReady = loadFacts().catch(() => {})
-  // The background polls (Repo Overview, reviews) wait a minute or so after Orca starts, when it is busiest. A request
-  // from the panel or a status bar command means the person is looking: they start then, at once.
-  const wakers = []
-  const wakePolls = () => wakers.splice(0).forEach((w) => w())
+  // The background polls (Repo Overview, reviews) wait a minute or so after Orca starts, when it is busiest. What needs
+  // their answers starts them at once: Repo Overview, a status bar command. Any other request from the panel (it is
+  // open: its first page is loading) starts them about 10 s later, so they do not slow that first page. MR / PR is one
+  // of those: the panel asks reviews.list itself as it loads, and that answer does not wait for the poll.
+  // Orca's `orca` and its parts are frozen: wrapped in a new object of our own, never assigned to.
+  const wakers = [] // (ms) => start that poll within ms
+  const wakePolls = (ms) => wakers.forEach((w) => w(ms))
+  const NEEDS_POLLS = /^repos\.overview$/
   {
     const handle = orca.panels.handle.bind(orca.panels)
-    orca.panels.handle = (name, fn) => handle(name, (...a) => (wakers.length && wakePolls(), fn(...a)))
     const register = orca.commands.register.bind(orca.commands)
-    orca.commands.register = (name, fn) => register(name, (...a) => (wakers.length && wakePolls(), fn(...a)))
+    orca = {
+      ...orca,
+      panels: { ...orca.panels, handle: (name, fn) => handle(name, (...a) => (wakePolls(NEEDS_POLLS.test(name) ? 0 : 10_000), panelAsk.run(true, () => fn(...a)))) },
+      commands: { ...orca.commands, register: (name, fn) => register(name, (...a) => (wakePolls(0), fn(...a))) }
+    }
   }
   // first: when the first poll runs; then every `every`. The next ones count from the first, not from the start.
   const startPoll = (poll, first, every) => {
     let started = false
+    let due = Date.now() + first
     const run = () => {
       if (started) return
       started = true
@@ -7087,8 +7126,14 @@ export default function activate(orca) {
       setInterval(poll, every)
       poll()
     }
-    const timer = setTimeout(run, first)
-    wakers.push(run)
+    let timer = setTimeout(run, first)
+    wakers.push((ms) => {
+      if (started || Date.now() + ms >= due) return
+      if (!ms) return run()
+      clearTimeout(timer)
+      due = Date.now() + ms
+      timer = setTimeout(run, ms)
+    })
   }
   // tests: GITX_FIRST_POLL ms (both polls); otherwise 60-90 s after the start, a little apart and not on the same second each time
   const firstPoll = (min) => (process.env.GITX_FIRST_POLL ? +process.env.GITX_FIRST_POLL : min + Math.random() * 20_000)
@@ -7290,8 +7335,8 @@ Click to open Git Control`
   // Older Orca builds have no worker events; the rest of the plugin works without them.
   orca.events?.on?.('workspace.changed', (event) => {
     termCache = null
-    remoteMemo.clear() // another workspace: its remotes (and the others') are read again
-    pairedServers.forget() // a server paired or removed shows as a workspace change too
+    forgetOpenedRemotes(event?.context?.workspaceId) // another workspace: its remotes are read again, and the servers' (their file times cannot be seen)
+    pairedServers.forget(60_000) // a server paired or removed shows as a workspace change too: asked again, at most once a minute as before
     const id = event?.context?.workspaceId
     // Keep a fresh list only for one known local or SSH row, and only without WSL environments: a paired
     // or WSL workspace id can repeat across servers, and a changed WSL mapping can add rows with that id.
@@ -7475,9 +7520,13 @@ Click to open Git Control`
     if (!v || typeof v !== 'object' || !(Date.now() - +v.at < FORGET_AFTER) || !Array.isArray(v.reviews) || !Array.isArray(v.states)) return
     const ok = (e) => Array.isArray(e) && typeof e[0] === 'string'
     knownReviews = new Map(v.reviews.filter((e) => ok(e) && Number.isFinite(e[1])))
+    // a review asked of me while Orca was closed is news in the morning; "merged", "pipeline passed" and "new in this
+    // repository" from last night are not: those only when the saved list is less than 10 minutes old
+    statesStale = Date.now() - +v.at >= 10 * 60_000
     knownStates = new Map(v.states.filter((e) => ok(e) && e[1] && typeof e[1] === 'object').map(([u, x]) => [u, { state: String(x.state || ''), ci: x.ci ? String(x.ci) : null, seen: +x.seen || 0 }]))
   }
   let knownLoaded = null
+  let statesStale = false // the first poll after a start compares only the reviews asked of me (see loadKnown)
   // Settings › Merge and pull request notifications: off, involved (the default: asked of me, assigned, mine)
   // or all (also every new one in a repository open in Orca, whoever opened it)
   const notifySetting = async () => {
@@ -7526,7 +7575,7 @@ Click to open Git Control`
       if (knownReviews && knownStates && notify !== 'off' && orca.host.has('notifications.show')) {
         const out = []
         for (const i of waiting.filter((x) => !knownReviews.has(x.url))) out.push({ title: i.roles.includes('review') ? 'Review requested' : 'Assigned to you', body: `${ref(i)}: ${i.title}` })
-        for (const i of items) {
+        for (const i of statesStale ? [] : items) {
           const was = knownStates.get(i.url)
           const mine = i.roles.includes('mine') || (i.me && i.author === i.me)
           // someone else's new one only with "all": a repository open in Orca may be an upstream project
@@ -7540,6 +7589,7 @@ Click to open Git Control`
       const keep = (m) => [...(m || [])].filter(([u, at]) => !now.has(u) && t - (at.seen ?? at) < FORGET_AFTER)
       knownReviews = new Map([...keep(knownReviews), ...waiting.map((i) => [i.url, t])])
       knownStates = new Map([...keep(knownStates), ...now])
+      statesStale = false
       const last = (m) => [...m].slice(-1000)
       storageSet(KNOWN_KEY, { at: t, reviews: last(knownReviews), states: last(knownStates) }).catch(() => {})
     } catch (e) {
