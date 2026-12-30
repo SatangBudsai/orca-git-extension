@@ -213,12 +213,39 @@ export function gitReadsOnly(args) {
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
 /**
- * One git command in `cwd`. Before the first one in a folder, bareRule checks that git did not find a bare
- * repository there by itself (see below); until that is known, nothing else runs there.
+ * One git command in `cwd`. Where this machine's git does not apply safe.bareRepository itself (before 2.38, or a
+ * version that cannot be read), bareRule first checks that git did not find a bare repository there by itself
+ * (see below); until that is known, nothing else runs there. Git 2.38+ decides on its own: no question per folder.
  */
 function gitOnce(cwd, args, opts = {}) {
   if (!cwd || NO_REPO_GIT.has(gitSub(args)) || BASE_ENV.GIT_DIR) return gitRun(cwd, args, opts)
-  return bareRule(cwd).then(() => gitRun(cwd, args, opts))
+  return gitAppliesBareRule().then((own) => (own ? gitRun(cwd, args, opts) : bareRule(cwd).then(() => gitRun(cwd, args, opts))))
+}
+/** "git version 2.39.5 (Apple Git-154)", "git version 2.49.0.windows.1": 2.38 or later applies the rule itself. */
+export function gitVersionApplies(text) {
+  const m = /^git version (\d+)\.(\d+)/.exec(String(text || '').trim())
+  return !!m && (+m[1] > 2 || (+m[1] === 2 && +m[2] >= 38))
+}
+// per machine (this computer, each server): whether its git applies the rule itself, asked once with `git version`
+// and kept for the session; a server's is asked again after its connection was lost, and an answer that failed
+// is not kept (that one command then follows the rule)
+const gitVersions = new Map()
+function gitAppliesBareRule() {
+  const k = hostKey('git-version')
+  let p = gitVersions.get(k)
+  if (!p) {
+    p = (testHooks.gitVersion ? Promise.resolve(testHooks.gitVersion()) : gitRun(null, ['version'], { timeout: 8000 })).then(gitVersionApplies, (e) => {
+      if (gitVersions.get(k) === p) gitVersions.delete(k)
+      return false
+    })
+    gitVersions.set(k, p)
+  }
+  return p
+}
+/** A server's connection was lost: its git may be another one when it is back. */
+const forgetGitVersion = (e) => {
+  if (currentHost() && e instanceof HostError && /Could not reach/.test(e.message)) gitVersions.delete(hostKey('git-version'))
+  throw e
 }
 // commands that open no repository, and rev-parse, which runs nothing from a repository's config (the rule
 // itself asks with it)
@@ -297,7 +324,7 @@ function gitRun(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sign
     localGits++
     run.finally(() => localGits--).catch(() => {})
   }
-  return run.then((r) => {
+  return run.catch(forgetGitVersion).then((r) => {
     // everyday reads (status, log, refs…) would bury the commands people ran; keep the ones that change things
     if (!QUIET_GIT.has(sub)) logCmd(args, r.code, Date.now() - t0, host)
     // ENOENT is also a folder that is gone (a worktree or clone removed from another window): said as git says it
@@ -1822,6 +1849,8 @@ const stashRef = (r) => {
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
 export const testHooks = {}
+/** For the tests: forget what each machine's git version says. */
+export const forgetGitVersions = () => gitVersions.clear()
 /** For the tests: what the bare-repository rule says of a folder ('' when git may run there). */
 export const bareRuleOf = (dir) => bareRule(dir).then(() => '', (e) => e.message)
 /** For the tests: the common git dir of a folder or a server locator, as the worker works it out. */
