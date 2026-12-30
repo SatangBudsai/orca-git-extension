@@ -257,7 +257,8 @@ if (part === 'cli') {
   // many switches within a minute: at most one more ask, as on main
   const b2 = count(envs)
   for (let i = 0; i < 5; i++) {
-    events.get('workspace.changed')?.({ context: { workspaceId: 'w0' } })
+    events.get('workspace.changed')?.({ context: { workspaceId: 'w' + (i % 2) } })
+    await handlers.get('repo.resolve')?.({}).catch(() => {}) // the panel follows the switch
     await sleep(1000)
   }
   await sleep(2000)
