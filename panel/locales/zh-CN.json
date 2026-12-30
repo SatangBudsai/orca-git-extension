@@ -920,13 +920,11 @@
   "Delete profile (Git settings stay as they are)": "删除配置文件（Git 设置保持不变）",
   "Delete profile {name}?": "删除配置文件 {name}？",
   "Only the saved profile is removed; your Git settings stay as they are.": "只会移除已保存的配置文件；你的 Git 设置保持不变。",
-  "Identity profiles": "身份配置文件",
   "This repository commits as ": "此仓库提交身份为 ",
   " (its own setting). ": " （其自身的设置）。 ",
   "Use the global identity instead": "改用全局身份",
   "Global identity: ": "全局身份： ",
   "(not set)": "（未设置）",
-  "No profiles yet. Add one with +, then switch with one click.": "还没有配置文件。用 + 添加一个，然后一键切换。",
   "Applies to every repository for your user (~/.gitconfig).": "适用于你用户下的所有仓库（~/.gitconfig）。",
   "Applies only to this repository (.git/config) and overrides global values.": "仅适用于此仓库（.git/config），并覆盖全局值。",
   "Empty fields use the global value shown in grey.": "空字段使用灰色显示的全局值。",
@@ -1740,5 +1738,7 @@
   "Commit all {n} file?": "提交全部 {n} 个文件?",
   "Commit all {n} files?": "提交全部 {n} 个文件?",
   "Nothing is staged, so every change is staged and committed.": "没有暂存任何内容,因此会暂存并提交所有更改。",
-  "Other entries": "其他条目"
+  "Other entries": "其他条目",
+  "Other profiles": "其他配置文件",
+  "No other settings in this file.": "此文件中没有其他设置。"
 }

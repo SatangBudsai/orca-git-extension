@@ -1879,7 +1879,7 @@ await step('one page per file: its history with the diff, and who wrote each lin
 await step('identity profiles: save once, use for this repo or set global with one click', async () => {
   await tab('Settings')
   await until(() => exists('.idp-section'), 'profiles section')
-  await page.click('.idp-section [title="New profile"]')
+  await page.click('.idp-group [title="New profile"]')
   await until(() => exists('.overlay .dialog'), 'new profile dialog')
   const fill = async (label, value) => {
     const i = await page.evaluateHandle((l) => [...document.querySelectorAll('.overlay .field')].find((f) => f.querySelector('label')?.textContent.includes(l))?.querySelector('input'), label)

@@ -62,7 +62,10 @@ export function r7Scan() {
     const la = layerOf(a.e), lb = layerOf(b.e)
     if (la !== lb) continue // one lies in a layer over the other
     const pa = pinOf(a.e), pb = pinOf(b.e)
-    if (pa !== pb) { const p = pa || pb, other = pa ? b.e : a.e; if (p && scrollers(other).some((s) => s.contains(p))) continue } // content passing under a pinned bar
+    // content passing under a pinned bar; round 9l: only a bar with an opaque ground nearly as wide as its scroll area
+    // hides what passes under it (a small floating chip, like the date hint, lies on the text instead)
+    const opaqueBar = (from, p, sc) => { for (let x = from; x && x !== p.parentElement; x = x.parentElement) { const bg = getComputedStyle(x).backgroundColor; const solid = bg && !/rgba\([^)]*,\s*0(\.0+)?\)$/.test(bg) && bg !== 'transparent'; if (solid && x.getBoundingClientRect().width >= sc.getBoundingClientRect().width * 0.9) return true } return false }
+    if (pa !== pb) { const p = pa || pb, other = pa ? b.e : a.e, mine = pa ? a.e : b.e; const sc = p && scrollers(other).find((s) => s.contains(p)); if (sc && opaqueBar(mine, p, sc)) continue }
     // a combo field and its own caret button, drawn inside the field's right padding on purpose
     if ([a.e, b.e].some((x) => x.matches?.('.combo-caret')) && a.e.parentElement === b.e.parentElement) continue
     // a label and the field it names (the field's own text box lies inside the label's)

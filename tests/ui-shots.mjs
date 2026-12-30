@@ -419,6 +419,7 @@ try {
     })
     // the language as the globe button keeps it (graph.html carries the translations)
     if (loc !== 'en') try { localStorage.setItem('gitx.lang', loc) } catch {}
+    window.__LOC = loc // round 9l: the checks know the language even where the page does not say it
     window.orca = Object.freeze({
       api: { major: 1, minor: 3 },
       locale: loc,
@@ -643,6 +644,12 @@ try {
     const tabRowsSeen = {} // round 9: how the tab rows break → [views]
     const stop = async (view) => {
       if (process.env.EVAL_VIEW) console.log("EVAL_STOP", view, await page.evaluate(process.env.EVAL_VIEW).catch((e) => e.message))
+      // round 9l, item 6: a stop is in the state its name says (staged count, scroll position), and its picture shows that
+      // state: the scroll positions are kept and put back after the checks, which scroll the panes
+      const st9 = await page.evaluate(() => ({ staged: document.querySelectorAll('.changes-list .item[data-staged="1"]').length, mrTop: document.querySelector('.mr-detail .sheet-body')?.scrollTop ?? -1, box: (() => { const b = document.querySelector('.mr-detail .mrw, .mr-detail .mrd-merge'); const sb = document.querySelector('.mr-detail .sheet-body'); if (!b || !sb) return null; const r = b.getBoundingClientRect(), q = sb.getBoundingClientRect(); return r.bottom > q.top && r.top < q.bottom })() }))
+      const wrongState = /one file staged/.test(view) && st9.staged !== 1 ? `${st9.staged} files staged` : /none staged/.test(view) && st9.staged ? `${st9.staged} files staged` : /scrolled, box out of view/.test(view) && (st9.mrTop <= 0 || st9.box) ? `scrollTop ${st9.mrTop}, box ${st9.box ? 'in view' : 'gone'}` : /may be approved/.test(view) && st9.mrTop > 0 ? `scrolled ${st9.mrTop}` : ''
+      if (wrongState) fail(`R9l-6 ${sizeTag} · ${view}: the stop is not in its state: ${wrongState}`)
+      const keepScroll = await page.evaluate(() => { window.__keep9l = [...document.querySelectorAll('*')].filter((e) => e.scrollTop > 0).map((e) => [e, e.scrollTop]); return window.__keep9l.length })
       await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
       // round 7, item 12: the pointer still rests where it clicked: no tooltip may come up over what the click opened
       await sleep(700)
@@ -717,12 +724,29 @@ try {
       say('R7-msg', 'no message column', f7.msg)
       if (VW === 390 && VH === 844 && first7) for (const [k, y] of Object.entries(first7)) if (y > (/Repo Overview/.test(view) ? 445 : 420) && /MR \/ PR list|Pipelines list|Repo Overview/.test(view)) // round 9k, item 5: the totals line under the counts takes 20 px fail(`R7-first ${sizeTag} · ${view}: the first ${k} row starts at ${y} px (want 420 or less)`)
       if (c.length && process.env.LOCALE !== 'qps') fail(`R6-contrast ${sizeTag} · ${view}: ${c.sort((a, b) => a.ratio - b.ratio).slice(0, 6).map((x) => `"${x.text.slice(0, 24)}" ${x.ratio} (${String(x.cls).slice(0, 30)})`).join('; ')}`)
+      if (keepScroll) { await page.evaluate(() => (window.__keep9l || []).forEach(([e, y]) => e.isConnected && (e.scrollTop = y))); await sleep(400); await page.evaluate(() => document.querySelectorAll('.date-float.on').forEach((c) => c.classList.remove('on'))) }
       { stopNo = (stopNo || 0) + 1; await page.screenshot({ path: path.join(OUT, `stop-${String(stopNo).padStart(2, '0')}-${view.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.png`) }) } // round 9j: every stop can be looked at
       console.log('TOUR', view, Object.entries(found).map(([k, s]) => `${k} ${s.size}`).join(', '), `contrast ${c.length}`)
     }
     const phone = VW <= 820
     const tab = (t) => clickTab(t)
     await stop('Graph, no commit selected')
+    { // round 9l, item 1: the date hint, scrolled part way (while scrolling) and at rest: never on text
+      const R9L = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+      await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = Math.max(Math.round(m.scrollHeight * 0.35), 200) }); await sleep(150)
+      await page.evaluate(() => document.querySelector('#main').dispatchEvent(new Event('scroll'))); await sleep(120)
+      const d = await page.evaluate(() => { const c = document.querySelector('.date-float.on'); if (!c) return { on: false }; const r = c.getBoundingClientRect(), m = document.querySelector('#main').getBoundingClientRect(); return { on: true, w: r.width, mw: m.width, bg: getComputedStyle(c).backgroundColor } })
+      const f7 = await page.evaluate(r7Scan)
+      const room = await page.evaluate(() => document.querySelector('#main').scrollTop)
+      if (!d.on && room <= 130) console.log('CHECK ok R9l-1', sizeTag, 'the list has too little room to scroll for a date hint (' + room + ' px)')
+      else if (!d.on) R9L(`R9l-1 ${sizeTag}: scrolled part way the date hint does not show (${await page.evaluate(() => { const m = document.querySelector('#main'); return [m.scrollTop, m.scrollHeight, m.clientHeight, !!document.getElementById('dateFloat'), document.getElementById('dateFloat')?.className].join(' ') })})`)
+      else if (d.w < d.mw * 0.9 || /rgba\([^)]*, 0\)/.test(d.bg)) R9L(`R9l-1 ${sizeTag}: the date hint is a ${Math.round(d.w)} px chip of ${Math.round(d.mw)} (${d.bg}), not a strip`)
+      else if (f7.overlap.length) R9L(`R9l-1 ${sizeTag}: scrolled, text lies on text: ${f7.overlap.slice(0, 3).join('; ')}`)
+      else console.log('CHECK ok R9l-1', sizeTag, 'date hint strip while scrolling')
+      await sleep(1700)
+      if (await page.evaluate(() => !!document.querySelector('.date-float.on'))) R9L(`R9l-1 ${sizeTag}: the date hint stays at rest`)
+      await page.evaluate(() => { document.querySelector('#main').scrollTop = 0 }); await sleep(1500)
+    }
     await clickText('.commit-row', 'Merge branch')
     await until(() => phone ? page.evaluate(() => document.body.innerText.includes('payment.ts')) : page.$eval('.sheet.dock', (e) => e.textContent.includes('payment')).catch(() => false), 'details')
     await sleep(800)
@@ -746,7 +770,7 @@ try {
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
     await sleep(800)
     await stop('Commit tab, 3 changed files, none staged')
-    await page.evaluate(() => [...document.querySelectorAll('.changes-list .item')].find((x) => x.textContent.includes('sort.ts'))?.querySelector('button[title^="Stage"], button[aria-label^="Stage"]')?.click())
+    await page.evaluate(() => [...document.querySelectorAll('.changes-list .item')].find((x) => x.textContent.includes('sort.ts'))?.querySelector('.stage-btn, button[title^="Stage"], button[aria-label^="Stage"]')?.click()) // round 9l, item 6: by its class, so it works in every language
     await until(() => page.$('.changes-list .item[data-staged="1"]').then(Boolean), 'staged', 8000).catch(() => console.log('TOUR note: staged marker not found'))
     await sleep(800)
     await stop('Commit tab, one file staged')
@@ -2702,6 +2726,35 @@ try {
     if (lost.length) say(`R9k-3 ${VW}x${VH}: identity actions not one click away: ${lost.join(', ')}`)
     else console.log(`CHECK ok R9k-3 ${VW}x${VH} every identity action is there`)
     await page.screenshot({ path: path.join(OUT, `r9k-settings-${VW}.png`) })
+    // round 9l, item 2: one Identity section (badge, actions and New profile in its head), "Other profiles" only when
+    // there are others, nothing lost, with 0, 1 and 3 profiles, in both scopes
+    {
+      const who = await page.evaluate(() => { const v = (re) => [...document.querySelectorAll('.cfg-field')].find((f) => re.test(f.textContent))?.querySelector('input')?.value || ''; return { name: v(/user\.name|^\s*Name/i), email: v(/user\.email|Email/i) } })
+      const sets = { 0: [], 1: [{ id: 'p1', label: '', ...who }], 3: [{ id: 'p1', label: '', ...who }, { id: 'p2', label: 'Work', name: 'Work Person', email: 'work@company.test' }, { id: 'p3', label: 'Client', name: 'Client Person', email: 'client@client.test' }] }
+      for (const [n, list] of Object.entries(sets)) for (const sc of [0, 1]) {
+        await page.evaluate((l) => localStorage.setItem('gitx.identityProfiles', JSON.stringify(l)), list)
+        await goTab('Graph'); await goTab('Settings'); await until(() => page.$('.cfg-save').then(Boolean), 'settings')
+        await page.evaluate((i) => document.querySelectorAll('.cfg-scope .segmented > button')[i]?.click(), sc); await sleep(700)
+        const v = await page.evaluate(() => {
+          const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
+          const bad = []
+          const grp = document.querySelector('.cfg-group.idp-group')
+          if (!grp || !vis(grp.querySelector('[title="New profile"], [aria-label="New profile"]'))) bad.push('New profile is not in the Identity head')
+          if ([...document.querySelectorAll('#main *')].some((e) => e.children.length === 0 && vis(e) && e.textContent.trim() === 'Identity profiles')) bad.push('an "Identity profiles" heading')
+          for (const hd of document.querySelectorAll('#main .section-head')) { if (!vis(hd)) continue; let nx = hd.nextElementSibling; while (nx && !vis(nx)) nx = nx.nextElementSibling; if (!nx || nx.matches('.section-head, .cfg-group')) bad.push(`"${hd.textContent.trim().slice(0, 30)}" is a heading with nothing under it`) }
+          const others = [...document.querySelectorAll('.idp-others')].filter(vis).length, cards = [...document.querySelectorAll('.idp')].filter(vis).length
+          if (!!others !== !!cards) bad.push(`"Other profiles" ${others ? 'shows' : 'missing'} with ${cards} other profiles`)
+          return { bad, cards, edit: [...document.querySelectorAll('[title="Edit profile"], [aria-label="Edit profile"]')].filter(vis).length, del: [...document.querySelectorAll('[title^="Delete profile"], [aria-label^="Delete profile"]')].filter(vis).length }
+        })
+        const want = +n === 3 ? 3 : +n === 1 ? 1 : 0
+        if (want && (v.edit < want - (v.edit ? 0 : 1) || v.edit !== v.del)) v.bad.push(`edit ${v.edit} / delete ${v.del} for ${n} profiles`)
+        if (+n === 3 && v.edit < 2) v.bad.push(`only ${v.edit} profiles can be edited of 3`)
+        if (v.bad.length) say(`R9l-2 ${VW}x${VH} ${n} profiles, ${sc ? 'repository' : 'global'} scope: ${v.bad.join('; ')}`)
+        else console.log(`CHECK ok R9l-2 ${VW}x${VH} ${n} profiles, ${sc ? 'repository' : 'global'} scope: one Identity section`)
+        if (+n === 3) await page.screenshot({ path: path.join(OUT, `r9l-settings-3-${sc ? 'repo' : 'global'}-${VW}.png`) })
+      }
+      await page.evaluate(() => localStorage.removeItem('gitx.identityProfiles'))
+    }
     checkFails.push(...bad)
   }
   if (want('r9igraph')) {

@@ -411,6 +411,39 @@ export function r9kLook() {
   for (const b of document.querySelectorAll('button button, [role=button] button, button [role=button]')) { out.push(`R9k-8 a button inside a button: "${(b.title || b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 40)}"`); break }
   // 8: the closed phone drawer is not in the Tab order
   { const sd = document.getElementById('side'); if (sd && W <= 820 && !document.body.classList.contains('side-open')) { const f = [...sd.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])')].find((e) => getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert]') && e.getClientRects().length); if (f) out.push(`R9k-8 the closed drawer still takes the focus: "${(f.title || f.textContent || '').trim().slice(0, 40)}"`) } }
+  // round 9l, item 5: no single character alone on a line (ko, ja, zh-CN, th); Korean never breaks inside a word
+  { const lang = document.documentElement.lang || window.__LOC || ''
+    if (/^(ko|ja|zh|th)/.test(lang)) {
+      const rng = document.createRange(); const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n, found = 0
+      while ((n = tw.nextNode()) && found < 3) {
+        const tx = n.textContent; if (tx.trim().length < 3 || tx.length > 300) continue
+        const e = n.parentElement; if (!e || !vis(e) || e.closest('script, style, svg, .mono, code, pre, .sr-only, [aria-hidden="true"]')) continue
+        if (getComputedStyle(e).whiteSpace.startsWith('nowrap') || getComputedStyle(e).whiteSpace === 'pre') continue
+        rng.selectNodeContents(n); if (rng.getClientRects().length < 2) continue
+        const tops = []; for (let i = 0; i < tx.length; i++) { rng.setStart(n, i); rng.setEnd(n, i + 1); const q = rng.getClientRects()[0]; tops.push(q ? Math.round(q.top) : null) }
+        const t2 = tx.trimEnd(); const last = t2.length - 1
+        if (last > 0 && tops[last] != null && tops[last - 1] != null && tops[last] > tops[last - 1] && /\S/.test(tx[last - 1])) { out.push(`R9l-5 one character alone on a line: "…${t2.slice(-8)}"`); found++; continue }
+        if (lang === 'ko') for (let i = 1; i < tx.length; i++) if (tops[i] != null && tops[i - 1] != null && tops[i] > tops[i - 1] && /[\uac00-\ud7a3]/.test(tx[i]) && /[\uac00-\ud7a3]/.test(tx[i - 1])) { out.push(`R9l-5 a Korean word breaks inside: "${tx.slice(Math.max(0, i - 6), i)}/${tx.slice(i, i + 4)}"`); found++; break }
+      }
+    } }
+  // round 9l, item 4: the commit's actions on one row at 360-400 (More may be "…" with its name), two rows at 320
+  for (const w of [...document.querySelectorAll('.actions-wrap')].filter((x) => vis(x) && x.closest('.commit-inline, .sheet, .cd-body, .dock'))) {
+    const bs = [...w.children].filter(vis); if (bs.length < 2) continue
+    const rows = new Set(bs.map((b) => Math.round(R(b).top))).size
+    const lone = bs.length > 2 && rows > 1 && new Set(bs.slice(1).map((b) => Math.round(R(b).top))).size && bs.filter((b) => Math.round(R(b).top) === Math.round(R(bs[bs.length - 1]).top)).length === 1
+    if (W >= 350 && W <= 820 && rows > 1) out.push(`R9l-4 the commit's actions take ${rows} rows at ${W} px`)
+    else if (W < 350 && (rows > 2 || lone)) out.push(`R9l-4 the commit's actions take ${rows} rows${lone ? ' with one alone' : ''} at ${W} px`)
+    const more = bs.find((b) => /More/.test(b.getAttribute('aria-label') || b.textContent)); if (more && !more.textContent.trim() && !more.getAttribute('aria-label')) out.push('R9l-4 "…" has no name')
+    break
+  }
+  // round 9l, item 3: the Repo Overview totals line: its neighbours' left edge, even space above and below
+  { const tl = document.querySelector('.rov-totals'); if (tl && vis(tl)) { const r = R(tl); const prev = tl.previousElementSibling; const kids = [...document.querySelectorAll('.rov-filterbar > *')].filter(vis); const nextEl = kids.length ? { getBoundingClientRect: () => ({ top: Math.min(...kids.map((k) => R(k).top)), left: Math.min(...kids.map((k) => R(k).left)), bottom: 0 }) } : null
+    const range = document.createRange(); range.selectNodeContents(tl); const tx = [...range.getClientRects()][0] || r
+    const firstText = (el) => { const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let x; while ((x = tw.nextNode())) if (x.textContent.trim() && vis(x.parentElement)) { const q = document.createRange(); q.selectNodeContents(x); return q.getClientRects()[0]?.left } return R(el).left }
+    const fb = document.querySelector('.rov-filterbar'); const lefts = [prev && R(prev.querySelector('button, .rov-chip, span') || prev).left, fb && vis(fb) && R(fb).left].filter((x) => x != null)
+    if (lefts.some((x) => Math.abs(x - tx.left) > 1.5)) out.push(`R9l-3 the totals line starts at ${Math.round(tx.left)} px, its neighbours at ${lefts.map(Math.round).join(', ')}`)
+    const above = prev ? tx.top - R(prev).bottom : 99, below = nextEl ? R(nextEl).top - R(tl).bottom : 99
+    if (Math.abs(above - below) > 2.5 || Math.min(above, below) < 6) out.push(`R9l-3 the totals line has ${Math.round(above)} px above and ${Math.round(below)} px below`) } }
   // 1: a commit's details name its hash once (in the Commit row), not again in the head
   for (const hd of [...document.querySelectorAll('.sheet.dock .sheet-title, .commit-inline .inline-head')].filter(vis))
     if (/\b[0-9a-f]{7}\b/.test(hd.textContent)) out.push(`R9k-1 the details head repeats the hash: "${hd.textContent.trim().slice(0, 40)}"`)

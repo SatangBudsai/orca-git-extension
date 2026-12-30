@@ -61,6 +61,8 @@ try {
   LANG = pickLang(localStorage.getItem(LANG_KEY) || 'en')
 } catch {}
 const DICT = LOCALES[LANG] || {}
+// round 9l, item 5: the page says its language, so line breaking follows it (Korean at spaces, Thai by word)
+try { document.documentElement.lang = LANG === 'qps' ? 'en' : LANG } catch {}
 /** Keys for the singular form of counts whose English word has no plural (never called: lists the keys for tools/i18n.mjs). */
 // eslint-disable-next-line no-unused-vars
 const ONE_FORMS = () => [
@@ -6356,7 +6358,7 @@ async function viewChanges() {
           actions: [
             iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)),
             iconBtn('discard', t('Discard changes'), () => discard([f])),
-            iconBtn('plus', t('Stage'), () => run('stage', { files: [f.path], single: true }))
+            iconBtn('plus', t('Stage'), () => run('stage', { files: [f.path], single: true }), { class: 'icon-btn stage-btn' })
           ]
         }),
       (inside) => [iconBtn('discard', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
@@ -6739,6 +6741,22 @@ function fitMrBar(bar, measured) {
   if (stW) bar.classList.add('acts-own')
   if (one <= avail + 0.5) return
   bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
+}
+/** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
+ *  not fit; where even that wraps (320), two rows of two. */
+const cdActsRO = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => fitCdActs(e.target, true))) : null
+function fitCdActs(wrap, measured) {
+  if (!wrap) return
+  if (!measured) { cdActsRO?.observe(wrap); return requestAnimationFrame(() => fitCdActs(wrap, true)) }
+  if (!wrap.isConnected) return cdActsRO?.unobserve(wrap)
+  wrap.classList.remove('cd-more-icon', 'cd-2x2')
+  const btns = () => [...wrap.children].filter((b) => b.getClientRects().length)
+  const rows = () => new Set(btns().map((b) => Math.round(b.getBoundingClientRect().top))).size
+  if (rows() <= 1) return
+  wrap.classList.add('cd-more-icon')
+  if (rows() <= 1 || btns().length !== 4) return
+  wrap.classList.remove('cd-more-icon')
+  wrap.classList.add('cd-2x2')
 }
 /** Round 9k, item 4: drop Date, then Author, then Commit only while Message would be under 320 px (by room). */
 function fitGraphCols() {
@@ -7274,11 +7292,10 @@ function toggleInline(c, row) {
     main0.scrollTop += (row.getBoundingClientRect().top - stick) / ZOOM
     // round 9k: a short view (200 % zoom, a phone on its side) has no room for the row too: the details go to the top
     const short = () => Math.min(innerHeight, m.bottom) - stick < 360
-    if (short()) {
-      const toTop = () => el.isConnected && (main0.scrollTop += (el.getBoundingClientRect().top - stick) / ZOOM)
-      toTop()
-      el.addEventListener('inline-loaded', () => requestAnimationFrame(toTop), { once: true })
-    }
+    const toTop = () => el.isConnected && (main0.scrollTop += (el.getBoundingClientRect().top - stick) / ZOOM)
+    if (short()) toTop()
+    // round 9l: once the body is in, details that reach past the bottom go to the top (the row passes under the bar)
+    el.addEventListener('inline-loaded', () => requestAnimationFrame(() => { if (el.isConnected && el.getBoundingClientRect().bottom > Math.min(innerHeight, m.bottom) + 1) toTop() }), { once: true })
     return
   }
   inlineBackTop = null
@@ -7353,7 +7370,7 @@ function commitBody(c, { inline = false } = {}) {
       ),
       h(
         'div',
-        { class: 'actions-wrap' },
+        { class: 'actions-wrap cd-acts' },
         h('button', { class: 'btn', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
         h('button', { class: 'btn', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
         h('button', { class: 'btn ai-gen', title: t('AI explains what this commit changes and why'), onClick: () => explainSheet({ hash: c.hash, subject: (c.message || '').split('\n')[0] }) }, icon('wand', 12), t('Explain')),
@@ -7378,10 +7395,11 @@ function commitBody(c, { inline = false } = {}) {
               }
               // round 9d: Revert stands in the row where it fits, and is then not in More as well
               commitMenu(at, now, undefined, { noRevert: !!at.parentElement.querySelector('.cd-revert')?.getClientRects().length })
-            } }, icon('more', 12), t('More'))
+            }, 'aria-label': t('More'), title: t('More') }, icon('more', 12), h('span', { class: 'btn-words' }, t('More')))
       )
     )
   )
+  fitCdActs(body.querySelector('.cd-acts'))
   // inline: the outer box takes the row's height, the inner one scrolls inside it
   const outer = h('div', { class: inline ? 'inline-files' : '' })
   const filesBox = inline ? h('div', { class: 'if-scroll' }) : outer
@@ -8509,7 +8527,8 @@ async function identityProfiles(globalP, localP, scope = 'global') {
       iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)))
     ]
   }
-  const held = heldP ? h('span', { class: 'idp-held' }, heldP.label && h('span', { class: 'dim idp-held-label' }, heldP.label), ...badgesOf(heldP), h('span', { class: 'idp-held-acts' }, ...actionsOf(heldP))) : null
+  // round 9l, item 2: one section: the Identity head holds the held identity's badges, its actions and New profile
+  const held = h('span', { class: 'idp-held' }, heldP && heldP.label && h('span', { class: 'dim idp-held-label' }, heldP.label), ...(heldP ? badgesOf(heldP) : []), h('span', { class: 'idp-held-acts' }, ...(heldP ? actionsOf(heldP) : []), iconBtn('plus', t('New profile'), () => edit(null))))
   const card = (p) => {
     const isGlobal = same(p, cur.global)
     const isLocal = same(p, cur.local)
@@ -8537,7 +8556,6 @@ async function identityProfiles(globalP, localP, scope = 'global') {
   const sec = h(
     'div',
     { class: 'idp-section' },
-    h('div', { class: 'section-head' }, t('Identity profiles'), list.length - (heldP ? 1 : 0) > 0 && h('span', { class: 'count' }, list.length - (heldP ? 1 : 0)), h('div', { class: 'actions' }, iconBtn('plus', t('New profile'), () => edit(null)))),
     h(
       'div',
       { class: 'idp-now dim' },
@@ -8549,9 +8567,11 @@ async function identityProfiles(globalP, localP, scope = 'global') {
     ),
     (() => {
       const rest = list.filter((p) => p !== heldP)
-      return rest.length ? h('div', { class: 'idp-list' }, rest.map(card)) : heldP ? null : h('div', { class: 'dim idp-empty' }, t('No profiles yet. Add one with +, then switch with one click.'))
+      // "Other profiles" only when there are others
+      return rest.length ? [h('div', { class: 'section-head idp-others' }, t('Other profiles'), h('span', { class: 'count' }, rest.length)), h('div', { class: 'idp-list' }, rest.map(card))] : null
     })()
   )
+  if (!sec.querySelector('.idp-now > *, .idp-now:not(:empty), .idp-list')) sec.hidden = true
   return Object.assign(sec, { held })
 }
 
@@ -8607,7 +8627,6 @@ async function viewSettings() {
   )
 
   const profiles = await profilesP
-  root.append(profiles)
 
   // identity + common options
   if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '4px 16px 0', fontSize: '11px' } }, t('Empty fields use the global value shown in grey.')))
@@ -8615,7 +8634,9 @@ async function viewSettings() {
   const form = h('div', { class: 'form' })
   for (const f of COMMON) {
     if (f.group) {
-      form.append(h('div', { class: 'cfg-group' }, f.group, f.group === t('Identity') && profiles.held))
+      // round 9l, item 2: the other profiles follow the Identity fields, before the next group
+      if (f.group !== t('Identity') && form.querySelector('.cfg-group.idp-group') && !profiles.isConnected) form.append(profiles)
+      form.append(h('div', { class: `cfg-group ${f.group === t('Identity') ? 'idp-group' : ''}` }, f.group, f.group === t('Identity') && profiles.held))
       continue
     }
     if (f.globalOnly && scope !== 'global') continue
@@ -8640,6 +8661,7 @@ async function viewSettings() {
     el.id ||= 'cfg-' + f.key.replace(/\W+/g, '-')
     form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'ellipsis', title: f.label, for: el.id }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
   }
+  if (!profiles.isConnected) form.append(profiles)
   form.append(
     h(
       'div',
@@ -8733,7 +8755,9 @@ async function viewSettings() {
   // round 9k: a key that has its field above is not listed again here (each value once in the pane)
   const inForm = new Set(Object.keys(inputs).map((k) => k.toLowerCase()))
   const others = entries.filter((e) => !inForm.has(e.key.toLowerCase()))
-  root.append(h('div', { class: 'section-head' }, t('Other entries'), h('span', { class: 'count' }, others.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add entry'), () => editEntry(scope)))))
+  // round 9l: no empty heading: with nothing else set, a line says so (the + to add one stays)
+  root.append(h('div', { class: 'section-head' }, t('Other entries'), others.length > 0 && h('span', { class: 'count' }, others.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add entry'), () => editEntry(scope)))))
+  if (!others.length) root.append(h('div', { class: 'dim cfg-none' }, t('No other settings in this file.')))
   for (const e of others)
     root.append(
       h(

@@ -3477,3 +3477,24 @@ body:has(#toolbar.tb-cmd-up) #branchLine .tb-cmds-alt { display: inline-flex !im
 }
 /* round 9k: tabs 4 px narrower each side when that saves a row */
 #tabs.tabs-tight > .tab { padding-left: 4px !important; padding-right: 4px !important; }
+/* round 9l, item 1: the date hint is a strip of its own across the list (opaque, full width), never a chip on a row's text */
+.date-float-wrap { justify-content: stretch !important; padding: 0 !important; }
+.date-float { flex: 1 1 auto; margin: 0 !important; border: 0 !important; border-bottom: 1px solid var(--border) !important; border-radius: 0 !important; box-shadow: none !important; padding: 4px 12px !important; text-align: right; background: var(--surface) !important; line-height: 16px; }
+/* round 9l, item 2: the other profiles sit in the form, after the Identity fields */
+.form > .idp-section { grid-column: 1 / -1; padding: 0; }
+.form > .idp-section > .section-head { padding-left: 0; padding-right: 0; }
+.form > .idp-section .idp-now { padding-left: 0; padding-right: 0; }
+/* round 9l, item 3: the totals line on its neighbours' left edge, with even space above (to the divider) and below (to the filter) */
+.rov-totals { padding: 0 !important; margin: 0 !important; }
+.rov-summary:has(> .rov-totals) { gap: 8px !important; padding-bottom: 0 !important; }
+/* round 9l, item 4: the commit's actions on one row (More as "…"), else two rows of two */
+.cd-acts.cd-more-icon > .btn:last-child .btn-words { display: none; }
+.cd-acts.cd-more-icon > .btn:last-child { padding-left: 8px !important; padding-right: 8px !important; }
+.cd-acts.cd-2x2 { display: grid !important; grid-template-columns: 1fr 1fr; }
+.cd-acts.cd-2x2 > .btn { justify-content: center; }
+.cfg-none { padding: 4px 16px 12px; font-size: var(--text-sm); }
+/* round 9l, item 5: Korean breaks at spaces, never inside a word (a long name still wraps); Japanese and Chinese keep
+   their small kana and closing marks off a line's start */
+html[lang="ko"] body { word-break: keep-all; overflow-wrap: break-word; }
+html[lang="ja"] body, html[lang="zh-CN"] body { line-break: strict; }
+.rov-summary > .rov-totals { margin-bottom: 6px !important; }

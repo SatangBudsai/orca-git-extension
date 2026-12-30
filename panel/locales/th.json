@@ -920,13 +920,11 @@
   "Delete profile (Git settings stay as they are)": "ลบโปรไฟล์ (การตั้งค่า Git ยังอยู่เหมือนเดิม)",
   "Delete profile {name}?": "ลบโปรไฟล์ {name}?",
   "Only the saved profile is removed; your Git settings stay as they are.": "ลบเฉพาะโปรไฟล์ที่บันทึกไว้ การตั้งค่า Git ของคุณยังอยู่เหมือนเดิม",
-  "Identity profiles": "โปรไฟล์ตัวตน",
   "This repository commits as ": "Repository นี้ Commit ในชื่อ ",
   " (its own setting). ": " (ตั้งค่าเฉพาะ Repository นี้) ",
   "Use the global identity instead": "ใช้ตัวตน global แทน",
   "Global identity: ": "ตัวตนทั้งเครื่อง: ",
   "(not set)": "(ไม่ได้ตั้งค่า)",
-  "No profiles yet. Add one with +, then switch with one click.": "ยังไม่มีโปรไฟล์ เพิ่มด้วย + แล้วสลับได้ในคลิกเดียว",
   "Applies to every repository for your user (~/.gitconfig).": "ใช้กับทุก Repository ของผู้ใช้คุณ (~/.gitconfig)",
   "Applies only to this repository (.git/config) and overrides global values.": "ใช้เฉพาะ Repository นี้ (.git/config) และแทนที่ค่า global",
   "Empty fields use the global value shown in grey.": "ช่องที่ว่างจะใช้ค่า global ที่แสดงเป็นสีเทา",
@@ -1740,5 +1738,7 @@
   "Commit all {n} file?": "คอมมิตทั้งหมด {n} ไฟล์?",
   "Commit all {n} files?": "คอมมิตทั้งหมด {n} ไฟล์?",
   "Nothing is staged, so every change is staged and committed.": "ยังไม่มีอะไรถูกสเตจ จึงจะสเตจและคอมมิตทุกการเปลี่ยนแปลง",
-  "Other entries": "รายการอื่น"
+  "Other entries": "รายการอื่น",
+  "Other profiles": "โปรไฟล์อื่น",
+  "No other settings in this file.": "ไม่มีการตั้งค่าอื่นในไฟล์นี้"
 }

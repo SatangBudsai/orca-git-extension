@@ -920,13 +920,11 @@
   "Delete profile (Git settings stay as they are)": "Eliminar perfil (la configuración de Git no cambia)",
   "Delete profile {name}?": "¿Eliminar el perfil {name}?",
   "Only the saved profile is removed; your Git settings stay as they are.": "Solo se elimina el perfil guardado; tu configuración de Git no cambia.",
-  "Identity profiles": "Perfiles de identidad",
   "This repository commits as ": "Este repositorio hace commits como ",
   " (its own setting). ": " (su propia configuración). ",
   "Use the global identity instead": "Usar la identidad global",
   "Global identity: ": "Identidad global: ",
   "(not set)": "(sin definir)",
-  "No profiles yet. Add one with +, then switch with one click.": "Aún no hay perfiles. Añade uno con + y cambia con un clic.",
   "Applies to every repository for your user (~/.gitconfig).": "Se aplica a todos los repositorios de tu usuario (~/.gitconfig).",
   "Applies only to this repository (.git/config) and overrides global values.": "Se aplica solo a este repositorio (.git/config) y reemplaza los valores globales.",
   "Empty fields use the global value shown in grey.": "Los campos vacíos usan el valor global mostrado en gris.",
@@ -1740,5 +1738,7 @@
   "Commit all {n} file?": "¿Confirmar todo ({n} archivo)?",
   "Commit all {n} files?": "¿Confirmar los {n} archivos?",
   "Nothing is staged, so every change is staged and committed.": "No hay nada preparado, así que se preparan y confirman todos los cambios.",
-  "Other entries": "Otras entradas"
+  "Other entries": "Otras entradas",
+  "Other profiles": "Otros perfiles",
+  "No other settings in this file.": "No hay otros ajustes en este archivo."
 }

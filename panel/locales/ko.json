@@ -920,13 +920,11 @@
   "Delete profile (Git settings stay as they are)": "프로필 삭제 (Git 설정은 그대로)",
   "Delete profile {name}?": "프로필 {name}을(를) 삭제할까요?",
   "Only the saved profile is removed; your Git settings stay as they are.": "저장된 프로필만 지워지고 Git 설정은 그대로 남습니다.",
-  "Identity profiles": "사용자 정보 프로필",
   "This repository commits as ": "이 저장소는 다음으로 커밋합니다: ",
   " (its own setting). ": " (저장소 자체 설정). ",
   "Use the global identity instead": "대신 전역 사용자 정보 사용",
   "Global identity: ": "전역 사용자 정보: ",
   "(not set)": "(설정 안 됨)",
-  "No profiles yet. Add one with +, then switch with one click.": "아직 프로필이 없습니다. +로 추가한 뒤 클릭 한 번으로 전환하세요.",
   "Applies to every repository for your user (~/.gitconfig).": "내 사용자의 모든 저장소에 적용됩니다 (~/.gitconfig).",
   "Applies only to this repository (.git/config) and overrides global values.": "이 저장소에만 적용되며 (.git/config) 전역 값을 덮어씁니다.",
   "Empty fields use the global value shown in grey.": "빈 칸은 회색으로 표시된 전역 값을 사용합니다.",
@@ -1740,5 +1738,7 @@
   "Commit all {n} file?": "파일 {n}개를 모두 커밋할까요?",
   "Commit all {n} files?": "파일 {n}개를 모두 커밋할까요?",
   "Nothing is staged, so every change is staged and committed.": "스테이징된 항목이 없으므로 모든 변경 사항을 스테이징하고 커밋합니다.",
-  "Other entries": "기타 항목"
+  "Other entries": "기타 항목",
+  "Other profiles": "다른 프로필",
+  "No other settings in this file.": "이 파일에는 다른 설정이 없습니다."
 }
