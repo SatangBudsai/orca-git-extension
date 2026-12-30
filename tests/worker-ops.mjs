@@ -315,6 +315,46 @@ try {
   ok(cp.committed && cp.pushError, 'commit ok, push error returned', JSON.stringify(cp))
   // ignore newline rejected
   ok(await op('ignore', { pattern: 'a\nb' }).then(() => false, () => true), 'ignore rejects newline')
+  // Ignore never empties a .gitignore it could not read, and only appends: the lines there stay as they are
+  {
+    const gi = path.join(repo, '.gitignore')
+    const kept = 'node_modules/\n.env\nsecrets/\n'
+    fs.writeFileSync(gi, kept)
+    const deny = () => (process.platform === 'win32' ? execFileSync('icacls', [gi, '/deny', `${process.env.USERNAME}:(RD)`], { stdio: 'pipe' }) : fs.chmodSync(gi, 0o200))
+    const allow = () => (process.platform === 'win32' ? execFileSync('icacls', [gi, '/remove:d', process.env.USERNAME], { stdio: 'pipe' }) : fs.chmodSync(gi, 0o644))
+    deny()
+    let readable = true
+    try { fs.readFileSync(gi) } catch { readable = false }
+    if (readable) console.log('SKIP unreadable .gitignore (this user can read any file)')
+    else {
+      const e = await op('ignore', { pattern: 'dist/' }).then(() => null, (x) => x)
+      allow()
+      ok(e && /Could not read .*\.gitignore/.test(e.message) && fs.readFileSync(gi, 'utf8') === kept, 'ignore with an unreadable .gitignore rejects, naming the file, and the file keeps its lines', e?.message ?? fs.readFileSync(gi, 'utf8'))
+    }
+    allow()
+    // the exclude file Git Control keeps its tab names in: the same
+    const ex = path.join(repo, '.git', 'info', 'exclude')
+    const exKept = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : ''
+    const read0 = fsx.read
+    fsx.read = async (p, ...a) => (/[\\/]info[\\/]exclude$/.test(p) ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })) : read0(p, ...a))
+    const tabErr = await handlers['repo.ignoreGraphFiles']({ repo }).then(() => null, (x) => x)
+    fsx.read = read0
+    ok(tabErr && /Could not read .*exclude.*EBUSY/.test(tabErr.message) && (fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '') === exKept, 'a locked .git/info/exclude is not written over: hiding the tab files is refused and the file keeps its lines', tabErr?.message)
+    // as before: no file is made, a missing last line break gets one, CRLF lines stay CRLF
+    fs.rmSync(gi)
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === 'dist/\n', 'ignore makes a missing .gitignore', fs.readFileSync(gi, 'utf8'))
+    fs.writeFileSync(gi, 'a\r\nb')
+    await op('ignore', { pattern: 'c' })
+    await op('ignore', { pattern: 'b' })
+    ok(fs.readFileSync(gi, 'utf8') === 'a\r\nb\nc\n', 'ignore after a missing last line break and CRLF lines: those kept, one line added', JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    if (process.platform !== 'win32') {
+      fs.chmodSync(gi, 0o640)
+      await op('ignore', { pattern: 'd' })
+      ok((fs.statSync(gi).mode & 0o777) === 0o640, 'ignore keeps the file mode', (fs.statSync(gi).mode & 0o777).toString(8))
+    }
+    fs.rmSync(gi)
+  }
   // worktree remove: force without forceBranch keeps unmerged branch
   const wt = path.join(W, 'wt')
   g(repo, 'worktree', 'add', '-b', 'wtb', wt)
@@ -567,6 +607,20 @@ try {
     const w4 = await freshWorker(4, { get: async ({ key }) => { if (key === 'tabSecret.v1' && reads++ === 0) throw new Error('storage not ready'); return mem.get({ key }) }, set: mem.set })
     const early = await w4.hs['tab.verify']({ desc: madeDoc }).then((r) => r.ok, (e) => e.message)
     ok(early === 'storage not ready' && w4.sets.length === 0 && (await w4.hs['tab.verify']({ desc: madeDoc })).ok, 'a failed read of the secret makes no new one, and the next check reads it again', JSON.stringify({ early, sets: w4.sets }))
+    // saved settings changed and written back: a failed read is never "nothing saved", which would drop every server
+    // added and every http allowance at the next change
+    {
+      kept.set('servers.v1', { manual: ['me@kept-server'], prefs: { 'me@kept-server': { roots: ['/srv'] } } })
+      kept.set('httpLogin.v1', ['git.lan:80'])
+      const flaky = new Set(['servers.v1', 'httpLogin.v1'])
+      const w5 = await freshWorker(5, { get: async ({ key }) => { if (flaky.has(key)) throw new Error('storage not ready'); return mem.get({ key }) }, set: mem.set })
+      const upd = await w5.hs['servers.update']({ id: 'me@kept-server', hidden: true }).then(() => 'saved', (e) => e.message)
+      const http = await w5.hs['forge.httpAllow']({ host: 'other.lan', allow: true }).then(() => 'saved', (e) => e.message)
+      ok(upd === 'storage not ready' && http === 'storage not ready' && w5.sets.length === 0 && JSON.stringify(kept.get('servers.v1').manual) === '["me@kept-server"]' && JSON.stringify(kept.get('httpLogin.v1')) === '["git.lan:80"]', 'a failed read of saved servers or http allowances refuses the change and writes nothing over them', JSON.stringify({ upd, http, sets: w5.sets }))
+      flaky.clear()
+      await w5.hs['forge.httpAllow']({ host: 'other.lan', allow: true })
+      ok(JSON.stringify(kept.get('httpLogin.v1')) === '["git.lan:80","other.lan:80"]', 'once storage answers, an http allowance is added to the saved ones', JSON.stringify(kept.get('httpLogin.v1')))
+    }
     const d3 = await handlers['tab.detach']({ repo: tr, sheet: { ...sheet, title: 'new' }, label: 'Commit renamed' })
     ok(d3.file === d1.file && fs.readdirSync(dir).length === 1, 'a renamed item keeps its file (R5-S4)', JSON.stringify(fs.readdirSync(dir)))
     if (process.platform !== 'win32') {

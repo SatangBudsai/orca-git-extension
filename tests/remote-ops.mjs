@@ -762,6 +762,37 @@ try {
   if (canSymlink) await linkGuard(repo, R, 'on the host')
   else console.log('SKIP Git.control / .gitignore symlink checks (symlinks need Developer Mode on Windows)')
 
+  // Ignore on the host: a read of .gitignore that fails (the line drops, twice) is never taken for an empty file
+  {
+    const drop = process.env.FAKE_SSH_DROP
+    const gi = path.join(repo, '.gitignore')
+    const kept = 'node_modules/\r\n.env\r\nsecrets/'
+    fs.writeFileSync(gi, kept)
+    fs.writeFileSync(drop, JSON.stringify({ match: 'cat --.*\\.gitignore', when: 'before', times: 2 }))
+    const e = await op('ignore', { pattern: 'dist/' }).then(() => null, (x) => x)
+    fs.rmSync(drop, { force: true })
+    ok(e && /Could not read .*\.gitignore/.test(e.message) && fs.readFileSync(gi, 'utf8') === kept, 'ignore on the host with a failed read rejects and the file keeps its lines', e?.message ?? JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    const ex = path.join(repo, '.git', 'info', 'exclude')
+    const exKept = fs.readFileSync(ex, 'utf8')
+    fs.writeFileSync(drop, JSON.stringify({ match: 'cat --.*info/exclude', when: 'before', times: 2 }))
+    const e2 = await handlers['repo.ignoreGraphFiles']({ repo: R }).then(() => null, (x) => x)
+    fs.rmSync(drop, { force: true })
+    ok(e2 && /Could not read .*exclude/.test(e2.message) && fs.readFileSync(ex, 'utf8') === exKept, 'a failed read of .git/info/exclude on the host is not written over', e2?.message)
+    // as before: CRLF lines and a missing last line break kept, one line added; a missing file made
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === kept + '\ndist/\n', 'ignore on the host appends one line and keeps CRLF and the missing last line break', JSON.stringify(fs.readFileSync(gi, 'utf8')))
+    if (process.platform !== 'win32') {
+      fs.chmodSync(gi, 0o640)
+      await op('ignore', { pattern: 'out/' })
+      ok((fs.statSync(gi).mode & 0o777) === 0o640, 'ignore on the host keeps the file mode', (fs.statSync(gi).mode & 0o777).toString(8))
+    }
+    fs.rmSync(gi)
+    await op('ignore', { pattern: 'dist/' })
+    ok(fs.readFileSync(gi, 'utf8') === 'dist/\n', 'ignore on the host makes a missing .gitignore', fs.readFileSync(gi, 'utf8'))
+    fs.rmSync(gi)
+    fs.rmSync(drop + '.log', { force: true }) // the drop checks further down count their own
+  }
+
   // repo.check gives a locator back
   const chk = await handlers['repo.check']({ path: R })
   ok(chk.ok && chk.toplevel === R, 'repo.check answers with a locator', JSON.stringify(chk))
