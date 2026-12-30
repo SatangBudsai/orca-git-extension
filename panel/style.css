@@ -3637,3 +3637,5 @@ input[type='radio']:checked::before { transform: scale(1); }
 /* the buttons of one pane are one size: the commit box and the operation banner use the row's 30 px */
 
 .mrd-bar.acts-min > .mrd-comment { display: none !important; }
+/* round 9n: a short word (Thai คงไว้, ลบ) still gives the finger 40 px in the interactive rebase's choices */
+@media (pointer: coarse) { .rb-acts button, .rb-acts .segmented > button { min-width: 40px; justify-content: center; } }

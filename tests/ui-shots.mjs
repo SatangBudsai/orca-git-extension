@@ -2031,7 +2031,11 @@ try {
       for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
       await settle(); await closeSheets(); await restore()
       await tabGo('MR page')()
-      await page.evaluate((w) => [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((b) => b.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
+      // round 9n: on a phone AI review sits in the bar's "…"
+      if (!(await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((x) => x.getClientRects().length && x.textContent.trim().startsWith(w)); b?.click(); return !!b }, TRL('AI review')))) {
+        await page.evaluate(() => document.querySelector('.mrd-bar .mrd-more')?.click()); await until(() => page.$('.menu'), 'bar menu', 3000).catch(() => {})
+        await page.evaluate((w) => [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
+      }
       await until(() => page.$('.ai-review-dialog'), 'AI review', 6000).catch(() => {})
       await page.evaluate((w) => [...document.querySelectorAll('.ai-review-dialog button')].find((b) => b.textContent.trim().startsWith(w))?.click(), TRL('Start review'))
       await until(() => page.evaluate((w) => !!document.querySelector('.ai-review-dialog .ai-result')?.value.trim() && ![...document.querySelectorAll('.ai-review-dialog button')].some((b) => b.textContent.trim().startsWith(w)), TRL('Stop')), 'review done', 20000).catch(async () => (console.log('SCENE note: the review did not finish'), await page.screenshot({ path: path.join(OUT, `scene-review-${verdict}.png`) })))

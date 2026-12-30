@@ -359,7 +359,8 @@ export function r9jLook() {
     for (const b of btns) { const lh = parseFloat(getComputedStyle(b).lineHeight) || 16; if (b.scrollWidth > b.clientWidth + 1 || b.getClientRects().length > 1 || [...b.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() && (() => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects().length > 1 })())) { out.push(`R9j-5 "${b.textContent.trim()}" breaks or runs out of its button`); break } }
     const rows = new Map(); for (const b of btns) { const k = Math.round(R(b).top); rows.set(k, (rows.get(k) || 0) + 1) }
     const sizes = [...rows.values()]
-    if (sizes.length > 1 && sizes.some((n) => n !== 2) && !sizes.every((n) => n === 1)) out.push(`R9j-5 the ${btns.length} actions stand in rows of ${sizes.join('+')}`)
+    // round 9n: one row at every width (the rest goes into "…")
+    if (sizes.length > 1) out.push(`R9j-5 the ${btns.length} actions stand in rows of ${sizes.join('+')}`)
     if (W <= 460) for (const b of btns) if (R(b).height < 39.5) { out.push(`R9j-5 "${b.textContent.trim()}" ${Math.round(R(b).height)} px high`); break }
   }
   // 7: no date hint at rest
