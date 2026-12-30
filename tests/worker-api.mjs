@@ -118,7 +118,7 @@ const server = http.createServer((rq, rs) => {
     }
     // gitlab: only PRIVATE-TOKEN works (tests the fallback); bitbucket: only Basic user:token (an app password)
     const authed = KIND === 'github' ? e.auth === 'Bearer TESTTOKEN' : KIND === 'bitbucket' ? e.auth === 'Basic ' + Buffer.from((emailOnly ? 't@e' : 'u') + ':TESTTOKEN').toString('base64') : e.pt === 'TESTTOKEN'
-    if (deny || !authed) return send(401, { message: 'Bad credentials' })
+    if (deny || !authed) return send(deny === 403 ? 403 : 401, { message: deny === 403 ? 'Resource not accessible by personal access token' : 'Bad credentials' })
     if (holdUser && /\/user$/.test(rq.url.split('?')[0])) return
     const u = rq.url
     const B = `http://127.0.0.1:${port}`
@@ -453,11 +453,26 @@ try {
   // denied
   deny = true
   const err = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' }).then(() => null, (e) => e)
-  ok(err && /saved Git login .* not allowed/.test(err.message) && err.data?.kind === 'git-login-denied', '401 → clear error', err?.message)
+  // 401: GitHub and GitLab say the login expired, to sign in again (not a missing scope); Bitbucket keeps its text
+  const expired = KIND === 'bitbucket' ? /saved Git login .* not allowed/ : /saved Git login .* refused \(HTTP 401.*expired or was revoked\. Sign in again\.$/
+  ok(err && expired.test(err.message) && !(KIND !== 'bitbucket' && /scope/.test(err.message)) && err.data?.kind === 'git-login-denied' && err.status === 401, '401 → the login expired, sign in again', err?.message)
+  // the inbox: a login that expired is not signed in, so the page offers Sign in (as Bitbucket's refused login)
+  const expiredInbox = await call('reviews.list', { repo, fresh: true })
+  const expiredProv = expiredInbox.providers.find((p) => p.host === `127.0.0.1:${port}`)
+  ok(expiredProv && expiredProv.signedIn === false && expiredProv.via === null && !expiredInbox.errors?.some((x) => x.includes(`127.0.0.1:${port}`)), '401 in the inbox → not signed in, no error line', JSON.stringify([expiredProv, expiredInbox.errors]))
+  // 403 stays a refusal for this (a missing scope), and the provider stays signed in
+  deny = 403
+  const err403 = await call('mr.create', { repo, target: 'main', title: 'Hello', body: '' }).then(() => null, (e) => e)
+  ok(err403 && /saved Git login .* not allowed to do this \(HTTP 403.*It may lack the API scope/.test(err403.message) && err403.data?.kind === 'git-login-denied' && err403.status === 403, '403 → the missing-scope text, as before', err403?.message)
+  if (KIND !== 'bitbucket') {
+    const scoped = await call('reviews.list', { repo, fresh: true })
+    const scopedProv = scoped.providers.find((p) => p.host === `127.0.0.1:${port}`)
+    ok(scopedProv?.signedIn === true && scoped.errors?.some((x) => x.includes('HTTP 403')), '403 in the inbox → still signed in, the error shown', JSON.stringify([scopedProv, scoped.errors]))
+  }
   deny = false
   ok(!JSON.stringify(err?.message || '').includes('TESTTOKEN'), 'token not leaked')
   // inbox
-  const inbox = await call('reviews.list', { repo })
+  const inbox = await call('reviews.list', { repo, fresh: true }) // fresh: the reads above (a refused login) are not the answer now
   const prov = inbox.providers.find((p) => p.host === `127.0.0.1:${port}`)
   ok(prov && prov.via === 'git' && prov.signedIn, 'inbox provider via git', JSON.stringify(inbox.providers))
   const it = inbox.items.find((x) => x.host === `127.0.0.1:${port}`)
