@@ -152,7 +152,7 @@ try {
     { iid: 39, title: 'feat(account): order history with reorder button', author: 'mali', source: 'feature/order-history', role: 'assigned', ago: 3 * 86400 }
   ]
   if (STATE === 'bulk') mrs[0].title = 'feat(search): ' + 'price, brand, stock, colour, size and rating filters that remember the last choice; '.repeat(2)
-  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
+  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` }, detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved' }) // round 9n: the list says what the page says
   // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
   const PIPES = [
     // round 9g, item 4 (R9G_NEWER=1): a newer run on the checked-out commit in another state than the chip's (the chip
@@ -546,6 +546,24 @@ try {
       const px = parseFloat(cs.fontSize), large = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700)
       out.push({ ratio: +ratio.toFixed(2), need: large ? 3 : 4.5, text: n.textContent.trim().slice(0, 40), cls: el.className?.baseVal ?? el.className })
     }
+    // round 9n, F3: the edge of an empty checkbox, an empty radio, a switch and the segmented control's frame: 3:1
+    for (const el of document.querySelectorAll('input[type=checkbox]:not(:checked), input[type=radio]:not(:checked), [role=switch][aria-checked=false], .segmented')) {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || el.disabled) continue
+      let hidden = false
+      for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity < 0.99 || e.inert) { hidden = true; break } }
+      if (hidden) continue
+      const cs = getComputedStyle(el)
+      const around = el.parentElement && bgOf(el.parentElement)
+      if (!around) continue
+      // the edge is the border when it has one, else the control's own fill
+      const bw = parseFloat(cs.borderTopWidth) || 0
+      const ec = bw >= 1 ? parse(cs.borderTopColor) : parse(cs.backgroundColor)
+      if (!ec || ec[3] === 0) { out.push({ ratio: 1, need: 3, text: 'edge of ' + (el.type || el.className), cls: 'r9n-edge' }); continue }
+      const col = over(ec, around)
+      const a = L(col), b = L(around)
+      out.push({ ratio: +((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2), need: 3, text: 'edge of ' + (el.type || String(el.className).split(' ')[0]), cls: 'r9n-edge' })
+    }
     return out
   })
   const report = {}
@@ -682,7 +700,7 @@ try {
         writeFileSync(path.join(OUT, `key-${FCP}.json`), JSON.stringify(fcKey, null, 1))
       }
       const n = await page.evaluate(r6Scrollers)
-      const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set() }
+      const found = { covered: new Set(), small: new Set(), outside: new Set(), cut: new Set(), short: new Set(), edge: new Set(), mono: new Set(), pane: new Set() }
       const f7 = { overlap: new Set(), past: new Set(), drawing: new Set(), count: new Set(), msg: new Set() }
       let first7 = null
       for (const [pos, p] of [['top', 0], ['middle', 0.5], ['end', 1]]) {
@@ -710,7 +728,9 @@ try {
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
       await page.evaluate(r6ScrollTo, 0)
-      const c = (await contrast()).filter((x) => x.ratio < x.need)
+      const c0 = await contrast()
+      if (process.env.DEBUG_EDGE) console.log('EDGES', view, JSON.stringify(c0.filter((x) => x.cls === 'r9n-edge')))
+      const c = c0.filter((x) => x.ratio < x.need)
       if (process.env.LOCALE === 'qps') { const raw = await page.evaluate(r6Untranslated); if (raw.length) fail(`R6-words ${sizeTag} · ${view}: not translated: ${raw.slice(0, 10).map((x) => `"${x}"`).join(', ')}${raw.length > 10 ? ` (+${raw.length - 10})` : ''}`) }
       const say = (id, what, set) => process.env.LOCALE !== 'qps' && set.size && fail(`${id} ${sizeTag} · ${view}: ${what}: ${[...set].slice(0, 6).join('; ')}${set.size > 6 ? ` (+${set.size - 6})` : ''}`)
       say('R6-covered', 'centre covered', found.covered)
@@ -719,6 +739,8 @@ try {
       say('R6-cut', 'text cut without …', found.cut)
       say('R6-20ch', 'fewer than 20 characters shown', found.short)
       say('R6-edge', 'field edge under 3:1', found.edge)
+      say('R9n-F5', 'a branch name in monospace', found.mono)
+      say('R9n-F5', 'buttons of two sizes in one pane', found.pane)
       // round 7
       say('R7-overlap', 'overlapping', f7.overlap)
       say('R7-past', 'reaching past', f7.past)
@@ -917,7 +939,7 @@ try {
             const n = [...e.querySelectorAll('.count, .rv-n, .tab-count, .n, .badge, .cnt')].filter(vis).map((x) => x.textContent.trim()).filter((x) => /^\d+\+?$/.test(x))
             if (n.length) counts.push((e.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30))
           }
-          const filters = view === 'overview' ? [] : [...(scope?.querySelectorAll('.rv-filters input, .rv-who button, .rv-filters select, .pipes-tab input[type=text], .pipes-tab .history-bar .segmented button:not(.on)') || [])].filter((e) => vis(e) && !e.disabled).map((e) => (e.getAttribute('aria-label') || e.placeholder || e.textContent || '').trim().slice(0, 24))
+          const filters = view === 'overview' ? [] : [...(scope?.querySelectorAll('.rv-tabs button, .rv-filters input, .rv-who button, .rv-filters select, .pipes-tab input[type=text], .pipes-tab .history-bar .segmented button:not(.on)') || [])].filter((e) => vis(e) && !e.disabled).map((e) => (e.getAttribute('aria-label') || e.placeholder || e.textContent || '').trim().slice(0, 24))
           const listed = !!scope?.querySelector('.review-row, .pipe-row, .pp-row, .rov-row')
           return { counts, filters, listed }
         }, view)
@@ -2966,9 +2988,64 @@ try {
       await esc()
       f.length ? say(`R9n-P3-1 ${tg}: ${f.length} of ${rows.length} rows: ${f.slice(0, 2).join('; ')}`) : ok(`R9n-P3-1 ${tg}: ${rows.length} rows, each its commit title and the number once`)
     })
+    // the MR page's bottom bar: one row at every width (Approve, Merge, Comment, "…")
+    await step('mr-bar', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mrd-bar'), 'mr bar', 8000); await sleep(900)
+      const f = []
+      for (const at of ['top', 'end']) {
+        await page.evaluate((at) => { const sc = document.querySelector('.mrd-bar')?.closest('.sheet-body, #main, .mr-detail'); if (sc) sc.scrollTop = at === 'top' ? 0 : 99999 }, at); await sleep(700)
+        const B = await page.evaluate(() => { const bar = document.querySelector('.mrd-bar'); const els = [...bar.querySelectorAll('button')].filter((b) => b.getClientRects().length); const rows = new Set(els.map((b) => Math.round(b.getBoundingClientRect().top / 8))).size; const out = els.filter((b) => b.getBoundingClientRect().right > bar.getBoundingClientRect().right + 1 || b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim()); for (let i = 1; i < els.length; i++) { const a = els[i - 1].getBoundingClientRect(), c = els[i].getBoundingClientRect(); if (Math.abs(a.top - c.top) < 8 && a.right > c.left + 1) out.push(`${els[i - 1].textContent.trim() || '…'} over ${els[i].textContent.trim() || '…'}`) } return { cls: bar.className + ' ' + [...bar.children].map((c) => c.className + ':' + Math.round(c.getBoundingClientRect().left) + '-' + Math.round(c.getBoundingClientRect().right) + ':' + getComputedStyle(c).display).join(' | '), rows, out, n: els.length, words: els.map((b) => b.textContent.trim() || b.getAttribute('aria-label')).join(', ') } })
+        if (process.env.DEBUG_R9N) console.log('MRBAR', at, B.cls)
+        if (B.rows > 1) f.push(`${at}: ${B.rows} rows (${B.words})`)
+        if (B.out.length) f.push(`${at}: cut ${B.out.join(', ')}`)
+      }
+      await page.screenshot({ path: path.join(OUT, `r9n-mrbar-${VW}.png`) })
+      await esc()
+      f.length ? say(`R9n-mrbar ${tg}: ${f.join('; ')}`) : ok(`R9n-mrbar ${tg}: the bar is one row`)
+    })
+    // "Merge now": the list and the page agree; a merge request the page calls blocked has no Merge now in the list
+    await step('merge-now', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000); await sleep(600)
+      const rows = await page.evaluate((w) => [...document.querySelectorAll('.review-row:not(.rv-done)')].map((r) => ({ t: r.querySelector('.review-title, .rv-title')?.textContent.trim() || r.textContent.trim().slice(0, 40), now: [...r.querySelectorAll('.rv-merge')].some((b) => b.getClientRects().length && b.textContent.includes(w)), blocked: !!r.querySelector('.rv-blocked'), why: r.querySelector('.rv-blocked')?.getAttribute('aria-label') || '' })), TRL('Merge now'))
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail, .mrw'), 'mr page', 8000); await sleep(1200)
+      const pageBlocked = await page.evaluate((w) => document.body.textContent.includes(w), TRL('Merge blocked'))
+      await esc()
+      const r42 = rows.find((r) => /price, brand and stock/.test(r.t))
+      if (!r42) return say(`R9n-mergenow ${tg}: no !42 row`)
+      if (pageBlocked && r42.now) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row offers Merge now`)
+      else if (pageBlocked && !r42.blocked) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row does not`)
+      else if (r42.blocked && !/:\s*\S/.test(r42.why)) say(`R9n-mergenow ${tg}: the Merge blocked pill does not name its reason without hover ("${r42.why}")`)
+      else ok(`R9n-mergenow ${tg}: list and page agree (${pageBlocked ? 'blocked' : 'mergeable'}); rows offering Merge now: ${rows.filter((r) => r.now).length}`)
+    })
+    // F6: a long branch name: the commit box's placeholder fits (short words, Ctrl+Enter kept with a keyboard)
+    await step('F6', async () => {
+      const long = 'feature/a-really-long-branch-name-for-the-commit-box-check'
+      const g = (...a) => { try { return execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return '' } }
+      const was = g('rev-parse', '--abbrev-ref', 'HEAD')
+      g('checkout', '-q', '-b', long)
+      try {
+        await esc(); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(1200)
+        await clickTab('Commit'); await until(() => page.$('.commit-box textarea'), 'commit box', 8000); await sleep(800)
+        const P = await page.evaluate(() => { const el = document.querySelector('.commit-box textarea'); const cs = getComputedStyle(el); const c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; return { ph: el.placeholder, w: c.measureText(el.placeholder).width, room: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), coarse: matchMedia('(pointer: coarse)').matches } })
+        const f = []
+        if (P.w > P.room + 1) f.push(`"${P.ph}" is ${Math.round(P.w)} px in ${Math.round(P.room)} px`)
+        if (!P.coarse && !/Ctrl\+Enter/.test(P.ph)) f.push(`"${P.ph}" lost Ctrl+Enter`)
+        f.length ? say(`R9n-F6 ${tg}: ${f.join('; ')}`) : ok(`R9n-F6 ${tg}: "${P.ph}" fits`)
+      } finally { g('checkout', '-q', was); g('branch', '-q', '-D', long); await page.evaluate(() => document.querySelector('#toolbar button[data-op="refresh"]')?.click()); await sleep(800) }
+    })
+    // F4: in a short window the MR page shows its title and first lines of the description on the first screen
+    if (VH <= 420) await step('F4', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mrd-bar'), 'mr page', 8000); await sleep(1000)
+      const F = await page.evaluate(() => { const bar = document.querySelector('.mrd-bar').getBoundingClientRect(); const seen = (e) => { if (!e) return 0; const r = e.getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, bar.top) - Math.max(r.top, 0)) }; const title = [...document.querySelectorAll('.mr-detail h2, .mrd-title, .sheet h2')].find((e) => e.getClientRects().length); const desc = [...document.querySelectorAll('.mrd-desc *')].find((e) => !e.closest('.mrd-label') && !e.children.length && e.textContent.trim() && e.getClientRects().length); return { title: seen(title), desc: seen(desc) } })
+      await page.screenshot({ path: path.join(OUT, `r9n-f4-mr-${VW}x${VH}.png`) })
+      await esc()
+      F.title >= 14 && F.desc >= 14 ? ok(`R9n-F4 ${tg}: title ${Math.round(F.title)} px, description ${Math.round(F.desc)} px on the first screen`) : say(`R9n-F4 ${tg}: on the first screen: title ${Math.round(F.title)} px, description ${Math.round(F.desc)} px`)
+    })
     // P3-2: with the conflicts panel open, "theme-tokens → main" shows once (the panel's head), not in the banner too
     await step('P3-2', async () => {
-      await esc(); await page.click('.tab-repos'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000)
+      await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000)
       await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
       await until(() => page.$('.op-banner'), 'conflict banner', 10000); await sleep(1000)
       await page.evaluate(() => document.querySelector('.op-banner .btn.primary')?.click())

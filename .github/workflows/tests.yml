@@ -70,12 +70,12 @@ jobs:
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           INPUT_MACHINES: ${{ github.event.inputs.machines }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500-a:1 ui-r9c-1500-b:1 ui-r9c-390-a:1 ui-r9c-390-b:1 ui-r9c-320-a:1 ui-r9c-320-b:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9m-dlg-ko-base-0:1 ui-r9m-dlg-ko-base-1:1 ui-r9m-dlg-ko-base-2:1 ui-r9m-dlg-ko-base-3:1 ui-r9m-dlg-ko-scenes-0:1 ui-r9m-dlg-ko-scenes-1:1 ui-r9m-dlg-es-base-0:1 ui-r9m-dlg-es-base-1:1 ui-r9m-dlg-es-base-2:1 ui-r9m-dlg-es-base-3:1 ui-r9m-dlg-es-scenes-0:1 ui-r9m-dlg-es-scenes-1:1 ui-r9m-1024:1 worker-texts:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500-a:1 ui-r9c-1500-b:1 ui-r9c-390-a:1 ui-r9c-390-b:1 ui-r9c-320-a:1 ui-r9c-320-b:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9m-dlg-ko-base-0:1 ui-r9m-dlg-ko-base-1:1 ui-r9m-dlg-ko-base-2:1 ui-r9m-dlg-ko-base-3:1 ui-r9m-dlg-ko-scenes-0:1 ui-r9m-dlg-ko-scenes-1:1 ui-r9m-dlg-es-base-0:1 ui-r9m-dlg-es-base-1:1 ui-r9m-dlg-es-base-2:1 ui-r9m-dlg-es-base-3:1 ui-r9m-dlg-es-scenes-0:1 ui-r9m-dlg-es-scenes-1:1 ui-r9m-1024:1 ui-r9n:1 ui-r9n-tour1500:1 ui-r9n-states-en:1 ui-r9n-states-es:1 ui-r9n-states-ja:1 ui-r9n-states-ko:1 ui-r9n-states-th:1 ui-r9n-states-zh-CN:1 ui-r9m-dlg-ja-base-0:1 ui-r9m-dlg-ja-base-1:1 ui-r9m-dlg-ja-base-2:1 ui-r9m-dlg-ja-base-3:1 ui-r9m-dlg-ja-scenes-0:1 ui-r9m-dlg-ja-scenes-1:1 ui-r9m-dlg-th-base-0:1 ui-r9m-dlg-th-base-1:1 ui-r9m-dlg-th-base-2:1 ui-r9m-dlg-th-base-3:1 ui-r9m-dlg-th-scenes-0:1 ui-r9m-dlg-th-scenes-1:1 ui-r9m-dlg-zh-CN-base-0:1 ui-r9m-dlg-zh-CN-base-1:1 ui-r9m-dlg-zh-CN-base-2:1 ui-r9m-dlg-zh-CN-base-3:1 ui-r9m-dlg-zh-CN-scenes-0:1 ui-r9m-dlg-zh-CN-scenes-1:1 worker-texts:1'
           # suite:machine pairs that run on that machine too, besides Windows (with the same repeat count)
           OTHER_OS: 'quick:linux quick:macos build:linux build:macos e2e:linux'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500-a ui-r9c-1500-b ui-r9c-390-a ui-r9c-390-b ui-r9c-320-a ui-r9c-320-b ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9m-dlg-ko-base-0 ui-r9m-dlg-ko-base-1 ui-r9m-dlg-ko-base-2 ui-r9m-dlg-ko-base-3 ui-r9m-dlg-ko-scenes-0 ui-r9m-dlg-ko-scenes-1 ui-r9m-dlg-es-base-0 ui-r9m-dlg-es-base-1 ui-r9m-dlg-es-base-2 ui-r9m-dlg-es-base-3 ui-r9m-dlg-es-scenes-0 ui-r9m-dlg-es-scenes-1 ui-r9m-1024 worker-texts "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500-a ui-r9c-1500-b ui-r9c-390-a ui-r9c-390-b ui-r9c-320-a ui-r9c-320-b ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9m-dlg-ko-base-0 ui-r9m-dlg-ko-base-1 ui-r9m-dlg-ko-base-2 ui-r9m-dlg-ko-base-3 ui-r9m-dlg-ko-scenes-0 ui-r9m-dlg-ko-scenes-1 ui-r9m-dlg-es-base-0 ui-r9m-dlg-es-base-1 ui-r9m-dlg-es-base-2 ui-r9m-dlg-es-base-3 ui-r9m-dlg-es-scenes-0 ui-r9m-dlg-es-scenes-1 ui-r9m-1024 ui-r9n ui-r9n-tour1500 ui-r9n-states-en ui-r9n-states-es ui-r9n-states-ja ui-r9n-states-ko ui-r9n-states-th ui-r9n-states-zh-CN ui-r9m-dlg-ja-base-0 ui-r9m-dlg-ja-base-1 ui-r9m-dlg-ja-base-2 ui-r9m-dlg-ja-base-3 ui-r9m-dlg-ja-scenes-0 ui-r9m-dlg-ja-scenes-1 ui-r9m-dlg-th-base-0 ui-r9m-dlg-th-base-1 ui-r9m-dlg-th-base-2 ui-r9m-dlg-th-base-3 ui-r9m-dlg-th-scenes-0 ui-r9m-dlg-th-scenes-1 ui-r9m-dlg-zh-CN-base-0 ui-r9m-dlg-zh-CN-base-1 ui-r9m-dlg-zh-CN-base-2 ui-r9m-dlg-zh-CN-base-3 ui-r9m-dlg-zh-CN-scenes-0 ui-r9m-dlg-zh-CN-scenes-1 worker-texts "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           case "${GITHUB_EVENT_NAME}:${INPUT_MACHINES:-windows+linux}" in
@@ -292,8 +292,32 @@ jobs:
             ui-r9m-dlg-*)
               # rounds 9l and 9m: every dialog and menu at 320 in Korean or Spanish, for the contact sheets, in slices of
               # under 25 minutes (base in four, scenes in two); every fault of a slice is written down, none stops it
-              x=${SUITE#ui-r9m-dlg-}; lc=${x%%-*}; rest=${x#*-}; part=${rest%-*}; i=${rest##*-}; n=$([ "$part" = base ] && echo 4 || echo 2)
+              # round 9n: all six languages (zh-CN has a dash: the slice and the part are read from the end)
+              x=${SUITE#ui-r9m-dlg-}; i=${x##*-}; y=${x%-*}; part=${y##*-}; lc=${y%-*}; n=$([ "$part" = base ] && echo 4 || echo 2)
               SLICE=$i/$n LOCALE=$lc SIZE=320x700 ONLY=alldialogs PART=$part run "$SUITE" node ui-shots.mjs .. "$shots/$SUITE"
+              ;;
+            ui-r9n)
+              # round 9n: what two fresh scorers found; every check fails on 703a2a2
+              run ui-r9n-words node r9n-words.mjs ..
+              for sz in 1500x900 1024x700 390x844 320x700 512x350; do SIZE=$sz ONLY=r9n run "ui-r9n-$sz" node ui-shots.mjs .. "$shots/ui-r9n-$sz"; done
+              MANY_REFS=1 SIZE=1500x900 ONLY=r9n run ui-r9n-many-refs node ui-shots.mjs .. "$shots/ui-r9n-many-refs"
+              for sz in 390x844 512x350; do MOUSE=1 SIZE=$sz ONLY=r9n run "ui-r9n-mouse-$sz" node ui-shots.mjs .. "$shots/ui-r9n-mouse-$sz"; done
+              for sz in 1500x900 390x844; do THEME=light SIZE=$sz ONLY=tour run "ui-r9n-light-$sz" node ui-shots.mjs .. "$shots/ui-r9n-light-$sz"; done
+              SIZE=512x350 ONLY=tour run ui-r9n-tour-512x350 node ui-shots.mjs .. "$shots/ui-r9n-tour-512x350"
+              ;;
+            ui-r9n-tour1500)
+              # round 9n: the tour at 1500 in all six languages
+              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=1500x900 ONLY=tour run "ui-r9n-1500-$lc" node ui-shots.mjs .. "$shots/ui-r9n-1500-$lc"; done
+              ;;
+            ui-r9n-states-*)
+              # round 9n: the states (loading, offline, signed out, git fails, bulk, an empty repository) and nothing
+              # matching a filter, in one language at 390 and 1500
+              lc=${SUITE#ui-r9n-states-}
+              LOCALE=$lc EMPTY_REPO=1 run "ui-r9n-empty-$lc" node ui-shots.mjs .. "$shots/ui-r9n-empty-$lc"
+              for sz in 1500x900 390x844; do
+                for st in loading offline signedout gitfail bulk; do LOCALE=$lc STATE=$st SIZE=$sz ONLY=states run "ui-r9n-state-$lc-$st-$sz" node ui-shots.mjs .. "$shots/ui-r9n-state-$lc-$st-$sz"; done
+                LOCALE=$lc SIZE=$sz ONLY=r9n run "ui-r9n-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9n-$lc-$sz"
+              done
               ;;
             ui-r9m-1024)
               # round 9m, item 2: the tour at 1024 in all six languages (the toolbar's words, the tab rows, the bars)

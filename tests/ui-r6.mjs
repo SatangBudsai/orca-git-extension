@@ -7,7 +7,7 @@
 //   short    at 390 px or less: an MR title or repository name that shows fewer than 20 characters and not all of it
 export function r6Scan(opts) {
   const { phone, narrow } = opts
-  const out = { covered: [], small: [], outside: [], cut: [], short: [], edge: [], kinds: {} }
+  const out = { covered: [], small: [], outside: [], cut: [], short: [], edge: [], mono: [], pane: [], kinds: {} }
   const name = (e) => ((e.getAttribute('aria-label') || '').trim() || (e.textContent || '').replace(/\s+/g, ' ').trim() || (e.title || e.placeholder || '').trim() || e.tagName.toLowerCase() + '.' + [...e.classList].slice(0, 2).join('.')).slice(0, 32)
   const shown = (e) => {
     for (let x = e; x && x !== document.body; x = x.parentElement) {
@@ -143,6 +143,26 @@ export function r6Scan(opts) {
   for (const e of document.querySelectorAll('.ref')) { if (!vis(e)) continue; kind('git ref radius', e, getComputedStyle(e).borderTopLeftRadius) }
   for (const e of document.querySelectorAll('.pill, .count, .rv-n, .rk, .ci:not(.pipe-dot):not(.pc-dot)')) { if (!vis(e)) continue; const cs = getComputedStyle(e); kind('badge', e, `${hOf(e, cs)}px r${parseFloat(cs.borderTopLeftRadius) >= hOf(e, cs) / 2 ? 'full' : cs.borderTopLeftRadius} ${cs.fontSize} ${cs.fontWeight}`) }
   for (const e of document.querySelectorAll('.section-head')) { if (!vis(e)) continue; const cs = getComputedStyle(e); kind('section heading', e, `${Math.round(e.getBoundingClientRect().height)}px ${cs.padding}`) }
+  // round 9n, F5: one list of kinds, each with the parts of its look that must match in every view
+  const mono = (cs) => (/mono|consolas|courier|menlo/i.test(cs.fontFamily) ? 'mono' : 'sans')
+  const KINDS = [
+    ['branch or tag name', '.ref:not(.ref-more):not(.pc-mr)', (e, cs) => `${mono(cs)} ${cs.fontSize} ${cs.fontWeight} r${cs.borderTopLeftRadius} ${e.querySelector('svg') ? 'icon' : 'no icon'}`],
+    ['branch button', '.rov-branch, .rov-tag', (e, cs) => `${mono(cs)} ${cs.fontSize} ${cs.fontWeight}`],
+    ['folding group heading', '.fold-head, .side-fold, .rv-repo-head, .rov-group-head', (e, cs) => { const x = e.matches('.fold-head') ? e.querySelector('.fold-btn') || e : e; const c = getComputedStyle(x); return `${c.fontSize} ${c.fontWeight} ${c.textTransform} ${c.letterSpacing}` }],
+    ['Explain', '.btn', (e) => (/^(Explain|Explicar|説明|설명|解释|อธิบาย)/.test(e.textContent.trim()) ? (e.querySelector('svg') && getComputedStyle(e.querySelector('svg')).display !== 'none' ? 'with icon' : 'no icon') : null)],
+    ['Open in Repo Overview', '.rov-open', (e, cs) => `${e.classList.contains('primary') ? 'primary' : 'secondary'} ${hOf(e, cs)}px ${cs.fontSize}`],
+    ['segmented control', '.segmented', (e, cs) => (phone ? null : `${hOf(e, cs)}px`)]
+  ]
+  for (const [k, sel, look] of KINDS) for (const e of document.querySelectorAll(sel)) { if (!vis(e)) continue; const v = look(e, getComputedStyle(e)); if (v) kind(k, e, v) }
+  // monospace only for hashes, paths, addresses, code and config keys: never a branch name
+  const BRANCHES = /^(main|feature\/[\w./-]+|fix\/[\w./-]+|release\/[\w./-]+|theme-tokens|origin\/[\w./-]+)$/
+  for (const e of document.querySelectorAll('body *')) { if (e.children.length || !vis(e)) continue; const tx = e.textContent.trim(); if (!BRANCHES.test(tx) || e.closest('input, textarea, .dv, .diff, pre, code, .md, .git-raw, .cmd-c, .pipe-log')) continue; if (mono(getComputedStyle(e)) === 'mono') out.mono.push(tx) }
+  // the buttons of one pane are one size (icon buttons aside)
+  for (const p of document.querySelectorAll('.mrd-bar, .cd-acts, .commit-box, .rov-selbar, .cf-ready, .sheet-head, .op-actions, .rv-bulk')) {
+    if (!vis(p)) continue
+    const hs = new Set([...p.querySelectorAll('.btn')].filter((b) => vis(b) && !b.closest('.menu')).map((b) => hOf(b, getComputedStyle(b))))
+    if (hs.size > 1) out.pane.push(`${p.className.split(' ')[0]}: ${[...hs].join('/')} px`)
+  }
   for (const k of Object.keys(out).filter((k) => k !== 'kinds')) out[k] = [...new Set(out[k])]
   return out
 }

@@ -3573,3 +3573,66 @@ body:has(.sheet.cf-sheet) .op-banner .cf-route { display: none; }
 .ref-more-pop > * { flex: none; }
 .ref-more-pop { max-height: min(240px, calc(100vh - 16px)); }
 .ref-more-pop.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+
+/* round 9n, F3: the edge of a control that shows its state by its shape (an empty checkbox, a radio, the segmented
+   control's frame) is at least 3:1 against what is around it, dark and light */
+:root { --control-edge: color-mix(in srgb, var(--fg) 58%, var(--surface)); }
+input[type='checkbox'], input[type='checkbox'].rv-check { border-color: var(--control-edge); }
+input[type='checkbox']:checked { border-color: var(--accent); }
+input[type='radio'] {
+  appearance: none; -webkit-appearance: none; flex: none; margin: 0; cursor: pointer;
+  width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--control-edge); background: var(--surface-2);
+  display: inline-grid; place-content: center;
+}
+input[type='radio']::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform .12s var(--ease); }
+input[type='radio']:checked { border-color: var(--accent); }
+input[type='radio']:checked::before { transform: scale(1); }
+.co-option input[type='radio'] { margin: 3px 0 0; }
+.co-option.danger input[type='radio']:checked { border-color: var(--error); }
+.co-option.danger input[type='radio']::before { background: var(--error); }
+.segmented, .segmented.rv-tabs { border: 1px solid var(--control-edge) !important; }
+.review-row .rv-check, .rv-partial .rv-check { opacity: 1; }
+
+/* round 9n, F4: in a short window (under about 420 px, e.g. 1024x700 at 200 %) only the title row stays in place:
+   the branch line, the toolbar row, the banner and the tab rows give way to an open page (commit details, a merge
+   request, a sheet) and to a scrolled list; bars inside a page scroll with it */
+@media (max-height: 420px) {
+  body.scrolled #branchLine, body.scrolled #tabs, body.scrolled #banner, body.scrolled #toolbar,
+  body:has(#main .mr-detail, #main .commit-inline, .sheet:not(.cf-sheet)) :is(#branchLine, #tabs, #banner, #toolbar) { display: none !important; }
+  #main > .view > .history-bar:first-child, .mrd-tabs { position: static !important; }
+  header { padding-top: 4px; padding-bottom: 4px; }
+}
+
+/* round 9n: the merge request bar on one row at every width: the merge state's buttons, Comment and "…" */
+.mrd-bar > .mrd-more { display: none; }
+.mrd-bar.acts-menu, .mr-detail .mrd-bar.acts-menu, .mr-detail .mrd-bar.acts-menu.with-state { flex-wrap: nowrap !important; }
+.mrd-bar.acts-menu > .mrd-extra, .mrd-bar.acts-menu > .grow { display: none !important; }
+.mrd-bar.acts-menu > .mrd-more { display: inline-flex; flex: none !important; padding: 0 10px; }
+.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) { flex: 1 1 auto !important; min-width: 0; }
+.mrd-bar.acts-menu > .btn { flex: 0 0 auto !important; }
+.mrd-bar.acts-notext .mrd-bar-t { display: none !important; }
+.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) ~ .mrd-comment { margin-left: auto; }
+.mrd-bar > .mrd-more svg, .mr-detail .mrd-bar > .mrd-more svg { display: inline !important; }
+.mrd-bar.acts-menu > .mrd-more, .mr-detail .mrd-bar.acts-menu > .mrd-more { min-width: 40px; padding: 0 8px !important; justify-content: center; }
+
+/* round 9n, F5: one look per kind. Branch and tag names: the Graph's label (sans, 11 px, its weight, radius 4, its
+   icon); the Repo Overview switcher and tag stay buttons, in the same font. Monospace is for hashes, paths,
+   addresses, code and config keys only. */
+.rov-branch, .rov-tag, .folder-tab-branch, .tm-chip, .side-chip .side-n { font-family: inherit !important; font-size: var(--text-xs) !important; font-weight: 600; }
+.rov-branch, .rov-tag { border-radius: var(--radius-xs); }
+.rv-route { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; max-width: 100%; min-width: 0; }
+.rv-route .ref { max-width: 160px; }
+.stash-meta .ref { max-width: 220px; }
+.ref, .ref.current, .ref.laned.current, .ref-name, .rov-branch, .rov-tag, .folder-tab-branch, .tm-chip, .side-chip .side-n { font-weight: 500 !important; }
+/* one heading style for every group that folds: the sidebar's Branches / Remotes, MR / PR's project groups, Repo
+   Overview's groups and the Commit tab's folds */
+.side-head > .side-fold, .rv-repo-head, .rov-group-head, .fold-head .fold-btn { font-size: var(--text-sm) !important; font-weight: 600 !important; text-transform: none !important; letter-spacing: normal !important; }
+/* the segmented control keeps its size when details open (and in every view) */
+@media (pointer: fine) {
+  .segmented { height: 28px !important; min-height: 0 !important; box-sizing: border-box; align-items: stretch; }
+  .segmented > button { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0 !important; display: inline-flex; align-items: center; }
+}
+/* Explain has its icon wherever it is; the MR bar keeps its buttons' icons */
+.mrd-bar > .btn svg, .mr-detail .mrd-bar > .btn svg { display: inline !important; }
+/* the buttons of one pane are one size: the commit box and the operation banner use the row's 30 px */
+

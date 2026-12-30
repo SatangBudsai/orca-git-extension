@@ -285,6 +285,22 @@ function takeRepoAhead(repo, op) {
   return p
 }
 
+// round 9n: the runtime's own error words (Node, the browser) in ours, with how long we waited where that is known
+const RUNTIME_WORDS = [
+  [/The operation was aborted due to timeout|TimeoutError|The operation timed out|signal timed out/gi, () => t('no answer after {s} seconds', { s: 60 })],
+  [/This operation was aborted|AbortError: [^)]*|The user aborted a request\.?/gi, () => t('stopped before an answer came')],
+  [/getaddrinfo (?:ENOTFOUND|EAI_AGAIN) ([^\s)]+)/g, (m, host) => t('the name {host} could not be found', { host })],
+  [/\bconnect ECONNREFUSED [^\s)]+|\bECONNREFUSED\b/g, () => t('the server refused the connection')],
+  [/\b(?:read |write )?ECONNRESET\b|socket hang up/g, () => t('the connection was cut')],
+  [/\b(?:connect |read )?ETIMEDOUT(?: [^\s)]+)?|Connect Timeout Error/g, () => t('the server did not answer')],
+  [/self[- ]signed certificate(?: in certificate chain)?|unable to verify the first certificate|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT/g, () => t('its certificate is not trusted')],
+  [/^fetch failed$|\(fetch failed\)|\bfetch failed\b/g, (m) => (m.startsWith('(') ? `(${t('the connection failed')})` : t('the connection failed'))]
+]
+function runtimeWords(msg) {
+  let out = msg
+  for (const [re, fn] of RUNTIME_WORDS) out = out.replace(re, fn)
+  return out
+}
 async function request(name, input, timeoutMs = 30000) {
   if (!hasOrca) throw new Error(t('Open this panel inside Orca'))
   input = JSON.parse(JSON.stringify(input ?? {})) // drop undefined values: Orca rejects them as invalid input
@@ -313,9 +329,10 @@ async function request(name, input, timeoutMs = 30000) {
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
     if (typeof e?.message === 'string' && MODEL_REFUSED.test(e.message)) e.modelRefused = true
-    if (typeof e?.message === 'string') e.message = maskLogin(e.message)
+    // what the worker wrote, for the checks that read its words (before any of it is put in this page's language)
+    if (typeof e?.message === 'string') e.english = maskLogin(e.message)
+    if (typeof e?.message === 'string') e.message = runtimeWords(maskLogin(e.message))
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
-    if (typeof e?.message === 'string') e.english = e.message // what the worker wrote, for the checks that read its words
     if (said != null) {
       e.message = said
       e.refusal = true // the worker's own words: never read as git's conflict text
@@ -965,6 +982,18 @@ function rowAgain(e, key) {
   if (!row) return e
   return row.matches('button, a, [tabindex]') ? row : (row.setAttribute('tabindex', '-1'), row)
 }
+// round 9n, F6: a placeholder wider than its box gives way to its short words (data-ph-short)
+const phRO = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => fitPlaceholder(e.target, true))) : null
+function fitPlaceholder(el, measured) {
+  if (!measured) { el._phLong ||= el.placeholder; phRO?.observe(el); return }
+  if (!el.isConnected) return phRO?.unobserve(el)
+  const cs = getComputedStyle(el)
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+  if (room <= 0) return
+  const c = (fitPlaceholder.c ||= document.createElement('canvas').getContext('2d'))
+  c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+  el.placeholder = c.measureText(el._phLong).width <= room ? el._phLong : el.dataset.phShort || el._phLong
+}
 function focusOpener(anchor) {
   const cls = anchor?.classList?.[0]
   // round 9b, item 3: a waiting branch button (disabled while the refs load) still takes the focus back
@@ -1196,7 +1225,7 @@ function loginHelp(msg) {
 const hostOfError = (msg) => (String(msg).match(/\b((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d+)?)\b/i) || [])[1] || ''
 function serverProblems(errors, ownHost, retry) {
   const own = String(ownHost || '').toLowerCase()
-  const list = [...new Set(errors || [])].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
+  const list = [...new Set((errors || []).map((e) => runtimeWords(String(e))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
   const refused = list.some((e) => /refused the saved Git login|no saved Git login/.test(e))
   return h('div', { class: 'srv-problems' },
     h('ul', { class: 'srv-list' }, list.map((e) => {
@@ -2270,7 +2299,7 @@ async function viewRepos() {
     const count = (k) => rs.filter(ROV_FILTERS.find(([x]) => x === k)[2]).length
     // one row of counts instead of tiles, a health bar and a merge request box: each count filters the list
     // (pressed again: every repository), zeros are hidden, colour only where something needs action
-    const cnt = (k, n, label, tone, title) => (k && !n) ? null : h('button', { class: `rov-count ${tone ? 'tone-' + tone : ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', 'aria-pressed': String(filter === k), title, onClick: () => setFilter(k) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label)
+    const cnt = (k, n, label, tone, title) => (k && !n) ? null : h('button', { class: `rov-count ${tone ? 'tone-' + tone : ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', 'aria-pressed': String(filter === k), title, 'aria-label': title ? `${n} ${label} · ${title}` : null, onClick: () => setFilter(k) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label)
     const counts = h(
       'div',
       { class: 'rov-counts', role: 'toolbar', 'aria-label': t('Repo Overview') },
@@ -2299,7 +2328,7 @@ async function viewRepos() {
       sum('ahead') && (sum('ahead') === 1 ? t('{n} commit to push', { n: 1 }) : t('{n} commits to push', { n: sum('ahead') })),
       branches.size && (branches.size === 1 ? t('{n} branch', { n: 1 }) : t('{n} branches', { n: branches.size }))
     ].filter(Boolean)
-    append(clear(summary), [counts, totals.length ? h('div', { class: 'rov-totals dim' }, totals.join(' · ')) : null])
+    append(clear(summary), [counts]) // round 9n: no totals line; the counts' tooltips and names carry the totals, each row its own
     append(clear(fbar), [
       h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), search)
     ])
@@ -2425,7 +2454,7 @@ async function viewRepos() {
               !r.error && iconBtn('fetch', t('Fetch {name}', { name: r.name }), () => act(r, 'fetch'), { class: 'icon-btn rov-fetch' }),
               !r.error && iconBtn('tag', t('Tag {name}: its next version', { name: r.name }), () => tagManyModal([r], () => load()), { class: 'icon-btn rov-tag-one' }),
               !r.error && r.behind > 0 ? h('button', { class: 'btn sm rov-pull', title: r.behind > 1 ? t('Pull {n} commits into {branch}', { n: r.behind, branch: r.branch }) : t('Pull {n} commit into {branch}', { n: r.behind, branch: r.branch }), onClick: () => act(r, 'pull') }, icon('pull', 12), t('Pull')) : null,
-              h('button', { class: 'btn sm primary rov-open', title: t('Open {name} in Git Control', { name: r.name }), onClick: () => openRepo(r) }, t('Open')),
+              h('button', { class: 'btn sm rov-open', title: t('Open {name} in Git Control', { name: r.name }), onClick: () => openRepo(r) }, t('Open')),
               iconBtn('more', t('More for {name}', { name: r.name }), (e) => rowMenu(e.currentTarget, r), { class: 'icon-btn rov-row-more' })
             ]
       )
@@ -3070,13 +3099,13 @@ function renderBanner() {
         { class: 'row op-actions' },
         conflicts > 0 && h('button', { class: 'btn primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
         // round 9f, item 1: the whole job handed to the AI agent in a terminal (the panel's AI resolve does one file at a time)
-        conflicts > 0 && h('button', { class: 'btn sm op-ai', title: t('Opens your AI agent in a terminal to resolve every conflict'), 'aria-label': t('Resolve with AI') + ': ' + t('Opens your AI agent in a terminal to resolve every conflict'), onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
-        !conflicts && h('button', { class: 'btn sm primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
-        st.state !== 'merge' && h('button', { class: 'btn sm', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
+        conflicts > 0 && h('button', { class: 'btn op-ai', title: t('Opens your AI agent in a terminal to resolve every conflict'), 'aria-label': t('Resolve with AI') + ': ' + t('Opens your AI agent in a terminal to resolve every conflict'), onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
+        !conflicts && h('button', { class: 'btn primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
+        st.state !== 'merge' && h('button', { class: 'btn', onClick: () => run('skip', {}, { success: t('Skipped') }) }, t('Skip')),
         h(
           'button',
           {
-            class: 'btn sm danger',
+            class: 'btn danger',
             onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('Your branch goes back to how it was before.'), t('Abort'), true)) && run('abort', {}, { success: t('Aborted') })
           },
           t('Abort')
@@ -6138,7 +6167,7 @@ function workspaceChanges(root, folder) {
       previous = signature
       const error = st.error || (st.toplevel && !sameRepoPath(st.toplevel, child.path) && t('Not a Git repository'))
       const header = h('button', { class: 'workspace-repo', title: child.path, disabled: !!error, onClick: () => open(child) },
-        icon('folder', 14), h('strong', {}, child.name), h('span', { class: 'mono dim' }, st.branch || st.oid?.slice(0, 7)),
+        icon('folder', 14), h('strong', {}, child.name), st.branch ? nameChip(st.branch) : h('span', { class: 'mono dim' }, st.oid?.slice(0, 7)),
         !error && h('span', { class: 'badge' }, st.filesTotal ?? st.files.length))
       clear(section).append(header)
       if (error || !st.files.length) {
@@ -6224,10 +6253,13 @@ async function viewChanges() {
     root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: '11px' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
 
   // commit box
+  // round 9n, F6: a branch name too long for the box gives way to the short words, Ctrl+Enter kept
+  const phShort = TOUCH_ONLY() ? t('Commit message') : t('Commit message · Ctrl+Enter')
   const ta = h('textarea', {
     'data-focus-key': 'commit-message',
     placeholder: st.branch ? (TOUCH_ONLY() ? t('Message for {branch}', { branch: st.branch }) : t('Message for {branch} · Ctrl+Enter', { branch: st.branch })) : t('Commit message'),
     value: state.commitDraft,
+    'data-ph-short': phShort,
     onInput: (e) => {
       state.commitDraft = e.target.value
       updateCommitBtn()
@@ -6339,17 +6371,17 @@ async function viewChanges() {
     h(
       'div',
       { class: 'commit-box' },
-      ta,
+      (fitPlaceholder(ta), ta),
       h(
         'div',
         { class: 'row' },
         h('label', { class: 'check' }, amend, t('Amend last commit')),
         h('span', { class: 'grow' }),
-        h('span', { class: 'cb-ai' }, h('button', { type: 'button', class: 'btn sm ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review')),
+        h('span', { class: 'cb-ai' }, h('button', { type: 'button', class: 'btn ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review')),
         h(
           'button',
           {
-            class: 'btn sm',
+            class: 'btn', // round 9n: one size in the commit box
             title: t('Generate a commit message with AI'),
             disabled: !st.files.length,
             onClick: () =>
@@ -6830,8 +6862,8 @@ const mrBarRO = new ResizeObserver((es) => es.forEach((e) => fitMrBar(e.target, 
 function fitMrBar(bar, measured) {
   if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
-  const btns = [...bar.querySelectorAll(':scope > .btn')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own')
+  const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext')
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -6844,9 +6876,18 @@ function fitMrBar(bar, measured) {
   const st = bar.querySelector(':scope > .mrd-bar-state')
   const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
   if (one + stW <= avail + 0.5) return
-  if (stW) bar.classList.add('acts-own')
-  if (one <= avail + 0.5) return
-  bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
+  // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
+  let more = bar.querySelector(':scope > .mrd-more')
+  if (!more) {
+    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
+    bar.append(more)
+  }
+  bar.classList.add('acts-menu')
+  // the state's words give way first: they go when the buttons and 80 px of words do not fit
+  const vis = (e) => e.getClientRects().length
+  const fixed = [...bar.querySelectorAll(':scope > .btn')].filter(vis).concat(st && !st.hidden ? [...st.children].filter((c) => vis(c) && !c.matches('.mrd-bar-t, .sr-only')) : [])
+  const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
+  if (need > avail + 0.5) bar.classList.add('acts-notext')
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -8448,7 +8489,7 @@ async function viewStash() {
           'div',
           { class: 'grow', style: { minWidth: 0 } },
           h('div', { class: 'ellipsis', style: { color: 'var(--text)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref),
-          h('div', { class: 'stash-meta' }, icon('branch', 10), h('span', { class: 'ellipsis stash-branch' }, (s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?'), h('span', { class: 'stash-when' }, `· ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref)))
+          h('div', { class: 'stash-meta' }, nameChip((s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?', 'branch', 'stash-branch'), h('span', { class: 'stash-when' }, `· ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref)))
         ),
         h(
           'div',
@@ -10689,7 +10730,7 @@ async function viewReviews() {
       'div',
       { class: 'history-bar' },
       where,
-      seg,
+      !noList && seg, // round 9n, F6: no Open | All over a list that could not be loaded
       // whose: For me · Mine · Everyone (the Open tab)
       filter === 'todo' && !noList &&
         h(
@@ -10787,7 +10828,7 @@ async function viewReviews() {
   // round 9, item 1: every host failed: one message and one Try again (the card below); only some: one banner per host that failed
   const signedHosts = (data.providers || []).filter((p) => p.signedIn).map((p) => p.host)
   const allFailed = (data.errors || []).length > 0 && signedHosts.length > 0 && signedHosts.every((host) => data.errors.some((e) => e.includes(host)))
-  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, e), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
+  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, runtimeWords(e)), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
@@ -10991,6 +11032,10 @@ async function mergeOptionsDialog(list, { title, message, ok }) {
   return { removeSource: pick(r.removeSource), squash: gl ? pick(r.squash) : undefined }
 }
 
+// round 9n: GitLab's merge state in the list (detailed_merge_status): blocked there is blocked on the page too
+const MR_OK_STATES = new Set(['mergeable', 'ci_still_running', 'ci_must_pass', 'checking', 'unchecked', 'approvals_syncing'])
+const mrBlocked = (it) => it.provider === 'gitlab' && !!it.mergeStatus && !MR_OK_STATES.has(it.mergeStatus)
+const mrBlockWord = (st) => ({ draft_status: t('Still a draft'), not_approved: t('Needs approval'), conflict: t('Has conflicts'), broken_status: t('Has conflicts'), need_rebase: t('Needs a rebase'), discussions_not_resolved: t('Open threads'), blocked_status: t('Blocked by another MR'), not_open: t('Not open'), requested_changes: t('Changes requested'), jira_association_missing: t('Needs a Jira issue') })[st] || t('Merge blocked')
 async function queueMerge(list, approve, options) {
   let r
   try {
@@ -11267,7 +11312,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
         { class: 'review-meta' },
         h('span', { class: 'mono' }, `${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number}`),
         ` · ${it.author} · ${it.state === 'merged' && it.mergedAt ? t('merged {ago}', { ago: ago(it.mergedAt) }) : ago(it.updated)}`,
-        it.source && [' · ', h('span', { class: 'mono' }, `${it.source} → ${it.target}`)]
+        it.source && [' · ', h('span', { class: 'rv-route' }, nameChip(it.source), ' → ', nameChip(it.target))]
       )
     ),
     h(
@@ -11275,7 +11320,8 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
       { class: 'review-actions' },
       h('span', { class: 'rv-result' }),
       !done && !isMine(it) && !it.myApproved && h('button', { class: 'btn sm rv-approve', title: t('Approve {ref}', { ref: mrRef(it) }), onClick: act('approve') }, icon('check', 12), t('Approve')),
-      !done && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
+      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', role: 'img', title: mrBlockWord(it.mergeStatus), 'aria-label': `${t('Merge blocked')}: ${mrBlockWord(it.mergeStatus)}` }, icon('lock', 11), t('Merge blocked')),
+      !done && !mrBlocked(it) && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
       h('button', { class: 'icon-btn', title: t('Open the {noun} in the browser', { noun }), onClick: (e) => (e.stopPropagation(), open()) }, icon('open', 14)),
       h('span', { class: 'review-chev', 'aria-hidden': 'true' }, icon('right', 14))
     )
@@ -12269,10 +12315,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       'div',
       { class: 'mrd-bar' },
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
-      h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
-      h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
-      d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
-      d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
+      h('button', { class: 'btn mrd-extra', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
+      h('button', { class: 'btn mrd-extra', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review…')),
+      d.state === 'open' && h('button', { class: 'btn mrd-comment', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
+      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…'))
     )
     fitMrBar(bar)
     // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
@@ -12304,6 +12350,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!show) clear(state)
       state.hidden = !show
       bar.classList.toggle('with-state', show)
+      fitMrBar(bar, true) // round 9n: the state's buttons came or went: one row again
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
@@ -12353,6 +12400,8 @@ const PIPE_SRC = {
   page_build: t('pages'), status: t('status'), registry_package: t('package'), discussion: t('discussion'), fork: t('fork'), watch: t('star'), label: t('label'), milestone: t('milestone'), project: t('project'), gollum: t('wiki')
 }
 /** A pipeline's ref the way GitLab shows it: a merge request as !N, a tag with its icon, else the branch. */
+// round 9n, F5: a branch or tag name looks the same everywhere: the Graph's label (sans, its icon, radius 4)
+const nameChip = (name, kind = 'branch', cls = '') => h('span', { class: `ref ref-name ${kind === 'tag' ? 'tag' : ''} ${cls}`.trim(), title: kind === 'tag' ? t('Tag {name}', { name }) : name }, icon(kind === 'tag' ? 'tag' : 'branch', 10), h('span', { class: 'ref-t' }, name))
 function refChip(p) {
   if (p.pr) return h('span', { class: 'ref pc-mr', title: t('Pull request #{n} from {branch}', { n: p.pr, branch: p.branch }) }, icon('pr', 10), h('span', { class: 'ref-t' }, `#${p.pr}`))
   const mr = String(p.branch || '').match(/^refs\/merge-requests\/(\d+)\/(head|merge)$/)
@@ -14765,3 +14814,9 @@ a11yFix(document.body)
   // the browser's own menu event that follows the ContextMenu key: ours is already open
   document.addEventListener('contextmenu', (e) => { if (Date.now() - swallow < 400 && e.isTrusted && listOf(e.target)) { e.preventDefault(); e.stopImmediatePropagation() } }, true)
 })()
+
+// round 9n, F4: a scrolled page lets the rows above it give way in a short window (style.css, max-height: 420px)
+{
+  const m = document.getElementById('main')
+  if (m) m.addEventListener('scroll', () => document.body.classList.toggle('scrolled', m.scrollTop > 8), { passive: true })
+}
