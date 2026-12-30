@@ -728,7 +728,7 @@
   "Marked bad": "已标记为有问题",
   "Stop bisect": "停止二分查找",
   "Bisect stopped": "二分查找已停止",
-  "Start bisect… (this is good, HEAD is bad)": "开始二分查找… （此提交正常，HEAD 有问题）",
+  "Start bisect… (this is good, HEAD is bad)": "开始二分查找…（此提交正常，HEAD 有问题）",
   "Copied": "已复制",
   "{local} is now at {remote}": "{local} 现在位于 {remote}",
   "Check out {remote}": "签出 {remote}",
