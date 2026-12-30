@@ -1204,6 +1204,8 @@ try {
   }
 
   // ---------- a bare repository made of tracked files inside a clone is not used ----------
+  const gitV = (g(W, '--version').match(/(\d+)\.(\d+)/) || []).slice(1).map(Number)
+  const bareSafe = gitV[0] > 2 || (gitV[0] === 2 && gitV[1] >= 38)
   {
     const up = path.join(W, 'bare-up')
     fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
@@ -1219,9 +1221,12 @@ try {
     const cl = path.join(W, 'bare-clone')
     g(W, 'clone', '-q', up, cl)
     const sub = path.join(cl, 'sub')
-    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
-    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
-    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    if (!bareSafe) console.log(`SKIP a bare repository in a clone's subfolder (git ${gitV.join('.')}): needs git 2.38 (safe.bareRepository)`)
+    else {
+      const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+      ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+      ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    }
     // a worktree of a real bare repository, a linked worktree and a submodule still work
     const bare = path.join(W, 'real.git')
     g(W, 'clone', '-q', '--bare', repo, bare)
