@@ -946,6 +946,49 @@ export const fsx = {
     if (r.code === 4) throw symlinkRefused(p)
     if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not write ${p}`)
   },
+  /**
+   * Add to the end of a file (made when missing), never through a symlink. What is there is never rewritten, so a
+   * write cut off part way (a full disk, a lost connection) leaves the old lines whole, and the file keeps its mode,
+   * its line endings and whether it ended with a line break.
+   */
+  async append(p, data) {
+    if (!currentHost()) {
+      if (fs.constants.O_NOFOLLOW === undefined && fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) throw symlinkRefused(p)
+      try {
+        return fs.appendFileSync(p, data, { flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0) })
+      } catch (e) {
+        if (e.code === 'ELOOP') throw symlinkRefused(p)
+        throw e
+      }
+    }
+    const r = await remote(currentHost(), sh('[ -L "$1" ] && exit 4; cat >> "$1"', p), { input: data })
+    if (r.code === 4) throw symlinkRefused(p)
+    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not write ${p}`)
+  },
+  /**
+   * Replace a file whole without a moment where it is cut short: written beside it, then renamed over it, keeping
+   * its mode. Never through (or over) a symlink.
+   */
+  async replace(p, data) {
+    if (!currentHost()) {
+      const st = fs.lstatSync(p, { throwIfNoEntry: false })
+      if (st?.isSymbolicLink()) throw symlinkRefused(p)
+      const tmp = `${p}.gitx-${process.pid}-${Date.now()}`
+      try {
+        fs.writeFileSync(tmp, data, { flag: 'wx', mode: st ? st.mode & 0o7777 : 0o666 })
+        if (st) fs.chmodSync(tmp, st.mode & 0o7777)
+        fs.renameSync(tmp, p)
+      } catch (e) {
+        fs.rmSync(tmp, { force: true })
+        throw e
+      }
+      return
+    }
+    const script = '[ -L "$1" ] && exit 4; t="$1.gitx-$$"; if [ -e "$1" ]; then cp -p -- "$1" "$t" || { rm -f -- "$t"; exit 1; }; fi; cat > "$t" && mv -f -- "$t" "$1" || { rm -f -- "$t"; exit 1; }'
+    const r = await remote(currentHost(), sh(script, p), { input: data })
+    if (r.code === 4) throw symlinkRefused(p)
+    if (r.code !== 0) throw new HostError(r.killedFor || String(r.err || '').trim() || `could not write ${p}`)
+  },
   async mkdirp(p) {
     if (!currentHost()) return void fs.mkdirSync(p, { recursive: true })
     await remoteOk(sh('mkdir -p -- "$1"', p))
