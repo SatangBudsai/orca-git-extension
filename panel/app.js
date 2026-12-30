@@ -6527,8 +6527,9 @@ function layoutGraph(commits) {
 
 // Row height: compact (28) or comfortable (34) in the tab, chosen from the graph bar.
 // round 9, item 3: a finger needs 40 px rows: on a touch screen or up to 820 px wide the graph rows are 40 px (the sidebar panel always)
-const TOUCH_MQ = matchMedia('(max-width: 820px), (pointer: coarse)')
-const rowHeight = () => (!IN_TAB || TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
+// round 9n, P10-1: 40 px rows belong to touch (the pointer), not to a narrow panel: Orca's side bar with a mouse keeps 28 px
+const TOUCH_MQ = matchMedia('(pointer: coarse)')
+const rowHeight = () => (TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
 let ROW_H = rowHeight()
 document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
 TOUCH_MQ.addEventListener?.('change', () => { ROW_H = rowHeight(); document.documentElement.style.setProperty('--row-h', `${ROW_H}px`); rowCache.clear(); renderView({ force: true }) })
@@ -7171,7 +7172,7 @@ async function viewHistory() {
     renderView()
   }
   const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
-  const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
+  const dense = !TOUCH_MQ.matches && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
   // phone: search is an icon in the filter row; one tap opens the field over that row, focused (a typed search stays open)
@@ -12549,7 +12550,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                 pipeBadge(p.state),
                 // round 9g, item 3: the same parts as the tab's rows: the commit's title, then the number, the ref chip (!142 for a
                 // merge request) and the commit; the time and age stay whole, the ref takes the …
-                h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || p.name), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
+                h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || (p.sha || '').slice(0, 7) || t('Pipeline')), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
                 h('span', { class: 'dim mono pipe-when', title: p.at ? new Date(p.at * 1000).toLocaleString(LANG) : '' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · ')),
                 icon('right', 13)
               )
@@ -14340,7 +14341,8 @@ function commandPalette() {
     [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
     [t('Undo history: go back to any earlier point'), 'history', () => setTab('reflog')],
     [t('Refresh'), 'refresh', () => manualRefresh()],
-    [ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')],
+    // round 9n: offered only where it can change the rows (not with touch, where they are 40 px)
+    ...(TOUCH_MQ.matches ? [] : [[ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')]]),
     [t('Keyboard shortcuts'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
     ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id)])

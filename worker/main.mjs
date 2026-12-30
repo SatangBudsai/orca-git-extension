@@ -3403,6 +3403,9 @@ async function pipelines(repo, { branch, sha, all, light, project } = {}) {
       }
     }
     await Promise.all(Array.from({ length: 8 }, worker))
+  } else if (!light && Array.isArray(list)) {
+    // round 9n, P3-1: a branch's list (MR page, View pipeline) shows each run's commit title, as the tab does
+    await Promise.all(list.slice(0, 25).map(async (x) => extra.set(x.id, { only: true, title: await commitTitle(w, via, p, x.sha, repo).catch(() => '') })))
   }
   return {
     kind: 'gitlab',
@@ -3414,6 +3417,7 @@ async function pipelines(repo, { branch, sha, all, light, project } = {}) {
       ...(() => {
         const e = extra.get(x.id)
         if (!e) return {}
+        if (e.only) return e.title ? { commitTitle: e.title } : {}
         return { by: e.d?.user?.username || '', byName: e.d?.user?.name || '', commitTitle: e.title || e.d?.name || '', stages: e.stages, tag: !!e.d?.tag, duration: e.d?.duration ?? null, finished: e.d?.finished_at ? Date.parse(e.d.finished_at) / 1000 : null }
       })(),
       id: x.id,
