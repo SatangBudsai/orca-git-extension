@@ -219,6 +219,7 @@ try {
     git('add', '.')
     git('commit', '-m', 'root', '-m', 'body')
     const root = git('rev-parse', 'HEAD')
+    await worker.bareRuleOf(dir) // the folder's bare-repository rule is asked once per folder, before its first command
     const calls = []
     const spawn = ChildProcess.prototype.spawn
     try {
@@ -1231,8 +1232,6 @@ try {
   }
 
   // ---------- a bare repository made of tracked files inside a clone is not used ----------
-  const gitV = (g(W, '--version').match(/(\d+)\.(\d+)/) || []).slice(1).map(Number)
-  const bareSafe = gitV[0] > 2 || (gitV[0] === 2 && gitV[1] >= 38)
   {
     const up = path.join(W, 'bare-up')
     fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
@@ -1248,12 +1247,13 @@ try {
     const cl = path.join(W, 'bare-clone')
     g(W, 'clone', '-q', up, cl)
     const sub = path.join(cl, 'sub')
-    if (!bareSafe) console.log(`SKIP a bare repository in a clone's subfolder (git ${gitV.join('.')}): needs git 2.38 (safe.bareRepository)`)
-    else {
-      const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
-      ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
-      ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
-    }
+    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    // nor in a folder inside it
+    fs.mkdirSync(path.join(sub, 'objects', 'deeper'), { recursive: true })
+    const r2 = await handlers.git({ op: 'status', repo: path.join(sub, 'objects', 'deeper'), args: {} }).then(() => null, (e) => e)
+    ok(!fs.existsSync(mark) && r2 && /bare repository/.test(r2.message), 'a bare repository in a clone\'s subfolder: refused in a folder inside it too', r2?.message)
     // a worktree of a real bare repository, a linked worktree and a submodule still work
     const bare = path.join(W, 'real.git')
     g(W, 'clone', '-q', '--bare', repo, bare)
@@ -1271,6 +1271,28 @@ try {
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'sm'], { cwd: sup, stdio: 'pipe' })
     const s3 = await handlers.git({ op: 'status', repo: path.join(sup, 'sm'), args: {} }).then((x) => x, (e) => e)
     ok(!(s3 instanceof Error), 'a submodule still works', s3?.message)
+    // the git dirs git 2.38+ allows with safe.bareRepository=explicit: allowed here on every git
+    const wtName = fs.readdirSync(path.join(bare, 'worktrees'))[0]
+    for (const [name, dir] of [['a .git folder', path.join(repo, '.git')], ['a submodule\'s git dir under .git/modules', path.join(sup, '.git', 'modules', 'sm')]]]) {
+      const said = await worker.bareRuleOf(dir)
+      ok(said === '', `the bare-repository rule allows ${name}`, said)
+    }
+    for (const [name, dir] of [['a bare repository found by itself', bare], ['the git dir of a worktree of a bare repository, as git 2.38+ does', path.join(bare, 'worktrees', wtName)]]) {
+      const said = await worker.bareRuleOf(dir)
+      ok(/cannot use bare repository/.test(said), `the bare-repository rule refuses ${name}`, said)
+    }
+    // the first answer fails or times out: nothing runs in that folder until it is known
+    const unsure = path.join(W, 'unsure')
+    g(W, 'init', '-q', unsure)
+    const mark2 = path.join(W, 'RAN-unsure').replace(/\\/g, '/')
+    g(unsure, 'config', 'core.fsmonitor', `node -e "require('fs').writeFileSync('${mark2}','ran')"`)
+    worker.testHooks.bareAnswer = () => Promise.reject(new Error('git rev-parse timed out'))
+    const u1 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then(() => null, (e) => e)
+    const u2 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then(() => null, (e) => e)
+    delete worker.testHooks.bareAnswer
+    ok(u1 && u2 && /timed out/.test(u1.message) && /timed out/.test(u2.message) && !fs.existsSync(mark2), 'a failed first answer: no git runs in that folder, and it is asked again', JSON.stringify([u1?.message, u2?.message]))
+    const u3 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then((x) => x, (e) => e)
+    ok(!(u3 instanceof Error), 'once the answer comes, git runs there', u3?.message)
   }
 
   // ---------- a file name with [ ] * ? or a leading : or ! is that one name, never a pattern ----------

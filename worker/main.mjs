@@ -212,7 +212,54 @@ export function gitReadsOnly(args) {
 }
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
-function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo, config = [] } = {}) {
+/**
+ * One git command in `cwd`. Before the first one in a folder, bareRule checks that git did not find a bare
+ * repository there by itself (see below); until that is known, nothing else runs there.
+ */
+function gitOnce(cwd, args, opts = {}) {
+  if (!cwd || NO_REPO_GIT.has(gitSub(args)) || BASE_ENV.GIT_DIR) return gitRun(cwd, args, opts)
+  return bareRule(cwd).then(() => gitRun(cwd, args, opts))
+}
+// commands that open no repository, and rev-parse, which runs nothing from a repository's config (the rule
+// itself asks with it)
+const NO_REPO_GIT = new Set(['init', 'clone', 'version', '--version', 'rev-parse'])
+
+/**
+ * The rule of safe.bareRepository=explicit, on every git version (gitRun sets it; git 2.38+ applies it itself,
+ * an older one ignores the setting): a bare repository is used only when named with --git-dir or GIT_DIR, never
+ * one git finds by itself because the folder is in it. As git, it allows a git dir that is or is inside a .git
+ * folder (a submodule's under .git/modules, a linked worktree's under .git/worktrees); a worktree of a bare
+ * repository is found through its .git file and is not in the git dir. Asked once per folder with one rev-parse, which runs nothing from the config; a refusal
+ * is kept, a failed or timed-out answer is not (the next command asks again, and none runs until it is known);
+ * a folder that is no repository is asked again after a minute.
+ */
+const bareChecked = new Map()
+const BARE_REFUSED = /cannot use bare repository/
+function bareRule(cwd) {
+  const k = hostKey(cwd)
+  const hit = bareChecked.get(k)
+  if (hit && !(hit.until && Date.now() > hit.until)) return hit.p
+  const entry = { until: 0 }
+  entry.p = (testHooks.bareAnswer?.(cwd) ?? gitRun(cwd, ['rev-parse', '--is-inside-git-dir', '--absolute-git-dir'], { timeout: 8000 })).then(
+    async (out) => {
+      const [inside, abs] = gitLines(out)
+      if (inside !== 'true' || !abs) return
+      const a = abs.replace(/\\/g, '/')
+      if (a.endsWith('/.git') || a.includes('/.git/')) return
+      throw Object.assign(new GitError(`fatal: cannot use bare repository '${abs}' (safe.bareRepository is 'explicit')`), { bare: true })
+    },
+    (e) => {
+      if (/not a git repository/i.test(e.message)) return void (entry.until = Date.now() + 60_000)
+      if (BARE_REFUSED.test(e.message)) e.bare = true // git 2.38+ said it itself
+      throw e
+    }
+  )
+  bareChecked.set(k, entry)
+  entry.p.catch((e) => !e.bare && bareChecked.get(k) === entry && bareChecked.delete(k))
+  return entry.p
+}
+
+function gitRun(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo, config = [] } = {}) {
   const t0 = Date.now()
   const sub = gitSub(args)
   const host = currentHost()
@@ -1768,6 +1815,8 @@ const stashRef = (r) => {
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
 export const testHooks = {}
+/** For the tests: what the bare-repository rule says of a folder ('' when git may run there). */
+export const bareRuleOf = (dir) => bareRule(dir).then(() => '', (e) => e.message)
 /** For the tests: the common git dir of a folder or a server locator, as the worker works it out. */
 export const commonDirOf = (p) => inRepo(p, (dir) => gitCommonAbsolute(dir).then((x) => x.common))
 /**
@@ -5209,6 +5258,7 @@ function forgetOpenedRemotes(workspaceId) {
 }
 /** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
 function forgetRemotes() {
+  bareChecked.clear()
   remoteMemo.clear()
   remotesCache = hostsCache = null
 }
