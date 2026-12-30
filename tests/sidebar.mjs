@@ -2810,26 +2810,69 @@ try {
   })
   await step('partial merged pages retry the first and next page without skipping or duplicating rows', async () => {
     const more = handlers['reviews.moreMerged']
-    const pages = []
+    // The first try of each page number fails (one host missing), every later try answers: background
+    // reads of page 1 (the reviews poll, reviews.changed) cannot shift which try fails.
+    let tries = {}
+    let asked = []
     handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
       if (refresh) return { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
-      pages.push(page)
-      return { items: [item], scanFailed: pages.length % 2 === 1, moreMerged: true }
+      tries[page] = (tries[page] || 0) + 1
+      asked.push(page)
+      return { items: [item], scanFailed: tries[page] === 1, moreMerged: true }
+    }
+    const shown = () => page.evaluate(() => [...document.querySelectorAll('.review-title')].map((e) => e.textContent.match(/Merged page \d+/)?.[0]).filter(Boolean).sort().join())
+    const listReload = async () => {
+      const lists = await page.evaluate(() => (window.reviewReads ||= []).length)
+      await page.evaluate(() => window.reviewsChanged())
+      await until(() => page.evaluate((n) => window.reviewReads.length > n, lists), 'background list reload')
+    }
+    // reload: a background list reload while only page 1 is loaded and page 2 has just failed once
+    const run = async (reload) => {
+      tries = {}
+      asked = []
+      try {
+        await page.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('MR / PR')).click())
+        await clickCurrent('.rv-tabs button:last-child')
+        // page 1 fails first; Try again retries it, unless a background reload of the list has done so already
+        await until(async () => tries[1] >= 1 && ((await shown()) === 'Merged page 1' || (await page.evaluate(() => {
+          const b = document.querySelector('.rv-more button:not(.rv-more-btn)')
+          return b && !b.disabled ? (b.click(), true) : false
+        }))), 'first page failed, then Try again')
+        await until(async () => (await shown()) === 'Merged page 1' && (await page.$('.rv-more-btn:enabled')), 'first page after its retry')
+        await clickCurrent('.rv-more-btn')
+        await until(async () => tries[2] === 1 && (await page.$('.rv-more-btn:enabled')), 'second page failed, Show more again')
+        if ((await shown()) !== 'Merged page 1') throw new Error('after the failed second page: ' + (await shown()))
+        if (reload) {
+          const before = tries[1]
+          await listReload()
+          await until(async () => tries[1] > before && (await shown()) === 'Merged page 1' && (await page.$('.rv-more-btn:enabled')), 'first page read again after the reload')
+        }
+        await clickCurrent('.rv-more-btn')
+        await until(async () => (await shown()) === 'Merged page 1,Merged page 2', 'two complete pages')
+        await new Promise((r) => setTimeout(r, 300))
+        const rows = await shown()
+        if (rows !== 'Merged page 1,Merged page 2' || !(tries[1] >= 2) || tries[2] !== 2) throw new Error(`rows ${rows}, pages asked ${asked}`)
+      } finally {
+        // Drop the simulated pages and their error toast before the next run or the branch row.
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
+      }
     }
     try {
-      await clickCurrent('.rv-tabs button:last-child')
-      await clickCurrent('.rv-more button:not(.rv-more-btn)')
-      await clickCurrent('.rv-more-btn')
-      await until(async () => pages.length === 3 && (await page.$('.rv-more-btn:enabled')), 'second page retry available')
-      await clickCurrent('.rv-more-btn')
-      await until(() => page.evaluate(() => [...document.querySelectorAll('.review-title')].filter((e) => e.textContent.includes('Merged page')).length === 2), 'two complete pages')
-      if (pages.join() !== '1,1,2,2') throw new Error('merged pages: ' + pages)
+      // the real poll may read page 1 again at any time: check what holds whatever it does
+      const pagesOk = (reload) => {
+        const ones = asked.flatMap((p, i) => (p === 1 ? [i] : []))
+        const twos = asked.flatMap((p, i) => (p === 2 ? [i] : []))
+        const fine = ones.length >= 2 && twos.length === 2 && asked.every((p) => p === 1 || p === 2) && twos[0] > ones[1] && (!reload || ones.some((i) => i > twos[0] && i < twos[1]))
+        if (!fine) throw new Error(`merged pages${reload ? ' with a reload' : ''}: ${asked}`)
+      }
+      await run(false)
+      pagesOk(false)
+      await run(true)
+      pagesOk(true)
     } finally {
       handlers['reviews.moreMerged'] = more
-      // Drop the simulated pages and their error toast before testing the branch row.
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(() => page.$('#branchLine .branch-chip'), 'repository restored')
     }
   })
   await step('a background reviews refresh adds the newest merged ones and keeps older pages loaded with Show more', async () => {
