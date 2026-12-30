@@ -1303,7 +1303,8 @@ try {
         await page.evaluate(() => { const s = document.querySelector('.mrd-scroll, .mrd-body, .sheet-body'); if (s) s.scrollTop = 0 }); await sleep(800)
         const L = await page.evaluate(() => { const st = document.querySelector('.mrd-bar-state'); if (!st || !st.getClientRects().length) return null; const R = (e) => e.getBoundingClientRect(); const acts = [...document.querySelectorAll('.mrd-bar > .btn')].filter((b) => b.getClientRects().length); return { stB: R(st).bottom, tops: [...new Set(acts.map((b) => Math.round(R(b).top)))], above: acts.filter((b) => R(b).top < R(st).bottom - 1).map((b) => b.textContent.trim()), text: st.querySelector('.mrd-bar-t')?.innerText.trim() } })
         if (!L) fail(`R9e-bar ${tag}: no state in the merge request bar`)
-        else if (L.tops.length > (VW <= 340 ? 2 : 1) || L.above.length || !/^Needs /.test(L.text)) fail(`R9e-bar ${tag}: actions on ${L.tops.length} rows, beside the state: ${L.above.join(', ') || 'none'}; reason "${L.text}"`)
+        // round 9n replaced 9e's two rows: one row at every width (the state's buttons, Comment, "…"); the words go first
+        else if (new Set(L.tops.map((x) => Math.round(x / 6))).size > 1) fail(`R9e-bar ${tag}: actions on ${L.tops.length} rows (one wanted)`)
         else ok(`R9e-bar ${tag} state row, then the four actions; "${L.text}"`)
       }
       // item 5: the bar's reason on one line where there is room
@@ -2599,7 +2600,7 @@ try {
   }
   const headerOnly = ONLY && ONLY.every((v) => v === 'headerfit' || v === 'phonefit' || v === 'tour' || v === 'states' || v === 'outside' || v === 'focus' || v === 'keys' || v === 'sidekeys' || v === 'tips' || v === 'langlate' || v === 'chipfocus' || v === 'alldialogs' || v === 'r9cb' || v === 'r9f' || v === 'r9hkb' || v === 'r9hsel' || v === 'r9hscale' || v === 'r9hbig') // the header check needs no other view (and its tab names are translated)
   if (!headerOnly) {
-    await clickText('.tab', 'Commit')
+    await clickTab('Commit')
     await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes listed')
     await sleep(400)
     density.changes = await capacity('.changes-list .item')
@@ -2611,7 +2612,7 @@ try {
     await shot('commit')
   }
   if (want('merge-request')) {
-    await clickText('.tab', 'MR / PR')
+    await clickTab('MR / PR')
     await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'merge requests listed')
     await clickText('.review-row', 'price, brand and stock')
     await until(() => page.$eval('.mr-detail .mrd-thread', (t) => t.textContent.includes('sorted by result count')).catch(() => false), 'detail page')
@@ -2619,7 +2620,7 @@ try {
     await page.keyboard.press('Escape')
   }
   if (want('pipeline')) {
-    await clickText('.tab', 'Graph')
+    await clickTab('Graph')
     await until(() => page.$('.ci.ci-failed').then(Boolean), 'CI badge')
     await page.$eval('.ci.ci-failed', (b) => b.click())
     await until(() => page.$$eval('.pipe-row', (r) => r.length >= 2), 'pipelines')
@@ -2804,7 +2805,7 @@ try {
   if (want('r9igraph')) {
     // round 9i, item 1: the graph drawn in the two places that draw it (the Graph tab, a branch's history); every picture
     // runs R9i-1 (size, row height, the dot, no gap between rows). commitList() draws one too, but nothing calls it
-    await clickText('.tab', 'Graph')
+    await clickTab('Graph')
     await until(() => page.$$eval('svg.graph', (s) => s.length > 3), 'graph')
     await sleep(400)
     // round 9j, item 7: no date hint on a fresh page, nor once the list has rested after scrolling
@@ -3062,7 +3063,7 @@ try {
     checkFails.push(...bad)
   }
   if (want('pipelines')) {
-    await clickText('.tab', 'Pipelines')
+    await clickTab('Pipelines')
     await until(() => page.$$eval('.pipe-list .pipe-row', (r) => r.length >= 6), 'pipelines tab')
     await sleep(600)
     await shot('pipelines')
@@ -3105,10 +3106,10 @@ try {
     // one picture of each main feature working, in this look (each step on its own: one failing does not stop the rest)
     const step = async (name, fn) => { try { await fn(); await shot('feature-' + name) } catch (e) { console.log('SKIP', name, e.message.split('\n')[0]) } await page.keyboard.press('Escape').catch(() => {}); await sleep(300) }
     const menuOn = async (sel, text) => { const at = await page.evaluate((sel, text) => { const r = [...document.querySelectorAll(sel)].find((x) => x.textContent.includes(text)).getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2] }, sel, text); await page.mouse.click(at[0], at[1], { button: 'right' }) }
-    await clickText('.tab', 'Graph')
+    await clickTab('Graph')
     await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
     await step('stage-and-commit', async () => {
-      await clickText('.tab', 'Commit')
+      await clickTab('Commit')
       await until(() => page.$$eval('.changes-list .item', (r) => r.length >= 3), 'changes')
       await page.evaluate(() => [...document.querySelectorAll('.changes-list .item')].find((x) => x.textContent.includes('sort.ts'))?.querySelector('button[title^="Stage"]')?.click())
       await sleep(1000)
@@ -3121,7 +3122,7 @@ try {
       await clickText('.diff-pane button', 'Split')
       await sleep(800)
     })
-    await clickText('.tab', 'Graph')
+    await clickTab('Graph')
     await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph')
     await step('ai-explain', async () => {
       await clickText('.commit-row', 'Merge branch')
@@ -3142,17 +3143,17 @@ try {
       await clickText('.menu button', 'Compare with')
       await sleep(2500)
     })
-    await step('worktrees', async () => { await clickText('.tab', 'Worktrees'); await sleep(1200) })
-    await step('reflog', async () => { await clickText('.tab', 'Reflog'); await sleep(1200) })
+    await step('worktrees', async () => { await clickTab('Worktrees'); await sleep(1200) })
+    await step('reflog', async () => { await clickTab('Reflog'); await sleep(1200) })
     await step('notification-stash', async () => {
-      await clickText('.tab', 'Commit')
+      await clickTab('Commit')
       await sleep(600)
       await page.evaluate(() => [...document.querySelectorAll('.toolbar .icon-btn')].find((b) => b.textContent.includes('Stash'))?.click())
       await sleep(700)
       await page.evaluate(() => [...document.querySelectorAll('.overlay button, .dialog button')].find((b) => /^Stash/.test(b.textContent.trim()))?.click())
       await until(() => page.$('#toasts .toast').then(Boolean), 'toast', 8000)
       await page.screenshot({ path: path.join(OUT, 'feature-notification.png') })
-      await clickText('.tab', 'Stash')
+      await clickTab('Stash')
       await sleep(1200)
     })
     await step('conflict-resolver', async () => {
@@ -3181,7 +3182,7 @@ try {
   }
   if (want('focus')) {
     // keyboard focus and hover states: a focused toolbar button, a hovered tab
-    await clickText('.tab', 'Graph')
+    await clickTab('Graph')
     await sleep(500)
     await page.focus('#toolbar [data-op="fetch"]')
     await page.keyboard.press('Tab')
@@ -3203,7 +3204,7 @@ try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await sleep(2500)
       try {
-        await clickText('.tab', 'Commit')
+        await clickTab('Commit')
         await clickText('.changes-scope button', 'All repositories')
         await sleep(2500)
         await shot('all-repos')

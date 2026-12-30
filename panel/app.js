@@ -6808,7 +6808,7 @@ function fitMrBar(bar, measured) {
   if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
   const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext')
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min')
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -6822,12 +6822,14 @@ function fitMrBar(bar, measured) {
   const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
   // round 9n: measured, not only summed: the bar's items on one line (by their tops) and none cut
   const kids = () => [...bar.children].filter((c) => c.getClientRects().length)
-  const oneRow = () => new Set(kids().map((c) => Math.round(c.getBoundingClientRect().top / 4))).size <= 1 && bar.scrollWidth <= bar.clientWidth + 1
+  const leaves = () => [...bar.querySelectorAll(':scope > .btn, :scope > .mrd-bar-state > .btn')].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect()).sort((a, b) => a.left - b.left)
+  const apart = () => leaves().every((r, i, a) => !i || a[i - 1].right <= r.left + 1) && leaves().every((r) => r.right <= bar.getBoundingClientRect().right + 1)
+  const oneRow = () => new Set(kids().map((c) => Math.round(c.getBoundingClientRect().top / 4))).size <= 1 && bar.scrollWidth <= bar.clientWidth + 1 && apart()
   if (one + stW <= avail + 0.5 && oneRow()) return
   // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
   let more = bar.querySelector(':scope > .mrd-more')
   if (!more) {
-    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
+    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(bar.classList.contains('acts-min') ? ':scope > .mrd-extra, :scope > .mrd-comment' : ':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
     bar.append(more)
   }
   bar.classList.add('acts-menu')
@@ -6837,6 +6839,8 @@ function fitMrBar(bar, measured) {
   const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
   if (need > avail + 0.5) bar.classList.add('acts-notext')
   if (!oneRow()) bar.classList.add('acts-notext')
+  // the narrowest: Comment goes into "…" too
+  if (!oneRow()) bar.classList.add('acts-min')
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -12299,7 +12303,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!show) clear(state)
       state.hidden = !show
       bar.classList.toggle('with-state', show)
+      const top0 = bar.getBoundingClientRect().top
       fitMrBar(bar, true) // round 9n: the state's buttons came or went: one row again
+      // the bar's height changed with it: what is seen above it changed too, so look once more
+      if (Math.abs(bar.getBoundingClientRect().top - top0) > 1 && !bar._again) { bar._again = true; try { sync() } finally { bar._again = false } }
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
