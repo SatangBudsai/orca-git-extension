@@ -856,7 +856,7 @@ try {
     await until(() => page.$$eval('.rov-row', (r) => r.length >= 6), 'overview')
     await sleep(2000)
     await stop('Repo Overview')
-    await page.click('#tabs .tab:last-child')
+    await page.evaluate(() => { const x = document.querySelector('#tabs .tab:last-child'); x.scrollIntoView({ block: 'nearest', inline: 'nearest' }); x.click() })
     await until(() => page.$('.cfg-field').then(Boolean), 'settings')
     await sleep(800)
     await stop('Settings')
@@ -1074,7 +1074,7 @@ try {
     await trial('Checkout a commit (Cancel)', () => focusClick('.sheet.dock button', 'Checkout'), () => pressIn('Cancel'), /Checkout/)
     await page.keyboard.press('Escape'); await sleep(400)
     // Settings: New profile
-    await page.click('#tabs .tab:last-child'); await sleep(1200)
+    await page.evaluate(() => { const x = document.querySelector('#tabs .tab:last-child'); x.scrollIntoView({ block: 'nearest', inline: 'nearest' }); x.click() }); await sleep(1200)
     await trial('New profile (Escape)', () => focusClick('.view button', 'New profile'), esc, /New profile/)
     // the merge request page: Comment
     await clickTab('MR / PR')
@@ -1911,7 +1911,7 @@ try {
     }
     const ctx = (sel, text) => page.evaluate((sel, text) => { const e = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); if (!e) throw new Error('no ' + sel + ' ' + text); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + Math.min(60, r.width / 2), clientY: r.top + r.height / 2 })) }, sel, text)
     const press = (sel, re) => page.evaluate((sel, re) => { const b = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length && (!re || new RegExp(re).test((x.getAttribute('aria-label') || x.title || x.textContent).trim()))); if (!b) throw new Error('no ' + sel + ' ' + re); b.click() }, sel, re)
-    const tabGo = (name) => async () => { if (name === 'MR page') { if (await page.$('.menu')) { await page.keyboard.press('Escape'); await sleep(300) } await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000).catch(() => {}); await clickText('.review-row', 'price, brand and stock').catch(() => {}); if (!(await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 4000).then(() => true, () => false))) { const how = await page.evaluate(() => { const r = [...document.querySelectorAll('.review-row')].find((x) => x.textContent.includes('price, brand and stock')); const t = r?.querySelector('.review-title, .rv-title') || r; t?.click(); return r ? (r.className + ' ' + document.elementFromPoint(...(() => { const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] })())?.className) : 'no row' }); console.log('SCENE note: the MR row opened on a second press', how); await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 8000).catch(() => {}) } await sleep(800); return } await clickTab(name); await sleep(700); if (name === 'Graph') await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {}); if (name === 'Commit') await until(() => page.$('#main [data-path]'), 'changed files', 8000).catch(() => {}) }
+    const tabGo = (name) => async () => { if (name === 'MR page') { if (await page.$('.menu')) { await page.keyboard.press('Escape'); await sleep(300) } await clickTab('MR / PR'); if (!(await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 10000).then(() => true, () => false))) { console.log('SCENE note: the MR list came on a second press'); await page.keyboard.press('Escape'); await sleep(400); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 15000).catch(() => {}) } await clickText('.review-row', 'price, brand and stock').catch(() => {}); if (!(await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 4000).then(() => true, () => false))) { const how = await page.evaluate(() => { const r = [...document.querySelectorAll('.review-row')].find((x) => x.textContent.includes('price, brand and stock')); const t = r?.querySelector('.review-title, .rv-title') || r; t?.click(); return r ? (r.className + ' ' + document.elementFromPoint(...(() => { const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] })())?.className) : 'no row' }); console.log('SCENE note: the MR row opened on a second press', how); await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 8000).catch(() => {}) } await sleep(800); return } await clickTab(name); await sleep(700); if (name === 'Graph') await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {}); if (name === 'Commit') await until(() => page.$('#main [data-path]'), 'changed files', 8000).catch(() => {}) }
     const sideOpen = async () => { if (touch) await page.evaluate(() => document.querySelector('#sideToggle, .side-toggle, header [aria-label="Branches"]')?.click()); await sleep(300) }
     const openSide = async (n) => { await page.evaluate((n) => { const hd = document.querySelectorAll('#side .side-head')[n]; if (hd && !(hd.nextElementSibling && !hd.nextElementSibling.matches('.side-head'))) hd.click() }, n); await sleep(400) }
     const palette = async () => { await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus()); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await until(() => page.$('.palette'), 'palette', 4000) }
@@ -3100,7 +3100,7 @@ try {
     else console.log(`CHECK ok R9h-5 ${VW}x${VH} the Pipelines table: title takes the free width${P.skipped ? ' (stacked here)' : ''}`)
   }
   if (want('settings')) {
-    await page.click('#tabs .tab:last-child')
+    await page.evaluate(() => { const x = document.querySelector('#tabs .tab:last-child'); x.scrollIntoView({ block: 'nearest', inline: 'nearest' }); x.click() })
     await sleep(1500)
     await shot('settings')
   }
