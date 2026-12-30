@@ -6782,8 +6782,10 @@ const ops = {
       const switchTo = isBranch ? from : prev.hash
       return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? `Switches back to ${from}. No branch moves; uncommitted changes go along.` : `Checks out ${short(prev.hash)} again (detached). No branch moves.` }
     }
-    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog
-    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s)) {
+    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog.
+    // "rebase (finish): ..." is the merge backend's; before git 2.26 a plain rebase used the apply backend,
+    // which says "rebase finished: ..."
+    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s) || /^(rebase|pull --rebase) finished: /.test(s)) {
       const { branch } = await headInfo(r)
       if (!branch) return { blocked: 'The rebase left HEAD detached; use the Reflog tab to go back' }
       const top = (await git(r, ['reflog', '-1', `--format=%gs`, `refs/heads/${branch}`]).catch(() => '')).trim()

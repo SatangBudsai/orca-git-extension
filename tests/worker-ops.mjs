@@ -296,6 +296,28 @@ try {
   g(repo, 'rebase', 'main')
   u = await op('undoInfo')
   ok(u.mode === 'keep' && u.to === pre, 'undo rebase info', JSON.stringify(u))
+  {
+    // a plain rebase before git 2.26 used the apply backend, whose reflog says "rebase finished:" (git 2.25 in
+    // the old-git job); newer git says "rebase (finish):" for both backends. Undo works for each.
+    const ap = path.join(W, 'apply-rebase')
+    g(W, 'init', '-q', ap)
+    const a = (...x) => g(ap, ...x)
+    a('commit', '--allow-empty', '-m', 'base')
+    a('checkout', '-q', '-b', 'side')
+    fs.writeFileSync(path.join(ap, 's.txt'), 's\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'side work')
+    const before = a('rev-parse', 'HEAD')
+    a('checkout', '-q', 'main')
+    fs.writeFileSync(path.join(ap, 'm.txt'), 'm\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'main work')
+    a('checkout', '-q', 'side')
+    a('rebase', '-q', 'main')
+    const said = a('reflog', '-1', '--format=%gs')
+    const ua = await handlers.git({ repo: ap, op: 'undoInfo', args: {} })
+    ok(/^rebase (finished:|\(finish\):) /.test(said) && ua.mode === 'keep' && ua.to === before, 'undo a plain rebase, also as git before 2.26 logs it', JSON.stringify([said, ua]))
+  }
   await op('undoLast')
   ok(g(repo, 'rev-parse', 'HEAD') === pre, 'undo rebase')
   // not undoable
