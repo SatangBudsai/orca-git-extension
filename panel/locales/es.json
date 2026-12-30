@@ -813,7 +813,6 @@
   "{n} commits to pull from {upstream}": "{n} commits para pull de {upstream}",
   "{n} commit to pull from {upstream}": "{n} commit para pull de {upstream}",
   "Drag onto another branch to merge or rebase": "Arrastra sobre otra rama para fusionar o hacer rebase",
-  "Rebase {branch} onto this": "Rebase de {branch} sobre esta",
   "New branch from here…": "Nueva rama desde aquí…",
   "New worktree…": "Nuevo worktree…",
   "Show history": "Mostrar historial",

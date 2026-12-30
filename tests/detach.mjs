@@ -462,7 +462,7 @@ try {
     flaky.stub.delete('git:commitShow')
     await flaky.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'More').click())
     const menuClick = (label) => flaky.page.evaluate((label) => {
-      const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.replace('›', '').trim() === label)
+      const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.replace('›', '').trim().replace(/…$/, '') === label) // round 9n: entries that open a dialog end in …
       return b ? (b.click(), true) : false
     }, label)
     await until(() => menuClick('More'), 'More sub-menu', 4000)

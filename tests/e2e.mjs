@@ -466,7 +466,8 @@ await step('menus: no trailing "…", and no tooltip on text that is shown in fu
   await until(() => page.$('.menu button').then(Boolean), 'commit menu')
   const labels = await page.$$eval('.menu button .grow', (s) => s.map((x) => x.textContent))
   const dotted = labels.filter((t) => /…$/.test(t))
-  if (dotted.length) throw new Error(`labels still end in …: ${dotted.join(', ')}`)
+  // round 9n turned this round: an entry that opens a dialog says so with …
+  if (!dotted.length) throw new Error('no entry ends in …')
   let item = null
   for (const b of await page.$$('.menu button')) if ((await b.evaluate((x) => x.textContent)).includes('Create tag here')) item = b
   await item.hover()
@@ -1667,7 +1668,7 @@ await step('conflicts: "Apply non-conflicting" merges what needs no choice; the 
 await step('reset explains each kind and how to get commits back', async () => {
   const before = g('rev-parse', 'HEAD')
   await tab('Reflog')
-  await until(() => page.$$eval('.view button', (b) => b.filter((x) => x.textContent.trim() === 'Reset here').length > 1), 'reflog rows')
+  await until(() => page.$$eval('.view button', (b) => b.filter((x) => x.textContent.trim() === 'Reset here…').length > 1), 'reflog rows')
   const short = await page.evaluate(() => {
     const b = [...document.querySelectorAll('.view button')].filter((x) => x.textContent.trim() === 'Reset here')[1]
     const hash = b.closest('.item, .reflog-row, .row, div').parentElement.textContent.match(/[0-9a-f]{7}/)[0]

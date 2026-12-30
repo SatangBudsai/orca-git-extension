@@ -813,7 +813,6 @@
   "{n} commits to pull from {upstream}": "{n} Commit รอ Pull จาก {upstream}",
   "{n} commit to pull from {upstream}": "{n} Commit รอ Pull จาก {upstream}",
   "Drag onto another branch to merge or rebase": "ลากไปวางบน Branch อื่นเพื่อ Merge หรือ Rebase",
-  "Rebase {branch} onto this": "Rebase {branch} ไปบนนี้",
   "New branch from here…": "Branch ใหม่จากตรงนี้…",
   "New worktree…": "Worktree ใหม่…",
   "Show history": "แสดงประวัติ",

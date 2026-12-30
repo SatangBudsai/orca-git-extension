@@ -813,7 +813,6 @@
   "{n} commits to pull from {upstream}": "{n} 个提交待从 {upstream} 拉取",
   "{n} commit to pull from {upstream}": "{n} 个提交待从 {upstream} 拉取",
   "Drag onto another branch to merge or rebase": "拖到另一分支上以合并或变基",
-  "Rebase {branch} onto this": "将 {branch} 变基到此处",
   "New branch from here…": "从此处新建分支…",
   "New worktree…": "新建工作树…",
   "Show history": "显示历史记录",

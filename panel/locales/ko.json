@@ -813,7 +813,6 @@
   "{n} commits to pull from {upstream}": "{upstream}에서 풀할 커밋 {n}개",
   "{n} commit to pull from {upstream}": "{upstream}에서 풀할 커밋 {n}개",
   "Drag onto another branch to merge or rebase": "다른 브랜치로 드래그해서 병합하거나 리베이스",
-  "Rebase {branch} onto this": "{branch}을(를) 여기로 리베이스",
   "New branch from here…": "여기서 새 브랜치…",
   "New worktree…": "새 워크트리…",
   "Show history": "기록 보기",

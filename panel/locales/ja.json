@@ -813,7 +813,6 @@
   "{n} commits to pull from {upstream}": "{upstream} からプルする {n} コミット",
   "{n} commit to pull from {upstream}": "{upstream} からプルする {n} コミット",
   "Drag onto another branch to merge or rebase": "別のブランチにドラッグしてマージまたはリベース",
-  "Rebase {branch} onto this": "{branch} をここにリベース",
   "New branch from here…": "ここから新しいブランチ…",
   "New worktree…": "新しいワークツリー…",
   "Show history": "履歴を表示",

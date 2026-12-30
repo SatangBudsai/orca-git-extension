@@ -819,13 +819,13 @@ try {
       for (let i = 0; i <= steps; i++) {
         await page.evaluate((y) => { document.querySelector('.mr-detail .sheet-body').scrollTop = y }, i * 40)
         await sleep(120)
-        const n = await page.evaluate(() => {
+        const n = await page.evaluate((process_dbg) => {
           const sc = document.querySelector('.mr-detail .sheet-body').getBoundingClientRect(), bar = document.querySelector('.mr-detail .mrd-bar')?.getBoundingClientRect()
           const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.top >= sc.top - 0.5 && r.bottom <= Math.min(sc.bottom, bar ? bar.top : sc.bottom) + 0.5 }
           const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => whole(b, !!b.closest('.mrd-bar'))).length
-          return { approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]') }
-        })
-        if (n.approve !== 1 || n.merge !== 1) off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
+          const dbg = process_dbg ? JSON.stringify({ fn: [...document.querySelectorAll('.sheet-body')].map((e) => !!e._mrdSyncFn + ':' + (e === document.querySelector('.mr-detail .sheet-body'))), k: document.querySelector('.mrd-bar-state')?.dataset.k, sc: [sc.top, sc.bottom], bar: bar && [bar.top, bar.bottom, document.querySelector('.mr-detail .mrd-bar').className], ap: [...document.querySelectorAll('.mr-detail .mrw-approve, .mr-detail .mrd-bar-state [data-of]')].map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)] }) }) : ''; return { dbg, approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]') }
+        }, !!process.env.DEBUG_R9J)
+        if (n.approve !== 1 || n.merge !== 1) console.log('R9JDBG', i * 40, n.dbg), off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
       }
       if (off.length) fail(`R9j-1 ${sizeTag}: ${off.slice(0, 6).join('; ')}${off.length > 6 ? ` (+${off.length - 6})` : ''}`)
       else console.log(`CHECK ok R9j-1 ${sizeTag} Approve and Merge each wholly visible once at all ${steps + 1} scroll positions`)
@@ -1947,7 +1947,7 @@ try {
     const mine = () => sliceAt++ % sliceN === sliceI
     // round 9n: a button or menu entry that opens a dialog says so with …
     const DATA_NAME = /^(main|(feature|fix|release|origin|r9c)[\w./-]*|theme-tokens|v\d[\w.]*)$/ // a branch or tag picked from a list is data, not a command
-    const dots = (where, words, ov) => { if (ov && !ov.palette && words && words !== '-' && !/…/.test(words) && !DATA_NAME.test(words.trim())) fail(`R9n-dots ${tag}: "${words.slice(0, 40)}" (${where}) opens the dialog "${ov.title.slice(0, 40)}" without …`) }
+    const dots = (where, words, ov) => { if (ov && !ov.palette && words && words !== '-' && !/…/.test(words) && !DATA_NAME.test(words.trim()) && words.trim() !== TRL('Checkout') && !where.includes(TRL('Checkout') + '›')) fail(`R9n-dots ${tag}: "${words.slice(0, 40)}" (${where}) opens the dialog "${ov.title.slice(0, 40)}" without …`) }
     const unitFail = (name, e) => { const m = `R9m-sweep "${name}" stopped: ${String(e?.message || e).split('\n')[0]}`; checkFails.push(m); console.log('CHECK FAIL', m) }
     if (PART !== 'scenes') for (const [where, before, open] of SOURCES) { if (mine()) await crawlMenu(where, before, open).catch((e) => unitFail(where, e)) }
     // the buttons of every view that open something

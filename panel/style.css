@@ -3611,7 +3611,7 @@ input[type='radio']:checked::before { transform: scale(1); }
 .mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) { flex: 1 1 auto !important; min-width: 0; }
 .mrd-bar.acts-menu > .btn { flex: 0 0 auto !important; }
 .mrd-bar.acts-notext .mrd-bar-t { display: none !important; }
-.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) ~ .mrd-comment { margin-left: auto; }
+.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) ~ .mrd-comment-btn { margin-left: auto; }
 .mrd-bar > .mrd-more svg, .mr-detail .mrd-bar > .mrd-more svg { display: inline !important; }
 .mrd-bar.acts-menu > .mrd-more, .mr-detail .mrd-bar.acts-menu > .mrd-more { min-width: 40px; padding: 0 8px !important; justify-content: center; }
 
@@ -3636,6 +3636,6 @@ input[type='radio']:checked::before { transform: scale(1); }
 .mrd-bar > .btn svg, .mr-detail .mrd-bar > .btn svg { display: inline !important; }
 /* the buttons of one pane are one size: the commit box and the operation banner use the row's 30 px */
 
-.mrd-bar.acts-min > .mrd-comment { display: none !important; }
+.mrd-bar.acts-min > .mrd-comment-btn { display: none !important; }
 /* round 9n: a short word (Thai คงไว้, ลบ) still gives the finger 40 px in the interactive rebase's choices */
 @media (pointer: coarse) { .rb-acts button, .rb-acts .segmented > button { min-width: 40px; justify-content: center; } }

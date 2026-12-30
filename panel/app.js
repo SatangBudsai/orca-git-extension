@@ -6805,8 +6805,13 @@ const refLabel = (ref) => String(ref || '').replace(/^refs\/merge-requests\/(\d+
  */
 const mrBarRO = new ResizeObserver((es) => es.forEach((e) => fitMrBar(e.target, true)))
 function fitMrBar(bar, measured) {
-  if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
+  if (!measured) { mrBarRO.observe(bar); setTimeout(() => fitMrBar(bar, true), 60); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
+  // round 9n: a fit changes the bar's height, which calls this again: the same width and state need no new fit (it would flip for ever)
+  const stK = bar.querySelector(':scope > .mrd-bar-state')
+  const key = `${bar.clientWidth}|${stK ? stK.hidden + '|' + stK.dataset.k : ''}|${bar.childElementCount}`
+  if (bar._fitKey === key) return
+  bar._fitKey = key
   const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
   bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min')
   if (!btns.length) return
@@ -6829,7 +6834,7 @@ function fitMrBar(bar, measured) {
   // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
   let more = bar.querySelector(':scope > .mrd-more')
   if (!more) {
-    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(bar.classList.contains('acts-min') ? ':scope > .mrd-extra, :scope > .mrd-comment' : ':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
+    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(bar.classList.contains('acts-min') ? ':scope > .mrd-extra, :scope > .mrd-comment-btn' : ':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
     bar.append(more)
   }
   bar.classList.add('acts-menu')
@@ -8087,7 +8092,7 @@ function localBranchRow(b) {
           !b.current && { label: t('Checkout'), icon: 'right', onClick: () => checkout(b.name) },
           !b.current && cur && { label: mergeLabel(b.name, cur), full: t('Merge {name} → {branch}', { name: b.name, branch: cur }), icon: 'merge', onClick: () => mergeRef(b.name) },
           ...(!b.current ? withAiReview(mrBoth(b.name, cur)) : []),
-          !b.current && cur && { label: t('Rebase {branch} onto this', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(b.name) },
+          !b.current && cur && { label: t('Rebase {branch} onto this…', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(b.name) },
           { label: t('New branch from here…'), icon: 'plus', onClick: () => newBranch(b.name) },
           { label: t('New worktree…'), icon: 'worktree', onClick: () => addWorktree({ branch: b.name }) },
           { label: t('Show history'), icon: 'history', onClick: () => showBranchLog(b.name) },
@@ -8124,7 +8129,7 @@ function remoteBranchRow(b, local) {
           { label: hasLocal ? t('Checkout {name}…', { name: b.name }) : t('Checkout as {name}', { name: short }), icon: 'right', onClick: () => checkout(b.name, { track: true }) },
           cur && { label: mergeLabel(b.name, cur), full: t('Merge {name} → {branch}', { name: b.name, branch: cur }), icon: 'merge', onClick: () => mergeRef(b.name) },
           ...withAiReview(mrBoth(short, cur)),
-          cur && { label: t('Rebase {branch} onto this', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(b.name) },
+          cur && { label: t('Rebase {branch} onto this…', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(b.name) },
           { label: t('New branch from here…'), icon: 'plus', onClick: () => newBranch(b.name) },
           { label: t('New worktree…'), icon: 'worktree', onClick: () => addWorktree({ newBranch: short, base: b.name }) },
           { label: t('Show history'), icon: 'history', onClick: () => showBranchLog(b.name) },
@@ -12270,7 +12275,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
       h('button', { class: 'btn mrd-extra', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
       h('button', { class: 'btn mrd-extra', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review…')),
-      d.state === 'open' && h('button', { class: 'btn mrd-comment', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
+      d.state === 'open' && h('button', { class: 'btn mrd-comment-btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
       d.state === 'open' && !own && h('button', { class: 'btn mrd-extra', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…'))
     )
     fitMrBar(bar)
@@ -12282,11 +12287,19 @@ async function reviewDetailSheet(it, tab = 'overview') {
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
     const sync = () => {
-      if (!bar.isConnected) return
+      for (let i = 0; i < 4 && syncOnce(); i++);
+      // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
+      const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
+      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= st - 0.5 && r.bottom <= top + 0.5 }).map((b) => b.textContent.trim()))
+      for (const c of state.querySelectorAll('button[data-of]')) c.hidden = seen.has(c.textContent.trim())
+    }
+    const syncOnce = () => {
+      if (!bar.isConnected) return false
       const rows = [...body.querySelectorAll('.mrw .mrw-row')].filter((row) => row.querySelector('.mrw-approve, .mrw-merge-btn'))
       const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
       const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
       // round 9h, item 8: the bar copies the buttons only while none of the box's own buttons is on screen (never both)
+      // round 9n: judged against the bar as it is with the state in it, so the choice does not flip as the bar's height changes
       const bottom = Math.min(sr.bottom, br.top)
       // round 9j, item 1: a button counts as seen only when it is wholly visible above the bar; until then the bar shows it
       const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.top >= sr.top - 0.5 && r.bottom <= bottom + 0.5) })
@@ -12306,10 +12319,14 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const top0 = bar.getBoundingClientRect().top
       fitMrBar(bar, true) // round 9n: the state's buttons came or went: one row again
       // the bar's height changed with it: what is seen above it changed too, so look once more
-      if (Math.abs(bar.getBoundingClientRect().top - top0) > 1 && !bar._again) { bar._again = true; try { sync() } finally { bar._again = false } }
+      // round 9n: the bar's height changed with it, so what is seen above it changed too: tell the caller to look again
+      const b2 = Math.min(sr.bottom, bar.getBoundingClientRect().top)
+      return btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.top >= sr.top - 0.5 && r.bottom <= b2 + 0.5) }).map((b) => b.textContent.trim()).join('|') !== key
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
+    // round 9n: the bar's height settles a moment later (its fit): look again then
+    if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => scroller._mrdSyncFn === sync && sync()) }).observe(bar) }
     requestAnimationFrame(sync)
   }
   function previewDetail(value) {
