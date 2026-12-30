@@ -2822,9 +2822,10 @@ try {
     // reads of page 1 (the reviews poll, reviews.changed) cannot shift which try fails.
     let tries = {}
     let asked = []
+    let refreshes = 0
     handlers['reviews.moreMerged'] = async ({ page, refresh }) => {
       const item = { ...fakeReviews.items[1], state: 'merged', number: 100 + page, title: 'Merged page ' + page, url: 'https://github.com/o/r/pull/' + (100 + page) }
-      if (refresh) return { items: [item], moreMerged: true } // a background reload of the newest page (the reviews poll)
+      if (refresh) return (refreshes++, { items: [item], moreMerged: true }) // a background reload of the newest page (the reviews poll)
       tries[page] = (tries[page] || 0) + 1
       asked.push(page)
       return { items: [item], scanFailed: tries[page] === 1, moreMerged: true }
@@ -2852,9 +2853,10 @@ try {
         await until(async () => tries[2] === 1 && (await page.$('.rv-more-btn:enabled')), 'second page failed, Show more again')
         if ((await shown()) !== 'Merged page 1') throw new Error('after the failed second page: ' + (await shown()))
         if (reload) {
-          const before = tries[1]
+          // this branch reads page 1 again in place (no spinner on every poll), not as a new list
+          const before = tries[1] + refreshes
           await listReload()
-          await until(async () => tries[1] > before && (await shown()) === 'Merged page 1' && (await page.$('.rv-more-btn:enabled')), 'first page read again after the reload')
+          await until(async () => tries[1] + refreshes > before && (await shown()) === 'Merged page 1' && (await page.$('.rv-more-btn:enabled')), 'first page read again after the reload')
         }
         await clickCurrent('.rv-more-btn')
         await until(async () => (await shown()) === 'Merged page 1,Merged page 2', 'two complete pages')
