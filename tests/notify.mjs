@@ -58,13 +58,14 @@ execFileSync('git', ['init', '-q', repo])
 execFileSync('git', ['remote', 'add', 'origin', `http://127.0.0.1:${port}/group/proj.git`], { cwd: repo })
 
 let wsAsks = 0
-const notes = []
-const bar = []
-const orca = {
+const store = new Map() // Orca's storage.get / set, kept across a restart of the worker
+const makeOrca = (notes, bar) => ({
   panels: { handle() {}, post() {} },
   host: {
-    has: (n) => ['statusBar.update', 'notifications.show', 'workspace.list'].includes(n),
+    has: (n) => ['statusBar.update', 'notifications.show', 'workspace.list', 'storage.get', 'storage.set'].includes(n),
     call: async (n, a) => {
+      if (n === 'storage.get') return { value: store.has(a.key) ? JSON.parse(store.get(a.key)) : null }
+      if (n === 'storage.set') return store.set(a.key, JSON.stringify(a.value)), {}
       // like Orca: a status bar tooltip over 256 characters is refused
       if (n === 'statusBar.update' && a.tooltip && a.tooltip.length > 256) throw new Error('tooltip: Too big: expected string to have <=256 characters')
       if (n === 'notifications.show') notes.push(a)
@@ -80,7 +81,10 @@ const orca = {
   commands: { register() {} },
   events: { on() {} },
   log() {}
-}
+})
+const notes = []
+const bar = []
+const orca = makeOrca(notes, bar)
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
@@ -138,6 +142,18 @@ try {
   db[1].head_pipeline = { status: 'running' }
   await sleep(2500)
   ok(notes.length === n1, 'with "off", nothing', JSON.stringify(notes.slice(n1)))
+
+  // Orca restarts (its first poll now comes a minute or so after the start): what was seen before is saved, so
+  // a review asked of me meanwhile still notifies, and one already known does not again
+  notify = undefined
+  db[7] = mr(7, 'eve', { reviewers: [{ username: 'me' }] })
+  const notes2 = []
+  const bar2 = []
+  mod.default(makeOrca(notes2, bar2))
+  await soon(() => notes2.length > 0)
+  await sleep(1500)
+  ok(notes2.some((n) => n.title === 'Review requested' && /!7/.test(n.body)), 'after a restart, one asked of me meanwhile notifies on the first poll', JSON.stringify(notes2))
+  ok(!notes2.some((n) => /!4\b|!6\b/.test(n.body)), 'after a restart, the ones seen before do not notify again', JSON.stringify(notes2))
 } catch (e) {
   fails++
   console.log('CRASH', e.stack)

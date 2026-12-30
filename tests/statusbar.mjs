@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')))
 process.env.GITX_NO_BROWSER = '1'
+process.env.GITX_FIRST_POLL = '50' // the Repo Overview poll at once, not a minute after the start
 const W = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'gitx-bar-'))
 process.env.GIT_CONFIG_GLOBAL = path.join(W, 'global.gitconfig')
 fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = T\n\temail = t@example.test\n')
