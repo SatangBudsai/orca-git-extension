@@ -3108,7 +3108,7 @@ function renderBanner() {
             class: 'btn danger',
             onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('Your branch goes back to how it was before.'), t('Abort'), true)) && run('abort', {}, { success: t('Aborted') })
           },
-          t('Abort')
+          t('Abort…')
         )
       )
     )
@@ -12280,7 +12280,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
             (can || ci === 'running' || ci === 'pending') && h('div', { class: 'mrw-opts' }, h('label', { class: 'check' }, remove, t('Delete source branch')), h('label', { class: 'check' }, squash, t('Squash commits')))
           ),
           m.ready
-            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: (e) => act(e.currentTarget, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now'))
+            ? h('button', { class: 'btn primary mrw-merge-btn', onClick: (e) => act(e.currentTarget, 'merge', opts(), t('Merging…')) }, icon('merge', 12), t('Merge now…'))
             : m.canAuto && !m.autoSet
               ? h('button', { class: 'btn primary mrw-merge-btn', title: t('GitLab merges it as soon as the pipeline passes'), onClick: (e) => act(e.currentTarget, 'merge', { ...opts(), auto: true }, t('Setting…')) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
               : !m.autoSet && (ci === 'running' || ci === 'pending')
@@ -13605,7 +13605,7 @@ function openConflicts() {
     run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') })
   }
   openSheet(t('Conflicts · {incoming} → {current}', { incoming: midName(sides.incoming, 16), current: midName(sides.current, 16) }), body, [
-    h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort')),
+    h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort…')),
     h('button', { class: `btn sm${files.length ? '' : ' primary'}`, disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
   ])
   const sheet = state.sheets[state.sheets.length - 1]

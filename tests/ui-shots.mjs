@@ -1060,7 +1060,7 @@ try {
         else console.log('FOCUS ok', label, '→', a)
       } catch (e) { bad.push(`${label}: ${e.message.split('\n')[0]}`) }
     }
-    const focusClick = (sel, text) => page.evaluate((s, tx) => { const b = [...document.querySelectorAll(s)].find((x) => !tx || x.textContent.trim().startsWith(tx) || x.getAttribute('aria-label')?.startsWith(tx)); b?.focus(); b?.click(); return !!b }, sel, text)
+    const focusClick = (sel, text) => page.evaluate((s, tx) => { const all = [...document.querySelectorAll(s)].filter((x) => !tx || x.textContent.trim().startsWith(tx) || x.getAttribute('aria-label')?.startsWith(tx)); let b = all.find((x) => x.getClientRects().length) || all[0]; const more = b && !b.getClientRects().length && b.closest('.mrd-bar')?.querySelector(':scope > .mrd-more'); if (more) { more.focus(); more.click(); b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith(tx)); b?.click(); return !!b } b?.focus(); b?.click(); return !!b }, sel, text) // round 9n: an action the MR bar put into its … menu is pressed there
     const pressIn = (text) => page.evaluate((tx) => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim().startsWith(tx))?.click(), text)
     const esc = () => page.keyboard.press('Escape')
     await trial('Commands (Escape)', () => focusClick('#toolbar button', 'Commands'), esc, /Commands/)
@@ -1082,7 +1082,7 @@ try {
     await clickText('.review-row', 'price, brand and stock')
     await until(() => page.$('.mrd-bar').then(Boolean), 'mr page'); await sleep(800)
     await trial('Comment (Escape)', () => focusClick('.mrd-bar button', 'Comment'), esc, /Comment/)
-    await trial('Request changes (Cancel)', () => focusClick('.mrd-bar button', 'Request changes'), () => pressIn('Cancel'), /Request changes/)
+    await trial('Request changes (Cancel)', () => focusClick('.mrd-bar button', 'Request changes'), () => pressIn('Cancel'), new RegExp(`Request changes|^${TRL('More')}$`))
     await page.keyboard.press('Escape'); await sleep(500)
     // a confirmed dialog: New branch with a name (the view redraws; the focus still lands on a control)
     await clickTab('Graph'); await sleep(800)
@@ -2037,6 +2037,7 @@ try {
       await tabGo('MR page')()
       // round 9n: on a phone AI review sits in the bar's "…"
       if (!(await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((x) => x.getClientRects().length && x.textContent.trim().startsWith(w)); b?.click(); return !!b }, TRL('AI review')))) {
+        await page.keyboard.press('Escape'); await until(() => page.$('.menu').then((m) => !m), 'no menu', 2000).catch(() => {}) // a menu left open would close on this press instead
         await page.evaluate(() => document.querySelector('.mrd-bar .mrd-more')?.click()); await until(() => page.$('.menu'), 'bar menu', 3000).catch(() => {})
         await page.evaluate((w) => [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
       }
@@ -2070,7 +2071,7 @@ try {
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const shotsD = process.env.DIALOG_SHOTS
     // each one is opened the way a person does: from the palette, a row's menu or its button; the opener has the focus
-    const focusClick = (sel, re) => page.evaluate((sel, re) => { const b = [...document.querySelectorAll(sel)].find((x) => !re || new RegExp(re).test(x.getAttribute('aria-label') || x.title || x.textContent)); if (!b) return null; b.focus(); b.click(); return (b.getAttribute('aria-label') || b.title || b.textContent).trim() }, sel, re || null)
+    const focusClick = (sel, re) => page.evaluate((sel, re) => { const all = [...document.querySelectorAll(sel)].filter((x) => !re || new RegExp(re).test(x.getAttribute('aria-label') || x.title || x.textContent)); const b = all.find((x) => x.getClientRects().length) || all[0]; if (!b) return null; const more = !b.getClientRects().length && b.closest('.mrd-bar')?.querySelector(':scope > .mrd-more'); if (more) { more.focus(); more.click(); const item = [...document.querySelectorAll('.menu button')].find((x) => new RegExp(re).test(x.textContent)); item?.click(); return item ? (more.getAttribute('aria-label') || more.title).trim() : null } b.focus(); b.click(); return (b.getAttribute('aria-label') || b.title || b.textContent).trim() }, sel, re || null)
     const viaPalette = async (words) => {
       await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
       await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control')
