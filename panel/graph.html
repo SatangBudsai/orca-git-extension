@@ -14597,6 +14597,10 @@ async function mergeOptionsDialog(list, { title, message, ok }) {
   return { removeSource: pick(r.removeSource), squash: gl ? pick(r.squash) : undefined }
 }
 
+// round 9n: GitLab's merge state in the list (detailed_merge_status): blocked there is blocked on the page too
+const MR_OK_STATES = new Set(['mergeable', 'ci_still_running', 'ci_must_pass', 'checking', 'unchecked', 'approvals_syncing'])
+const mrBlocked = (it) => it.provider === 'gitlab' && !!it.mergeStatus && !MR_OK_STATES.has(it.mergeStatus)
+const mrBlockWord = (st) => ({ draft_status: t('Still a draft'), not_approved: t('Needs approval'), conflict: t('Has conflicts'), broken_status: t('Has conflicts'), need_rebase: t('Needs a rebase'), discussions_not_resolved: t('Open threads'), blocked_status: t('Blocked by another MR'), not_open: t('Not open'), requested_changes: t('Changes requested'), jira_association_missing: t('Needs a Jira issue') })[st] || t('Merge blocked')
 async function queueMerge(list, approve, options) {
   let r
   try {
@@ -14881,7 +14885,8 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
       { class: 'review-actions' },
       h('span', { class: 'rv-result' }),
       !done && !isMine(it) && !it.myApproved && h('button', { class: 'btn sm rv-approve', title: t('Approve {ref}', { ref: mrRef(it) }), onClick: act('approve') }, icon('check', 12), t('Approve')),
-      !done && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
+      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', title: mrBlockWord(it.mergeStatus) }, icon('lock', 11), t('Merge blocked')),
+      !done && !mrBlocked(it) && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
       h('button', { class: 'icon-btn', title: t('Open the {noun} in the browser', { noun }), onClick: (e) => (e.stopPropagation(), open()) }, icon('open', 14)),
       h('span', { class: 'review-chev', 'aria-hidden': 'true' }, icon('right', 14))
     )

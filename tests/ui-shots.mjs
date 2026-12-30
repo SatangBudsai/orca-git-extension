@@ -152,7 +152,7 @@ try {
     { iid: 39, title: 'feat(account): order history with reorder button', author: 'mali', source: 'feature/order-history', role: 'assigned', ago: 3 * 86400 }
   ]
   if (STATE === 'bulk') mrs[0].title = 'feat(search): ' + 'price, brand, stock, colour, size and rating filters that remember the last choice; '.repeat(2)
-  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` } })
+  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` }, detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved' }) // round 9n: the list says what the page says
   // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
   const PIPES = [
     // round 9g, item 4 (R9G_NEWER=1): a newer run on the checked-out commit in another state than the chip's (the chip
@@ -2999,6 +2999,19 @@ try {
       await page.screenshot({ path: path.join(OUT, `r9n-mrbar-${VW}.png`) })
       await esc()
       f.length ? say(`R9n-mrbar ${tg}: ${f.join('; ')}`) : ok(`R9n-mrbar ${tg}: the bar is one row`)
+    })
+    // "Merge now": the list and the page agree; a merge request the page calls blocked has no Merge now in the list
+    await step('merge-now', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000); await sleep(600)
+      const rows = await page.evaluate((w) => [...document.querySelectorAll('.review-row:not(.rv-done)')].map((r) => ({ t: r.querySelector('.review-title, .rv-title')?.textContent.trim() || r.textContent.trim().slice(0, 40), now: [...r.querySelectorAll('.rv-merge')].some((b) => b.getClientRects().length && b.textContent.includes(w)), blocked: !!r.querySelector('.rv-blocked') })), TRL('Merge now'))
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail, .mrw'), 'mr page', 8000); await sleep(1200)
+      const pageBlocked = await page.evaluate((w) => document.body.textContent.includes(w), TRL('Merge blocked'))
+      await esc()
+      const r42 = rows.find((r) => /price, brand and stock/.test(r.t))
+      if (!r42) return say(`R9n-mergenow ${tg}: no !42 row`)
+      if (pageBlocked && r42.now) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row offers Merge now`)
+      else if (pageBlocked && !r42.blocked) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row does not`)
+      else ok(`R9n-mergenow ${tg}: list and page agree (${pageBlocked ? 'blocked' : 'mergeable'}); rows offering Merge now: ${rows.filter((r) => r.now).length}`)
     })
     // P3-2: with the conflicts panel open, "theme-tokens → main" shows once (the panel's head), not in the banner too
     await step('P3-2', async () => {

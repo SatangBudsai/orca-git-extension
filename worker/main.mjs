@@ -4089,6 +4089,7 @@ const gitlabItem = (h, via, me) => (m) => ({
   labels: (m.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean),
   comments: m.user_notes_count ?? null,
   conflicts: !!m.has_conflicts,
+  mergeStatus: m.detailed_merge_status || null, // round 9n: the list's Merge agrees with the page
   noReviewer: Array.isArray(m.reviewers) && !m.reviewers.length,
   noAssignee: Array.isArray(m.assignees) ? !m.assignees.length : !m.assignee
 })
