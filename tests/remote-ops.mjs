@@ -82,6 +82,11 @@ const canSymlink = (() => {
   }
 })()
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+// a new repository on its first branch: `git init -b` is git 2.28+, and the old-git job runs git 2.25
+const initOn = (cwd, branch, dir) => {
+  g(cwd, 'init', '-q', dir)
+  g(path.resolve(cwd, dir), 'symbolic-ref', 'HEAD', `refs/heads/${branch}`)
+}
 let fails = 0
 const ok = (c, n, x = '') => (c || fails++, console.log(`${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ' :: ' + x : ''}`))
 
@@ -306,7 +311,7 @@ try {
       // the repository picker goes by the same rule (issue 51): repo.resolve marks such a folder plain
       const mainRepo = at('main-repo')
       fs.mkdirSync(mainRepo)
-      g(mainRepo, 'init', '-q', '-b', 'main')
+      initOn(mainRepo, 'main', '.')
       g(mainRepo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
       g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-a', at('wt-a'))
       g(mainRepo, 'worktree', 'add', '-q', '-b', 'wt-b', at('wt-b'))
@@ -542,9 +547,9 @@ try {
   // a folder of repositories on a server: looked for there, each answered by locator
   {
     const fr = path.join(W, 'folder-of-repos')
-    for (const k of ['kid', 'two', 'three']) g(W, 'init', '-q', '-b', `${k}main`, path.join(fr, k))
+    for (const k of ['kid', 'two', 'three']) initOn(W, `${k}main`, path.join(fr, k))
     g(W, 'init', '-q', path.join(fr, 'kid', 'inner')) // inside a repository: that repository's business
-    g(W, 'init', '-q', '-b', 'x/ymain', path.join(fr, 'x', 'y')) // two folders down: found
+    initOn(W, 'x/ymain', path.join(fr, 'x', 'y')) // two folders down: found
     g(W, 'init', '-q', path.join(fr, 'a', 'b', 'c')) // three folders down: further than a folder is searched
     const trips = dests().length
     const ans = await handlers['repo.inside']({ path: loc(fr), fresh: true })
@@ -563,7 +568,7 @@ try {
     // more than 50 repositories, some with a quote in the name: two branch questions, each branch in its place
     const many = path.join(W, 'many-repos')
     const names = Array.from({ length: 52 }, (_, i) => `r${String(i).padStart(2, '0')}${i % 5 ? '' : "'q"}`)
-    for (const [i, n] of names.entries()) g(W, 'init', '-q', '-b', `b${i}`, path.join(many, n))
+    for (const [i, n] of names.entries()) initOn(W, `b${i}`, path.join(many, n))
     const before = dests().length
     const lot = await handlers['repo.inside']({ path: loc(many), fresh: true })
     const asked = dests().length - before

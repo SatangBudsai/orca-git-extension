@@ -172,8 +172,11 @@ try {
       ok(row.latest === '--all1' && row.latestHash === one, 'a tag named like an option is read as the tag', JSON.stringify(row))
       const plan = await handlers['repos.tagPlan']({ repos: [odd], pattern: '--merged' }).catch((e) => e)
       ok(/Pick a tag pattern/.test(plan.message), 'a tag pattern that is an option is refused', String(plan.message))
-      o('update-ref', 'refs/heads/--detach', one)
+      // the branch is moved to one through HEAD, so HEAD's reflog has one before the switch on every git
+      // (git 2.25 does not log the symbolic-ref itself)
+      o('update-ref', 'refs/heads/--detach', 'HEAD')
       o('symbolic-ref', 'HEAD', 'refs/heads/--detach')
+      o('update-ref', '-m', 'onto one', 'HEAD', one)
       o('switch', 'main')
       const undo = await ask('undoInfo')
       ok(undo.mode === 'switch' && undo.detach && undo.switchTo === one, 'undo goes back to the commit of a branch named like an option', JSON.stringify(undo))
