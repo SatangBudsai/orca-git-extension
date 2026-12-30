@@ -954,21 +954,21 @@ try {
       // round 9h, item 4: signed out: one line and one "Open …" link per failing server, the repository's own server first,
       // how to sign in said once, one Try again
       if (tag === 'signedout' && /^(mr|pipelines)$/.test(view)) {
-        const p = await page.evaluate((W_TRY, W_HOW, OPEN) => {
+        const p = await page.evaluate((W_TRY, W_HOW, OPEN, CHECK) => {
           const m = document.querySelector('#main')
           const vis = (e) => e.getClientRects().length > 0
           const links = [...m.querySelectorAll('a')].filter(vis).map((a) => a.textContent.trim()).filter((x) => new RegExp('^' + OPEN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{host\\}', '\\S+\\.\\S+')).test(x))
           const text = m.innerText
-          return { links, how: text.split(W_HOW).length - 1, tries: [...m.querySelectorAll('button')].filter((b) => vis(b) && b.textContent.includes(W_TRY)).length, hosts: [...new Set((text.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(test|com|org)\b/g) || []))] }
-        }, W_TRY, W_HOW, TRL('Open {host}'))
+          return { links, how: text.split(W_HOW).length - 1, tries: [...m.querySelectorAll('button')].filter((b) => vis(b) && b.textContent.includes(W_TRY)).length, cards: [...m.querySelectorAll('.setup-card')].filter(vis).length, checks: [...m.querySelectorAll('.setup-card button')].filter((b) => vis(b) && b.textContent.includes(CHECK)).length, hosts: [...new Set((text.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(test|com|org)\b/g) || []))] }
+        }, W_TRY, W_HOW, TRL('Open {host}'), TRL('Check again'))
         const bad = []
         if (!p.links.length) bad.push('no Open link')
-        else if (p.links[0] !== openOf('gitlab.example.test')) bad.push(`the first link is "${p.links[0]}"`)
+        else if (!p.cards && p.links[0] !== openOf('gitlab.example.test')) bad.push(`the first link is "${p.links[0]}"`)
         if (new Set(p.links).size !== p.links.length) bad.push(`a link twice: ${p.links.join(', ')}`)
         const failing = p.hosts.filter((x) => !/^(example\.test)$/.test(x))
         for (const host of failing) if (!p.links.includes(openOf(host))) bad.push(`no link for ${host}`)
         if (p.how > 1) bad.push(`how to sign in said ${p.how} times`)
-        if (p.tries !== 1) bad.push(`${p.tries} Try again buttons`)
+        if (p.cards ? p.checks !== p.cards : p.tries !== 1) bad.push(p.cards ? `${p.checks} Check again for ${p.cards} sign-in cards` : `${p.tries} Try again buttons`)
         if (bad.length) sfail(`R9h-4 ${at}: ${bad.join('; ')} (links: ${p.links.join(', ')})`)
         else console.log(`CHECK ok R9h-4 ${at}: ${p.links.join(', ')}`)
       }
@@ -998,10 +998,12 @@ try {
         const bad = []
         if (st.text.includes(W_NOOPEN)) bad.push('says "No open merge requests"')
         if (!/gitlab\.example\.test/.test(st.text)) bad.push('does not name the server')
-        if (!st.retry) bad.push('no Try again')
+        const card = tag === 'signedout' && await page.evaluate((C) => [...document.querySelectorAll('#main .setup-card')].some((c) => c.getClientRects().length && /gitlab\.example\.test/.test(c.textContent) && [...c.querySelectorAll('button')].some((b) => b.textContent.includes(C))), TRL('Check again'))
+        // main 66: a 401 is a login that expired: the page offers Sign in on the server's card (with Check again), not Try again
+        if (!st.retry && !card) bad.push('no Try again')
         if (st.create) bad.push('offers Create MR')
         if (tag === 'signedout' && !st.link) bad.push('no link to the web page')
-        if (tag === 'signedout' && !st.text.includes(W_HOW)) bad.push('does not say how to replace the saved login')
+        if (tag === 'signedout' && !card && !st.text.includes(W_HOW)) bad.push('does not say how to replace the saved login')
         if (bad.length) (checkFails.push(`R6-24 ${tag}: ${bad.join(', ')}`), console.log('CHECK FAIL R6-24', tag, bad.join(', '))); else console.log('CHECK ok R6-24', tag)
       }
       if (tag === 'http') {

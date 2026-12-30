@@ -1238,7 +1238,7 @@ try {
     const hub = await cfp.page.$('.cf-hub')
     ok(hub && !(await cfp.page.$('.sheet .detach-btn')), 'the conflict screen has no Detach (R1-S2)')
     await cfp.page.evaluate(() => [...document.querySelectorAll('.cf-file .btn')].find((b) => b.textContent.trim() === 'Current')?.click())
-    await until(() => cfp.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.trim() === 'Review'); b?.click(); return !!b }), 'Review a resolved file', 6000)
+    await until(() => cfp.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet button')].find((x) => x.textContent.trim().replace(/…$/, '') === 'Review'); b?.click(); return !!b }), 'Review a resolved file', 6000)
     await sleep(500)
     ok(!(await cfp.page.$('.sheet .detach-btn')), "a resolved file's Review diff has no Detach (R1-S2)")
     await cfp.page.close()

@@ -2278,7 +2278,7 @@ async function viewRepos() {
         ? [
             h('span', { class: 'rov-sel-n' }, t('{n} selected', { n })),
             cmd('fetch', t('Fetch'), t('Fetch the {n} selected', { n }), () => fetchAll(), 'rov-fetch-sel'),
-            cmd('pull', t('Pull'), t('Pull the selected, where it is safe'), () => pullAll(), 'rov-pull-all'),
+            cmd('pull', t('Pull…'), t('Pull the selected, where it is safe'), () => pullAll(), 'rov-pull-all'),
             cmd('push', t('Push'), t('Push the selected, where it is safe'), () => pushAll(), 'rov-push-all'),
             cmd('tag', t('Tag…'), t('Tag the selected, each with its next version'), () => tagManyModal(targets(), () => load()), 'rov-tag-btn'),
             cmd('branch', t('Switch branch…'), t('Switch the selected to one branch'), () => switchAll(), 'rov-switch-all'),
@@ -6377,7 +6377,7 @@ async function viewChanges() {
         { class: 'row' },
         h('label', { class: 'check' }, amend, t('Amend last commit')),
         h('span', { class: 'grow' }),
-        h('span', { class: 'cb-ai' }, h('button', { type: 'button', class: 'btn ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review')),
+        h('span', { class: 'cb-ai' }, h('button', { type: 'button', class: 'btn ai-review-btn', title: t('AI reviews what you are about to commit (the staged changes, or every change when nothing is staged)'), onClick: () => localReviewModal({ staged: true, onNext: () => ta.focus() }) }, icon('sparkle', 12), t('Review…')),
         h(
           'button',
           {
@@ -6402,7 +6402,7 @@ async function viewChanges() {
               })
           },
           icon('wand', 12),
-          t('AI message')
+          t('AI message…')
         ))
       ),
       h('div', { class: 'split' }, commitBtn, commitMore)
@@ -8215,7 +8215,7 @@ function tagRow(tag) {
       { class: 'hover-actions', onClick: (e) => e.stopPropagation() },
       iconBtn('more', t('More'), (e) =>
         menu(e.currentTarget, [
-          { label: t('Checkout (detached)'), icon: 'right', onClick: () => checkout(tag.name, { detach: true }) },
+          { label: t('Checkout (detached)…'), icon: 'right', onClick: () => checkout(tag.name, { detach: true }) },
           { label: t('New branch from tag…'), icon: 'plus', onClick: () => newBranch(tag.name) },
           state.status?.branch && { label: mergeLabel(tag.name, state.status.branch), full: t('Merge tag {name} → {branch}', { name: tag.name, branch: state.status.branch }), icon: 'merge', onClick: () => mergeRef(tag.name) },
           { label: t('Push tag'), icon: 'push', onClick: () => run('tagPush', { name: tag.name }, { success: t('Pushed {name}', { name: tag.name }) }) },
@@ -10812,12 +10812,12 @@ async function viewReviews() {
         h(
           'div',
           { class: 'actions-wrap' },
-          p.provider === 'bitbucket' && h('button', { class: 'btn sm', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
-          p.provider === 'bitbucket' && !p.problem && h('button', { class: 'btn sm', onClick: step('bb-login') }, icon('user', 12), t('Save it in Git')),
-          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn sm primary', onClick: async () => (await confirmBox(t('Replace the saved login for {host}?', { host: p.host }), t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }), t('Replace'))) && step('bb-relogin')() }, icon('user', 12), t('Replace the saved login')),
-          p.provider !== 'bitbucket' && !p.installed && p.canInstall && h('button', { class: 'btn sm', onClick: step(`${p.cli}-install`) }, icon('download', 12), t('1. Install {cli}', { cli: p.cli })),
-          p.provider !== 'bitbucket' && h('button', { class: 'btn sm', disabled: !p.installed, onClick: step(`${p.cli}-login`) }, icon('user', 12), p.installed ? t('Sign in') : t('2. Sign in')),
-          h('button', { class: 'btn sm', onClick: async () => (await loadReviews(true).catch((e) => toast(e.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), t('Check again'))
+          p.provider === 'bitbucket' && h('button', { class: 'btn', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
+          p.provider === 'bitbucket' && !p.problem && h('button', { class: 'btn', onClick: step('bb-login') }, icon('user', 12), t('Save it in Git')),
+          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn primary', onClick: async () => (await confirmBox(t('Replace the saved login for {host}?', { host: p.host }), t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }), t('Replace'))) && step('bb-relogin')() }, icon('user', 12), t('Replace the saved login')),
+          p.provider !== 'bitbucket' && !p.installed && p.canInstall && h('button', { class: 'btn', onClick: step(`${p.cli}-install`) }, icon('download', 12), t('1. Install {cli}', { cli: p.cli })),
+          p.provider !== 'bitbucket' && h('button', { class: 'btn', disabled: !p.installed, onClick: step(`${p.cli}-login`) }, icon('user', 12), p.installed ? t('Sign in') : t('2. Sign in')),
+          h('button', { class: 'btn', onClick: async () => (await loadReviews(true).catch((e) => toast(e.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), t('Check again'))
         )
       )
     )
@@ -12818,7 +12818,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         h('span', { class: 'pd-acts' },
         failed.length > 0 && data.caps?.retryFailed !== false && h('button', { class: 'btn sm', onClick: (e) => act('retryFailed', t('Retrying the failed jobs'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry failed')),
         !running && h('button', { class: 'btn sm', onClick: (e) => act('retry', t('Pipeline restarted'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry all')),
-        running && h('button', { class: 'btn sm danger', onClick: async (e) => (await confirmBox(t('Cancel pipeline {name}?', { name: p.name }), t('Running jobs are stopped.'), t('Cancel pipeline'), true)) && act('cancel', t('Pipeline canceled'), {}, e.currentTarget) }, icon('x', 12), t('Cancel')),
+        running && h('button', { class: 'btn sm danger', onClick: async (e) => (await confirmBox(t('Cancel pipeline {name}?', { name: p.name }), t('Running jobs are stopped.'), t('Cancel pipeline'), true)) && act('cancel', t('Pipeline canceled'), {}, e.currentTarget) }, icon('x', 12), t('Cancel…')),
         h('button', { class: 'btn sm', onClick: () => openLink(p.url) }, icon('open', 12), t('Open')))
       ),
       failed.length > 0 &&
@@ -13787,7 +13787,7 @@ async function reviewDiffSheet(it, { file } = {}) {
   const keep = { path: file || null } // the selected file, for Detach and a detached tab's start
   openSheet(it.title ? `${ref} · ${it.title}` : ref, h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span'), h('span')), [
     h('button', { class: 'btn sm', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
-    h('button', { class: 'btn sm primary', onClick: () => reviewDialog(it) }, icon('edit', 12), t('Review')),
+    h('button', { class: 'btn sm primary', onClick: () => reviewDialog(it) }, icon('edit', 12), t('Review…')),
     detachBtn(() => mrDesc(it, 'mrDiff', keep.path ? { file: keep.path } : {}), () => state.sheets.at(-1) === sheet && closeSheet())
   ])
   const sheet = state.sheets[state.sheets.length - 1]
