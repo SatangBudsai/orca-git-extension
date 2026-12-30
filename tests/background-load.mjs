@@ -160,9 +160,12 @@ if (part === 'remotes') {
   await handlers.get('repos.overview')()
   check(count(gitIs('remote')) === quiet, 'nothing changed: none read again', String(count(gitIs('remote')) - quiet))
   // the next background polls, minutes later, nothing changed: none read again (the clock is moved on)
+  const nameAsks = (p) => p.cmd === 'git' && p.args.includes('--show-toplevel') && p.args.includes('--git-common-dir')
+  const names0 = count(nameAsks)
   ahead += 5 * 60_000
   await handlers.get('repos.overview')()
   check(count(gitIs('remote')) === quiet, 'five minutes later, nothing changed: none read again', String(count(gitIs('remote')) - quiet))
+  check(count(nameAsks) === names0, "and the repositories' names are not asked again", String(count(nameAsks) - names0))
   // past the ten-minute limit (a change to the system config, or on a server, cannot be seen for free): read again
   ahead += 6 * 60_000
   await handlers.get('repos.overview')()

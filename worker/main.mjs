@@ -428,7 +428,9 @@ async function namedWorkspaces(orca, rows) {
   return Promise.all(list.map(async (w) => {
     // Orca's CLI already named it, or a paired server's plain folder: nothing to ask Git.
     if (w.repoName || (w.kind === 'folder' && w.hostId?.startsWith('runtime:'))) return w
-    const info = await inRepo(w.path, (dir) => cached(workspaceNames, dir, 60_000, async () => {
+    // a local repository's name changes with its config's place: kept as its remotes are (configStamp); anything
+    // else (a plain folder that may become a repository, a server) for a minute
+    const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async () => {
       // Plain folders and unavailable hosts also get a cache entry for this minute.
       const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
       const [common, top] = gitLines(out)
@@ -471,7 +473,7 @@ async function plainFolder(w, { onlyNew = false } = {}) {
   const seen = plainFolders.get(p)
   const changed = seen?.m !== m
   if (onlyNew && !changed) return seen.plain
-  if (changed) workspaceNames.delete(hostKey(p)) // named again too, now that it may be a repository
+  if (changed) for (const k of workspaceNames.keys()) if (k.startsWith(hostKey(p) + '|')) workspaceNames.delete(k) // named again too, now that it may be a repository
   testHooks.plainLook?.(p)
   const plain = isPlainFolder(w, await reposInside(p, { fresh: changed }).catch(() => null))
   remember(plainFolders, p, { m, plain }, 200)
