@@ -11265,7 +11265,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
       { class: 'review-actions' },
       h('span', { class: 'rv-result' }),
       !done && !isMine(it) && !it.myApproved && h('button', { class: 'btn sm rv-approve', title: t('Approve {ref}', { ref: mrRef(it) }), onClick: act('approve') }, icon('check', 12), t('Approve')),
-      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', title: mrBlockWord(it.mergeStatus) }, icon('lock', 11), t('Merge blocked')),
+      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', role: 'img', title: mrBlockWord(it.mergeStatus), 'aria-label': `${t('Merge blocked')}: ${mrBlockWord(it.mergeStatus)}` }, icon('lock', 11), t('Merge blocked')),
       !done && !mrBlocked(it) && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now')),
       h('button', { class: 'icon-btn', title: t('Open the {noun} in the browser', { noun }), onClick: (e) => (e.stopPropagation(), open()) }, icon('open', 14)),
       h('span', { class: 'review-chev', 'aria-hidden': 'true' }, icon('right', 14))

@@ -728,7 +728,9 @@ try {
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
       await page.evaluate(r6ScrollTo, 0)
-      const c = (await contrast()).filter((x) => x.ratio < x.need)
+      const c0 = await contrast()
+      if (process.env.DEBUG_EDGE) console.log('EDGES', view, JSON.stringify(c0.filter((x) => x.cls === 'r9n-edge')))
+      const c = c0.filter((x) => x.ratio < x.need)
       if (process.env.LOCALE === 'qps') { const raw = await page.evaluate(r6Untranslated); if (raw.length) fail(`R6-words ${sizeTag} · ${view}: not translated: ${raw.slice(0, 10).map((x) => `"${x}"`).join(', ')}${raw.length > 10 ? ` (+${raw.length - 10})` : ''}`) }
       const say = (id, what, set) => process.env.LOCALE !== 'qps' && set.size && fail(`${id} ${sizeTag} · ${view}: ${what}: ${[...set].slice(0, 6).join('; ')}${set.size > 6 ? ` (+${set.size - 6})` : ''}`)
       say('R6-covered', 'centre covered', found.covered)
@@ -3005,7 +3007,7 @@ try {
     // "Merge now": the list and the page agree; a merge request the page calls blocked has no Merge now in the list
     await step('merge-now', async () => {
       await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000); await sleep(600)
-      const rows = await page.evaluate((w) => [...document.querySelectorAll('.review-row:not(.rv-done)')].map((r) => ({ t: r.querySelector('.review-title, .rv-title')?.textContent.trim() || r.textContent.trim().slice(0, 40), now: [...r.querySelectorAll('.rv-merge')].some((b) => b.getClientRects().length && b.textContent.includes(w)), blocked: !!r.querySelector('.rv-blocked') })), TRL('Merge now'))
+      const rows = await page.evaluate((w) => [...document.querySelectorAll('.review-row:not(.rv-done)')].map((r) => ({ t: r.querySelector('.review-title, .rv-title')?.textContent.trim() || r.textContent.trim().slice(0, 40), now: [...r.querySelectorAll('.rv-merge')].some((b) => b.getClientRects().length && b.textContent.includes(w)), blocked: !!r.querySelector('.rv-blocked'), why: r.querySelector('.rv-blocked')?.getAttribute('aria-label') || '' })), TRL('Merge now'))
       await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail, .mrw'), 'mr page', 8000); await sleep(1200)
       const pageBlocked = await page.evaluate((w) => document.body.textContent.includes(w), TRL('Merge blocked'))
       await esc()
@@ -3013,6 +3015,7 @@ try {
       if (!r42) return say(`R9n-mergenow ${tg}: no !42 row`)
       if (pageBlocked && r42.now) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row offers Merge now`)
       else if (pageBlocked && !r42.blocked) say(`R9n-mergenow ${tg}: the !42 page says Merge blocked, its row does not`)
+      else if (r42.blocked && !/:\s*\S/.test(r42.why)) say(`R9n-mergenow ${tg}: the Merge blocked pill does not name its reason without hover ("${r42.why}")`)
       else ok(`R9n-mergenow ${tg}: list and page agree (${pageBlocked ? 'blocked' : 'mergeable'}); rows offering Merge now: ${rows.filter((r) => r.now).length}`)
     })
     // F6: a long branch name: the commit box's placeholder fits (short words, Ctrl+Enter kept with a keyboard)

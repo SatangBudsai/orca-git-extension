@@ -3576,7 +3576,7 @@ body:has(.sheet.cf-sheet) .op-banner .cf-route { display: none; }
 
 /* round 9n, F3: the edge of a control that shows its state by its shape (an empty checkbox, a radio, the segmented
    control's frame) is at least 3:1 against what is around it, dark and light */
-:root { --control-edge: color-mix(in srgb, var(--fg) 52%, var(--surface)); }
+:root { --control-edge: color-mix(in srgb, var(--fg) 58%, var(--surface)); }
 input[type='checkbox'], input[type='checkbox'].rv-check { border-color: var(--control-edge); }
 input[type='checkbox']:checked { border-color: var(--accent); }
 input[type='radio'] {
