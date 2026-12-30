@@ -12061,7 +12061,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const rows = []
     if (ci)
       rows.push(
-        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', null, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
+        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
       )
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
