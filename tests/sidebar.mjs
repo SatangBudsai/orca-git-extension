@@ -2857,10 +2857,17 @@ try {
       }
     }
     try {
+      // the real poll may read page 1 again at any time: check what holds whatever it does
+      const pagesOk = (reload) => {
+        const ones = asked.flatMap((p, i) => (p === 1 ? [i] : []))
+        const twos = asked.flatMap((p, i) => (p === 2 ? [i] : []))
+        const fine = ones.length >= 2 && twos.length === 2 && asked.every((p) => p === 1 || p === 2) && twos[0] > ones[1] && (!reload || ones.some((i) => i > twos[0] && i < twos[1]))
+        if (!fine) throw new Error(`merged pages${reload ? ' with a reload' : ''}: ${asked}`)
+      }
       await run(false)
-      if (asked.join() !== '1,1,2,2') throw new Error('merged pages: ' + asked)
+      pagesOk(false)
       await run(true)
-      if (asked.join() !== '1,1,2,1,2') throw new Error('merged pages with a reload: ' + asked)
+      pagesOk(true)
     } finally {
       handlers['reviews.moreMerged'] = more
     }
