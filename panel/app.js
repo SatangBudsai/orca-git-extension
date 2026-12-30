@@ -315,7 +315,7 @@ async function request(name, input, timeoutMs = 30000) {
   try {
     const out = await send(name, input)
     // An answer over Orca's 1 MiB limit (refs with many tags) comes in parts: fetch the rest and join them
-    if (!out || typeof out !== 'object' || !out.__parts) return out
+    if (!out || typeof out !== 'object' || !out.__parts) return wtAnswer(out)
     const { id, count } = out.__parts
     const parts = [out.part]
     let next = 1
@@ -325,16 +325,18 @@ async function request(name, input, timeoutMs = 30000) {
         parts[index] = (await send('answer.part', { id, index })).part
       }
     }))
-    return JSON.parse(parts.join(''))
+    return wtAnswer(JSON.parse(parts.join('')))
   } catch (e) {
     if (/changed or is no longer approved/i.test(e?.message || '')) pluginUpdated()
     if (typeof e?.message === 'string' && MODEL_REFUSED.test(e.message)) e.modelRefused = true
+    // what the worker wrote, for the checks that read its words (before any of it is put in this page's language)
+    if (typeof e?.message === 'string') e.english = maskLogin(e.message)
     if (typeof e?.message === 'string') e.message = runtimeWords(maskLogin(e.message))
     const said = typeof e?.message === 'string' ? workerText(e.message) : null
     if (said != null) {
       e.message = said
       e.refusal = true // the worker's own words: never read as git's conflict text
-    }
+    } else if (typeof e?.message === 'string') e.message = wt(e.message)
     throw e
   } finally {
     if (changes) aheadReads.clear(), (repoAhead = null)
@@ -395,6 +397,59 @@ const errorBox = (e, retry) => h('div', { class: 'empty' }, icon('alert', 28), e
  * The ones that end in a file name are matched by that ending first: the name may hold any text.
  */
 const MODEL_REFUSED = /^The model (\S+) is not available for (.+?) with this account\. Choose "Agent default" under Model, or another model\.(\n[\s\S]*)?$/
+// The worker's texts (say() and tr() in worker/*.mjs; tools/build.mjs puts them here): a message the worker wrote in
+// English is found again by its template and shown in this page's language, with its values; Git's, gh's or a server's
+// own words inside it stay as they are.
+const WORKER_TEXTS = /*@workerTexts*/ [] /*@end*/
+let wtList = null
+function wtMatchers() {
+  if (wtList) return wtList
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  wtList = WORKER_TEXTS.filter((k) => /[A-Za-z]{2}/.test(k.replace(/\{\w+\}/g, '')))
+    .map((k) => {
+      const names = []
+      const en = k.replace(/\|[a-z-]+$/, '')
+      const re = new RegExp('^' + esc(en).replace(/\\\{(\w+)\\\}/g, (m, n) => (names.push(n), '([^]*?)')) + '$')
+      return { k, re, names, fixed: en.replace(/\{\w+\}/g, '').length }
+    })
+    // the template with the most words of its own first: "{error}" alone never wins over a fuller one
+    .sort((a, b) => b.fixed - a.fixed)
+  return wtList
+}
+// The fields of an answer that hold the worker's words (a repository's error in Repo Overview, a provider's problem,
+// a merge queue note, why undo cannot), in this page's language. Not "reason": the merge views read its English
+// words (mergeReason, mergeShort). Only the first levels, and no long lists: big answers (refs, history) hold none.
+const WT_FIELDS = new Set(['error', 'problem', 'note', 'blocked'])
+function wtAnswer(v, depth = 0) {
+  if (LANG === 'en' || !v || typeof v !== 'object' || depth > 3) return v
+  if (Array.isArray(v)) {
+    if (v.length <= 300) for (const x of v) wtAnswer(x, depth + 1)
+    return v
+  }
+  for (const k of Object.keys(v)) {
+    if (WT_FIELDS.has(k) && typeof v[k] === 'string') v[k] = wt(v[k])
+    else if (v[k] && typeof v[k] === 'object') wtAnswer(v[k], depth + 1)
+  }
+  return v
+}
+/** A worker text in this page's language; anything else (Git's own words, a name) as it is. */
+function wt(m, depth = 0) {
+  if (typeof m !== 'string' || !m || depth > 3 || LANG === 'en') return m
+  for (const x of wtMatchers()) {
+    const r = x.re.exec(m)
+    if (!r) continue
+    const vars = {}
+    x.names.forEach((n, i) => (vars[n] = wtValue(r[i + 1], depth + 1)))
+    return t(x.k, vars)
+  }
+  return m
+}
+// a value may itself be a worker text ("{error}" from another of ours), or numbered steps of them ("1. ...\n2. ...")
+function wtValue(v, depth) {
+  const one = wt(v, depth)
+  if (one !== v || !/^1\. /.test(v)) return one
+  return v.split(/\n(?=\d+\. )/).map((step) => step.replace(/^(\d+\. )([^]*)$/, (m, n, rest) => n + wt(rest, depth))).join('\n')
+}
 function workerText(m) {
   const ends = {
     ' is a folder now; nothing was discarded': (name) => t('{name} is a folder now; nothing was discarded', { name }),
@@ -6766,7 +6821,7 @@ function mergeReason(reason) {
     'A Jira issue must be linked first': t('A Jira issue must be linked first'),
     'GitLab is still checking whether it can be merged': t('GitLab is still checking whether it can be merged')
   }
-  return words[reason] || reason
+  return words[reason] || wt(reason)
 }
 /** Round 7, item 6: the reason in a few words, for the bottom bar (the whole reason is its tooltip and accessible name). */
 const mergeLongOf = new Map()
@@ -7869,7 +7924,7 @@ const checkout = repoAction(async (name, opts = {}) => {
     out = await call('checkout', { ref: name, ...rest })
   } catch (e) {
     setBusy(-1)
-    const inUse = e.message.match(/checked out in another worktree:\s*(.+)$/)
+    const inUse = (e.english || e.message).match(/checked out in another worktree:\s*(.+)$/)
     if (inUse) {
       const where = inUse[1].trim()
       const r = await dialog({
@@ -7883,7 +7938,7 @@ ${t('A branch can be checked out in only one worktree at a time.')}`,
       if (r) openWorktree(where, { fallback: true })
       return
     }
-    if (/changes that this checkout would overwrite/.test(e.message)) {
+    if (/changes that this checkout would overwrite/.test(e.english || e.message)) {
       // "Don't change" collided with the other branch: ask again, without that option
       const r = await checkoutChangesDialog(label, state.status?.files?.length || 1, { collided: true })
       if (!r) return
@@ -8373,7 +8428,7 @@ ${t('Git no longer finds this worktree. Its record is removed; any files left in
                       out = await call('worktreeRemove', { path: w.path, force: r.force, deleteBranch: r.deleteBranch || r.forceBranch, forceBranch: r.forceBranch })
                     } catch (err) {
                       // Uncommitted or untracked files: say so plainly and offer to remove it anyway.
-                      if (!r.force && !/still lists/.test(err.message) && /modified|untracked|use --force/i.test(err.message)) {
+                      if (!r.force && !/still lists/.test(err.english || err.message) && /modified|untracked|use --force/i.test(err.english || err.message)) {
                         setBusy(-1)
                         const yes = await confirmBox(t('This worktree has uncommitted changes'), `${w.path}
 
@@ -10339,7 +10394,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       busy = false
       targetInput.disabled = aiWriting
       setPair(info)
-      if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.message))) {
+      if (!web && (e?.data?.kind === 'git-login-denied' || /git login/i.test(e.english || e.message))) {
         // the saved Git login may push but not create merge requests: fall back to the web page
         toast(e.message + ' ' + t('Opening {service} in your browser instead.', { service }), 'error', 7000)
         fallback = true // started after the finally below, so it is not unlocked under the web create
@@ -11038,7 +11093,7 @@ function paintQueueRow(row) {
     return
   }
   badge.dataset.q = '1'
-  badge.title = j.error || j.note || ''
+  badge.title = wt(j.error || j.note || '')
   const pill = (cls, ...kids) => h('span', { class: `rv-q ${cls}` }, ...kids)
   clear(badge).append(
     j.state === 'queued'
@@ -11047,7 +11102,7 @@ function paintQueueRow(row) {
         ? pill('bad', icon('alert', 11), t('Not merged'))
         : j.state === 'auto'
           ? pill('wait', icon('pipeline', 11), t('Merges when CI passes'))
-          : pill('run', h('span', { class: 'spinner' }), j.note)
+          : pill('run', h('span', { class: 'spinner' }), wt(j.note))
   )
 }
 const paintQueueRows = () => document.querySelectorAll('.review-row[data-url]').forEach(paintQueueRow)
@@ -11072,7 +11127,7 @@ async function doReviewAction(it, action, options) {
   if (action === 'merge' && !options) {
     const d = await request('reviews.detail', { ...it, ci: undefined }, 90000)
     if (d.state !== 'open') throw new Error(t('it is already {state}', { state: d.state }))
-    if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason || t('it cannot be merged yet'))
+    if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason ? mergeReason(d.merge.reason) : t('it cannot be merged yet'))
     options = { squash: d.merge.squash, removeSource: d.merge.removeSource, auto: !d.merge.ready }
   }
   const r = await request('reviews.act', { ...it, ci: undefined, action, options }, 90000)
@@ -12609,7 +12664,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         one = await call('pipeline', { id, project: target || data.project })
       } catch (e) {
         if (!alive() || seq !== showSeq) return
-        if (sheet.base && e.message === 'not found') return notLoaded('pipeline')
+        if (sheet.base && (e.english || e.message) === 'not found') return notLoaded('pipeline')
         if (sheet.base) return append(clear(body), [errorBox(e, () => showList())])
       }
       if (!alive() || seq !== showSeq) return
@@ -12709,7 +12764,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
       if (!alive() || seq !== showSeq) return
       pipeJobsLast.delete(key)
       // the tab's own run, gone since the list was read: not loaded, as for an unknown run
-      if (sheet.base && !shown && e.message === 'not found') return notLoaded('pipeline')
+      if (sheet.base && !shown && (e.english || e.message) === 'not found') return notLoaded('pipeline')
       return append(clear(body), [errorBox(e, () => showList())])
     }
     if (!alive() || seq !== showSeq) return
@@ -13066,7 +13121,7 @@ const undoLast = repoAction(async () => {
   } catch (e) {
     return toast(e.message, 'error')
   }
-  if (u.blocked) return toast(u.blocked, 'error')
+  if (u.blocked) return toast(wt(u.blocked), 'error')
   const keep = u.mode === 'soft' ? t('Its changes stay staged, ready to commit again.') : u.mode === 'switch' ? '' : t('Uncommitted changes are kept.')
   // round 9m: in the panel's language (the worker's description is English); Git's own reflog line is named as Git's
   const what = u.mode === 'switch' ? (u.detach ? t('Checks out {sha} again (detached). No branch moves.', { sha: u.to.slice(0, 7) }) : t('Switches back to {branch}. No branch moves; uncommitted changes go along.', { branch: u.switchTo })) : t('The branch goes back to {sha}.', { sha: u.to.slice(0, 7) }) + ' ' + keep

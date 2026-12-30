@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workerKeys } from './worker-texts.mjs'
 
 const panel = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel')
 const read = (f) => readFileSync(path.join(panel, f), 'utf8')
@@ -25,7 +26,10 @@ const placeholder = /\/\*@locales\*\/[^]*?\/\*@end\*\//
 const app = read('app.js')
 if (!placeholder.test(app)) throw new Error('app.js no longer has the LOCALES placeholder')
 // "</script" inside the script would end the inline element early
-const js = app.replace(placeholder, () => '/*@locales*/ ' + JSON.stringify(locales) + ' /*@end*/').replace(/<\/script/gi, '<\\/script')
+// the worker's texts (say() and tr()), so the panel can find one in a message and show it in its language
+const wtHolder = /\/\*@workerTexts\*\/[^]*?\/\*@end\*\//
+if (!wtHolder.test(app)) throw new Error('app.js no longer has the WORKER_TEXTS placeholder')
+const js = app.replace(placeholder, () => '/*@locales*/ ' + JSON.stringify(locales) + ' /*@end*/').replace(wtHolder, () => '/*@workerTexts*/ ' + JSON.stringify(workerKeys().keys) + ' /*@end*/').replace(/<\/script/gi, '<\\/script')
 
 const linkTag = /<link rel="stylesheet" href="style\.css"\s*\/?>/
 const scriptTag = /<script type="module" src="app\.js"><\/script>/
