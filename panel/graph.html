@@ -3531,6 +3531,14 @@ html[lang="ja"] :is(button, label, .segmented > *, .pill, .tab, .btn, h3, .mrd-b
 .commit-box > .row > .cb-ai { display: flex; gap: 8px; flex: 0 0 auto; margin-left: auto; }
 .commit-box > .row > .cb-ai > .btn { flex: 0 0 auto; }
 
+/* Round 9l review: short labels never break inside a word (Thai "ภาพ/รวม", Japanese "開/く", "レ/ビュー"); the row wraps or scrolls instead */
+.mrd-tabs { overflow-x: auto; scrollbar-width: none; }
+.mrd-tabs .mrd-tab { white-space: nowrap; flex-shrink: 0 !important; }
+.pd-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; }
+.pd-acts > .btn, .cb-ai > .btn, .commit-box > .row > .btn { white-space: nowrap; }
+.pd-bar > .pd-acts { flex-wrap: wrap !important; }
+.pd-bar > .pd-acts > .btn { white-space: nowrap !important; flex: 0 0 auto !important; }
+
 </style>
   </head>
   <body class="wide">
