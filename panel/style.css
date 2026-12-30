@@ -3566,3 +3566,10 @@ html[lang="ko"] :not(.mono, code, pre, .wt-path, .cfg-val, .idp-mail, .pl-t, .c)
   /* the column heads "Graph | Message" say nothing in a narrow list, and their height goes to the list */
   .graph-head { display: none !important; }
 }
+
+/* round 9n, P3-2: with the conflicts panel open its head names the two sides; the banner does not say it again */
+body:has(.sheet.cf-sheet) .op-banner .cf-route { display: none; }
+/* round 9n: every label in the "+N" list keeps its full height (none is squeezed or cut); more below fades out */
+.ref-more-pop > * { flex: none; }
+.ref-more-pop { max-height: min(240px, calc(100vh - 16px)); }
+.ref-more-pop.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
