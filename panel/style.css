@@ -3310,7 +3310,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
   .tm-row > :not(:first-child) { grid-column: 2; min-width: 0; max-width: 100%; }
   .tm-row select, .tm-row input:not([type=checkbox]):not([type=radio]), .tm-branch > *, .tm-at > * { max-width: 100%; min-width: 0 !important; width: 100%; box-sizing: border-box; }
   .tm-branch .dim, .tm-at .dim { white-space: normal; overflow-wrap: anywhere; }
-  .tm-table { overflow-x: hidden; }
+  .tm-table { overflow-x: clip; padding-top: 4px; }
   .tm-sentence, .tm-line { min-width: 0; }
   .tm-sentence > *, .tm-line > *, .tm-sentence .tm-sel, .tm-base-sel { max-width: 100%; min-width: 0 !important; box-sizing: border-box; }
 }
