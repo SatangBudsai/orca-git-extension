@@ -219,6 +219,8 @@ try {
     git('add', '.')
     git('commit', '-m', 'root', '-m', 'body')
     const root = git('rev-parse', 'HEAD')
+    // on a git before 2.38 the bare-repository rule asks each folder once before its first command: asked here first
+    if (!worker.gitVersionApplies(g(dir, 'version'))) await worker.bareRuleOf(dir)
     const calls = []
     const spawn = ChildProcess.prototype.spawn
     try {
@@ -1231,8 +1233,6 @@ try {
   }
 
   // ---------- a bare repository made of tracked files inside a clone is not used ----------
-  const gitV = (g(W, '--version').match(/(\d+)\.(\d+)/) || []).slice(1).map(Number)
-  const bareSafe = gitV[0] > 2 || (gitV[0] === 2 && gitV[1] >= 38)
   {
     const up = path.join(W, 'bare-up')
     fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
@@ -1248,12 +1248,13 @@ try {
     const cl = path.join(W, 'bare-clone')
     g(W, 'clone', '-q', up, cl)
     const sub = path.join(cl, 'sub')
-    if (!bareSafe) console.log(`SKIP a bare repository in a clone's subfolder (git ${gitV.join('.')}): needs git 2.38 (safe.bareRepository)`)
-    else {
-      const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
-      ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
-      ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
-    }
+    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    // nor in a folder inside it
+    fs.mkdirSync(path.join(sub, 'objects', 'deeper'), { recursive: true })
+    const r2 = await handlers.git({ op: 'status', repo: path.join(sub, 'objects', 'deeper'), args: {} }).then(() => null, (e) => e)
+    ok(!fs.existsSync(mark) && r2 && /bare repository/.test(r2.message), 'a bare repository in a clone\'s subfolder: refused in a folder inside it too', r2?.message)
     // a worktree of a real bare repository, a linked worktree and a submodule still work
     const bare = path.join(W, 'real.git')
     g(W, 'clone', '-q', '--bare', repo, bare)
@@ -1271,6 +1272,80 @@ try {
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'sm'], { cwd: sup, stdio: 'pipe' })
     const s3 = await handlers.git({ op: 'status', repo: path.join(sup, 'sm'), args: {} }).then((x) => x, (e) => e)
     ok(!(s3 instanceof Error), 'a submodule still works', s3?.message)
+    // the git dirs git 2.38+ allows with safe.bareRepository=explicit: allowed here on every git
+    const wtName = fs.readdirSync(path.join(bare, 'worktrees'))[0]
+    for (const [name, dir] of [['a .git folder', path.join(repo, '.git')], ['a submodule\'s git dir under .git/modules', path.join(sup, '.git', 'modules', 'sm')]]) {
+      const said = await worker.bareRuleOf(dir)
+      ok(said === '', `the bare-repository rule allows ${name}`, said)
+    }
+    for (const [name, dir] of [['a bare repository found by itself', bare], ['the git dir of a worktree of a bare repository, as git 2.38+ does', path.join(bare, 'worktrees', wtName)]]) {
+      const said = await worker.bareRuleOf(dir)
+      ok(/cannot use bare repository/.test(said), `the bare-repository rule refuses ${name}`, said)
+    }
+    // the first answer fails or times out: nothing runs in that folder until it is known
+    const unsure = path.join(W, 'unsure')
+    g(W, 'init', '-q', unsure)
+    const mark2 = path.join(W, 'RAN-unsure').replace(/\\/g, '/')
+    g(unsure, 'config', 'core.fsmonitor', `node -e "require('fs').writeFileSync('${mark2}','ran')"`)
+    worker.testHooks.gitVersion = () => 'git version 2.37.1' // a git that does not apply the rule itself
+    worker.forgetGitVersions()
+    worker.testHooks.bareAnswer = () => Promise.reject(new Error('git rev-parse timed out'))
+    const u1 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then(() => null, (e) => e)
+    const u2 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then(() => null, (e) => e)
+    delete worker.testHooks.bareAnswer
+    ok(u1 && u2 && /timed out/.test(u1.message) && /timed out/.test(u2.message) && !fs.existsSync(mark2), 'a failed first answer: no git runs in that folder, and it is asked again', JSON.stringify([u1?.message, u2?.message]))
+    const u3 = await handlers.git({ op: 'status', repo: unsure, args: {} }).then((x) => x, (e) => e)
+    ok(!(u3 instanceof Error), 'once the answer comes, git runs there', u3?.message)
+    delete worker.testHooks.gitVersion
+    worker.forgetGitVersions()
+
+    // which git applies the rule itself
+    ok(['git version 2.39.5 (Apple Git-154)', 'git version 2.49.0.windows.1', 'git version 2.38.0', 'git version 3.0.0'].every(worker.gitVersionApplies) && !['git version 2.37.1', 'git version 2.25.1', 'git version', 'garbage', ''].some(worker.gitVersionApplies), 'git 2.38 and later apply the bare-repository rule themselves; older or unreadable versions do not')
+    // opening 30 folders: on a git that applies the rule, one `git version` and no question per folder;
+    // on 2.37 or a version that cannot be read, one question per folder, and the planted folder is refused
+    const thirty = (name) => Array.from({ length: 30 }, (_, i) => {
+      const d = path.join(W, `${name}-${i}`)
+      g(W, 'init', '-q', d)
+      return d
+    })
+    const counted = async (version, dirs) => {
+      if (version) worker.testHooks.gitVersion = () => version
+      else delete worker.testHooks.gitVersion
+      worker.forgetGitVersions()
+      const calls = []
+      const spawn = ChildProcess.prototype.spawn
+      ChildProcess.prototype.spawn = function (o) {
+        if (/^git(\.exe)?$/i.test(path.basename(o.file))) calls.push(o.args.slice(1).filter((a, i, all) => !(a === '-c' || all[i - 1] === '-c')))
+        return spawn.call(this, o)
+      }
+      try {
+        for (const d of dirs) await handlers.git({ op: 'status', repo: d, args: {} }).catch(() => {})
+      } finally {
+        ChildProcess.prototype.spawn = spawn
+        delete worker.testHooks.gitVersion
+      }
+      return { version: calls.filter((a) => a[0] === 'version').length, asked: calls.filter((a) => a.includes('--is-inside-git-dir')).length, all: calls.length }
+    }
+    const fresh30 = await counted(null, thirty('open'))
+    // 30 other new folders with the version already known: what main runs (no version, no question per folder)
+    // (the stand-in answer is no process, so these are only the folders' own commands)
+    const main30 = await counted('git version 2.49.0', thirty('main'))
+    if (worker.gitVersionApplies(g(W, 'version'))) ok(fresh30.version === 1 && fresh30.asked === 0 && fresh30.all === main30.all + 1, 'opening 30 folders on a new git: one git version more than without the rule', JSON.stringify([fresh30, main30]))
+    else ok(fresh30.version === 1 && fresh30.asked === 30 && fresh30.all === main30.all + 31, 'opening 30 folders on this old git: one git version, and the rule asks each folder once', JSON.stringify([fresh30, main30]))
+    for (const v of ['git version 2.37.1', 'not a version']) {
+      const more = Array.from({ length: 3 }, (_, i) => {
+        const d = path.join(W, `asked-${v.length}-${i}`)
+        g(W, 'init', '-q', d)
+        return d
+      })
+      const c = await counted(v, more)
+      worker.testHooks.gitVersion = () => v
+      worker.forgetGitVersions()
+      const refused = await handlers.git({ op: 'status', repo: path.join(cl, 'sub', 'objects'), args: {} }).then(() => null, (e) => e)
+      delete worker.testHooks.gitVersion
+      worker.forgetGitVersions()
+      ok(c.asked === 3 && refused && /cannot use bare repository/.test(refused.message) && !fs.existsSync(mark), `with ${JSON.stringify(v)} the rule asks each folder and refuses the planted one`, JSON.stringify([c, refused?.message]))
+    }
   }
 
   // ---------- a file name with [ ] * ? or a leading : or ! is that one name, never a pattern ----------
