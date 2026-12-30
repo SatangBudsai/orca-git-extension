@@ -1804,6 +1804,7 @@
   "could not touch {path}": "no se pudo actualizar la fecha de {path}",
   "findRepos runs on a remote host": "findRepos se ejecuta en un equipo remoto",
   "could not list repositories (exit {code})": "no se pudieron listar los repositorios (exit {code})",
+  "fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')": "fatal: no se puede usar el repositorio bare '{path}' (safe.bareRepository es 'explicit')",
   "fatal: cannot change to '{cwd}': No such file or directory": "fatal: no se puede cambiar a '{cwd}': no existe el archivo o la carpeta",
   "git was not found on {host} ({error})": "no se encontró git en {host} ({error})",
   "git {command} failed (exit {code})": "git {command} falló (exit {code})",

@@ -1804,6 +1804,7 @@
   "could not touch {path}": "อัปเดตเวลาของ {path} ไม่ได้",
   "findRepos runs on a remote host": "findRepos ทำงานบนเครื่องระยะไกลเท่านั้น",
   "could not list repositories (exit {code})": "แสดงรายการ Repository ไม่ได้ (exit {code})",
+  "fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')": "fatal: ใช้ Bare repository '{path}' ไม่ได้ (safe.bareRepository เป็น 'explicit')",
   "fatal: cannot change to '{cwd}': No such file or directory": "fatal: เข้าไปที่ '{cwd}' ไม่ได้: ไม่มีไฟล์หรือโฟลเดอร์นี้",
   "git was not found on {host} ({error})": "ไม่พบ git บน {host} ({error})",
   "git {command} failed (exit {code})": "git {command} ล้มเหลว (exit {code})",

@@ -1804,6 +1804,7 @@
   "could not touch {path}": "{path} を更新できませんでした",
   "findRepos runs on a remote host": "findRepos はリモートホストでのみ実行されます",
   "could not list repositories (exit {code})": "リポジトリを一覧表示できませんでした (exit {code})",
+  "fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')": "fatal: bare リポジトリ '{path}' は使えません (safe.bareRepository が 'explicit' です)",
   "fatal: cannot change to '{cwd}': No such file or directory": "fatal: '{cwd}' に移動できません: そのようなファイルやフォルダーはありません",
   "git was not found on {host} ({error})": "{host} に git が見つかりません ({error})",
   "git {command} failed (exit {code})": "git {command} に失敗しました (exit {code})",

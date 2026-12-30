@@ -1804,6 +1804,7 @@
   "could not touch {path}": "无法更新 {path} 的时间",
   "findRepos runs on a remote host": "findRepos 只在远程主机上运行",
   "could not list repositories (exit {code})": "无法列出仓库（exit {code}）",
+  "fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')": "fatal: 无法使用裸仓库 '{path}'（safe.bareRepository 为 'explicit'）",
   "fatal: cannot change to '{cwd}': No such file or directory": "fatal: 无法切换到 '{cwd}'：没有那个文件或文件夹",
   "git was not found on {host} ({error})": "在 {host} 上找不到 git（{error}）",
   "git {command} failed (exit {code})": "git {command} 失败（exit {code}）",

@@ -281,7 +281,7 @@ function bareRule(cwd) {
       const here = fold(await fsx.realpath(cwd).catch(() => cwd))
       const gd = fold(a)
       if (inside !== 'true' && here !== gd && !here.startsWith(gd + '/')) return
-      throw Object.assign(new GitError(`fatal: cannot use bare repository '${abs}' (safe.bareRepository is 'explicit')`), { bare: true })
+      throw Object.assign(new GitError(say("fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')", { path: abs })), { bare: true })
     },
     (e) => {
       if (/not a git repository/i.test(e.message)) return void (entry.until = Date.now() + 60_000)

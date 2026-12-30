@@ -1804,6 +1804,7 @@
   "could not touch {path}": "{path}을(를) 갱신하지 못했습니다",
   "findRepos runs on a remote host": "findRepos는 원격 호스트에서만 실행됩니다",
   "could not list repositories (exit {code})": "저장소 목록을 가져오지 못했습니다 (exit {code})",
+  "fatal: cannot use bare repository '{path}' (safe.bareRepository is 'explicit')": "fatal: bare 저장소 '{path}'을(를) 사용할 수 없습니다 (safe.bareRepository가 'explicit'입니다)",
   "fatal: cannot change to '{cwd}': No such file or directory": "fatal: '{cwd}'(으)로 이동할 수 없습니다: 해당 파일이나 폴더가 없습니다",
   "git was not found on {host} ({error})": "{host}에서 git을 찾지 못했습니다 ({error})",
   "git {command} failed (exit {code})": "git {command} 실패 (exit {code})",
