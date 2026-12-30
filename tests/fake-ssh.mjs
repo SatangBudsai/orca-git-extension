@@ -94,6 +94,11 @@ const home = (homes && homes[dest]) || process.env.FAKE_SSH_HOME || process.env.
 const env = { ...process.env, HOME: home }
 // a real server does not see the desktop's Git settings: a server home with a .gitconfig has its own
 if (fs.existsSync(path.join(home, '.gitconfig'))) delete env.GIT_CONFIG_GLOBAL
+// a shell kept open (`ssh <dest> sh`): its answers are wanted as they come, not when it ends
+if (command === 'sh') {
+  const { status } = spawnSync(posixShell(), [], { stdio: 'inherit', env })
+  process.exit(status ?? 1)
+}
 if (process.platform !== 'win32') {
   const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
   process.exit(r.status ?? 1)

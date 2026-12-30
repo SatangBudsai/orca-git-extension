@@ -10,6 +10,7 @@
 // call and file access below it goes there without being told. That is what `onHost` sets up.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -409,6 +410,11 @@ function controlOpts() {
   return ['-o', 'ControlMaster=auto', '-o', `ControlPath=${path.join(dir, 'git-control-%C')}`, '-o', 'ControlPersist=300']
 }
 /**
+ * Where ssh cannot share a connection (Windows), reads go through shells kept open on the server instead (see
+ * inShell). GIT_CONTROL_SSH_SHELLS=1 does the same on any system, for tests.
+ */
+const keepsShells = () => process.env.GIT_CONTROL_SSH_SHELLS === '1' || (process.platform === 'win32' && !process.env.GIT_CONTROL_SSH_NO_MUX)
+/**
  * Run ssh on this machine, with the environment it needs (see baseEnv). `opts.env` and `opts.cwd` are
  * not used: what a remote command needs is in its command line (commandLine).
  */
@@ -632,6 +638,126 @@ function loginPath(dest) {
   return p
 }
 
+// ---------- shells kept open on a server ----------
+//
+// Without a shared connection every command logs in again: about 12 round trips, 2.4 s to a server 200 ms
+// away. A status poll of 26 repositories is some 200 commands. So a read is sent to a shell that stays open
+// there, one command at a time per shell, and costs one round trip. A slot (above) is held for each command, so
+// there are never more than MAX_SESSIONS shells to a server. Only reads: a write, or a command with input, still
+// gets a login of its own.
+
+const SHELL_IDLE = 5 * 60_000 // as long as ControlPersist keeps a shared connection
+const END_MAX = 80 // the longest end mark, in bytes
+const idleShells = new Map() // dest -> the open shells with nothing to do, the last used at the end
+
+function closeShell(s) {
+  clearTimeout(s.timer)
+  const idle = idleShells.get(s.dest) || []
+  if (idle.includes(s)) idle.splice(idle.indexOf(s), 1)
+  stopProgram(s.child)
+}
+/** An idle shell does not keep the worker running. */
+const holdShell = (s, on) => [s.child, s.child.stdin, s.child.stdout, s.child.stderr].forEach((h) => (on ? h.ref?.() : h.unref?.()))
+
+function openShell(dest) {
+  const child = spawnProgram(SSH_BIN, [...sshBaseArgs(), dest, 'sh'], { windowsHide: true, env: baseEnv() })
+  const s = { dest, child, id: randomBytes(16).toString('hex'), count: 0, run: null }
+  child.stdout.on('data', (d) => s.run?.out(d))
+  child.stderr.on('data', (d) => s.run?.err(d))
+  child.stdin.on('error', () => {}) // the line may be gone; `close` says so
+  child.on('error', (e) => s.run?.gone(e))
+  child.on('close', () => (closeShell(s), s.run?.gone()))
+  return s
+}
+function takeShell(dest) {
+  const idle = idleShells.get(dest) || []
+  while (idle.length) {
+    const s = idle.pop()
+    clearTimeout(s.timer)
+    // timers stand still while the computer sleeps: a shell idle for too long by the clock is not trusted
+    if (Date.now() - s.idleAt < SHELL_IDLE) return holdShell(s, true), s
+    closeShell(s)
+  }
+  return openShell(dest)
+}
+function keepShell(s) {
+  if (!idleShells.has(s.dest)) idleShells.set(s.dest, [])
+  idleShells.get(s.dest).push(s)
+  s.idleAt = Date.now()
+  s.timer = setTimeout(closeShell, SHELL_IDLE, s)
+  s.timer.unref?.()
+  holdShell(s, false)
+}
+
+/**
+ * Run a command line in an open shell of `dest`; resolves like `collect`, with code 255 when the connection
+ * is lost, as ssh exits. The command is a process of its own there, with no input, so it leaves nothing behind
+ * for the next one. Its output ends at a mark nobody can guess, printed after it on both streams. A command that
+ * is stopped (time-out, cancel, too much output) takes its shell with it.
+ */
+function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, what = 'ssh', keepFirst = false } = {}) {
+  let s
+  try {
+    s = takeShell(dest)
+  } catch (e) {
+    return Promise.resolve({ code: null, out: Buffer.alloc(0), err: '', killedFor: null, capped: false, spawnError: e })
+  }
+  const mark = `${s.id}-${++s.count}:`
+  return new Promise((resolve) => {
+    // one stream up to its mark: `end` is the exit code once the mark came
+    const until = () => {
+      const chunks = []
+      let size = 0
+      let tail = Buffer.alloc(0)
+      const re = new RegExp(`${mark}(\\d+)\\.$`)
+      const u = {
+        end: null,
+        add(d) {
+          chunks.push(d)
+          size += d.length
+          tail = Buffer.concat([tail, d.subarray(-END_MAX)]).subarray(-END_MAX)
+          const m = tail.toString('latin1').match(re) // the mark is the last thing sent
+          if (m) [u.end, size] = [+m[1], size - m[0].length]
+        },
+        size: () => size,
+        bytes: () => Buffer.concat(chunks).subarray(0, size)
+      }
+      return u
+    }
+    const out = until()
+    const err = until()
+    const finish = (r, reuse) => {
+      if (!s.run) return
+      s.run = null
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      if (reuse) keepShell(s)
+      else closeShell(s)
+      resolve({ code: null, out: out.bytes(), err: err.bytes().toString('utf8').trim(), killedFor: null, capped: false, spawnError: null, ...r })
+    }
+    const stop = (why) => finish({ killedFor: why }, false)
+    const tooLarge = (reuse) => finish(keepFirst ? { out: out.bytes().subarray(0, maxBytes), capped: true } : { killedFor: `${what} output too large` }, reuse)
+    const timer = setTimeout(() => stop(`${what} timed out after ${Math.round(timeout / 1000)} s`), timeout)
+    const onAbort = () => stop(`${what} was cancelled`)
+    const done = () => {
+      if (out.end === null || err.end === null) return
+      if (out.size() > maxBytes) tooLarge(true)
+      else finish({ code: out.end }, true)
+    }
+    s.run = {
+      out(d) {
+        out.add(d)
+        if (out.end === null && out.size() - END_MAX > maxBytes) tooLarge(false)
+        else done()
+      },
+      err: (d) => (err.add(d), done()),
+      gone: (e) => finish(e ? { spawnError: e } : { code: 255 }, false)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    s.child.stdin.write(`sh -c ${shq(cmd)} </dev/null; c=$?; printf %s "${mark}$c."; printf %s "${mark}$c." >&2\n`)
+  })
+}
+
 /**
  * Run a shell command line on `host`; resolves like `collect`. With `again` (a read, which changes nothing
  * there) a connection that drops under the command (ssh exits 255: a shared connection dead after the
@@ -649,7 +775,8 @@ export async function remote(host, cmd, opts = {}) {
     const release = await slot(dest, signal)
     try {
       if (signal?.aborted) throw cancelled()
-      const r = await ssh([...sshBaseArgs(), dest, lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd], { ...rest, signal })
+      const there = lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd
+      const r = again && rest.input == null && keepsShells() ? await inShell(dest, there, { ...rest, signal }) : await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
       if (r.code === 255 && !r.killedFor && !r.capped) {
         // the connection this command used dropped: opened again next time. Only that one: another command may
         // have opened a new one already, and a host that refused keeps its pause
