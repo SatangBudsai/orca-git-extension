@@ -3532,3 +3532,5 @@ html[lang="ja"] :is(button, label, .segmented > *, .pill, .tab, .btn, h3, .mrd-b
 .pd-bar > .pd-acts > .btn { white-space: nowrap !important; flex: 0 0 auto !important; }
 @media (min-width: 421px) { .detail dd.mono { overflow-wrap: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 .nw { white-space: nowrap; }
+/* Round 9l: element rules (word-break: break-word on dialogs, messages, logs) must not undo keep-all in Korean */
+html[lang="ko"] :not(.mono, code, pre, .wt-path, .cfg-val, .idp-mail, .pl-t, .c) { word-break: keep-all; }
