@@ -1897,7 +1897,8 @@ await step('identity profiles: save once, use for this repo or set global with o
   await clickIn('Use for this repository')
   await until(() => g('config', '--local', 'user.email') === 'work@company.test', 'repo email set')
   if (g('config', '--local', 'user.name') !== 'Work Person') throw new Error('repo name not set')
-  await until(() => page.evaluate(new Function(`const box = ${workBox}; return !!box && box.textContent.includes('This repo')`)), 'marked "This repo"')
+  // in the This repository scope the held identity carries no "This repository" badge: the chosen scope says it
+  await until(() => page.evaluate(new Function(`const box = ${workBox}; if (!box) return false; if (box.textContent.includes('This repo')) return true; const on = [...document.querySelectorAll('.segmented > button.on')].some((b) => /^This repo/.test(b.textContent.trim())); return box.matches('.idp-held') && on`)), 'marked "This repo"')
   await clickIn('Set global')
   await until(() => readFileSync(GLOBAL_CFG, 'utf8').includes('work@company.test'), 'global email set (test config only)')
   await shot('13-identity-profiles')

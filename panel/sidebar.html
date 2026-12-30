@@ -13521,6 +13521,9 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       toast(t('{source} has nothing new for {target}, so this is {target} → {source} instead.', { source: info.source, target: info.target }), 'ok', 5000)
       return mergeRequestDialog(info.source, info.target, true)
     }
+    // round 9k: from Commands (no branch named) the checked-out branch against HEAD has nothing either way: ask for
+    // the repository's default target instead, as the Create MR button does
+    if (!info.commits.length && !info.reverse && target === undefined && source === undefined && !swapped) return mergeRequestDialog(undefined, undefined, true, { fromButton: true })
     if (!info.commits.length) return toast(t('{source} and {target} have the same commits: there is nothing to merge.', { source: info.source, target: info.target }), 'error')
   }
   const isGh = info.kind === 'github'
@@ -17761,7 +17764,7 @@ function commandPalette() {
     [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length],
     [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
-    [t('Merge request…'), 'pr', () => mergeRequestDialog(undefined, undefined, false, { fromButton: true })],
+    [t('Merge request…'), 'pr', () => mergeRequestDialog()],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
     [t('Search commits'), 'search', () => (setTab('history'), setTimeout(() => searchBox?.focus(), 50))],
     [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
