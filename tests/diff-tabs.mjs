@@ -5,6 +5,7 @@
 // What the fake CLI cannot show: that Orca itself brings an open tab to the front. The test checks what the plugin
 // does for that: the same file is opened again with --focus, and no second file is written.
 //   node diff-tabs.mjs <plugin folder>
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -81,7 +82,8 @@ try {
   const tabFiles = () => (existsSync(path.join(repo, '.git-control')) ? readdirSync(path.join(repo, '.git-control')).filter((f) => f.endsWith('.gitgraph')) : [])
 
   // ---------- the worker, with a stand-in Orca host ----------
-  const { default: activate } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   activate({
     api: { major: 1, minor: 3 },

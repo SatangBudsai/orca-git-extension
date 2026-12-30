@@ -1,6 +1,7 @@
 // The "Save it in Git" and "Replace the saved login" commands for Bitbucket, run for real in the
 // shells Orca's terminal may use, against a stand-in credential helper: what does Git store and erase?
 // node tests/bitbucket-login.mjs
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -28,7 +29,7 @@ const handlers = {}
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.join(ROOT, 'worker/main.mjs')).href)
-mod.default({ panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} })
+frozenActivate(mod)({ panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} })
 const shells = process.platform === 'win32' ? ['powershell.exe', 'cmd.exe'] : ['/bin/sh']
 const want = 'protocol=https\nhost=bitbucket.org\nusername=u\npassword=TESTTOKEN\n'
 try {

@@ -1,6 +1,7 @@
 // Right-sidebar check: panel/sidebar.html (the narrow Git Control panel) at sidebar width, wired to the
 // real worker on a throwaway repository that Orca reports as the focused workspace.
 //   node sidebar.mjs <plugin folder> <screenshot folder>
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,7 +85,8 @@ try {
   let rewrite = null // { from, to }: requests naming the locator `from` run on the local repository `to`, except the ones recorded as sent
   const RAW = new Set(['reviews.detail', 'reviews.act', 'reviews.queue'])
 
-  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   activate({

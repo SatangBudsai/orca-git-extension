@@ -3,6 +3,7 @@
 // folders cannot be made by a test) must still be found and started by their full path, and an AI tool
 // installed with npm under nvm (~/.nvm/versions/node/<version>/bin) must be offered.
 // Every program here is a stand-in written for this test; no real gh, glab or AI tool is ever started.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -74,7 +75,7 @@ const orca = {
 }
 try {
   const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-  mod.default(orca)
+  frozenActivate(mod)(orca)
   for (const name of ['gh', 'glab']) {
     const r = await mod.runProc(name, ['--version'], { timeout: 20_000 })
     ok(r.code === 0 && r.stdout.startsWith(name + ' stand-in'), `${name} in ~/.local/bin, off PATH: found and started`, JSON.stringify(r))

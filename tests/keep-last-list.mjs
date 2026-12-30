@@ -1,6 +1,7 @@
 // The MR / PR list keeps its last answer: node tests/keep-last-list.mjs
 // A shared answer is reused for 45 s. After that the last list still answers at once, a new one is read
 // behind it, and the panel is told when it differs. Refresh always reads.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -51,7 +52,7 @@ const orca = { panels: { handle: (n, f) => (handlers[n] = f), post: (name) => po
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 
 let fails = 0
 const ok = (cond, name, extra = '') => {

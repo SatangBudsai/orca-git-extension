@@ -1,6 +1,7 @@
 // Compare mode browser suite: built panel/graph.html in headless Chrome wired to the real worker
 // on a throwaway repository with isolated git config and hidden gh/glab/Orca.
 //   node compare.mjs <plugin folder> <shots folder>
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -168,7 +169,8 @@ try {
 
   const REPO = repo.replace(/\\/g, '/')
 
-  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   handlers['test.sign'] = async (d) => ({ ...d, sig: await signTab(d) }) // the tab file as the worker writes it: signed
   const settings = { keepGraphOpen: false }

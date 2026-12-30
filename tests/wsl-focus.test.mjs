@@ -1,5 +1,6 @@
 // node --test tests/wsl-focus.test.mjs. The fake hosts share a filesystem on purpose:
 // the very same Linux path must resolve to different repositories on different hosts.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -68,7 +69,8 @@ test('follow WSL workspaces only through explicitly mapped SSH servers', async (
   let workspaceId = 'shared'
   const posted = []
   let listFails = false
-  const { default: activate } = await import('../worker/main.mjs')
+  const { default: activateRaw } = await import('../worker/main.mjs')
+  const activate = (o) => activateRaw(frozenOrca(o))
   // The desktop polls until shutdown. Release its timers at the end of this test.
   for (const key of ['setTimeout', 'setInterval']) {
     const start = globalThis[key]

@@ -5,6 +5,7 @@
 //   node tests/graph-perf.mjs --check    also fails when the file is not written or the graph is not faster
 // The check compares the two on the same runner (at most 60% of the time without the file), so a slow
 // runner does not fail it at random.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -47,7 +48,7 @@ g('reset', '-q', '--hard', 'main')
 
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
 const handlers = {}
-worker.default({ panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} })
+frozenActivate(worker)({ panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host: { has: () => false, call: async () => ({}) }, commands: { register() {} }, events: { on() {} }, log() {} })
 const info = path.join(repo, '.git', 'objects', 'info')
 const written = () => fs.existsSync(path.join(info, 'commit-graph')) || fs.existsSync(path.join(info, 'commit-graphs'))
 let moves = 0

@@ -3,6 +3,7 @@
 // web's main is already tagged dev_v2.3, docs has no dev_v* tag yet. The plan must show the newest
 // tag, the next version, that web needs nothing, where the tag goes (a branch as origin has it, or the
 // newest tag of another pattern); applying creates and pushes the tags and never overwrites one.
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -47,7 +48,7 @@ const orca = { panels: { handle: (n, f) => (handlers[n] = f), post() {} }, host:
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-mod.default(orca)
+frozenActivate(mod)(orca)
 let fails = 0
 const ok = (c, n, x = '') => {
   if (!c) fails++

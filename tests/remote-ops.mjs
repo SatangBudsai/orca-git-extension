@@ -2,6 +2,7 @@
 // locator (ssh://<host>/<path>) and git and file access must happen "there". A stand-in for ssh runs
 // the remote command line with sh on this machine, so quoting, the remote file helpers and the
 // routing are all exercised without a server. Run: node tests/remote-ops.mjs
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -151,7 +152,7 @@ const orca = {
   log() {}
 }
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
-worker.default(orca)
+frozenActivate(worker)(orca)
 const op = (o, args = {}, r = R) => handlers.git({ op: o, repo: r, args })
 const dests = () => fs.readFileSync(sshLog, 'utf8').split('\n').filter(Boolean)
 

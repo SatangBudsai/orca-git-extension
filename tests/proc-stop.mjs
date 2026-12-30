@@ -3,6 +3,7 @@
 // the real program went on holding our pipes open, and a 1 s limit lasted as long as it liked.
 // Here a .cmd stand-in starts a node program that notes its process number and sleeps 10 s.
 // Only processes this test started are stopped (and looked at).
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -216,8 +217,9 @@ const t = setInterval(() => {
     fs.writeFileSync(sleeper, `import fs from 'node:fs'\nfs.writeFileSync(process.argv[2], String(process.pid))\nsetTimeout(() => {}, 20000)\n`)
     const host = path.join(W, 'worker-host.mjs')
     fs.writeFileSync(host, `import { pathToFileURL } from 'node:url'
+const { frozenActivate } = await import(pathToFileURL(${JSON.stringify(path.resolve(ROOT, 'frozen-orca.mjs'))}).href)
 const mod = await import(pathToFileURL(${JSON.stringify(path.resolve(ROOT, '../worker/main.mjs'))}).href)
-mod.default({ panels: { handle() {}, post() {} }, commands: { register() {} }, events: { on() {} }, log() {}, host: { has: () => false, async call() { return {} } } })
+frozenActivate(mod)({ panels: { handle() {}, post() {} }, commands: { register() {} }, events: { on() {} }, log() {}, host: { has: () => false, async call() { return {} } } })
 mod.runProc(${JSON.stringify(sleeper)}, [process.argv[2]], { timeout: 30000 })
 `)
     for (const how of ['SIGTERM', 'disconnect']) {

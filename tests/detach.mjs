@@ -2,6 +2,7 @@
 // panel/sidebar.html) in headless Chrome, wired to the real worker in this Node process, with a
 // stand-in Orca host and the fake Orca CLI (tests/fake-orca.mjs). Never the person's Orca, gh or glab.
 //   node detach.mjs <plugin folder> <screenshots folder>
+import { frozenActivate, frozenOrca } from './frozen-orca.mjs'
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
 import { existsSync, realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from 'node:fs'
@@ -140,7 +141,8 @@ try {
   const FIRST = g('rev-parse', 'HEAD~1')
 
   // ---------- the worker, with a stand-in Orca host ----------
-  const { default: activate, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const { default: activateRaw, signTab } = await import(pathToFileURL(path.join(PLUGIN, 'worker/main.mjs')).href)
+  const activate = (o) => activateRaw(frozenOrca(o))
   const handlers = {}
   const openFrames = new Set()
   activate({
