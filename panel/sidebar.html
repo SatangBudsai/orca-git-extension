@@ -3582,6 +3582,47 @@ body:has(.sheet.cf-sheet) .op-banner .cf-route { display: none; }
 .ref-more-pop { max-height: min(240px, calc(100vh - 16px)); }
 .ref-more-pop.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 
+/* round 9n, F3: the edge of a control that shows its state by its shape (an empty checkbox, a radio, the segmented
+   control's frame) is at least 3:1 against what is around it, dark and light */
+:root { --control-edge: color-mix(in srgb, var(--fg) 52%, var(--surface)); }
+input[type='checkbox'], input[type='checkbox'].rv-check { border-color: var(--control-edge); }
+input[type='checkbox']:checked { border-color: var(--accent); }
+input[type='radio'] {
+  appearance: none; -webkit-appearance: none; flex: none; margin: 0; cursor: pointer;
+  width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--control-edge); background: var(--surface-2);
+  display: inline-grid; place-content: center;
+}
+input[type='radio']::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform .12s var(--ease); }
+input[type='radio']:checked { border-color: var(--accent); }
+input[type='radio']:checked::before { transform: scale(1); }
+.co-option input[type='radio'] { margin: 3px 0 0; }
+.co-option.danger input[type='radio']:checked { border-color: var(--error); }
+.co-option.danger input[type='radio']::before { background: var(--error); }
+.segmented, .segmented.rv-tabs { border: 1px solid var(--control-edge) !important; }
+.review-row .rv-check, .rv-partial .rv-check { opacity: 1; }
+
+/* round 9n, F4: in a short window (under about 420 px, e.g. 1024x700 at 200 %) only the title row stays in place:
+   the branch line, the toolbar row, the banner and the tab rows give way to an open page (commit details, a merge
+   request, a sheet) and to a scrolled list; bars inside a page scroll with it */
+@media (max-height: 420px) {
+  body.scrolled #branchLine, body.scrolled #tabs, body.scrolled #banner, body.scrolled #toolbar,
+  body:has(#main .mr-detail, #main .commit-inline, .sheet:not(.cf-sheet)) :is(#branchLine, #tabs, #banner, #toolbar) { display: none !important; }
+  #main > .view > .history-bar:first-child, .mrd-tabs { position: static !important; }
+  header { padding-top: 4px; padding-bottom: 4px; }
+}
+
+/* round 9n: the merge request bar on one row at every width: the merge state's buttons, Comment and "…" */
+.mrd-bar > .mrd-more { display: none; }
+.mrd-bar.acts-menu, .mr-detail .mrd-bar.acts-menu, .mr-detail .mrd-bar.acts-menu.with-state { flex-wrap: nowrap !important; }
+.mrd-bar.acts-menu > .mrd-extra, .mrd-bar.acts-menu > .grow { display: none !important; }
+.mrd-bar.acts-menu > .mrd-more { display: inline-flex; flex: none !important; padding: 0 10px; }
+.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) { flex: 1 1 auto !important; min-width: 0; }
+.mrd-bar.acts-menu > .btn { flex: 0 0 auto !important; }
+.mrd-bar.acts-notext .mrd-bar-t { display: none !important; }
+.mrd-bar.acts-menu > .mrd-bar-state:not([hidden]) ~ .mrd-comment { margin-left: auto; }
+.mrd-bar > .mrd-more svg, .mr-detail .mrd-bar > .mrd-more svg { display: inline !important; }
+.mrd-bar.acts-menu > .mrd-more, .mr-detail .mrd-bar.acts-menu > .mrd-more { min-width: 40px; padding: 0 8px !important; justify-content: center; }
+
 </style>
   </head>
   <body class="side-panel">
@@ -10379,8 +10420,8 @@ const mrBarRO = new ResizeObserver((es) => es.forEach((e) => fitMrBar(e.target, 
 function fitMrBar(bar, measured) {
   if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
-  const btns = [...bar.querySelectorAll(':scope > .btn')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own')
+  const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext')
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -10393,9 +10434,18 @@ function fitMrBar(bar, measured) {
   const st = bar.querySelector(':scope > .mrd-bar-state')
   const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
   if (one + stW <= avail + 0.5) return
-  if (stW) bar.classList.add('acts-own')
-  if (one <= avail + 0.5) return
-  bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
+  // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
+  let more = bar.querySelector(':scope > .mrd-more')
+  if (!more) {
+    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
+    bar.append(more)
+  }
+  bar.classList.add('acts-menu')
+  // the state's words give way first: they go when the buttons and 80 px of words do not fit
+  const vis = (e) => e.getClientRects().length
+  const fixed = [...bar.querySelectorAll(':scope > .btn')].filter(vis).concat(st && !st.hidden ? [...st.children].filter((c) => vis(c) && !c.matches('.mrd-bar-t, .sr-only')) : [])
+  const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
+  if (need > avail + 0.5) bar.classList.add('acts-notext')
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -15818,10 +15868,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       'div',
       { class: 'mrd-bar' },
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
-      h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
-      h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
-      d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
-      d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
+      h('button', { class: 'btn mrd-extra', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
+      h('button', { class: 'btn mrd-extra', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review…')),
+      d.state === 'open' && h('button', { class: 'btn mrd-comment', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
+      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…'))
     )
     fitMrBar(bar)
     // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
@@ -15853,6 +15903,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!show) clear(state)
       state.hidden = !show
       bar.classList.toggle('with-state', show)
+      fitMrBar(bar, true) // round 9n: the state's buttons came or went: one row again
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
@@ -18314,6 +18365,12 @@ a11yFix(document.body)
   // the browser's own menu event that follows the ContextMenu key: ours is already open
   document.addEventListener('contextmenu', (e) => { if (Date.now() - swallow < 400 && e.isTrusted && listOf(e.target)) { e.preventDefault(); e.stopImmediatePropagation() } }, true)
 })()
+
+// round 9n, F4: a scrolled page lets the rows above it give way in a short window (style.css, max-height: 420px)
+{
+  const m = document.getElementById('main')
+  if (m) m.addEventListener('scroll', () => document.body.classList.toggle('scrolled', m.scrollTop > 8), { passive: true })
+}
 
 </script>
   </body>

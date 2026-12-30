@@ -6776,8 +6776,8 @@ const mrBarRO = new ResizeObserver((es) => es.forEach((e) => fitMrBar(e.target, 
 function fitMrBar(bar, measured) {
   if (!measured) { mrBarRO.observe(bar); return requestAnimationFrame(() => fitMrBar(bar, true)) }
   if (!bar.isConnected) return mrBarRO.unobserve(bar)
-  const btns = [...bar.querySelectorAll(':scope > .btn')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own')
+  const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext')
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -6790,9 +6790,18 @@ function fitMrBar(bar, measured) {
   const st = bar.querySelector(':scope > .mrd-bar-state')
   const stW = st && !st.hidden && st.getClientRects().length ? st.scrollWidth + gap : 0
   if (one + stW <= avail + 0.5) return
-  if (stW) bar.classList.add('acts-own')
-  if (one <= avail + 0.5) return
-  bar.classList.add(Math.max(...w) <= (avail - gap) / 2 ? 'acts-2x2' : 'acts-1col')
+  // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
+  let more = bar.querySelector(':scope > .mrd-more')
+  if (!more) {
+    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
+    bar.append(more)
+  }
+  bar.classList.add('acts-menu')
+  // the state's words give way first: they go when the buttons and 80 px of words do not fit
+  const vis = (e) => e.getClientRects().length
+  const fixed = [...bar.querySelectorAll(':scope > .btn')].filter(vis).concat(st && !st.hidden ? [...st.children].filter((c) => vis(c) && !c.matches('.mrd-bar-t, .sr-only')) : [])
+  const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
+  if (need > avail + 0.5) bar.classList.add('acts-notext')
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -12215,10 +12224,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
       'div',
       { class: 'mrd-bar' },
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
-      h('button', { class: 'btn', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
-      h('button', { class: 'btn', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review')),
-      d.state === 'open' && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment')),
-      d.state === 'open' && !own && h('button', { class: 'btn', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes'))
+      h('button', { class: 'btn mrd-extra', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
+      h('button', { class: 'btn mrd-extra', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review…')),
+      d.state === 'open' && h('button', { class: 'btn mrd-comment', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
+      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…'))
     )
     fitMrBar(bar)
     // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
@@ -12250,6 +12259,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!show) clear(state)
       state.hidden = !show
       bar.classList.toggle('with-state', show)
+      fitMrBar(bar, true) // round 9n: the state's buttons came or went: one row again
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
@@ -14711,3 +14721,9 @@ a11yFix(document.body)
   // the browser's own menu event that follows the ContextMenu key: ours is already open
   document.addEventListener('contextmenu', (e) => { if (Date.now() - swallow < 400 && e.isTrusted && listOf(e.target)) { e.preventDefault(); e.stopImmediatePropagation() } }, true)
 })()
+
+// round 9n, F4: a scrolled page lets the rows above it give way in a short window (style.css, max-height: 420px)
+{
+  const m = document.getElementById('main')
+  if (m) m.addEventListener('scroll', () => document.body.classList.toggle('scrolled', m.scrollTop > 8), { passive: true })
+}

@@ -546,6 +546,24 @@ try {
       const px = parseFloat(cs.fontSize), large = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700)
       out.push({ ratio: +ratio.toFixed(2), need: large ? 3 : 4.5, text: n.textContent.trim().slice(0, 40), cls: el.className?.baseVal ?? el.className })
     }
+    // round 9n, F3: the edge of an empty checkbox, an empty radio, a switch and the segmented control's frame: 3:1
+    for (const el of document.querySelectorAll('input[type=checkbox]:not(:checked), input[type=radio]:not(:checked), [role=switch][aria-checked=false], .segmented')) {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || el.disabled) continue
+      let hidden = false
+      for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity < 0.99 || e.inert) { hidden = true; break } }
+      if (hidden) continue
+      const cs = getComputedStyle(el)
+      const around = el.parentElement && bgOf(el.parentElement)
+      if (!around) continue
+      // the edge is the border when it has one, else the control's own fill
+      const bw = parseFloat(cs.borderTopWidth) || 0
+      const ec = bw >= 1 ? parse(cs.borderTopColor) : parse(cs.backgroundColor)
+      if (!ec || ec[3] === 0) { out.push({ ratio: 1, need: 3, text: 'edge of ' + (el.type || el.className), cls: 'r9n-edge' }); continue }
+      const col = over(ec, around)
+      const a = L(col), b = L(around)
+      out.push({ ratio: +((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2), need: 3, text: 'edge of ' + (el.type || String(el.className).split(' ')[0]), cls: 'r9n-edge' })
+    }
     return out
   })
   const report = {}
@@ -2966,9 +2984,25 @@ try {
       await esc()
       f.length ? say(`R9n-P3-1 ${tg}: ${f.length} of ${rows.length} rows: ${f.slice(0, 2).join('; ')}`) : ok(`R9n-P3-1 ${tg}: ${rows.length} rows, each its commit title and the number once`)
     })
+    // the MR page's bottom bar: one row at every width (Approve, Merge, Comment, "…")
+    await step('mr-bar', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mrd-bar'), 'mr bar', 8000); await sleep(900)
+      const f = []
+      for (const at of ['top', 'end']) {
+        await page.evaluate((at) => { const sc = document.querySelector('.mrd-bar')?.closest('.sheet-body, #main, .mr-detail'); if (sc) sc.scrollTop = at === 'top' ? 0 : 99999 }, at); await sleep(700)
+        const B = await page.evaluate(() => { const bar = document.querySelector('.mrd-bar'); const els = [...bar.querySelectorAll('button')].filter((b) => b.getClientRects().length); const rows = new Set(els.map((b) => Math.round(b.getBoundingClientRect().top / 8))).size; const out = els.filter((b) => b.getBoundingClientRect().right > bar.getBoundingClientRect().right + 1 || b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim()); for (let i = 1; i < els.length; i++) { const a = els[i - 1].getBoundingClientRect(), c = els[i].getBoundingClientRect(); if (Math.abs(a.top - c.top) < 8 && a.right > c.left + 1) out.push(`${els[i - 1].textContent.trim() || '…'} over ${els[i].textContent.trim() || '…'}`) } return { cls: bar.className + ' ' + [...bar.children].map((c) => c.className + ':' + Math.round(c.getBoundingClientRect().left) + '-' + Math.round(c.getBoundingClientRect().right) + ':' + getComputedStyle(c).display).join(' | '), rows, out, n: els.length, words: els.map((b) => b.textContent.trim() || b.getAttribute('aria-label')).join(', ') } })
+        if (process.env.DEBUG_R9N) console.log('MRBAR', at, B.cls)
+        if (B.rows > 1) f.push(`${at}: ${B.rows} rows (${B.words})`)
+        if (B.out.length) f.push(`${at}: cut ${B.out.join(', ')}`)
+      }
+      await page.screenshot({ path: path.join(OUT, `r9n-mrbar-${VW}.png`) })
+      await esc()
+      f.length ? say(`R9n-mrbar ${tg}: ${f.join('; ')}`) : ok(`R9n-mrbar ${tg}: the bar is one row`)
+    })
     // P3-2: with the conflicts panel open, "theme-tokens → main" shows once (the panel's head), not in the banner too
     await step('P3-2', async () => {
-      await esc(); await page.click('.tab-repos'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000)
+      await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000)
       await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
       await until(() => page.$('.op-banner'), 'conflict banner', 10000); await sleep(1000)
       await page.evaluate(() => document.querySelector('.op-banner .btn.primary')?.click())
