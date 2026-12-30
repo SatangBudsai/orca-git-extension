@@ -1,5 +1,6 @@
 # Runs the test suites on GitHub's machines: every suite on Windows (like the owner's own computer),
-# quick, build and e2e on Linux too, quick and build on macOS too (see OTHER_OS below).
+# quick, build and e2e on Linux too, quick and build on macOS too (see OTHER_OS below), and the git suites
+# with git 2.25 in an Ubuntu 20.04 container (old-git).
 #
 # Pull requests and pushes to main run Windows and Linux only. GitHub often has no macOS machine
 # (four times out of five while this was set up: the job waits 15 minutes and is cancelled), and a red
@@ -108,6 +109,88 @@ jobs:
           if [ -z "$items" ]; then echo "::error::nothing to run: no chosen suite runs on the chosen machines"; exit 1; fi
           echo "matrix={\"include\":[${items%,}]}" >> "$GITHUB_OUTPUT"
           echo "Plan: $spec on$machines"
+
+  # Git as old SSH servers still have it: Ubuntu 20.04's own git 2.25 (Debian 11 has 2.30, RHEL 8 2.27),
+  # with a current Node beside it. The worker runs git there, so the suites that drive git run with it.
+  # Part of every run; it needs no browser and takes about two minutes.
+  old-git:
+    name: old git (ubuntu 20.04, git 2.25)
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git 2.25 from Ubuntu 20.04
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates openssh-client > /dev/null
+          git --version
+          case "$(git --version)" in "git version 2.25."*) ;; *) echo "::error::expected git 2.25"; exit 1 ;; esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run worker-ops and remote-ops with git 2.25
+        working-directory: tests
+        run: |
+          set +e -uo pipefail
+          # The suites keep their git settings (user, credential helpers) in GIT_CONFIG_GLOBAL, which git 2.32+
+          # reads in place of ~/.gitconfig; git 2.25 does not. A shim in front of git 2.25 gives it that meaning:
+          # git runs with a home whose .gitconfig is that file. Nothing else changes; the worker's git calls go
+          # to git 2.25 as they are. A new repository starts on main through a copy of git's own template
+          # (init.defaultBranch is git 2.28+).
+          shim="$RUNNER_TEMP/git-shim"
+          mkdir -p "$shim"
+          cat > "$shim/git" <<'SHIM'
+          #!/bin/sh
+          if [ -n "${GIT_CONFIG_GLOBAL:-}" ]; then
+            h="$GIT_CONFIG_GLOBAL.home"
+            [ -d "$h" ] || { mkdir -p "$h" && ln -sf "$GIT_CONFIG_GLOBAL" "$h/.gitconfig" && { [ ! -d "$HOME/.ssh" ] || ln -s "$HOME/.ssh" "$h/.ssh"; }; }
+            HOME="$h" exec /usr/bin/git "$@"
+          fi
+          exec /usr/bin/git "$@"
+          SHIM
+          chmod +x "$shim/git"
+          export PATH="$shim:$PATH"
+          cp -r /usr/share/git-core/templates "$RUNNER_TEMP/git-template"
+          echo 'ref: refs/heads/main' > "$RUNNER_TEMP/git-template/HEAD"
+          export GIT_TEMPLATE_DIR="$RUNNER_TEMP/git-template"
+          (cd "$RUNNER_TEMP" && rm -rf probe && git init -q probe && [ "$(git -C probe symbolic-ref HEAD)" = refs/heads/main ]) || { echo "::error::a new repository does not start on main"; exit 1; }
+          (export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/probe.gitconfig"; printf '[user]\n\tname = Shim\n' > "$GIT_CONFIG_GLOBAL"; [ "$(git config --global user.name)" = Shim ]) || { echo "::error::the shim does not stand in for GIT_CONFIG_GLOBAL"; exit 1; }
+          node --version; git --version
+          mkdir -p ../.orca/ci/logs
+          failed=""
+          for s in worker-ops remote-ops; do
+            echo "::group::$s"
+            start=$SECONDS
+            node "$s.mjs" 2>&1 | tee "../.orca/ci/logs/$s.log"
+            code=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            echo "$s: exit $code after $((SECONDS - start)) s"
+            grep '^FAIL' "../.orca/ci/logs/$s.log" || true
+            if [ "$code" -ne 0 ]; then echo "::error title=$s failed with git 2.25::exit code $code"; failed="$failed $s"; fi
+          done
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+          echo "All passed"
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: old-git-logs
+          path: .orca/ci
+          retention-days: 7
+          if-no-files-found: ignore
 
   suite:
     needs: plan

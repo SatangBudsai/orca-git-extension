@@ -41,6 +41,22 @@ frozenActivate(worker)(orca)
 delete process.env.GIT_EDITOR
 delete process.env.GIT_SEQUENCE_EDITOR
 const repo = path.join(W, 'repo')
+{
+  // a repository's common git dir, wherever the folder is: as git 2.31+ says it with --path-format=absolute
+  const { commonDirCases, removeCommonDirCases, same } = await import('./common-dir-cases.mjs')
+  for (const [name, dir, want] of commonDirCases(path.join(W, 'common-dirs'))) {
+    const got = await worker.commonDirOf(dir).catch((e) => 'error: ' + e.message)
+    ok(same(got, want), `the common git dir of a repository: ${name}`, JSON.stringify([got, want]))
+  }
+  removeCommonDirCases(path.join(W, 'common-dirs'))
+}
+{
+  // git that is too old for an option or command the worker uses: the message names the version it needs
+  const said = worker.newerGit('fatal: unrecognized argument: --diff-merges=first-parent\n', 'office')
+  const opt = worker.newerGit("error: unknown option `show-current'\nusage: git branch ...")
+  const cmd = worker.newerGit("git: 'switch' is not a git command. See 'git --help'.")
+  ok(/^fatal: unrecognized argument: --diff-merges=first-parent\nThis needs Git 2\.31 or newer \(--diff-merges\); the Git on office is older\./.test(said) && /Git 2\.22 or newer \(--show-current\); the Git on this computer/.test(opt) && /Git 2\.23 or newer \(switch\)/.test(cmd) && worker.newerGit('fatal: not a git repository') === null && worker.newerGit('unrecognized argument: --made-up') === null, 'a git too old for an option says which version it needs', JSON.stringify([said, opt, cmd]))
+}
 const op = (o, args = {}) => handlers.git({ op: o, repo, args })
 const write = (f, t) => fs.writeFileSync(path.join(repo, f), t)
 const commit = (f, t, m) => (write(f, t), g(repo, 'add', '.'), g(repo, 'commit', '-m', m))
@@ -172,8 +188,11 @@ try {
       ok(row.latest === '--all1' && row.latestHash === one, 'a tag named like an option is read as the tag', JSON.stringify(row))
       const plan = await handlers['repos.tagPlan']({ repos: [odd], pattern: '--merged' }).catch((e) => e)
       ok(/Pick a tag pattern/.test(plan.message), 'a tag pattern that is an option is refused', String(plan.message))
-      o('update-ref', 'refs/heads/--detach', one)
+      // the branch is moved to one through HEAD, so HEAD's reflog has one before the switch on every git
+      // (git 2.25 does not log the symbolic-ref itself)
+      o('update-ref', 'refs/heads/--detach', 'HEAD')
       o('symbolic-ref', 'HEAD', 'refs/heads/--detach')
+      o('update-ref', '-m', 'onto one', 'HEAD', one)
       o('switch', 'main')
       const undo = await ask('undoInfo')
       ok(undo.mode === 'switch' && undo.detach && undo.switchTo === one, 'undo goes back to the commit of a branch named like an option', JSON.stringify(undo))
@@ -227,8 +246,33 @@ try {
       git('merge', '--no-ff', 'topic', '-m', 'merge')
       const merge = await read('commitShow', { hash: 'HEAD' })
       ok(merge.parents.length === 2 && JSON.stringify(merge.files) === JSON.stringify([{ status: 'R', orig: odd, path: 'renamed', add: '0', del: '0' }]), 'merge against first parent retains both rename paths', JSON.stringify(merge.files))
+      // one file of the merge: its diff against the first parent too (on every git: no --diff-merges, which is 2.31+)
+      const mergeFile = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: 'renamed' }))
+      // (against the second parent, topic, the file is unchanged and there would be no diff; the path alone is asked, so it is new)
+      ok(/\+\+\+ b\/renamed\\n@@ -0,0 \+1 @@\\n\+base/.test(mergeFile) && !/only-main/.test(mergeFile), 'a file of a merge: its diff against the first parent', mergeFile)
 
+      // the person's log.diffMerges does not change it: still the first parent's files and diff (a new merge each, never one already read)
+      let prevName = 'renamed'
+      for (const dm of ['cc', 'remerge', 'off']) {
+        git('config', 'log.diffMerges', dm)
+        git('switch', '-q', '-c', `t-${dm}`)
+        git('mv', prevName, `renamed-${dm}`)
+        git('commit', '-qm', `rename ${dm}`)
+        git('switch', '-q', 'main')
+        fs.writeFileSync(path.join(dir, `main-${dm}`), dm)
+        git('add', '.')
+        git('commit', '-qm', `main ${dm}`)
+        git('merge', '-q', '--no-ff', `t-${dm}`, '-m', `merge ${dm}`)
+        const m = await read('commitShow', { hash: 'HEAD' })
+        const f = JSON.stringify(await read('commitFileDiff', { hash: 'HEAD', file: `renamed-${dm}` }))
+        ok(JSON.stringify(m.files) === JSON.stringify([{ status: 'R', orig: prevName, path: `renamed-${dm}`, add: '0', del: '0' }]) && f.includes(`+++ b/renamed-${dm}`) && !f.includes(`main-${dm}`), `a merge's files and file diff with log.diffMerges=${dm}`, JSON.stringify([m.files, f]))
+        prevName = `renamed-${dm}`
+      }
+      git('config', '--unset', 'log.diffMerges')
       git('commit', '--allow-empty', '-m', 'moved')
+      // Compare pins both sides to the commits they are now, on every git
+      const pinned = await read('compare', { a: 'main~1', b: 'topic' })
+      ok(pinned.a === git('rev-parse', 'main~1') && pinned.b === git('rev-parse', 'topic') && pinned.files.length > 0, 'compare names both sides by their commits', JSON.stringify(pinned))
       const empty = await read('commitShow', { hash: 'HEAD' })
       ok(empty.message === 'moved' && empty.files.length === 0, 'empty commit has metadata and no files')
       const subdir = path.join(dir, 'nested')
@@ -286,6 +330,28 @@ try {
   g(repo, 'rebase', 'main')
   u = await op('undoInfo')
   ok(u.mode === 'keep' && u.to === pre, 'undo rebase info', JSON.stringify(u))
+  {
+    // a plain rebase before git 2.26 used the apply backend, whose reflog says "rebase finished:" (git 2.25 in
+    // the old-git job); newer git says "rebase (finish):" for both backends. Undo works for each.
+    const ap = path.join(W, 'apply-rebase')
+    g(W, 'init', '-q', ap)
+    const a = (...x) => g(ap, ...x)
+    a('commit', '--allow-empty', '-m', 'base')
+    a('checkout', '-q', '-b', 'side')
+    fs.writeFileSync(path.join(ap, 's.txt'), 's\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'side work')
+    const before = a('rev-parse', 'HEAD')
+    a('checkout', '-q', 'main')
+    fs.writeFileSync(path.join(ap, 'm.txt'), 'm\n')
+    a('add', '.')
+    a('commit', '-q', '-m', 'main work')
+    a('checkout', '-q', 'side')
+    a('rebase', '-q', 'main')
+    const said = a('reflog', '-1', '--format=%gs')
+    const ua = await handlers.git({ repo: ap, op: 'undoInfo', args: {} })
+    ok(/^rebase (finished:|\(finish\):) /.test(said) && ua.mode === 'keep' && ua.to === before, 'undo a plain rebase, also as git before 2.26 logs it', JSON.stringify([said, ua]))
+  }
   await op('undoLast')
   ok(g(repo, 'rev-parse', 'HEAD') === pre, 'undo rebase')
   // not undoable
@@ -1165,6 +1231,8 @@ try {
   }
 
   // ---------- a bare repository made of tracked files inside a clone is not used ----------
+  const gitV = (g(W, '--version').match(/(\d+)\.(\d+)/) || []).slice(1).map(Number)
+  const bareSafe = gitV[0] > 2 || (gitV[0] === 2 && gitV[1] >= 38)
   {
     const up = path.join(W, 'bare-up')
     fs.mkdirSync(path.join(up, 'sub', 'refs', 'heads'), { recursive: true })
@@ -1180,9 +1248,12 @@ try {
     const cl = path.join(W, 'bare-clone')
     g(W, 'clone', '-q', up, cl)
     const sub = path.join(cl, 'sub')
-    const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
-    ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
-    ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    if (!bareSafe) console.log(`SKIP a bare repository in a clone's subfolder (git ${gitV.join('.')}): needs git 2.38 (safe.bareRepository)`)
+    else {
+      const r = await handlers.git({ op: 'status', repo: sub, args: {} }).then(() => null, (e) => e)
+      ok(!fs.existsSync(mark), 'a bare repository in a clone\'s subfolder: its config runs nothing', r?.message)
+      ok(r && /bare repository/.test(r.message), 'a bare repository in a clone\'s subfolder: refused', r?.message)
+    }
     // a worktree of a real bare repository, a linked worktree and a submodule still work
     const bare = path.join(W, 'real.git')
     g(W, 'clone', '-q', '--bare', repo, bare)

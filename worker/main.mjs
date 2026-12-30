@@ -212,7 +212,7 @@ export function gitReadsOnly(args) {
 }
 /** The git command itself, past a leading `--literal-pathspecs` (a read stays a quiet read with it). */
 const gitSub = (args) => (args[0] === '--literal-pathspecs' ? args[1] : args[0])
-function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo } = {}) {
+function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], signal, env, raw, upTo, config = [] } = {}) {
   const t0 = Date.now()
   const sub = gitSub(args)
   const host = currentHost()
@@ -234,7 +234,8 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
   // of an ordinary clone, and git started there would read its config. Git Control does not open bare
   // repositories itself (status needs a work tree); a worktree of one, a linked worktree and a submodule
   // are found through their .git file and still work. An older git ignores the setting.
-  const argv = ['-c', 'safe.bareRepository=explicit', ...args]
+  // config: settings of ours for this one call, as -c (sent as they are to a server, never this computer's own values)
+  const argv = ['-c', 'safe.bareRepository=explicit', ...config.flatMap((c) => ['-c', c]), ...args]
   const run = host
     ? remote(host, commandLine('git', argv, { cwd, env: gitEnv }), { ...opts, again: gitReadsOnly(args) }) // a read may be sent again on a dropped line
     : collectProc('git', argv, { ...opts, cwd, env: { ...BASE_ENV, ...gitEnv } })
@@ -254,8 +255,23 @@ function gitOnce(cwd, args, { input, timeout = LOCAL_TIMEOUT, okCodes = [0], sig
     if (host && r.code === 127 && !r.out.length) throw new GitError(`git was not found on ${host} (${r.err || 'command not found'})`)
     if (okCodes.includes(r.code)) return raw ? r.out : r.out.toString('utf8')
     const stdout = r.out.toString('utf8')
-    throw new GitError(r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
+    throw new GitError(newerGit(r.err, host) || r.err || stdout.trim() || `git ${sub} failed (exit ${r.code})`)
   })
+}
+
+/**
+ * The newest git commands and options the worker uses, with the git version each came in. Where git says it
+ * does not know one, the message says which git is needed, not only "unrecognized argument". Read from git's
+ * own words, so a new git runs no extra process. (Ones every supported git has, such as -m --first-parent in
+ * place of --diff-merges, are used instead where that costs nothing; see the old-git job in tests.yml.)
+ */
+const NEWER_GIT = { switch: '2.23', restore: '2.23', '--show-current': '2.22', '--end-of-options': '2.24', '--path-format': '2.31', '--diff-merges': '2.31', '--no-relative': '2.28', '--is-shallow-repository': '2.15', '--type': '2.18', '--show-stash': '2.14' }
+export function newerGit(err, host) {
+  const m = /unrecognized argument: (--[a-z-]+)|unknown option [`'](?:--)?([a-z-]+)'|git: '([a-z-]+)' is not a git command/.exec(err || '')
+  if (!m) return null
+  const name = m[1] || (m[2] && `--${m[2]}`) || m[3]
+  const v = NEWER_GIT[name]
+  return v ? `${String(err).trim()}\nThis needs Git ${v} or newer (${name}); the Git ${host ? `on ${host}` : 'on this computer'} is older. Update Git there.` : null
 }
 
 /** Git commands of ours running on this machine now: the commit-graph write waits for none. */
@@ -296,6 +312,31 @@ const trunc = (s, max = 400_000, cut = s.length > max) => {
 
 /** git's answer as lines, without trimming: a folder name may end in a space. */
 const gitLines = (out) => String(out).replace(/\r?\n$/, '').split(/\r?\n/)
+/**
+ * The one way to ask for a repository's common git dir as an absolute path, on every git. Git 2.31+ answers
+ * --path-format=absolute itself (the first line is then that path). Older git prints the option back as a
+ * line, then --git-common-dir as it knows it: absolute, or relative to the folder git runs in. Relative, it is
+ * resolved against that folder: through --git-dir when that one is relative too (both from the same folder,
+ * and --absolute-git-dir is --git-dir made absolute, with links resolved as git does), else against the
+ * folder's real path (a subfolder, where --git-dir is absolute). One git process on a new git.
+ * `extra` rev-parse options follow; their lines come back as `rest`. Throws as gitOnce does.
+ */
+async function gitCommonAbsolute(dir, extra = [], opts = { timeout: 8000 }) {
+  const lines = gitLines(await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--absolute-git-dir', ...extra], opts))
+  const P = hpath()
+  if (lines[0] !== '--path-format=absolute') {
+    const [common, , , ...rest] = lines
+    return { common: common ? P.normalize(common) : '', rest }
+  }
+  const [, cd, gd, abs, ...rest] = lines
+  if (!abs || !cd || !gd) return { common: '', rest }
+  if (P.isAbsolute(cd)) return { common: P.normalize(cd), rest }
+  if (!P.isAbsolute(gd)) {
+    const base = P.resolve(P.sep)
+    return { common: P.resolve(abs, P.relative(P.resolve(base, gd), P.resolve(base, cd))), rest }
+  }
+  return { common: P.resolve(await fsx.realpath(dir), cd), rest }
+}
 
 // --git-dir and --show-toplevel never change for a folder: ask git once per repository.
 const repoPaths = new Map()
@@ -433,8 +474,7 @@ async function namedWorkspaces(orca, rows) {
     // else (a plain folder that may become a repository, a server) for a minute
     const info = await inRepo(w.path, (dir) => cached(workspaceNames, `${dir}|${configStamp(dir)}`, configStamp(dir) ? REMOTE_KEEP : 60_000, async (e) => {
       // Plain folders and unavailable hosts also get a cache entry for this minute, and so does a read that failed.
-      const out = await gitOnce(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { timeout: 8000 }).catch(() => '')
-      const [common, top] = gitLines(out)
+      const { common, rest: [top] } = await gitCommonAbsolute(dir, ['--show-toplevel']).catch(() => ({ common: '', rest: [] }))
       if (!common) return (e.ms = 60_000), { repoName: null }
       const P = hpath()
       const c = common.replace(/[\\/]+$/, '')
@@ -1422,16 +1462,27 @@ function parseNameStatus(raw) {
   return out
 }
 
+/**
+ * A merge against its first parent, whatever the person's log.diffMerges says (-m follows it on git 2.31+;
+ * --diff-merges=first-parent is 2.31+ itself): separate with --first-parent is that diff on every git. An older
+ * git knows no such key and ignores it.
+ */
+const FIRST_PARENT = ['log.diffMerges=separate']
+/**
+ * Paths from the top of the repository whatever diff.relative says: --no-relative is git 2.28+, as diff.relative
+ * itself, so the setting is turned off for the call; an older git has no such setting to obey.
+ */
+const NOT_RELATIVE = ['diff.relative=false']
 async function commitShowUncached(repo, { hash }) {
   const h = req(hash, 'hash')
   // A merge commit has no single diff; like Git Extensions, show it against its first parent.
   const raw = await git(repo, [
-    'show', '-1', '--no-color', '--root', '--diff-merges=first-parent', '-M', '--raw', '--numstat', '-z',
-    '--no-textconv', '--no-relative', '--ignore-submodules=none',
+    'show', '-1', '--no-color', '--root', '-m', '--first-parent', '-M', '--raw', '--numstat', '-z',
+    '--no-textconv', '--ignore-submodules=none',
     '--decorate=full',
     '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%D%x00%B',
     h, '--'
-  ])
+  ], { config: [...FIRST_PARENT, ...NOT_RELATIVE] })
   const fields = raw.split('\0')
   const [full, parents, author, email, atime, committer, ctime, refs, body] = fields
   // Only the first raw header has a leading newline. Paths are separate NUL-delimited fields.
@@ -1492,14 +1543,16 @@ async function refuseFolders(r, lists, verb) {
   }
   const holds = (n) => indexed.some((f) => f.startsWith(n + '/'))
   folders = [...new Set([...folders, ...named.flat().filter(holds)])]
+  let subs = []
   if (folders.length) {
     const gitlinks = (out) => out.split('\0').filter((e) => e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1))
-    const subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
+    subs = gitlinks(await git(r, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...folders]))
     // unstaging a submodule's staged removal brings back the one HEAD holds, unless files are staged in its place
     if (verb === 'unstaged') subs.push(...gitlinks(await git(r, ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', ...folders], { okCodes: [0, 128] })).filter((n) => !holds(n)))
     folders = folders.filter((n) => !subs.includes(n))
   }
   if (folders.length) throw new GitError(`${folders[0]} is a folder now; nothing was ${verb}`)
+  return subs // the names that are submodules
 }
 
 async function commitFileDiff(repo, { hash, file }) {
@@ -1509,11 +1562,12 @@ async function commitFileDiff(repo, { hash, file }) {
     '--no-color',
     '--format=',
     '-M',
-    '--diff-merges=first-parent', // merges: the diff against the first parent
+    '-m', // merges: the diff against the first parent (-m --first-parent: --diff-merges=first-parent is git 2.31+)
+    '--first-parent',
     h,
     '--',
     ...onePath(String(file))
-  ], { upTo: true })
+  ], { upTo: true, config: FIRST_PARENT })
   return trunc(out)
 }
 
@@ -1714,6 +1768,8 @@ const stashRef = (r) => {
 }
 /** Places tests run code at (a stash made between the check and the use); nothing in normal use. */
 export const testHooks = {}
+/** For the tests: the common git dir of a folder or a server locator, as the worker works it out. */
+export const commonDirOf = (p) => inRepo(p, (dir) => gitCommonAbsolute(dir).then((x) => x.common))
 /**
  * The stash `a` names: by its commit (`hash`, checked to be a stash still) or by its place (`ref`). A commit is
  * passed to git as it is, never turned into a place that a newer stash would move.
@@ -2050,9 +2106,13 @@ async function safeTabDir(top, file, { kind, inRepo }) {
   if (inRepo) {
     const want = [TAB_DIR + '/', P.relative(top, file).split(P.sep).join('/')]
     const allIgnored = async () => {
-      // -z: names as they are, never quoted
-      const said = (await git(top, ['check-ignore', '--stdin', '-z'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
-      return want.every((p) => said.includes(p))
+      // -z: names as they are, never quoted. -v -n: each name with the pattern that decides it (source, line,
+      // pattern, name), as git 2.25 (seen in the old-git job) also lists a name that a ! pattern takes
+      // back in, without -v
+      const said = (await git(top, ['check-ignore', '--stdin', '-z', '-v', '-n'], { input: want.join('\0') + '\0', okCodes: [0, 1] })).split('\0')
+      const ignored = new Set()
+      for (let i = 0; i + 3 < said.length; i += 4) if (said[i] && !said[i + 2].startsWith('!')) ignored.add(said[i + 3])
+      return want.every((p) => ignored.has(p))
     }
     const [tracked, ignored] = await Promise.all([tabFolderTracked(top), allIgnored()])
     if (tracked) throw tabFolderError('the repository tracks files in it')
@@ -2606,8 +2666,8 @@ const fileStamp = (f) => {
     return '-'
   }
 }
-/** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
 const includesOf = new Map() // config file -> { st, list }: its own includes, read again when its time or size changes
+/** The files a config file includes (include.path, includeIf.*.path), as Git resolves them: ~ is home, a relative path is beside the file. */
 function includedFiles(file, depth = 0, out = []) {
   if (depth > 5 || out.length > 40) return out
   const st = fileStamp(file)
@@ -2696,7 +2756,7 @@ function remoteFacts(repo) {
 }
 /** A repository's common git dir as an absolute path ('' when git cannot tell), kept as remoteFacts are. */
 const commonAbsolute = (repo) =>
-  remoteKept(repo, 'ca', (failed) => gitOnce(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 8000 }).then((o) => o.trim() || (failed(), ''), () => (failed(), '')))
+  remoteKept(repo, 'ca', (failed) => gitCommonAbsolute(repo).then(({ common }) => common || (failed(), ''), () => (failed(), '')))
 async function defaultRemote(repo, preferred) {
   if (preferred) return req(preferred, 'remote')
   const { remotes } = await remoteFacts(repo)
@@ -2903,6 +2963,13 @@ function forgeError(where, res, text) {
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
+    // GitHub, GitLab: 401 is a login that expired or was revoked, not a missing scope (that is 403)
+    if (res.status === 401 && where.kind !== 'bitbucket') {
+      return Object.assign(
+        new GitError(`The saved Git login for ${where.host} was refused (HTTP 401${detail ? `: ${detail}` : ''}): it has expired or was revoked. Sign in again.`),
+        { data: { kind: 'git-login-denied', status: 401 }, status: 401 }
+      )
+    }
     // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
     const hint = where.kind === 'bitbucket' ? ' An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com' : ''
     return Object.assign(
@@ -5136,11 +5203,11 @@ function barTip(lines, last) {
 
 /** Where the repositories open in Orca live (host and project), kept for five minutes. */
 let remotesCache = null
-/** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
 function forgetOpenedRemotes(workspaceId) {
   const w = workspaceId && lastWorkspaceList.find((x) => x.id === workspaceId || x.identityId === workspaceId)
   for (const k of remoteMemo.keys()) if (k.endsWith('|null') || (w?.path && k.includes(`|${w.path}|`))) remoteMemo.delete(k)
 }
+/** A Refresh: every repository's remotes, and the hosts and projects found from them, are read again. */
 function forgetRemotes() {
   remoteMemo.clear()
   remotesCache = hostsCache = null
@@ -5279,6 +5346,9 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
             // Bitbucket: the saved login cannot read pull requests: not signed in for this, so the
             // page shows how to replace the login instead of an error
             if (p.provider === 'bitbucket' && e.data?.kind === 'git-login-denied') return Object.assign(p, { signedIn: false, via: null, problem: e.message })
+            // GitHub, GitLab: the login expired or was revoked (401): not signed in, so the page offers Sign in
+            // (with its own translated texts; the worker's English message is not shown there)
+            if (e.data?.kind === 'git-login-denied' && e.status === 401) return Object.assign(p, { signedIn: false, via: null })
             errors.push(`${p.host}: ${e.message}`)
           }
         )
@@ -6385,11 +6455,13 @@ const ops = {
   stageAll: (r) => git(r, ['add', '-A']),
   unstage: async (r, a) => {
     const names = files(a.files)
-    if (a.single) await refuseFolders(r, [names], 'unstaged')
+    const subs = a.single ? await refuseFolders(r, [names], 'unstaged') : []
     const hasHead = await git(r, ['rev-parse', '--verify', '-q', 'HEAD'], { okCodes: [0, 1] })
-    // one file: never the files HEAD or the index keeps under a folder of the same name
+    // one file: never the files HEAD or the index keeps under a folder of the same name. A submodule has no
+    // files of its own there (refuseFolders said so), and git 2.25 (seen in the old-git job) restores none next
+    // to an exclude pathspec, so it is named alone.
     const lit = a.single ? [] : ['--literal-pathspecs']
-    const specs = a.single ? names.flatMap(onePath) : names
+    const specs = a.single ? names.flatMap((n) => (subs.includes(n) ? [`:(literal)${n}`] : onePath(n))) : names
     return hasHead.trim()
       ? git(r, [...lit, 'reset', '-q', '--', ...specs]) // restore --staged refuses f.txt with f.txt/new.txt in one list
       : git(r, [...lit, 'rm', '--cached', '-r', '-q', '--', ...specs])
@@ -6751,8 +6823,10 @@ const ops = {
       const switchTo = isBranch ? from : prev.hash
       return { ...base, to: prev.hash, mode: 'switch', switchTo, detach: !isBranch, description: isBranch ? `Switches back to ${from}. No branch moves; uncommitted changes go along.` : `Checks out ${short(prev.hash)} again (detached). No branch moves.` }
     }
-    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog
-    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s)) {
+    // rebase (also pull --rebase): back to where the branch was before it, from the branch's own reflog.
+    // "rebase (finish): ..." is the merge backend's; before git 2.26 a plain rebase used the apply backend,
+    // which says "rebase finished: ..."
+    if (/^(rebase|pull --rebase)\b.*\(finish\)/.test(s) || /^rebase.*\(finish\)/.test(s) || /^(rebase|pull --rebase) finished: /.test(s)) {
       const { branch } = await headInfo(r)
       if (!branch) return { blocked: 'The rebase left HEAD detached; use the Reflog tab to go back' }
       const top = (await git(r, ['reflog', '-1', `--format=%gs`, `refs/heads/${branch}`]).catch(() => '')).trim()
@@ -6841,7 +6915,7 @@ const ops = {
   compare: async (r, a) => {
     // both sides as the commits they are now, first: the list, the counts and the file diffs (a detached
     // one too) are then all of this one comparison, whatever moves meanwhile
-    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', '--end-of-options', `${v}^{commit}`]).then((o) => o.trim(), () => null)))
+    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', `${v}^{commit}`]) /* req: no option; rev-parse --end-of-options is git 2.30+ */.then((o) => o.trim(), () => null)))
     const x = ha || req(a.a, 'first revision')
     const y = hb || req(a.b, 'second revision')
     const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', x, y]))
