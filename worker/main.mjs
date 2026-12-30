@@ -229,7 +229,8 @@ const NO_REPO_GIT = new Set(['init', 'clone', 'version', '--version', 'rev-parse
  * an older one ignores the setting): a bare repository is used only when named with --git-dir or GIT_DIR, never
  * one git finds by itself because the folder is in it. As git, it allows a git dir that is or is inside a .git
  * folder (a submodule's under .git/modules, a linked worktree's under .git/worktrees); a worktree of a bare
- * repository is found through its .git file and is not in the git dir. Asked once per folder with one rev-parse, which runs nothing from the config; a refusal
+ * repository is found through its .git file and is not in the git dir. Asked once per folder with one rev-parse,
+ * which runs nothing from the config, and the folder's real path where that git dir is not a .git one; a refusal
  * is kept, a failed or timed-out answer is not (the next command asks again, and none runs until it is known);
  * a folder that is no repository is asked again after a minute.
  */
@@ -243,9 +244,15 @@ function bareRule(cwd) {
   entry.p = (testHooks.bareAnswer?.(cwd) ?? gitRun(cwd, ['rev-parse', '--is-inside-git-dir', '--absolute-git-dir'], { timeout: 8000 })).then(
     async (out) => {
       const [inside, abs] = gitLines(out)
-      if (inside !== 'true' || !abs) return
+      if (!abs) return
       const a = abs.replace(/\\/g, '/')
       if (a.endsWith('/.git') || a.includes('/.git/')) return
+      // found by itself: the folder is that git dir or inside it (older git says --is-inside-git-dir false
+      // there when its config names a core.worktree, so the folder's real path decides as well)
+      const fold = (x) => { const y = String(x).replace(/\\/g, '/').replace(/\/+$/, ''); return currentHost() || process.platform !== 'win32' ? y : y.toLowerCase() }
+      const here = fold(await fsx.realpath(cwd).catch(() => cwd))
+      const gd = fold(a)
+      if (inside !== 'true' && here !== gd && !here.startsWith(gd + '/')) return
       throw Object.assign(new GitError(`fatal: cannot use bare repository '${abs}' (safe.bareRepository is 'explicit')`), { bare: true })
     },
     (e) => {
