@@ -951,6 +951,20 @@ const KBD = { on: false }
 addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) KBD.on = true }, true)
 addEventListener('pointerdown', () => (KBD.on = false), true)
 /** After a choice the focus goes back to the opener, or to the control drawn in its place (same first class). */
+// round 9n, F2: the row a menu opened from, found again if the list redrew it while the menu was open
+const ROW_KEYS = ['data-hash', 'data-url', 'data-path', 'data-wt', 'data-stash', 'data-name', 'data-ref', 'data-id']
+function rowKeyOf(e) {
+  for (let x = e; x && x !== document.body; x = x.parentElement) for (const k of ROW_KEYS) if (x.hasAttribute?.(k)) return [k, x.getAttribute(k), x.className.split(' ')[0]]
+  return null
+}
+function rowAgain(e, key) {
+  if (e?.isConnected && e.getClientRects().length) return e
+  if (!key) return e
+  const [k, v, cls] = key
+  const row = [...document.querySelectorAll(`${cls ? '.' + CSS.escape(cls) : ''}[${k}="${CSS.escape(v)}"]`)].find((x) => x.getClientRects().length && !x.closest('.menu'))
+  if (!row) return e
+  return row.matches('button, a, [tabindex]') ? row : (row.setAttribute('tabindex', '-1'), row)
+}
 function focusOpener(anchor) {
   const cls = anchor?.classList?.[0]
   // round 9b, item 3: a waiting branch button (disabled while the refs load) still takes the focus back
@@ -1066,8 +1080,9 @@ function menu(anchor, items, parent = null) {
         let root = el
         while (root.parentMenu) root = root.parentMenu
         const focusBack = root.anchorEl || root.prevFocus
+        const key = root.backKey
         el.closeAll()
-        focusBack?.focus?.()
+        rowAgain(focusBack, key)?.focus?.()
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const cur = menus.find((m) => m.contains(document.activeElement)) || menus[menus.length - 1]
         const btns = [...cur.querySelectorAll(':scope > button:not(:disabled)')]
@@ -1081,6 +1096,7 @@ function menu(anchor, items, parent = null) {
     const timer = setTimeout(() => document.addEventListener('mousedown', off, true))
     document.addEventListener('keydown', onKey, true)
     el.anchorEl = anchor instanceof Element ? anchor : null
+    el.backKey = rowKeyOf(el.anchorEl || el.prevFocus)
     // opened from the keyboard: the focus moves to its search field or first item (Tab no longer walks past it)
     if (KBD.on) setTimeout(() => el.isConnected && !el.contains(document.activeElement) && (el.querySelector('input') || el.querySelector(':scope > button:not(:disabled), button:not(:disabled)'))?.focus(), 0)
     el.cleanup = () => {
@@ -2308,7 +2324,7 @@ async function viewRepos() {
       .filter((r) => words.every((w) => `${r.name} ${r.branch || ''} ${r.path}`.toLowerCase().includes(w)))
       .sort((a, b) => rovScore(b) - rovScore(a) || a.name.localeCompare(b.name))
     clear(list)
-    if (!rows.length) list.append(h('div', { class: 'empty' }, icon('check', 24), h('div', null, data.repos.length ? t('No repository matches') : t('No repositories yet: open some in Orca, or scan a folder'))))
+    if (!rows.length) list.append(h('div', { class: 'empty' }, !data.repos.length && icon('check', 24), h('div', null, data.repos.length ? t('Nothing matches') : t('No repositories yet: open some in Orca, or scan a folder')), data.repos.length > 0 && h('div', { class: 'dim' }, t('Clear the filter to see every repository.'))))
     // one branch column for every row: as wide as the longest name shown (140–320 px), so names show
     // in full when there is room and the columns line up
     const longest = Math.max(4, ...rows.map((r) => (r.branch || `detached ${r.oid || ''}`).length))
@@ -6581,8 +6597,9 @@ function layoutGraph(commits) {
 
 // Row height: compact (28) or comfortable (34) in the tab, chosen from the graph bar.
 // round 9, item 3: a finger needs 40 px rows: on a touch screen or up to 820 px wide the graph rows are 40 px (the sidebar panel always)
-const TOUCH_MQ = matchMedia('(max-width: 820px), (pointer: coarse)')
-const rowHeight = () => (!IN_TAB || TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
+// round 9n, P10-1: 40 px rows belong to touch (the pointer), not to a narrow panel: Orca's side bar with a mouse keeps 28 px
+const TOUCH_MQ = matchMedia('(pointer: coarse)')
+const rowHeight = () => (TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
 let ROW_H = rowHeight()
 document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
 TOUCH_MQ.addEventListener?.('change', () => { ROW_H = rowHeight(); document.documentElement.style.setProperty('--row-h', `${ROW_H}px`); rowCache.clear(); renderView({ force: true }) })
@@ -6964,6 +6981,8 @@ function refPills(refs, lane, { collapse = false } = {}) {
       b.setAttribute('aria-expanded', String(open))
       // the row drops its paint containment first (content-visibility clips fixed children), then the list is placed
       if (open) { const row = b.closest('.commit-row'); if (row) (row.style.contentVisibility = 'visible'), (row.style.contain = 'none'); const rc = b.getBoundingClientRect(); const x = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)), y = rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4; pop.style.left = x + 'px'; pop.style.top = y + 'px'; const pr = pop.getBoundingClientRect(); if (Math.abs(pr.left - x) > 0.5 || Math.abs(pr.top - y) > 0.5) (pop.style.left = 2 * x - pr.left + 'px'), (pop.style.top = 2 * y - pr.top + 'px') /* an ancestor with a transform holds fixed children: correct by what it moved */ }
+      // round 9n: a list taller than the box fades out at the bottom while more labels are below
+      if (open) { const upd = () => pop.classList.toggle('more-below', pop.scrollTop + pop.clientHeight < pop.scrollHeight - 1); pop.onscroll = upd; upd() }
     } }, `+${rest.length}`)
     out.push(h('span', { class: 'ref-more-wrap' }, b, pop))
   }
@@ -7225,7 +7244,7 @@ async function viewHistory() {
     renderView()
   }
   const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
-  const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
+  const dense = !TOUCH_MQ.matches && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
   // phone: search is an icon in the filter row; one tap opens the field over that row, focused (a typed search stays open)
@@ -7473,7 +7492,7 @@ function commitBody(c, { inline = false } = {}) {
           const other = labelsOf(c).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && !matchesBranch(r, cur))
           return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
         })(),
-        h('button', { class: 'btn cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert')),
+        h('button', { class: 'btn cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert…')),
         h('button', { class: 'btn', onClick: async (e) => {
               const at = e.currentTarget
               let now = c
@@ -7932,7 +7951,7 @@ async function newBranch(start) {
     title: t('New branch'),
     fields: [
       { key: 'name', label: t('Branch name'), placeholder: 'feature/my-change' },
-      { key: 'start', label: t('Start from'), value: start || '', placeholder: 'HEAD', suggestions: starts, combo: { allOnFocus: true, empty: t('No match'), limit: 200 } },
+      { key: 'start', label: t('Start from'), value: start || '', placeholder: 'HEAD', suggestions: starts, combo: { allOnFocus: true, empty: t('Nothing matches'), limit: 200 } },
       { key: 'checkout', label: t('Switch to it'), type: 'check', value: true }
     ],
     ok: t('Create')
@@ -10056,7 +10075,7 @@ function peoplePicker(placeholder, { me, meLabel = t('Assign to me'), inline = f
     active = Math.min(active, Math.max(0, m.length - 1))
     clear(list)
     if (!people.length) list.append(h('div', { class: 'pp-empty dim' }, t('No members found')))
-    else if (!m.length) list.append(h('div', { class: 'pp-empty dim' }, t('No match')))
+    else if (!m.length) list.append(h('div', { class: 'pp-empty dim' }, t('Nothing matches')))
     m.forEach((p, i) =>
       list.append(
         h('div', { class: `pp-item ${i === active ? 'on' : ''}`, role: 'option', onMousedown: (e) => (e.preventDefault(), add(p)) }, avatar(p), h('span', { class: 'pp-name' }, p.name), h('span', { class: 'dim mono' }, `@${p.username}`))
@@ -10657,7 +10676,7 @@ async function viewReviews() {
     { class: 'segmented rv-filter rv-tabs' },
     RV_TABS.map(([k, l, fn]) => {
       // each tab counts in its own scope (All: this repository only)
-      const pool = k === filter ? scoped : allItems
+      const pool = allItems // round 9n, F1: a tab's count is its total; the search narrows the list, not the count
       let n = pool.filter(fn).length
       // All: every one this repository has, when GitLab told how many were merged (fetched when opened)
 
@@ -10676,7 +10695,7 @@ async function viewReviews() {
         h(
           'div',
           { class: `segmented rv-who${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
-          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && scoped.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(scoped.filter(needsMe).length)) : null))
+          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && allItems.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(allItems.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
       // round 9k, item 9: nothing loaded: no time of an update that did not happen, no filters over a list that is not there
@@ -10811,9 +10830,10 @@ async function viewReviews() {
       h(
         'div',
         { class: 'empty' },
-        icon('check', 28),
+        // round 9n, F1: a filter that hides every one says so, with the Pipelines tab's words and no check mark
+        ...(scoped.length < inScope.length && inScope.some(fn) ? [h('div', null, t('Nothing matches')), h('div', { class: 'dim' }, t('Clear the filter to see every merge request.'))] : [icon('check', 28),
         h('div', null, filter === 'todo' ? (who === 'me' ? t('Nothing waits for you') : who === 'can' ? t('Nothing open that you may merge') : who === 'mine' ? t('Nothing of yours is open') : t('No open merge requests')) : t('No merge requests')),
-        h('div', { class: 'dim' }, t('Push a branch, then create one with the button beside the branch name.'))
+        h('div', { class: 'dim' }, t('Push a branch, then create one with the button beside the branch name.'))])
       )
     )
   const list = h('div', { class: 'rv-list' })
@@ -12434,7 +12454,7 @@ async function viewPipelinesTab() {
     const words = f.text.toLowerCase().split(/\s+/).filter(Boolean)
     const items = data.items.filter((p) => (f.state === 'all' || (f.state === 'running' ? p.state === 'running' || p.state === 'pending' : p.state === f.state)) && words.every((w) => `${p.branch} ${p.title} ${p.name} ${p.by} ${p.sha}`.toLowerCase().includes(w)))
     clear(list)
-    if (!items.length) return list.append(h('div', { class: 'empty' }, icon('check', 28), h('div', null, data.items.length ? t('Nothing matches') : t('No pipelines yet')), h('div', { class: 'dim' }, data.items.length ? t('Clear the filter to see every pipeline.') : t('Push a commit; its pipeline shows up here.'))))
+    if (!items.length) return list.append(h('div', { class: 'empty' }, !data.items.length && icon('check', 28), h('div', null, data.items.length ? t('Nothing matches') : t('No pipelines yet')), h('div', { class: 'dim' }, data.items.length ? t('Clear the filter to see every pipeline.') : t('Push a commit; its pipeline shows up here.'))))
     fitPipeColumns(list)
     list.append(h('div', { class: 'pc-head' }, h('span', null, t('Status')), h('span', null, t('Pipeline')), h('span', null, t('Branch / commit')), h('span', null, t('Stages')), h('span', null, t('Started by')), h('span')))
     for (const p of items)
@@ -12603,7 +12623,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                 pipeBadge(p.state),
                 // round 9g, item 3: the same parts as the tab's rows: the commit's title, then the number, the ref chip (!142 for a
                 // merge request) and the commit; the time and age stay whole, the ref takes the …
-                h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || p.name), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
+                h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || (p.sha || '').slice(0, 7) || t('Pipeline')), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
                 h('span', { class: 'dim mono pipe-when', title: p.at ? new Date(p.at * 1000).toLocaleString(LANG) : '' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · ')),
                 icon('right', 13)
               )
@@ -14394,7 +14414,8 @@ function commandPalette() {
     [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
     [t('Undo history: go back to any earlier point'), 'history', () => setTab('reflog')],
     [t('Refresh'), 'refresh', () => manualRefresh()],
-    [ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')],
+    // round 9n: offered only where it can change the rows (not with touch, where they are 40 px)
+    ...(TOUCH_MQ.matches ? [] : [[ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')]]),
     [t('Keyboard shortcuts'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
     ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id)])
@@ -14419,7 +14440,7 @@ function commandPalette() {
     shown.forEach((c, i) =>
       list.append(h('button', { type: 'button', class: `pal-item ${i === sel ? 'on' : ''}`, role: 'option', onMousemove: () => sel !== i && ((sel = i), draw()), onClick: () => runCmd(c) }, icon(c[1], 14), h('span', null, c[0])))
     )
-    if (!shown.length) list.append(h('div', { class: 'pal-none' }, t('No matching command')))
+    if (!shown.length) list.append(h('div', { class: 'pal-none' }, t('Nothing matches')))
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }
   const onKey = (e) => {
@@ -14708,6 +14729,11 @@ a11yFix(document.body)
   document.addEventListener('keydown', (e) => {
     const r = e.target
     const l = listOf(r)
+    // round 9n, F2: any other row with a right-click menu opens it from the keyboard too (its Esc comes back here)
+    if (!l && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+      const row = r?.closest?.('#main [data-path], #main [data-wt], #main [data-stash], #main .review-row, #main .pipe-row, #main .reflog-row, #main .rov-row, #main [data-hash]')
+      if (row && !r.closest('input, textarea, .menu')) { e.preventDefault(); e.stopPropagation(); swallow = Date.now(); return menuAt(row) }
+    }
     if (!l) return
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault(); e.stopPropagation()

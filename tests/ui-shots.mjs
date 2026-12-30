@@ -384,7 +384,7 @@ try {
   await cdp.send('Page.enable')
   await cdp.send('Page.setWebLifecycleState', { state: 'active' })
   const [VW, VH] = (process.env.SIZE || '1500x900').split('x').map(Number)
-  { const setV = page.setViewport.bind(page); page.setViewport = (v) => setV({ hasTouch: v.width <= 820, ...v }) } // round 9: touch up to 820 px, whatever later views set
+  { const setV = page.setViewport.bind(page); page.setViewport = (v) => setV({ hasTouch: !process.env.MOUSE && v.width <= 820, ...v }) } // round 9: touch up to 820 px, whatever later views set
   await page.setViewport({ width: VW, height: VH, deviceScaleFactor: 1 })
   const reqLog = []
   // GITX_SLOW=<seed>: every reply waits 300-2000 ms (seeded), the way a loaded machine answers.
@@ -597,7 +597,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -1849,6 +1849,7 @@ try {
       await until(() => page.evaluate((n0) => !!document.querySelector('.overlay') || [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length).length > n0, depth + 1), 'dialog', 3000).catch(() => {})
       await sleep(300)
       const ov = await overlayInfo()
+      dots(where, words, ov)
       if (ov && !ov.palette) {
         if (!seen.has(ov.title)) { seen.set(ov.title, `${where} › ${words}`); console.log('DIALOG', ov.title, '<-', where, '›', words); await check('dialog', ov.title, `${where} › ${words}`) }
         // a dialog that opens a chooser of its own (a combo, a select) stays as it is: Escape closes it
@@ -1918,6 +1919,8 @@ try {
     const [sliceI, sliceN] = (process.env.SLICE || '0/1').split('/').map(Number)
     let sliceAt = 0
     const mine = () => sliceAt++ % sliceN === sliceI
+    // round 9n: a button or menu entry that opens a dialog says so with …
+    const dots = (where, words, ov) => { if (ov && !ov.palette && words && words !== '-' && !/…/.test(words)) fail(`R9n-dots ${tag}: "${words.slice(0, 40)}" (${where}) opens the dialog "${ov.title.slice(0, 40)}" without …`) }
     const unitFail = (name, e) => { const m = `R9m-sweep "${name}" stopped: ${String(e?.message || e).split('\n')[0]}`; checkFails.push(m); console.log('CHECK FAIL', m) }
     if (PART !== 'scenes') for (const [where, before, open] of SOURCES) { if (mine()) await crawlMenu(where, before, open).catch((e) => unitFail(where, e)) }
     // the buttons of every view that open something
@@ -1930,10 +1933,11 @@ try {
       for (const w of [...new Set(labels)]) {
         if (SKIP.test(w)) continue
         await settle(); await closeSheets(); await tabGo(tabName)()
-        const ok0 = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return true }, scope, w)
+        const ok0 = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return b.textContent.replace(/\s+/g, ' ').trim() || '-' }, scope, w)
         if (!ok0) continue
         await sleep(900)
         const ov = await overlayInfo()
+        dots(`${tabName} › ${w}`, ok0, ov)
         if (ov && !seen.has(ov.title)) { seen.set(ov.title, `${tabName} › ${w}`); console.log('DIALOG', ov.title, '<-', tabName, '›', w); await check(ov.palette ? 'palette' : 'dialog', ov.title, `${tabName} › ${w}`) }
         else if (!ov && (await page.$('.menu'))) { const key = `${tabName} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
       }
@@ -1951,12 +1955,13 @@ try {
           if (SKIP.test(w) && !(opts.allow && opts.allow.test(w))) continue
           await settle(); await closeSheets(); await restore()
           if (!(await prep().then(() => true, () => false))) continue
-          const okp = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return true }, scope, w)
+          const okp = await page.evaluate((scope, w) => { const b = [...document.querySelectorAll(scope.split(',').map((s) => `${s.trim()} button`).join(','))].find((x) => !x.disabled && x.getClientRects().length && (x.getAttribute('aria-label') || x.title || x.textContent).replace(/\s+/g, ' ').trim() === w); if (!b) return false; b.click(); return b.textContent.replace(/\s+/g, ' ').trim() || '-' }, scope, w)
           if (!okp) { process.env.SCENE && console.log('SCENE note', name, 'not found again:', w); continue }
           await sleep(400)
           await until(() => page.evaluate(() => !!document.querySelector('.overlay, .menu')), 'opened', 3000).catch(() => {})
           await sleep(300)
           const ov = await overlayInfo()
+          dots(`${name} › ${w}`, okp, ov)
           if (ov && !seen.has(ov.title)) { seen.set(ov.title, `${name} › ${w}`); console.log('DIALOG', ov.title, '<-', name, '›', w); await check(ov.palette ? 'palette' : 'dialog', ov.title, `${name} › ${w}`) }
           else if (!ov && (await page.$('.menu'))) { const key = `${name} › ${w}`; if (!menusSeen.has(key)) { menusSeen.add(key); await check('menu', key, key) } }
         }
@@ -2855,6 +2860,125 @@ try {
     if (a.sig.split('|')[0] !== b.sig.split('|')[0] || a.sig.split('|')[1] !== b.sig.split('|')[1]) (checkFails.push(`R9i-3 ${VW}x${VH}: two heads: chip ${a.sig}, tab ${b.sig}`), console.log('CHECK FAIL R9i-3 two heads', a.sig, '/', b.sig))
     else console.log(`CHECK ok R9i-3 ${VW}x${VH} one head from both doors`)
     for (let i = 0; i < 4 && (await page.$('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) }
+  }
+  if (want('r9n')) {
+    // Round 9n: what two fresh scorers found. Every check here fails on 703a2a2.
+    const bad = []
+    const say = (m) => (bad.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const tg = `${VW}x${VH}${process.env.MOUSE ? ' mouse' : ''}${process.env.LOCALE ? ' ' + process.env.LOCALE : ''}`
+    const step = async (name, fn) => { try { await fn() } catch (e) { say(`R9n ${name} ${tg}: the check stopped: ${String(e.message).split('\n')[0]}`) } }
+    const esc = async (n = 3) => { for (let i = 0; i < n && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    // P10-1: row height and the density button follow the pointer, not the width
+    await step('P10-1', async () => {
+      await clickTab('Graph'); await until(() => page.$$eval('#main .commit-row', (r) => r.length > 3), 'graph rows')
+      const P = await page.evaluate(() => ({ coarse: matchMedia('(pointer: coarse)').matches, rowH: document.querySelector('#main .commit-row')?.getBoundingClientRect().height || 0, dense: [...document.querySelectorAll('.density-btn')].some((b) => b.getClientRects().length) }))
+      await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await until(() => page.$('.palette'), 'palette', 4000)
+      const pal = await page.evaluate((w) => [...document.querySelectorAll('.palette .pal-item')].some((x) => w.some((k) => x.textContent.includes(k))), [TRL('Compact rows'), TRL('Comfortable rows')])
+      await esc()
+      const f = []
+      if (P.coarse) { if (P.dense) f.push('a density button on a touch screen'); if (pal) f.push('the palette offers a density entry on a touch screen'); if (P.rowH < 39) f.push(`touch rows are ${P.rowH} px`) }
+      else { if (P.rowH > 34.5) f.push(`mouse rows are ${P.rowH} px at ${VW} px wide`); if (!P.dense) f.push('no density button with a mouse'); if (!pal) f.push('no density entry in the palette with a mouse') }
+      f.length ? say(`R9n-P10-1 ${tg}: ${f.join('; ')}`) : ok(`R9n-P10-1 ${tg} ${P.coarse ? 'touch' : 'mouse'}: rows ${P.rowH} px, density ${P.dense ? 'offered' : 'not offered'}`)
+    })
+    // +N: the label list shows every label whole, and says when more are below
+    await step('more-labels', async () => {
+      await clickTab('Graph'); await until(() => page.$$eval('#main .commit-row', (r) => r.length > 3), 'graph rows')
+      const has = await page.evaluate(() => { const b = document.querySelector('#main .commit-row .ref-more'); if (!b) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true })
+      if (!has) return console.log('NOTE R9n-more no +N label in the graph')
+      await sleep(400)
+      const M = await page.evaluate(() => { const p = document.querySelector('.ref-more-pop:not([hidden])'); if (!p) return null; const pr = p.getBoundingClientRect(); const cut = [...p.children].filter((c) => { const r = c.getBoundingClientRect(); return c.scrollHeight > c.clientHeight + 1 || r.height < 12 }).map((c) => c.textContent.trim()); const more = p.scrollHeight > p.clientHeight + 1; const lastR = p.lastElementChild.getBoundingClientRect(); return { cut, more, hint: p.classList.contains('more-below') || getComputedStyle(p).maskImage !== 'none', lastCut: !more && lastR.bottom > pr.bottom + 0.5 } })
+      await esc()
+      if (!M) return say(`R9n-more ${tg}: the +N list did not open`)
+      const f = []
+      if (M.cut.length) f.push(`labels squeezed: ${M.cut.slice(0, 3).join(', ')}`)
+      if (M.lastCut) f.push('the last label is cut')
+      if (M.more && !M.hint) f.push('more labels below with nothing that says so')
+      f.length ? say(`R9n-more ${tg}: ${f.join('; ')}`) : ok(`R9n-more ${tg}: every label whole${M.more ? ', more below shown' : ''}`)
+    })
+    // Revert…: the commit details' Revert opens a question
+    await step('dots', async () => {
+      await clickTab('Graph'); await until(() => page.$$eval('#main .commit-row', (r) => r.length > 3), 'graph rows')
+      await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await until(() => page.$('.cd-revert'), 'details', 5000)
+      const txt = await page.evaluate(() => document.querySelector('.cd-revert')?.textContent.trim())
+      await esc()
+      ;/…$/.test(txt || '') ? ok(`R9n-dots ${tg}: "${txt}"`) : say(`R9n-dots ${tg}: the details' Revert opens a question but reads "${txt}"`)
+    })
+    // F2: Esc in a row's menu opened from the keyboard gives the focus back to that row
+    await step('F2', async () => {
+      const LISTS = [['Graph', '#main .commit-row[data-hash]'], ['Commit', '#main .item[data-path]'], ['Stash', '#main [data-stash], #main .stash-row'], ['Worktrees', '#main [data-wt]'], ['MR / PR', '#main .review-row'], ['Pipelines', '#main .pipe-row'], ['Reflog', '#main .reflog-row, #main [data-hash]']]
+      const f = []
+      for (const [tabName, sel] of LISTS) {
+        await esc(); await clickTab(tabName); await sleep(1200)
+        await until(() => page.$(sel), tabName + ' rows', 8000).catch(() => {})
+        const k = await page.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length); if (!e) return null; e.scrollIntoView({ block: 'center' }); const target = e.matches('[tabindex], button, a') ? e : e.querySelector('[tabindex], button') || e; if (!target.hasAttribute('tabindex') && !target.matches('button, a')) target.setAttribute('tabindex', '-1'); target.focus(); window.__r9nRow = e; return (e.textContent || '').trim().slice(0, 30) }, sel)
+        if (!k) { console.log('NOTE R9n-F2', tabName, 'no row'); continue }
+        // a list whose rows have no menu (no right-click menu either) has nothing to check
+        const hasMenu = await page.evaluate(() => { const e = window.__r9nRow; const b = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + Math.min(60, b.width / 2), clientY: b.top + b.height / 2, button: 2 })); return new Promise((r) => setTimeout(() => r(!!document.querySelector('.menu')), 500)) })
+        if (!hasMenu) { console.log('NOTE R9n-F2', tabName, 'rows have no menu'); continue }
+        await esc(1); await page.evaluate(() => { const e = window.__r9nRow; const t = e.matches('[tabindex], button, a') ? e : e.querySelector('[tabindex], button') || e; t.focus() })
+        await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift')
+        await until(() => page.$('.menu'), 'menu', 2500).catch(() => {})
+        if (!(await page.$('.menu'))) {
+          // no Shift+F10 here: the row's own menu button, opened with Enter
+          const mb = await page.evaluate(() => { const b = [...window.__r9nRow.querySelectorAll('button')].find((x) => x.getClientRects().length && (x.getAttribute('aria-haspopup') || /more|…/i.test((x.getAttribute('aria-label') || x.title || '') + x.className))); if (!b) return false; b.focus(); return true })
+          if (mb) { await page.keyboard.press('Enter'); await until(() => page.$('.menu'), 'menu', 2500).catch(() => {}) }
+          if (!(await page.$('.menu'))) { f.push(`${tabName}: no row menu opens from the keyboard`); continue }
+        }
+        await page.keyboard.press('Escape'); await sleep(600)
+        const back = await page.evaluate((sel) => { const a = document.activeElement; const was = window.__r9nRow; const keyOf = (e) => { for (let x = e; x && x !== document.body; x = x.parentElement) for (const k of ['data-hash', 'data-url', 'data-path', 'data-wt', 'data-stash', 'data-id']) if (x.hasAttribute?.(k)) return k + '=' + x.getAttribute(k); return '' }; if (!a || a === document.body) return 'the page body'; if (was.contains(a) || (keyOf(a) && keyOf(a) === keyOf(was))) return ''; return (a.getAttribute('aria-label') || a.className || a.tagName).toString().slice(0, 40) }, sel)
+        if (back) f.push(`${tabName}: the focus went to ${back}`)
+      }
+      f.length ? say(`R9n-F2 ${tg}: Esc in a row menu: ${f.join('; ')}`) : ok(`R9n-F2 ${tg}: Esc gives the focus back to the row in every list`)
+    })
+    // F1: a filter that matches nothing: the Pipelines tab's words, no check mark, the counts stay the totals
+    await step('F1', async () => {
+      const f = []
+      const tryList = async (tabName, inputSel, label) => {
+        await esc(); await clickTab(tabName); await sleep(1500)
+        await until(() => page.$(inputSel), label + ' filter', 8000)
+        const before = await page.evaluate(() => [...document.querySelectorAll('#main .segmented button, #main .rv-tabs button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()).join('|'))
+        await page.evaluate((s) => { const i = [...document.querySelectorAll(s)].find((x) => x.getClientRects().length); i.focus(); i.value = '' }, inputSel)
+        await page.keyboard.type('zzqxnothing'); await sleep(900)
+        const E = await page.evaluate(() => { const e = [...document.querySelectorAll('#main .empty')].find((x) => x.getClientRects().length); return e ? { text: e.textContent.replace(/\s+/g, ' ').trim(), check: !!e.querySelector('[data-i=check]') } : null })
+        const after = await page.evaluate(() => [...document.querySelectorAll('#main .segmented button, #main .rv-tabs button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()).join('|'))
+        await page.evaluate((s) => { const i = [...document.querySelectorAll(s)].find((x) => x.getClientRects().length); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) }, inputSel); await sleep(400)
+        if (!E) return f.push(`${label}: nothing says the filter hides every row`)
+        if (!E.text.includes(TRL('Nothing matches'))) f.push(`${label}: "${E.text.slice(0, 60)}"`)
+        if (E.check) f.push(`${label}: a check mark over nothing found`)
+        if (before !== after) f.push(`${label}: the counts changed with the filter (${before} → ${after})`)
+      }
+      await tryList('MR / PR', '#main input.rv-search', 'MR / PR')
+      await tryList('Pipelines', '#main input.rv-search', 'Pipelines')
+      await tryList('Repo Overview', '#main input.rov-search', 'Repo Overview')
+      f.length ? say(`R9n-F1 ${tg}: ${f.join('; ')}`) : ok(`R9n-F1 ${tg}: MR / PR, Pipelines and Repo Overview say "Nothing matches", no check mark, totals kept`)
+    })
+    // P3-1: a branch's pipelines (MR page, View pipeline): each row is the commit title and the number once
+    await step('P3-1', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
+      await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail'), 'mr page', 8000); await sleep(800)
+      const pressed = await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button')].find((x) => x.textContent.includes(w)); b?.click(); return !!b }, TRL('View pipeline'))
+      if (!pressed) return say(`R9n-P3-1 ${tg}: no View pipeline on the MR page`)
+      await until(() => page.$('.sheet .pipe-row'), 'branch pipelines', 8000)
+      await sleep(500)
+      const rows = await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-row')].filter((r) => r.getClientRects().length).map((r) => ({ title: r.querySelector('.pipe-title')?.textContent.trim() || '', text: r.textContent })))
+      const f = rows.filter((r) => /^#\d+$/.test(r.title) || (r.text.match(/#\d+/g) || []).length !== 1).map((r) => `"${r.title}" (${(r.text.match(/#\d+/g) || []).join(' ')})`)
+      await esc()
+      f.length ? say(`R9n-P3-1 ${tg}: ${f.length} of ${rows.length} rows: ${f.slice(0, 2).join('; ')}`) : ok(`R9n-P3-1 ${tg}: ${rows.length} rows, each its commit title and the number once`)
+    })
+    // P3-2: with the conflicts panel open, "theme-tokens → main" shows once (the panel's head), not in the banner too
+    await step('P3-2', async () => {
+      await esc(); await page.click('.tab-repos'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000)
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await until(() => page.$('.op-banner'), 'conflict banner', 10000); await sleep(1000)
+      await page.evaluate(() => document.querySelector('.op-banner .btn.primary')?.click())
+      await until(() => page.$('.sheet.cf-sheet'), 'conflicts panel', 8000); await sleep(800)
+      const n = await page.evaluate(() => [...document.querySelectorAll('.op-banner .cf-route, .sheet.cf-sheet .sheet-title')].filter((e) => e.getClientRects().length && /theme-tokens/.test(e.textContent) && /main/.test(e.textContent)).length)
+      await page.screenshot({ path: path.join(OUT, `r9n-conflicts-${VW}.png`) })
+      await esc()
+      n === 1 ? ok(`R9n-P3-2 ${tg}: the two sides are named once`) : say(`R9n-P3-2 ${tg}: "theme-tokens → main" shows ${n} times with the conflicts panel open`)
+    })
+    checkFails.push(...bad)
   }
   if (want('pipelines')) {
     await clickText('.tab', 'Pipelines')
