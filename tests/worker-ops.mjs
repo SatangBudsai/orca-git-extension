@@ -1273,7 +1273,7 @@ try {
     ok(!(s3 instanceof Error), 'a submodule still works', s3?.message)
     // the git dirs git 2.38+ allows with safe.bareRepository=explicit: allowed here on every git
     const wtName = fs.readdirSync(path.join(bare, 'worktrees'))[0]
-    for (const [name, dir] of [['a .git folder', path.join(repo, '.git')], ['a submodule\'s git dir under .git/modules', path.join(sup, '.git', 'modules', 'sm')]]]) {
+    for (const [name, dir] of [['a .git folder', path.join(repo, '.git')], ['a submodule\'s git dir under .git/modules', path.join(sup, '.git', 'modules', 'sm')]]) {
       const said = await worker.bareRuleOf(dir)
       ok(said === '', `the bare-repository rule allows ${name}`, said)
     }
