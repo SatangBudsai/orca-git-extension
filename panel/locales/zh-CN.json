@@ -1591,6 +1591,8 @@
   "Create PR": "创建 PR",
   "Its changes stay staged, ready to commit again.": "其更改保持暂存，可再次提交。",
   "Uncommitted changes are kept.": "未提交的更改会保留。",
+  "Checks out {sha} again (detached). No branch moves.": "再次签出 {sha}（分离）。不移动任何分支。",
+  "Switches back to {branch}. No branch moves; uncommitted changes go along.": "切换回 {branch}。不移动任何分支；未提交的更改会一起带过去。",
   "The branch goes back to {sha}.": "分支回到 {sha}。",
   "Undo the last action?": "撤销上一个操作？",
   "The Reflog tab can take you forward again.": "“引用日志”标签页可以让你再前进回来。",

@@ -1591,6 +1591,8 @@
   "Create PR": "Crear PR",
   "Its changes stay staged, ready to commit again.": "Sus cambios siguen preparados, listos para hacer commit de nuevo.",
   "Uncommitted changes are kept.": "Los cambios sin commit se conservan.",
+  "Checks out {sha} again (detached). No branch moves.": "Vuelve a hacer checkout de {sha} (separado). Ninguna rama se mueve.",
+  "Switches back to {branch}. No branch moves; uncommitted changes go along.": "Vuelve a {branch}. Ninguna rama se mueve; los cambios sin commit van contigo.",
   "The branch goes back to {sha}.": "La rama vuelve a {sha}.",
   "Undo the last action?": "¿Deshacer la última acción?",
   "The Reflog tab can take you forward again.": "La pestaña Reflog puede llevarte hacia delante de nuevo.",

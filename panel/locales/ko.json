@@ -1591,6 +1591,8 @@
   "Create PR": "PR 만들기",
   "Its changes stay staged, ready to commit again.": "변경은 스테이징된 채로 남아 다시 커밋할 수 있습니다.",
   "Uncommitted changes are kept.": "커밋 안 된 변경은 유지됩니다.",
+  "Checks out {sha} again (detached). No branch moves.": "{sha}을(를) 다시 체크아웃합니다 (분리됨). 브랜치는 움직이지 않습니다.",
+  "Switches back to {branch}. No branch moves; uncommitted changes go along.": "{branch}(으)로 다시 전환합니다. 브랜치는 움직이지 않고, 커밋 안 된 변경은 함께 옮겨집니다.",
   "The branch goes back to {sha}.": "브랜치가 {sha}(으)로 돌아갑니다.",
   "Undo the last action?": "마지막 작업을 실행 취소할까요?",
   "The Reflog tab can take you forward again.": "Reflog 탭에서 다시 앞으로 돌아갈 수 있습니다.",

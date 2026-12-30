@@ -12963,8 +12963,9 @@ const undoLast = repoAction(async () => {
   }
   if (u.blocked) return toast(u.blocked, 'error')
   const keep = u.mode === 'soft' ? t('Its changes stay staged, ready to commit again.') : u.mode === 'switch' ? '' : t('Uncommitted changes are kept.')
-  const what = u.description || t('The branch goes back to {sha}.', { sha: u.to.slice(0, 7) }) + ' ' + keep
-  if (!(await confirmBox(t('Undo the last action?'), `${u.what}\n${ago(u.at)}\n\n${what}\n` + t('The Reflog tab can take you forward again.'), t('Undo')))) return
+  // round 9m: in the panel's language (the worker's description is English); Git's own reflog line is named as Git's
+  const what = u.mode === 'switch' ? (u.detach ? t('Checks out {sha} again (detached). No branch moves.', { sha: u.to.slice(0, 7) }) : t('Switches back to {branch}. No branch moves; uncommitted changes go along.', { branch: u.switchTo })) : t('The branch goes back to {sha}.', { sha: u.to.slice(0, 7) }) + ' ' + keep
+  if (!(await confirmBox(t('Undo the last action?'), `${t("Git's message")}: ${u.what}\n${ago(u.at)}\n\n${what}\n` + t('The Reflog tab can take you forward again.'), t('Undo')))) return
   invalidateHistory()
   run('undoLast', {}, { success: t('Undone: {what}', { what: u.what.split(':')[0] }) })
 })

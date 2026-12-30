@@ -1591,6 +1591,8 @@
   "Create PR": "สร้าง PR",
   "Its changes stay staged, ready to commit again.": "การเปลี่ยนแปลงยังคง Stage อยู่ พร้อม Commit อีกครั้ง",
   "Uncommitted changes are kept.": "การเปลี่ยนแปลงที่ยังไม่ Commit ถูกเก็บไว้",
+  "Checks out {sha} again (detached). No branch moves.": "Checkout {sha} อีกครั้ง (detached) ไม่มี Branch ใดย้าย",
+  "Switches back to {branch}. No branch moves; uncommitted changes go along.": "สลับกลับไปที่ {branch} ไม่มี Branch ใดย้าย การเปลี่ยนแปลงที่ยังไม่ Commit จะตามไปด้วย",
   "The branch goes back to {sha}.": "Branch จะกลับไปที่ {sha}",
   "Undo the last action?": "ย้อนกลับการกระทำล่าสุดไหม?",
   "The Reflog tab can take you forward again.": "แท็บ Reflog พาคุณกลับไปข้างหน้าได้อีก",

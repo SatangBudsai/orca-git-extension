@@ -1591,6 +1591,8 @@
   "Create PR": "PR を作成",
   "Its changes stay staged, ready to commit again.": "変更はステージされたまま残り、再度コミットできます。",
   "Uncommitted changes are kept.": "未コミットの変更は保持されます。",
+  "Checks out {sha} again (detached). No branch moves.": "{sha} を再びチェックアウトします (デタッチ)。ブランチは動きません。",
+  "Switches back to {branch}. No branch moves; uncommitted changes go along.": "{branch} に戻ります。ブランチは動かず、未コミットの変更も一緒に移ります。",
   "The branch goes back to {sha}.": "ブランチは {sha} に戻ります。",
   "Undo the last action?": "直前の操作を元に戻しますか?",
   "The Reflog tab can take you forward again.": "Reflog タブから再び先に進めます。",
