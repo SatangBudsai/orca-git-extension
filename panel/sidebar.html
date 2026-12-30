@@ -3388,6 +3388,19 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 }
 /* round 9j, item 3 (CI): on a phone the Tag dialog's "Push the tags" keeps a 40 px target */
 @media (max-width: 600px) { .tm-opts label.check { min-height: 40px; display: inline-flex; align-items: center; } }
+/* round 9j, item 3 (CI): the box's 40 px hit area fits in its own column, inside the table that does not scroll sideways */
+@media (max-width: 700px) {
+  .tm-row { grid-template-columns: 40px minmax(0, 1fr) !important; column-gap: 4px !important; }
+  .tm-row > input[type=checkbox]:first-child { justify-self: center; position: relative; }
+}
+/* round 9j, item 6 (CI, es at 320): the "Errors only" box may break its words, never runs past the bar */
+@media (max-width: 600px) {
+  .pl-errnav .check { flex: 0 1 auto; }
+}
+/* at 360 px and less the count's words are read out, not shown: the arrows' "1 / 4" tells it */
+@media (max-width: 360px) {
+  .pl-errnav > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 
 </style>
   </head>
@@ -10447,7 +10460,7 @@ async function viewHistory() {
   function buildRow(c, i) {
     const row = h(
         'div',
-        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
+        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => { if (!row.hasAttribute('tabindex')) row.tabIndex = -1; if (!row.contains(document.activeElement)) row.focus({ preventScroll: true }); return dockMode() ? openDock(c) : toggleInline(c, row) }, onContextmenu: (e) => commitContextMenu(e, c) },
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [

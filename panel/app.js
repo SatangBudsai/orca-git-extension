@@ -7037,7 +7037,7 @@ async function viewHistory() {
   function buildRow(c, i) {
     const row = h(
         'div',
-        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
+        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => { if (!row.hasAttribute('tabindex')) row.tabIndex = -1; if (!row.contains(document.activeElement)) row.focus({ preventScroll: true }); return dockMode() ? openDock(c) : toggleInline(c, row) }, onContextmenu: (e) => commitContextMenu(e, c) },
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
