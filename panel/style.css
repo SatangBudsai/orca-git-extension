@@ -594,6 +594,8 @@ span.ci { cursor: default; height: 17px; padding: 0 8px; font-size: 11px; }
 
 /* ---------- review sheet ---------- */
 .wide-sheet { width: min(980px, 78%); }
+.sheet.maximized { position: fixed; inset: 0; top: 0 !important; width: 100% !important; max-width: none !important; z-index: 46; border-left: 0; box-shadow: none; }
+.sheet.maximized > .sheet-grip { display: none; }
 
 /* =====================================================================
    Diff view
@@ -1054,6 +1056,14 @@ body.detached .sheet-grip { display: none; }
 .commit-row:hover .row-actions, .commit-row.kbd .row-actions { display: flex; }
 .commit-row:hover, .commit-row.kbd { --row-bg: color-mix(in srgb, var(--fg) 5%, var(--bg)); }
 .commit-row.selected { --row-bg: color-mix(in srgb, var(--ren) 14%, var(--bg)); }
+.commit-row.compare-base { box-shadow: inset 3px 0 0 var(--info); background: color-mix(in srgb, var(--info) 10%, transparent); --row-bg: color-mix(in srgb, var(--info) 10%, var(--bg)); }
+.commit-row.compare-base.selected { background: var(--sel); --row-bg: color-mix(in srgb, var(--ren) 14%, var(--bg)); }
+.compare-base-chip { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 4px 0 8px; border-radius: var(--r-sm); border: 1px solid color-mix(in srgb, var(--info) 45%, var(--line)); background: color-mix(in srgb, var(--info) 12%, var(--card)); color: var(--t1); font-size: 11.5px; flex: none; }
+.compare-base-chip[hidden] { display: none; }
+.compare-base-chip .cmp-base-pick { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0 2px; height: 100%; cursor: pointer; font-family: var(--mono); color: inherit; }
+.compare-base-chip .cmp-base-pick:hover { color: var(--info); }
+.compare-base-chip .cmp-base-clear { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 0; border-radius: var(--r-xs); background: none; color: var(--t2); cursor: pointer; }
+.compare-base-chip .cmp-base-clear:hover { background: var(--hover); color: var(--t1); }
 .ra-btn { width: 24px; height: 22px; padding: 0; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--t2); }
 .ra-btn:hover { color: var(--t1); border-color: var(--line-hi); background: var(--card-hi); }
 @media (hover: none) { .row-actions { display: none !important; } }

@@ -1559,6 +1559,75 @@ try {
     ok(ls?.ERR ? /too large/.test(ls.ERR) : typeof ls === 'string', 'other reads keep their behaviour', JSON.stringify(ls).slice(0, 200))
   }
 
+  // ---------- compare: two-dot (..), three-dot (...) merge-base, and unrelated histories ----------
+  {
+    const cmp = path.join(W, 'cmp')
+    g(W, 'init', cmp)
+    const cw = (f, t) => fs.writeFileSync(path.join(cmp, f), t)
+    cw('base.txt', 'v1\n')
+    g(cmp, 'add', '.')
+    g(cmp, 'commit', '-qm', 'base')
+    const baseSha = g(cmp, 'rev-parse', 'HEAD')
+    g(cmp, 'checkout', '-qb', 'feat')
+    cw('feat.txt', 'from feat\n')
+    g(cmp, 'add', '.')
+    g(cmp, 'commit', '-qm', 'feat change')
+    const featSha = g(cmp, 'rev-parse', 'HEAD')
+    g(cmp, 'checkout', '-q', 'main')
+    cw('main.txt', 'from main\n')
+    g(cmp, 'add', '.')
+    g(cmp, 'commit', '-qm', 'main change')
+    const mainSha = g(cmp, 'rev-parse', 'HEAD')
+
+    const cOp = (o, args) => handlers.git({ op: o, repo: cmp, args })
+    const direct = await cOp('compare', { a: mainSha, b: featSha })
+    const directPaths = direct.files.map((f) => f.path).sort()
+    ok(
+      direct.dots === '..' && direct.a === mainSha && direct.b === featSha && direct.ahead === 1 && direct.behind === 1 && directPaths.join(',') === 'feat.txt,main.txt',
+      'compare direct (..) shows full diff between both snapshots',
+      JSON.stringify(direct)
+    )
+    const threeDot = await cOp('compare', { a: mainSha.slice(0, 7), b: 'feat', dots: '...' })
+    const threePaths = threeDot.files.map((f) => f.path).sort()
+    ok(
+      threeDot.dots === '...' && threeDot.base === baseSha && threeDot.a === mainSha && threeDot.b === featSha && threeDot.ahead === 1 && threeDot.behind === 1 && threePaths.join(',') === 'feat.txt',
+      'compare merge-base (...) shows only target changes since common ancestor',
+      JSON.stringify(threeDot)
+    )
+    const swappedThree = await cOp('compare', { a: 'feat', b: 'main', dots: '...' })
+    ok(
+      swappedThree.base === baseSha && swappedThree.files.map((f) => f.path).join(',') === 'main.txt',
+      'compare merge-base (...) swapped shows only main changes since common ancestor',
+      JSON.stringify(swappedThree)
+    )
+    const fDiffDirect = await cOp('compareFileDiff', { a: mainSha, b: featSha, file: 'main.txt' })
+    const fDiffThree = await cOp('compareFileDiff', { a: mainSha, b: featSha, dots: '...', file: 'main.txt' })
+    ok(
+      fDiffDirect.includes('-from main') && fDiffThree === '',
+      'compareFileDiff honours .. vs ...',
+      JSON.stringify({ direct: fDiffDirect.slice(0, 80), three: fDiffThree.slice(0, 80) })
+    )
+
+    // Unrelated (orphan) history: .. still compares snapshots; ... reports noMergeBase cleanly
+    g(cmp, 'checkout', '-q', '--orphan', 'orphan')
+    g(cmp, 'rm', '-q', '-rf', '.')
+    cw('orphan.txt', 'alone\n')
+    g(cmp, 'add', '.')
+    g(cmp, 'commit', '-qm', 'orphan commit')
+    const orphanSha = g(cmp, 'rev-parse', 'HEAD')
+    const orphanThree = await cOp('compare', { a: mainSha, b: orphanSha, dots: '...' })
+    const orphanDirect = await cOp('compare', { a: mainSha, b: orphanSha, dots: '..' })
+    ok(
+      orphanThree.noMergeBase === true && orphanThree.base === null && orphanThree.files.length === 0 && orphanDirect.files.some((f) => f.path === 'orphan.txt'),
+      'compare merge-base (...) reports noMergeBase on unrelated histories while direct (..) still diffs',
+      JSON.stringify({ orphanThree, orphanDirect: orphanDirect.files.map((f) => f.path) })
+    )
+
+    // A filename that is not a valid ref must fail instead of being interpreted as a pathspec
+    const badRef = await cOp('compare', { a: 'orphan.txt', b: 'HEAD' }).then(() => null, (e) => e.message)
+    ok(typeof badRef === 'string' && badRef.length > 0, 'compare rejects a filename that is not a valid revision', String(badRef))
+  }
+
   // ---------- a remote's project path with "." or ".." parts is not taken ----------
   for (const url of ['https://github.com/a/../../user/repos', 'git@gitlab.com:g/./p.git', 'https://h.example/g/..']) ok(worker.parseRemote(url) === null, `parseRemote refuses ${url}`)
   ok(worker.parseRemote('https://gitlab.com/g/sub.group/p..x.git')?.path === 'g/sub.group/p..x', 'parseRemote keeps dots inside names')

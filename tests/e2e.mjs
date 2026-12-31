@@ -517,6 +517,97 @@ await step('search finds everything as you type (message, file, author, hash) an
   await until(async () => (await page.$eval('.history-bar input', (i) => i.value)) === '' && (await rows()).length >= 5, 'cleared')
 })
 
+await step('compare arbitrary commits: two-step right-click, cancel, dialog (.. / ...), and command palette', async () => {
+  // 1. Two-step right-click on graph: select commit A, verify highlight + chip, cancel, select again, compare with commit B
+  const hashes = await page.$$eval('.commit-row[data-hash]', (rs) => rs.map((r) => r.dataset.hash))
+  if (hashes.length < 3) throw new Error('expected at least 3 commits in graph')
+  const commitA = hashes[2]
+  const commitB = hashes[0]
+  const shortA = commitA.slice(0, 7)
+
+  const rightClickHash = async (h) => {
+    const row = await page.$(`.commit-row[data-hash="${h}"]`)
+    await row.click({ button: 'right' })
+    await until(() => page.$('.menu button').then(Boolean), 'commit menu')
+  }
+  const clickMenu = async (text) => {
+    await until(
+      () =>
+        page.evaluate((t) => {
+          const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().includes(t))
+          if (!b) return false
+          b.click()
+          return true
+        }, text),
+      `menu item "${text}"`
+    )
+  }
+
+  await rightClickHash(commitA)
+  await clickMenu('Select for compare')
+  await until(() => page.$(`.commit-row.compare-base[data-hash="${commitA}"]`).then(Boolean), 'commit A marked as compare base')
+  await until(() => page.$eval('#compareBaseChip', (c, s) => !c.hidden && c.textContent.includes(s), shortA).catch(() => false), 'compare base chip shown')
+
+  // Cancel baseline via right-clicking commit A again
+  await rightClickHash(commitA)
+  await clickMenu(`Clear compare selection (${shortA})`)
+  await until(() => page.$eval('#compareBaseChip', (c) => c.hidden).catch(() => false), 'compare base chip hidden after clear')
+  if (await page.$('.commit-row.compare-base')) throw new Error('compare-base class lingered after clearing')
+
+  // Select A again, then right-click B -> Compare with <shortA>
+  await rightClickHash(commitA)
+  await clickMenu('Select for compare')
+  await until(() => page.$(`.commit-row.compare-base[data-hash="${commitA}"]`).then(Boolean), 'commit A re-selected')
+  await rightClickHash(commitB)
+  await clickMenu(`Compare with ${shortA}`)
+  await until(() => page.$eval('.sheet .sheet-title', (t, a, b) => t.textContent.includes(a) && t.textContent.includes(b), shortA, commitB.slice(0, 7)).catch(() => false), 'compare sheet opened for A <-> B')
+  if (await page.$('.commit-row.compare-base')) throw new Error('compare-base should clear after completing two-step compare')
+
+  // Toggle Merge base (...) and Swap in place (sheet count stays 1, no stacked duplicates)
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.sheet .segmented button')].find((x) => x.textContent.includes('Merge base')); b?.click(); return !!b }), 'click Merge base (...)')
+  await until(() => page.$eval('.sheet .sheet-title', (t) => t.textContent.includes('...')).catch(() => false), 'sheet title switches to ...')
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.sheet .actions-wrap button')].find((x) => x.textContent.trim() === 'Swap'); b?.click(); return !!b }), 'click Swap')
+  await until(() => page.$eval('.sheet .sheet-title', (t, b) => t.textContent.startsWith(b), commitB.slice(0, 7)).catch(() => false), 'swapped in place')
+  if (await page.$('.sheet .sheet-back')) throw new Error('Swap / mode toggle stacked a second sheet instead of updating in place')
+
+  // Maximize and restore compare sheet
+  await page.click('.sheet .sheet-max-btn')
+  await until(() => page.$('.sheet.maximized').then(Boolean), 'compare sheet maximized')
+  await page.click('.sheet .sheet-max-btn')
+  await until(() => page.$('.sheet.maximized').then((x) => !x), 'compare sheet restored')
+  await page.keyboard.press('Escape')
+  await until(() => page.$('.sheet').then((x) => !x), 'compare sheet closed')
+
+  // 2. Direct input modal via Graph top bar "Compare…" button (paste two hashes)
+  await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.history-bar button')].find((x) => x.textContent.trim() === 'Compare…'); b?.click(); return !!b }), 'open Compare… dialog')
+  await until(() => page.$('.overlay .dialog').then(Boolean), 'compare dialog opened')
+  await page.$$eval('.overlay .dialog input[type=text]', (ins, a, b) => {
+    ins[0].value = a
+    ins[0].dispatchEvent(new Event('input', { bubbles: true }))
+    ins[1].value = b
+    ins[1].dispatchEvent(new Event('input', { bubbles: true }))
+  }, commitA, commitB)
+  await page.evaluate(() => document.querySelector('.overlay .dialog button[type=submit]').click())
+  await until(() => page.$eval('.sheet .sheet-title', (t, a, b) => t.textContent.includes(a) && t.textContent.includes(b), shortA, commitB.slice(0, 7)).catch(() => false), 'compare sheet opened from dialog')
+  await page.keyboard.press('Escape')
+  await until(() => page.$('.sheet').then((x) => !x), 'dialog compare sheet closed')
+
+  // 3. Command palette entry + range paste (a...b)
+  await page.keyboard.down('Control')
+  await page.keyboard.press('Period')
+  await page.keyboard.up('Control')
+  await until(() => page.$('.palette .pal-input').then(Boolean), 'command palette')
+  await page.type('.palette .pal-input', 'Compare commits')
+  await until(() => page.$eval('.palette .pal-item.on', (el) => el.textContent.includes('Compare commits / refs')).catch(() => false), 'Compare commits / refs command matched')
+  await page.keyboard.press('Enter')
+  await until(() => page.$('.overlay .dialog').then(Boolean), 'compare dialog opened from command palette')
+  await page.$eval('.overlay .dialog input[type=text]', (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, `${commitA.slice(0, 7)}...${commitB.slice(0, 7)}`)
+  await page.evaluate(() => document.querySelector('.overlay .dialog button[type=submit]').click())
+  await until(() => page.$eval('.sheet .sheet-title', (t, exp) => t.textContent === exp, `${shortA} ... ${commitB.slice(0, 7)}`).catch(() => false), 'compare sheet opened in ... mode from pasted range')
+  await page.keyboard.press('Escape')
+  await until(() => page.$('.sheet').then((x) => !x), 'range compare sheet closed')
+})
+
 await step('stages and commits a new file from the Commit tab', async () => {
   write('new.txt', 'hello\n')
   await refresh()

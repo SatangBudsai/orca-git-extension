@@ -141,6 +141,7 @@ const ICONS = {
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   sparkle: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>',
   expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>',
+  shrink: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
   detach: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M2 9h20"/><path d="M10 14h6v4"/><path d="m16 14-6 6"/>',
   edit: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>'
 }
@@ -426,6 +427,7 @@ const state = {
   tab: IN_TAB ? 'history' : store.get('tab', 'changes'),
   busy: 0,
   history: { all: store.get('historyAllV2', true), search: '', commits: [], done: false },
+  compareBase: null,
   configScope: store.get('configScope', 'global'),
   commitDraft: '',
   amend: false,
@@ -1333,6 +1335,7 @@ function setRepo(p, followPreview = false) {
     repoGeneration++
     state.amend = false // it was about the last commit of the project left
     state.changesSel = null
+    state.compareBase = null
     reviewsLoading = null
     state.rvPartial = null
     mergedLoading = null // let the new repository load immediately and ignore the old page
@@ -3241,6 +3244,37 @@ async function openDock(c) {
     if (H.open === c.hash && top.el.isConnected) clear(body).append(h('div', { class: 'dim', style: { padding: '12px' } }, e.message))
   }
 }
+let sheetMaximized = !!store.get('sheetMax', false)
+function syncMaximizedSheets() {
+  for (const s of state.sheets) {
+    if (!s.canMax || !s.el) continue
+    s.el.classList.toggle('maximized', sheetMaximized)
+    const btn = s.el.querySelector('.sheet-max-btn')
+    if (btn) {
+      const label = sheetMaximized ? t('Restore size') : t('Maximize')
+      btn.title = label
+      btn.setAttribute('aria-label', label)
+      clear(btn).append(icon(sheetMaximized ? 'shrink' : 'expand'))
+    }
+  }
+}
+function sheetMaxBtn() {
+  if (DETACHED) return null
+  const label = sheetMaximized ? t('Restore size') : t('Maximize')
+  return iconBtn(sheetMaximized ? 'shrink' : 'expand', label, () => {
+    sheetMaximized = !sheetMaximized
+    store.set('sheetMax', sheetMaximized)
+    syncMaximizedSheets()
+  }, { class: 'icon-btn sheet-max-btn' })
+}
+function makeWideSheet(sheet) {
+  sheet.el.classList.add('wide-sheet')
+  if (!DETACHED) {
+    sheet.canMax = true
+    sheet.el.classList.toggle('maximized', sheetMaximized)
+  }
+  placeSheet(sheet.el)
+}
 /**
  * A sheet sits beside the scrolling area, not inside it, so it stays whole while the graph scrolls
  * behind it. It starts right under the tabs; its left edge drags to resize (remembered).
@@ -4868,6 +4902,8 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
     if (sheet.inPane) pane._empty?.(!!inChanges)
     else closeSheet()
   })
+  const maxBtn = !pane ? sheetMaxBtn() : null
+  if (maxBtn) actions = [...actions, maxBtn]
   if (detach) actions = [...actions, detach]
   if (pane) {
     clear(pane).append(
@@ -4878,6 +4914,7 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
   } else {
     openSheet(title, h('div', { class: 'empty' }, t('Loading…')), actions)
     sheet = state.sheets[state.sheets.length - 1]
+    makeWideSheet(sheet)
   }
   if (inChanges) sheet.changesDiff = spec
   const keep = {}
@@ -6314,10 +6351,13 @@ async function viewHistory() {
     renderView()
   }
   const headBtn = h('button', { class: 'btn sm', title: t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), 'HEAD')
+  const cmpBtn = h('button', { class: 'btn sm', title: t('Compare commits / refs…'), onClick: () => compareRefsDialog() }, icon('compare', 12), t('Compare…'))
+  const cmpChip = h('span', { class: 'compare-base-chip', id: 'compareBaseChip', hidden: true })
+  fillCompareBaseChip(cmpChip)
   const dense = IN_TAB && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
-  root.append(h('div', { class: 'history-bar' }, searchWrap, seg, headBtn, dense))
+  root.append(h('div', { class: 'history-bar' }, searchWrap, seg, headBtn, cmpBtn, cmpChip, dense))
   if (IN_TAB) root.append(h('div', { class: 'date-float-wrap' }, h('div', { class: 'date-float', id: 'dateFloat' })))
 
   if (!H.commits.length) {
@@ -6364,6 +6404,7 @@ async function viewHistory() {
       rowCache.set(c.hash, { sig, el: row })
     }
     row.classList.toggle('selected', H.open === c.hash) // toggleInline changes it in place
+    row.classList.toggle('compare-base', state.compareBase?.hash === c.hash)
     frag.append(row)
     if (H.open === c.hash && !dockMode()) frag.append(inlineDetail(c))
   })
@@ -6389,7 +6430,7 @@ async function viewHistory() {
   function buildRow(c, i) {
     const row = h(
         'div',
-        { class: `commit-row ${H.open === c.hash ? 'selected' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
+        { class: `commit-row ${H.open === c.hash ? 'selected' : ''} ${state.compareBase?.hash === c.hash ? 'compare-base' : ''}`, 'data-hash': c.hash, 'data-time': c.time, _aim: (pressed) => allowAhead(pressed) && commitDetails(c.hash).catch(() => {}), onClick: () => (dockMode() ? openDock(c) : toggleInline(c, row)), onContextmenu: (e) => commitContextMenu(e, c) },
         h('div', { class: 'col-graph' }, rows && graphSvg(rows[i], width, c.parents.length > 1, c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))),
         IN_TAB
           ? [
@@ -6611,6 +6652,9 @@ function commitMenu(anchor, c, clicked) {
   const remote = branches.filter((b) => !state.localNames?.has(b) && b.includes('/')).map((b) => listedName(b, 'remote'))
   const tags = refs.filter((r) => r.startsWith('tag: ')).map((r) => listedName(r.slice(5), 'tag'))
   const staged = state.status?.files?.some((f) => f.staged)
+  const cmpBase = state.compareBase
+  const cmpBaseShort = cmpBase?.hash.slice(0, 7)
+  const isCmpBase = cmpBase?.hash === c.hash
   const date = c.time ? new Date(c.time * 1000).toISOString() : ''
   // Everyday actions on top; everything else in one "More" submenu, so the menu reads at a glance.
   const branchItems = [
@@ -6674,6 +6718,9 @@ function commitMenu(anchor, c, clicked) {
     branchItems.length === 1 ? branchItems[0] : branchItems.length && { label: t('Branches and tags here'), icon: 'branch', items: branchItems },
     '-',
     { label: t('Pipeline'), icon: 'refresh', onClick: () => openPipelines({ sha: c.hash }) },
+    cmpBase && !isCmpBase && { label: t('Compare with {ref}', { ref: cmpBaseShort }), icon: 'compare', onClick: () => { const from = cmpBase.hash; setCompareBase(null); compareSheet(from, c.hash) } },
+    !isCmpBase && { label: t('Select for compare'), icon: 'compare', onClick: () => { setCompareBase(c); toast(t('Selected {hash} for compare. Right-click another commit to compare.', { hash: short })) } },
+    cmpBase && { label: t('Clear compare selection ({hash})', { hash: cmpBaseShort }), icon: 'x', onClick: () => { setCompareBase(null); toast(t('Compare selection cleared')) } },
     { label: t('Compare with HEAD'), icon: 'compare', onClick: () => compareSheet(c.hash, 'HEAD') },
     isMerge && { label: t('Compare with first parent'), icon: 'compare', onClick: () => compareSheet(c.parents[0], c.hash) },
     {
@@ -8134,35 +8181,185 @@ function blameSheet(file, rev) {
   return fileExplorer(file, 'blame', rev)
 }
 
-function compareSheet(a, b) {
-  const short = (x) => (/^[0-9a-f]{40}$/.test(x) ? x.slice(0, 7) : x)
-  return sheetWith(`${short(a)} ↔ ${short(b)}`, async () => {
-    const r = await call('compare', { a, b })
-    const [A, B] = [r.a || a, r.b || b]
-    const wrap = h('div')
-    wrap.append(
-      h(
+function setCompareBase(c) {
+  state.compareBase = c ? { hash: c.hash, subject: (c.subject || c.message || '').split('\n')[0] } : null
+  syncCompareBaseUi()
+}
+function fillCompareBaseChip(chip) {
+  if (!chip) return
+  const base = state.compareBase
+  if (!base) {
+    chip.hidden = true
+    clear(chip)
+    return
+  }
+  const short = base.hash.slice(0, 7)
+  chip.hidden = false
+  clear(chip).append(
+    h('button', { type: 'button', class: 'cmp-base-pick', title: base.subject ? `${short} · ${base.subject}` : short, onClick: () => compareRefsDialog({ a: base.hash }) }, icon('compare', 11), h('span', null, t('Base: {hash}', { hash: short }))),
+    h('button', { type: 'button', class: 'cmp-base-clear', title: t('Clear compare selection'), 'aria-label': t('Clear compare selection'), onClick: () => { setCompareBase(null); toast(t('Compare selection cleared')) } }, icon('x', 10))
+  )
+}
+function syncCompareBaseUi() {
+  const base = state.compareBase
+  for (const r of document.querySelectorAll('#main .commit-row[data-hash]'))
+    r.classList.toggle('compare-base', !!base && r.dataset.hash === base.hash)
+  fillCompareBaseChip(document.getElementById('compareBaseChip'))
+}
+
+async function compareRefsDialog({ a, b, dots = '..', onOpen } = {}) {
+  const mkSugs = () => [{ value: 'HEAD', detail: t('Current commit') }]
+  const baseSugs = mkSugs()
+  const targetSugs = mkSugs()
+  let filled = false
+  const fill = (refs) => {
+    if (!refs || filled) return
+    filled = true
+    const cur = state.status?.branch
+    const extra = []
+    for (const br of refs.local || []) extra.push({ value: br.name, detail: br.current || br.branch === cur ? t('Current branch') : t('Branch') })
+    for (const br of refs.remote || []) extra.push({ value: br.name, detail: t('Remote branch') })
+    for (const x of refs.tags || []) extra.push({ value: x.name, detail: t('Tag') })
+    for (const c of (state.history.commits || []).slice(0, 30)) extra.push({ value: c.hash.slice(0, 7), detail: c.subject })
+    baseSugs.push(...extra)
+    targetSugs.push(...extra)
+    baseSugs.refresh?.()
+    targetSugs.refresh?.()
+  }
+  if (refsReady) fill(state.refs)
+  else {
+    Promise.resolve(refsForView()).then(fill, () => {})
+    call('refs').then(fill, () => {})
+  }
+  const initA = a ?? state.compareBase?.hash ?? ''
+  const initB = b ?? 'HEAD'
+  const r = await dialog({
+    title: t('Compare commits / refs'),
+    message: t('Enter any commit hash, branch, tag, or revision expression (such as HEAD~1).'),
+    fields: [
+      { key: 'a', label: t('Base (from)'), value: initA, placeholder: t('Commit hash, branch, or tag'), suggestions: baseSugs, combo: { empty: t('No match'), limit: 200 } },
+      { key: 'b', label: t('Target (to)'), value: initB, placeholder: 'HEAD', suggestions: targetSugs, combo: { empty: t('No match'), limit: 200 } },
+      {
+        key: 'dots',
+        label: t('Comparison mode'),
+        type: 'select',
+        value: dots === '...' ? '...' : '..',
+        options: [
+          ['..', t('Direct (..) — full diff between both revisions')],
+          ['...', t('Merge base (...) — changes in target since common ancestor')]
+        ]
+      }
+    ],
+    ok: t('Compare revisions')
+  })
+  if (!r) return
+  let left = r.a.trim()
+  let right = r.b.trim()
+  let mode = r.dots === '...' ? '...' : '..'
+  const range = left.match(/^(.+?)(\.\.\.|\.\.)(.+)$/)
+  if (range && (!right || right === initB)) {
+    left = range[1].trim()
+    mode = range[2]
+    right = range[3].trim()
+  }
+  if (!left || !right) return toast(t('Enter both revisions to compare'), 'error')
+  if (onOpen) return onOpen(left, right, mode)
+  return compareSheet(left, right, mode)
+}
+
+function compareSheet(a, b, dots = '..') {
+  const short = (x) => (/^[0-9a-f]{40,64}$/i.test(x) ? x.slice(0, 7) : x)
+  const titleOf = (x, y, d) => `${short(x)} ${d === '...' ? '...' : '↔'} ${short(y)}`
+  let curA = a
+  let curB = b
+  let curDots = dots === '...' ? '...' : '..'
+  let loadSeq = 0
+  const maxBtn = sheetMaxBtn()
+  openSheet(titleOf(curA, curB, curDots), h('div', { class: 'empty' }, t('Loading…')), maxBtn ? [maxBtn] : [])
+  const sheet = state.sheets[state.sheets.length - 1]
+  makeWideSheet(sheet)
+  async function load(nextA, nextB, nextDots) {
+    const seq = ++loadSeq
+    curA = nextA
+    curB = nextB
+    curDots = nextDots === '...' ? '...' : '..'
+    const title = titleOf(curA, curB, curDots)
+    const titleEl = sheet.el.querySelector('.sheet-title')
+    if (titleEl) titleEl.textContent = titleEl.title = title
+    const bodyEl = sheet.el.querySelector('.sheet-body')
+    clear(bodyEl).append(h('div', { class: 'empty' }, t('Loading…')))
+    try {
+      const r = await call('compare', { a: curA, b: curB, dots: curDots })
+      if (seq !== loadSeq || !sheet.el.isConnected) return
+      const [A, B] = [r.a || curA, r.b || curB]
+      const diffFrom = curDots === '...' ? r.base : A
+      const modeSeg = h(
         'div',
-        { class: 'detail' },
-        h('div', null, h('strong', null, short(b)), r.ahead === 1 ? t(' is {ahead} commit ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }) : t(' is {ahead} commits ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }), h('strong', null, short(a))),
-        h('div', { class: 'actions-wrap' }, h('button', { class: 'btn sm', onClick: () => compareSheet(b, a) }, icon('compare', 12), t('Swap')))
-      ),
-      h('div', { class: 'section-head' }, t('Files'), h('span', { class: 'count' }, r.files.length))
-    )
-    for (const f of r.files)
+        { class: 'segmented', role: 'group', 'aria-label': t('Comparison mode') },
+        h('button', { class: curDots === '..' ? 'on' : '', title: t('Direct diff between {a} and {b} ({a}..{b})', { a: short(curA), b: short(curB) }), onClick: () => curDots !== '..' && load(curA, curB, '..') }, t('Direct (..)')),
+        h('button', { class: curDots === '...' ? 'on' : '', title: t('Changes in {b} since the common ancestor with {a} ({a}...{b})', { a: short(curA), b: short(curB) }), onClick: () => curDots !== '...' && load(curA, curB, '...') }, t('Merge base (...)'))
+      )
+      const wrap = h('div')
       wrap.append(
         h(
           'div',
-          // both sides by the commit they were when the comparison was built: a detached file keeps showing it
-          { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(basename(f.path), () => call('compareFileDiff', { a: A, b: B, file: f.path }), [], undefined, { old: A, new: B }, { ref: B, spec: r.a && r.b ? { kind: 'compareFile', a: r.a, b: r.b, file: f.path } : undefined }) },
-          h('span', { class: `status-letter s-${f.status}` }, f.status),
-          h('span', { class: 'file-name' }, basename(f.path)),
-          h('span', { class: 'file-dir grow' }, dirname(f.path))
-        )
+          { class: 'detail' },
+          h('div', null, h('strong', null, short(curB)), r.ahead === 1 ? t(' is {ahead} commit ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }) : t(' is {ahead} commits ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }), h('strong', null, short(curA))),
+          curDots === '...' && r.base && h('div', { class: 'dim' }, t('From common ancestor {base} to {target}', { base: short(r.base), target: short(curB) })),
+          h(
+            'div',
+            { class: 'actions-wrap' },
+            modeSeg,
+            h('button', { class: 'btn sm', onClick: () => load(curB, curA, curDots) }, icon('compare', 12), t('Swap')),
+            h('button', { class: 'btn sm', onClick: () => compareRefsDialog({ a: curA, b: curB, dots: curDots, onOpen: (na, nb, nd) => (sheet.el.isConnected ? load(na, nb, nd) : compareSheet(na, nb, nd)) }) }, icon('edit', 12), t('Change…'))
+          )
+        ),
+        !r.noMergeBase && h('div', { class: 'section-head' }, t('Files'), h('span', { class: 'count' }, r.files.length))
       )
-    if (!r.files.length) wrap.append(h('div', { class: 'empty' }, t('No differences')))
-    return wrap
-  })
+      if (r.noMergeBase) {
+        wrap.append(
+          h(
+            'div',
+            { class: 'empty' },
+            h('div', null, t('No common ancestor between these revisions')),
+            h('div', { class: 'dim' }, t('Use Direct (..) to compare their snapshots directly.')),
+            h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', onClick: () => load(curA, curB, '..') }, icon('compare', 12), t('Switch to Direct (..)')))
+          )
+        )
+      } else {
+        const list = h('div')
+        const drawFiles = (q = '') => {
+          const needle = q.trim().toLowerCase()
+          const shown = needle ? r.files.filter((f) => f.path.toLowerCase().includes(needle) || (f.orig && f.orig.toLowerCase().includes(needle))) : r.files
+          clear(list)
+          for (const f of shown)
+            list.append(
+              h(
+                'div',
+                // both sides by the commit they were when the comparison was built: a detached file keeps showing it
+                { class: 'item', title: f.orig ? `${f.orig} → ${f.path}` : f.path, onClick: () => showDiff(basename(f.path), () => call('compareFileDiff', { a: diffFrom, b: B, file: f.path }), [], undefined, { old: diffFrom, new: B }, { ref: B, spec: diffFrom && r.b ? { kind: 'compareFile', a: diffFrom, b: r.b, file: f.path } : undefined }) },
+                h('span', { class: `status-letter s-${f.status}` }, f.status),
+                h('span', { class: 'file-name' }, basename(f.path)),
+                h('span', { class: 'file-dir grow' }, dirname(f.path))
+              )
+            )
+          if (!shown.length) list.append(h('div', { class: 'empty' }, needle ? t('Nothing matches “{query}”', { query: q.trim() }) : t('No differences')))
+        }
+        if (r.files.length > 5) {
+          const filter = h('input', { type: 'text', placeholder: t('Filter {n} files…', { n: r.files.length }), onInput: (e) => drawFiles(e.target.value) })
+          wrap.append(h('div', { class: 'history-bar', style: { paddingTop: '8px' } }, filter))
+        }
+        drawFiles()
+        wrap.append(list)
+      }
+      clear(bodyEl).append(wrap)
+    } catch (e) {
+      if (seq !== loadSeq) return
+      if (state.sheets.includes(sheet)) closeSheet()
+      toast(e.message, 'error')
+    }
+  }
+  return load(curA, curB, curDots)
 }
 
 function treeSheet(rev) {
@@ -13176,6 +13373,8 @@ function commandPalette() {
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
     [t('Merge request…'), 'pr', () => mergeRequestDialog()],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
+    [t('Compare commits / refs…'), 'compare', () => compareRefsDialog()],
+    ...(state.compareBase ? [[t('Clear compare selection ({hash})', { hash: state.compareBase.hash.slice(0, 7) }), 'x', () => { setCompareBase(null); toast(t('Compare selection cleared')) }]] : []),
     [t('Search commits'), 'search', () => (setTab('history'), setTimeout(() => searchBox?.focus(), 50))],
     [t('Undo the last action ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
     [t('Undo history: go back to any earlier point'), 'history', () => setTab('reflog')],

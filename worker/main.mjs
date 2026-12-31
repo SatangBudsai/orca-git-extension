@@ -7001,15 +7001,34 @@ const ops = {
   compare: async (r, a) => {
     // both sides as the commits they are now, first: the list, the counts and the file diffs (a detached
     // one too) are then all of this one comparison, whatever moves meanwhile
-    const [ha, hb] = await Promise.all([req(a.a, 'first revision'), req(a.b, 'second revision')].map((v) => git(r, ['rev-parse', '--verify', `${v}^{commit}`]) /* req: no option; rev-parse --end-of-options is git 2.30+ */.then((o) => o.trim(), () => null)))
-    const x = ha || req(a.a, 'first revision')
-    const y = hb || req(a.b, 'second revision')
-    const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', x, y]))
+    const rawA = req(a.a, 'first revision')
+    const rawB = req(a.b, 'second revision')
+    const dots = a.dots === '...' ? '...' : '..'
+    const [ha, hb] = await Promise.all([rawA, rawB].map((v) => git(r, ['rev-parse', '--verify', `${v}^{commit}`]) /* req: no option; rev-parse --end-of-options is git 2.30+ */.then((o) => o.trim(), () => null)))
+    if (dots === '...') {
+      if (!ha || !hb) throw new GitError(`Not a valid commit or ref: ${!ha ? rawA : rawB}`)
+      const [baseOut, countsOut] = await Promise.all([
+        git(r, ['merge-base', ha, hb], { okCodes: [0, 1] }),
+        git(r, ['rev-list', '--left-right', '--count', `${ha}...${hb}`]).catch(() => '0 0')
+      ])
+      const base = baseOut.trim() || null
+      const counts = countsOut.trim().split(/\s+/)
+      if (!base) return { files: [], behind: +counts[0] || 0, ahead: +counts[1] || 0, a: ha, b: hb, base: null, dots, noMergeBase: true }
+      const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', base, hb, '--']))
+      return { files, behind: +counts[0] || 0, ahead: +counts[1] || 0, a: ha, b: hb, base, dots }
+    }
+    const x = ha || rawA
+    const y = hb || rawB
+    const files = parseNameStatus(await git(r, ['diff', '--name-status', '-M', '-z', x, y, '--']))
     const counts = (await git(r, ['rev-list', '--left-right', '--count', `${x}...${y}`]).catch(() => '0 0')).trim().split(/\s+/)
-    return { files, behind: +counts[0] || 0, ahead: +counts[1] || 0, a: ha, b: hb }
+    return { files, behind: +counts[0] || 0, ahead: +counts[1] || 0, a: ha, b: hb, dots }
   },
-  compareFileDiff: async (r, a) =>
-    trunc(await git(r, ['diff', '--no-color', '-M', req(a.a, 'first revision'), req(a.b, 'second revision'), '--', ...onePath(String(a.file))], { upTo: true })),
+  compareFileDiff: async (r, a) => {
+    const x = req(a.a, 'first revision')
+    const y = req(a.b, 'second revision')
+    const range = a.dots === '...' ? [`${x}...${y}`] : [x, y]
+    return trunc(await git(r, ['diff', '--no-color', '-M', ...range, '--', ...onePath(String(a.file))], { upTo: true }))
+  },
 
   reflog: async (r) => {
     const raw = await git(r, ['reflog', '-n', '300', `--format=%H${SEP}%gd${SEP}%gs${SEP}%ct`], { okCodes: [0, 128] })
