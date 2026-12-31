@@ -3833,6 +3833,8 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 
 /* round 9r, item 16: where "Open in browser" wraps onto its own line it keeps its word, not a bare icon */
 .pd-open.pd-open-words .btn-words { display: inline !important; }
+.pd-open.pd-open-icon .btn-words { display: none !important; }
+@media (max-width: 820px), (pointer: coarse) { .pd-open.pd-open-icon { min-width: 40px; justify-content: center; } }
 
 /* round 9r, item 14: Split chosen, shown as Unified while the pane is narrow: a dotted mark says it comes back */
 .segmented button.later { text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -3844,13 +3846,13 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* round 9r, item 28: in the three-line rows (a phone, or beside an opened pipeline) the rows share their columns, so every
    title starts at one x whatever the width of its state pill */
 @media (max-width: 820px) {
-  .pipe-list:has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
-  .pipe-list:has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
-  .pipe-list > .pipe-row { grid-template-columns: subgrid !important; }
+  .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+  .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
+  .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 }
-.sheet-host.covered .pipe-list:has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
-.sheet-host.covered .pipe-list:has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
-.sheet-host.covered .pipe-list > .pipe-row { grid-template-columns: subgrid !important; }
+.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
+.sheet-host.covered .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 
 /* round 9r, item 25: More as an icon keeps a 40 px wide target on touch */
 @media (max-width: 820px), (pointer: coarse) { .cd-acts.cd-more-icon > .btn:last-child { min-width: 40px; justify-content: center; flex-shrink: 0; } }
@@ -3875,21 +3877,23 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 
 /* Round 9r, item 27: one look per thing. A small button is 24 px / 12 px only in a list row; in a bar, a pane header,
    a box or a dialog it is 30 px / 13 px like the others (40 px high on touch either way). */
-.btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note) *) { font-size: var(--text-md) !important; }
-@media (min-width: 821px) and (pointer: fine) { .btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note) *) { height: 30px !important; } }
+.btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file) *) { font-size: var(--text-md) !important; }
+@media (min-width: 821px) and (pointer: fine) { .btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file) *) { height: 30px !important; } }
 /* one tab count: the tab badge's 11 px / 500 in the panel's own font */
 .tb-count, .mrd-count { font-family: inherit !important; font-size: var(--text-xs) !important; font-weight: 500 !important; }
 #toolbar.tb-stack :is([data-op]) > .tb-count { font-size: var(--text-xs) !important; }
 /* one hint size */
 .hint, .field-hint, .dialog-hint, .rov-sel-hint, .tm-fetch-note, .cb-hint, .field .hint { font-size: var(--text-sm) !important; }
 /* one tag chip: the Graph's 11 px, 18 px high (40 px to tap on touch stays with the row) */
-.rov-tag { font-size: var(--text-xs) !important; height: 18px; padding: 0 6px; }
+.rov-tag, .rov-branch { font-size: var(--text-xs) !important; }
+.rov-tag { height: 18px; padding: 0 6px; }
 /* icons: 12 in text, 14 in a control, 28 in an empty state */
 .mrd-route [data-i] > svg, .ci [data-i] > svg { width: 12px !important; height: 12px !important; }
 /* one segmented switch height on touch: 40 px outside, as the Graph's */
 @media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg { box-sizing: border-box; height: 40px !important; border-width: 0 !important; box-shadow: inset 0 0 0 1px var(--border); } .segmented.set-scope-seg > button { min-height: 40px !important; height: 40px; } }
 /* the Tag dialog's fields look like every other field: the panel's font, 13 px, regular */
 :is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel { font-family: inherit !important; font-size: var(--text-md) !important; font-weight: 400 !important; }
+@media (max-width: 820px), (pointer: coarse) { .overlay :is(:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel) { font-size: 16px !important; } }
 
 </style>
   </head>
@@ -4267,9 +4271,14 @@ function fitParts(root = document) {
   for (const part of icons) part.classList.add('fit-icon')
   // round 9r, item 16: "Open in browser" never stands alone on a line as a bare icon: where it wraps, it says its word
   const opens = [...root.querySelectorAll('.pd-open')]
-  for (const o of opens) { o.classList.remove('pd-open-words'); if (fitPartsRo && !o.__ro && o.parentElement) { fitPartsRo.observe(o.parentElement); o.__ro = true } }
-  const alone = opens.filter((o) => { const f = o.parentElement?.firstElementChild; return o.getClientRects().length && f && f !== o && o.offsetTop > f.offsetTop + 4 })
-  for (const o of alone) o.classList.add('pd-open-words')
+  for (const o of opens) { o.classList.remove('pd-open-words', 'pd-open-icon'); if (fitPartsRo && !o.__ro && o.parentElement) { fitPartsRo.observe(o.parentElement); o.__ro = true } }
+  const isAlone = (o) => { let f = o.previousElementSibling; while (f && !f.getClientRects().length) f = f.previousElementSibling; return o.getClientRects().length && f && o.getBoundingClientRect().top > f.getBoundingClientRect().bottom - 4 }
+  // a job's head keeps its log high: there "Open in browser" first becomes its icon (it keeps its aria-label) to stay on the
+  // line of the other actions, and says its word only if even the icon would stand alone
+  const alone0 = opens.filter(isAlone)
+  for (const o of alone0) if (o.closest('.pipe-jobhead')) o.classList.add('pd-open-icon')
+  const alone = alone0.filter((o) => !o.classList.contains('pd-open-icon') || isAlone(o))
+  for (const o of alone) { o.classList.remove('pd-open-icon'); o.classList.add('pd-open-words') }
   // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
   // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
   // Two files of one name in a list keep enough of their folders to tell them apart (round 9k, item 11).

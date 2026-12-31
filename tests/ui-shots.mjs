@@ -3798,9 +3798,11 @@ try {
       await until(() => page.$('.overlay .dialog'), 'confirm', 6000).catch(() => {})
       const okBtn = await page.evaluateHandle(() => [...document.querySelectorAll('.overlay .dialog button')].reverse().find((b) => b.classList.contains('primary')))
       if (!okBtn.asElement()) { await esc(); return ok(`R9q-20 ${tg}: no confirm asked (something was staged)`) }
+      // watch from before the click: a fast commit can be done before any one look would catch it busy
+      await page.evaluate(() => { window.__r9qBusy = { btn: false, bar: false }; const look = () => { if ([...document.querySelectorAll('.commit-box .btn.primary')].some((b) => b.getAttribute('aria-busy') === 'true')) window.__r9qBusy.btn = true; if (document.querySelector('.loading')) window.__r9qBusy.bar = true }; window.__r9qObs?.disconnect(); window.__r9qObs = new MutationObserver(look); window.__r9qObs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy', 'class'] }) })
       await okBtn.asElement().click()
-      await sleep(60)
-      const busy = await page.evaluate(() => ({ btn: [...document.querySelectorAll('.commit-box .btn.primary')].some((b) => b.getAttribute('aria-busy') === 'true'), bar: !!document.querySelector('.loading') }))
+      await sleep(1500)
+      const busy = await page.evaluate(() => { window.__r9qObs?.disconnect(); return window.__r9qBusy })
       await sleep(3500)
       if (g('rev-parse', 'HEAD') !== head0) { g('reset', '-q', '--soft', head0); g('reset', '-q') }
       busy.btn ? ok(`R9q-20 ${tg}: Commit all is busy from the confirm on${busy.bar ? ', with the loading bar' : ''}`) : say(`R9q-20 ${tg}: after "Commit all" is confirmed nothing shows it is working`)
@@ -3862,6 +3864,8 @@ try {
     if (doing('notice') && STATE && !['bulk', 'loading', 'empty', 'gitfail'].includes(STATE) && !process.env.SIDE) await step('notice', async () => {
       const sig = async (v) => {
         await esc(); await clickTab(v).catch(() => {}); await sleep(2500)
+        // a slow runner draws the notice later: wait up to 8 s more for one to show
+        await until(() => page.evaluate(() => [...document.querySelectorAll('#main .banner, #main .setup-card, #main .pipes-problem, #main .srv-problems, #main .http-notice')].some((e) => e.getClientRects().length)), 'a notice', 8000).catch(() => {})
         return page.evaluate(() => {
           const out = []
           const kids = [...document.querySelectorAll('#main .banner, #main .setup-card, #main .pipes-problem, #main .srv-problems, #main .http-notice')].filter((e) => e.getClientRects().length && !e.parentElement.closest('.banner, .setup-card, .pipes-problem, .srv-problems'))
@@ -4137,7 +4141,7 @@ try {
         const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight }
         const touch = matchMedia('(pointer: coarse)').matches
         const cs = (e) => getComputedStyle(e)
-        const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note'
+        const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file'
         const out = []
         for (const b of document.querySelectorAll('.btn')) {
           if (!vis(b) || b.matches('.icon-btn, .crumb, .linkish') || b.closest('.segmented, .menu, .pal-list, .tabs, #tabs')) continue

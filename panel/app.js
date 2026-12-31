@@ -348,9 +348,14 @@ function fitParts(root = document) {
   for (const part of icons) part.classList.add('fit-icon')
   // round 9r, item 16: "Open in browser" never stands alone on a line as a bare icon: where it wraps, it says its word
   const opens = [...root.querySelectorAll('.pd-open')]
-  for (const o of opens) { o.classList.remove('pd-open-words'); if (fitPartsRo && !o.__ro && o.parentElement) { fitPartsRo.observe(o.parentElement); o.__ro = true } }
-  const alone = opens.filter((o) => { const f = o.parentElement?.firstElementChild; return o.getClientRects().length && f && f !== o && o.offsetTop > f.offsetTop + 4 })
-  for (const o of alone) o.classList.add('pd-open-words')
+  for (const o of opens) { o.classList.remove('pd-open-words', 'pd-open-icon'); if (fitPartsRo && !o.__ro && o.parentElement) { fitPartsRo.observe(o.parentElement); o.__ro = true } }
+  const isAlone = (o) => { let f = o.previousElementSibling; while (f && !f.getClientRects().length) f = f.previousElementSibling; return o.getClientRects().length && f && o.getBoundingClientRect().top > f.getBoundingClientRect().bottom - 4 }
+  // a job's head keeps its log high: there "Open in browser" first becomes its icon (it keeps its aria-label) to stay on the
+  // line of the other actions, and says its word only if even the icon would stand alone
+  const alone0 = opens.filter(isAlone)
+  for (const o of alone0) if (o.closest('.pipe-jobhead')) o.classList.add('pd-open-icon')
+  const alone = alone0.filter((o) => !o.classList.contains('pd-open-icon') || isAlone(o))
+  for (const o of alone) { o.classList.remove('pd-open-icon'); o.classList.add('pd-open-words') }
   // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
   // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
   // Two files of one name in a list keep enough of their folders to tell them apart (round 9k, item 11).

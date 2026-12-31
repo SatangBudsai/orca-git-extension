@@ -70,7 +70,7 @@ export function r9Sizes() {
     // round 9q, item 16: a field inside the one filter field's frame (.rv-search-wrap) is measured by its frame
     if (k === 'input' && e.closest('.rv-search-wrap')) v.h = Math.round(e.closest('.rv-search-wrap').getBoundingClientRect().height)
     // round 9p, item 8: a pane header's or bar's button is 30/13 whatever its class; it is measured as a button
-    if (k === 'btn.sm' && e.closest('.history-bar, .sheet-head, .op-banner, .rov-selbar, .rov-counts') && matchMedia('(pointer: fine)').matches) { ;((out.btn ||= {})[`h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}`] ||= []).push(nm(e)); continue }
+    if (k === 'btn.sm' && (!e.closest('.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file') || (e.closest('.history-bar, .sheet-head, .op-banner, .rov-selbar, .rov-counts') && matchMedia('(pointer: fine)').matches))) { ;((out.btn ||= {})[`h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}`] ||= []).push(nm(e)); continue }
     const key = k === 'row' ? `${e.className.split(' ')[0]} h${v.h} fs${v.fs}` : k === 'badge' || k === 'label' || k === 'check' ? `h${v.h} fs${v.fs} fw${v.fw}` : `h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}${e.closest('.mrd-bar') ? ' mr-bar' : ''}${k === 'merge' && e.classList.contains('primary') ? ' filled' : ''}`
     ;((out[k] ||= {})[key] ||= []).push(nm(e))
   }
