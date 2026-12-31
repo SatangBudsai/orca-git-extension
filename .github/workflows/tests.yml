@@ -110,6 +110,51 @@ jobs:
           echo "matrix={\"include\":[${items%,}]}" >> "$GITHUB_OUTPUT"
           echo "Plan: $spec on$machines"
 
+  # A Windows server reached over SSH (issue #68): the runner's own OpenSSH server on 127.0.0.1, with keys made in the
+  # test, once with each DefaultShell a Windows server can have (cmd, PowerShell 5.1, Git Bash), and the worker doing
+  # open, status, log, diffs, stage, commit, branch, stash and the repository search there (tests/windows-server.mjs).
+  # DefaultShell is set here, on the throwaway runner, never by the test. Part of every run; no secrets.
+  windows-servers:
+    name: windows server over ssh (cmd, powershell, git bash)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run against the runner's sshd, with each DefaultShell
+        working-directory: tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          set +e -uo pipefail
+          failed=""
+          key='HKLM:\SOFTWARE\OpenSSH'
+          for shell in cmd powershell bash; do
+            case "$shell" in
+              cmd) exe='C:\Windows\System32\cmd.exe' ;;
+              powershell) exe='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' ;;
+              bash) exe='C:\Program Files\Git\bin\bash.exe' ;;
+            esac
+            powershell -NoProfile -Command "New-Item -Path '$key' -Force | Out-Null; New-ItemProperty -Path '$key' -Name DefaultShell -Value '$exe' -PropertyType String -Force | Out-Null; (Get-ItemProperty '$key').DefaultShell"
+            echo "::group::$shell"
+            node windows-server.mjs "$shell" --real; code=$?
+            echo "::endgroup::"
+            echo "$shell: exit $code"
+            if [ "$code" -ne 0 ]; then echo "::error title=windows server ($shell) failed::exit code $code"; failed="$failed $shell"; fi
+          done
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+          echo "All passed"
+
   # Git as old SSH servers still have it: Ubuntu 20.04's own git 2.25 (Debian 11 has 2.30, RHEL 8 2.27),
   # with a current Node beside it. The worker runs git there, so the suites that drive git run with it.
   # Part of every run; it needs no browser and takes about two minutes.
@@ -261,6 +306,7 @@ jobs:
               run remote-ops node remote-ops.mjs
               run ssh-shells node ssh-shells.mjs
               run ssh-real node ssh-real.mjs
+              run windows-paths node windows-paths.mjs
               run bitbucket-login node bitbucket-login.mjs
               run merge-queue node merge-queue.mjs
               run statusbar node statusbar.mjs

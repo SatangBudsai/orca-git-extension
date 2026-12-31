@@ -202,6 +202,14 @@ When one cannot be reached, its row says why and what to do, step by step. Comma
 each server. OpenSSH on Windows cannot share one, so there reads go through up to 6 shells kept open on the server
 (closed after 5 idle minutes), instead of a login for each.
 
+**Which servers.** Linux and macOS servers, with `git` installed. Windows servers too, with
+[Git for Windows](https://gitforwindows.org) installed there (Git Control runs its commands with the `sh.exe` that
+comes with it, also when it is not on `PATH`: installed for everyone, for one user, or with scoop) and Windows' own
+PowerShell 5.1; OpenSSH's `DefaultShell` there may be cmd (the default), PowerShell or Git Bash. Paths such as
+`D:\code\project` work as they are. A Windows server costs more per command than a Linux one (PowerShell starts
+for each write, about half a second); reads go through the shells kept open, as above. A server without Git for
+Windows says so, with what to install.
+
 Workspaces on a paired Orca server (a remote server Orca runs on another machine) are listed too, and
 **Follow focused workspace** finds them, when `ssh` has a way to that machine: the SSH host Orca deployed
 the server over, or the address it is paired at. Git hooks on a server run with your login shell's `PATH`,
@@ -361,6 +369,8 @@ node ai-review-local.mjs                          # Review with AI before a merg
 node notify.mjs                                   # notifications: review asked, new MR (setting), pipeline, merged, partial polls
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
 node ssh-shells.mjs                               # reads through shells kept open on the server (Windows)
+node windows-paths.mjs                            # Windows servers: D:/ paths, which shell answers, the command line there
+node windows-server.mjs <cmd|powershell|bash>     # Windows only: a Windows server with that DefaultShell, through a stand-in ssh
 node --test wsl-focus.test.mjs                    # WSL focus, host isolation and folder discovery
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
 node screenshots.mjs <plugin folder> <out folder> # the screenshots above, on a made-up project

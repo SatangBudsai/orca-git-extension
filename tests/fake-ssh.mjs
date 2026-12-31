@@ -3,7 +3,8 @@
 //   ssh [options] <dest> <command> runs <command> with a POSIX shell, as if logged in on <dest>
 // It logs each destination to FAKE_SSH_LOG, uses FAKE_SSH_HOME as the server's home (its .gitconfig, when
 // it has one, replaces the desktop's GIT_CONFIG_GLOBAL for the command), and refuses
-// "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git).
+// "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git); on Windows
+// FAKE_SSH_SHELL=cmd or powershell makes it a Windows server with that DefaultShell.
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -133,6 +134,12 @@ if (command === 'sh') {
   child.stdin.on('error', () => {})
   // what is still on its way out goes first
   child.on('close', (code) => process.stderr.write('', () => process.stdout.write('', () => process.exit(code ?? 1))))
+} else if (process.env.FAKE_SSH_SHELL === 'cmd' || process.env.FAKE_SSH_SHELL === 'powershell') {
+  // FAKE_SSH_SHELL: a Windows server whose OpenSSH DefaultShell is cmd or PowerShell 5.1, started as Windows OpenSSH
+  // starts it (`cmd /c <command>`, `powershell -c <command>`); what it prints is not rewritten (git there prints C:/…)
+  const [bin, args] = process.env.FAKE_SSH_SHELL === 'cmd' ? ['cmd.exe', ['/d', '/c', command]] : ['powershell.exe', ['-NoLogo', '-NoProfile', '-c', command]]
+  const r = spawnSync(bin, args, { stdio: 'inherit', env, windowsHide: true, windowsVerbatimArguments: bin === 'cmd.exe' })
+  process.exit(r.status ?? 1)
 } else {
   if (process.platform !== 'win32') {
     const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
