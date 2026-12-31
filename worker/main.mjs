@@ -2872,7 +2872,8 @@ function gitCredential(where, cwd) {
       },
       // round 9o: Git that did not answer in time (or could not be started) is not "no login"; Git that answered
       // without one ("terminal prompts disabled", "could not read Username") is
-      (e) => { const m = String(e?.message || e); return /timed out after|killed|SIGTERM|spawn|EAGAIN|EBUSY|EMFILE/i.test(m) ? { unread: (m.match(/[^\n]*timed out after[^\n]*/) || [m.split('\n')[0]])[0].trim().slice(0, 200) } : null }
+      // round 9o: only Git's own answer "there is no login" is no login; any other failure is a read that failed
+      (e) => { const m = String(e?.message || e); return /terminal prompts disabled|could not read (?:Username|Password)|No such device or address|credential\.interactive|interactiv(?:e|ity)[^\n]*disabled|unable to get (?:password|username)|cannot prompt/i.test(m) && !/timed out after|killed|SIGTERM/i.test(m) ? null : { unread: (m.match(/[^\n]*timed out after[^\n]*/) || [m.split('\n').map((l) => l.trim()).filter(Boolean).slice(-1)[0] || m])[0].trim().slice(0, 200) } }
     )
   // round 9o: a read that failed is tried once more; failing twice it is an error, never "not signed in", and is not kept
   const fillTwice = (dir) => fill(dir).then((c) => (c?.unread ? new Promise((r) => setTimeout(r, 1000)).then(() => fill(dir)) : c))
