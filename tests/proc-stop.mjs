@@ -107,7 +107,7 @@ try {
     const ms4 = Date.now() - t0
     const p4 = await pidOf(pf4)
     pids.push(p4)
-    ok(ms4 < 3000 && r4.killedFor === 'slow was cancelled', `collect: a cancel answers soon (${ms4} ms)`, JSON.stringify(r4.killedFor))
+    ok(ms4 < 3000 && r4.killedFor === 'slow was canceled', `collect: a cancel answers soon (${ms4} ms)`, JSON.stringify(r4.killedFor))
     ok(await until(() => !alive(p4), 2000), `collect: after a cancel the program it started (pid ${p4}) is gone`)
 
     // a git that writes is stopped with kill() only (tree: false): on Windows it goes on, and its output

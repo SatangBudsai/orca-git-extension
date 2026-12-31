@@ -128,7 +128,7 @@ export function collect(bin, argv, { cwd, env, input, timeout = 30_000, signal, 
       setTimeout(finish, STOP_GRACE) // a pipe held open by something that outlived it does not keep us waiting
     }
     const timer = setTimeout(() => stop(say('{command} timed out after {n} s', { command: what, n: Math.round(timeout / 1000) })), timeout)
-    const onAbort = () => stop(say('{command} was cancelled', { command: what }))
+    const onAbort = () => stop(say('{command} was canceled', { command: what }))
     signal?.addEventListener('abort', onAbort)
     child.stdout.on('data', (d) => {
       if (settled) return // answered already: what still comes is read and dropped
@@ -801,7 +801,7 @@ function inShell(dest, cmd, { timeout = 30_000, signal, maxBytes = Infinity, wha
     }, timeout)
     // quiet for a while and no answer now: a line that died without a word. Read again in a new shell
     const silence = quiet && setTimeout(() => (dropShells(dest), finish({ code: 255, err: 'no answer' }, false)), ANSWER_IN)
-    const onAbort = () => stop(say('{command} was cancelled', { command: what }))
+    const onAbort = () => stop(say('{command} was canceled', { command: what }))
     const done = () => {
       if (out.end === null || err.end === null) return
       if (out.size() > maxBytes) tooLarge(true)

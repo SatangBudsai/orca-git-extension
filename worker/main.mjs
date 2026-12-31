@@ -6662,7 +6662,7 @@ const ops = {
     if (a.stash) {
       const dirty = (await git(r, ['status', '--porcelain'])).trim()
       if (dirty) {
-        await git(r, ['stash', 'push', '--include-untracked', '-m', `Auto stash before switching to ${ref}`])
+        await git(r, ['stash', 'push', '--include-untracked', '-m', tr('Auto stash before switching to {ref}', { ref })])
         stashSha = (await git(r, ['rev-parse', '--verify', '-q', 'refs/stash'], { okCodes: [0, 1] })).trim() || null
         stashed = true
       }
@@ -7872,7 +7872,7 @@ ${tr('Click to open Git Control')}`
     orca.panels.post?.('ui.show', { overview: true })
     const { focused } = await resolveFocused().catch(() => ({}))
     if (focused || lastRepo) await openTabRetry(focused || lastRepo)
-    return tr('Opened Repos overview')
+    return tr('Opened Repo Overview')
   })
   // open a repository file as an Orca editor tab (in its worktree)
   orca.panels.handle('file.open', async ({ repo, file } = {}) => {

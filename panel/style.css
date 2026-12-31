@@ -2399,7 +2399,7 @@ body:has(.op-banner) .cf-hub > .cf-route, body:has(.op-banner) .cf-hub > .cf-lea
 .pc-time { white-space: nowrap; }
 /* Settings: one-line labels (full text in the tooltip), the Git key as a small hint under the field */
 .idp-now:empty { display: none; }
-.cfg-field > label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cfg-field > label { display: block; white-space: normal; overflow-wrap: anywhere; } /* round 9p, item 19: a Settings label wraps, never cut */
 .cfg-field .cfg-key { font-size: var(--text-2xs); color: var(--text-subtle); }
 .form > .field.cfg-field::before { content: none; }
 /* Repo Overview: one row of counts that filter the list (zeros hidden; colour only where action is needed) */
@@ -2863,8 +2863,6 @@ body:has(.op-banner .cf-route) .res-top > .cf-route { display: none; }
   #branchLine .mr-pill-wrap { gap: 0; }
   #branchLine .mr-pill-x { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   #branchLine { row-gap: 0 !important; }
-  /* rows are 40 px here, so the density button has nothing to change */
-  .history-bar .density-btn { display: none !important; }
 }
 /* item 3: the tab rows break at the same tab whatever the counts say: 341–679 px after MR / PR; 340 px and less after
    Commit and after Stash; one row from 680 px */
@@ -3320,7 +3318,6 @@ span.pill.on { font-weight: 500; box-shadow: none; }
   .mr-dialog .mr-route > .mr-target-ref input { width: 100% !important; min-width: 0 !important; }
   .mr-dialog .mr-route > :last-child:not(.mr-target-ref) { grid-column: 2; grid-row: 1 / span 2; }
 }
-}
 @media (max-width: 700px) {
   .tm-branch .ellipsis, .tm-at .ellipsis { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
   .tm-row select, .tm-row input:not([type=checkbox]) { font-size: var(--text-sm) !important; }
@@ -3630,7 +3627,7 @@ input[type='radio']:checked::before { transform: scale(1); }
 /* the segmented control keeps its size when details open (and in every view) */
 @media (pointer: fine) {
   .segmented { height: 28px !important; min-height: 0 !important; box-sizing: border-box; align-items: stretch; }
-  .segmented > button { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0 !important; display: inline-flex; align-items: center; }
+  .segmented > button { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0 !important; display: inline-flex; align-items: center;  height: auto !important; } /* round 9p, item 7: a mouse below 820 px kept the phone's 40 px buttons in this 28 px frame */
 }
 /* Explain has its icon wherever it is; the MR bar keeps its buttons' icons */
 .mrd-bar > .btn svg, .mr-detail .mrd-bar > .btn svg { display: inline !important; }
@@ -3686,3 +3683,38 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 .mrd-bar.acts-ricon > .mrd-changes .btn-words { display: none !important; }
 .mrd-bar.acts-ricon > .mrd-changes { min-width: 40px !important; padding: 0 !important; }
 .mrd-bar.acts-ricon > .mrd-changes svg { display: inline !important; }
+/* round 9p, item 1: the conflicted file's name is text (Resolve opens it), selectable */
+.cf-file .cf-name { user-select: text; cursor: text; display: flex; align-items: center; }
+/* round 9p, item 2: on touch the row density stays (compact keeps 40 px targets, comfortable is 48 px); the graph bar
+   shows its button where there is room, the palette always */
+@media (pointer: coarse) and (max-width: 560px) { .history-bar .density-btn { display: none !important; } }
+@media (pointer: coarse) { .history-bar .density-btn { width: 40px; height: 40px; } }
+/* round 9p, item 3: every field shows the Graph search's ring when it has the focus; a field inside a frame (the MR and
+   Pipelines filters) rings the frame */
+input[type='search']:focus, input[type='number']:focus, input[type='password']:focus, input[type='email']:focus, input[type='url']:focus { border-color: var(--focus-color); box-shadow: var(--focus); outline: none; }
+.rv-search-wrap:focus-within, .pp-box:focus-within, :is(.rv-search-wrap, .graph-search-wrap, .combo, .pp-box) :is(input, select, textarea):focus { outline: none; }
+.rv-search-wrap:focus-within, .pp-box:focus-within { border-color: var(--focus-color) !important; box-shadow: var(--focus) !important; }
+:is(.rv-search-wrap, .pp-box) :is(input, select, textarea):focus { box-shadow: none !important; }
+
+/* round 9p, item 16: the source and target branches on their own line, each cut at its end, the arrow always shown */
+.rv-main > .rv-route-line { flex: 1 1 100%; margin-top: 0; display: flex; min-width: 0; overflow: visible; }
+.rv-route-line .rv-route { display: flex; flex-wrap: nowrap; max-width: 100%; min-width: 0; }
+.rv-route-line .rv-route .ref { max-width: none; min-width: 3.5em; flex: 0 1 auto; overflow: hidden; }
+.rv-route-line .rv-route .ref-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-route-line .rv-arrow { flex: none; }
+/* round 9p, item 10: a header too narrow for "CI failed" keeps the word CI beside the mark, never a bare cross */
+.ci .ci-mark { display: none; }
+header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600; }
+/* round 9p, item 8: a badge's icon is 12 px everywhere, the header's CI badge and the running mark included */
+.ci:not(#\9):not(#\9) [data-i] > svg, .pipe-state:not(#\9):not(#\9) [data-i] > svg, .rv-ci:not(#\9) [data-i] > svg { width: 12px !important; height: 12px !important; }
+/* round 9p, item 24: one Open in browser on a pipeline's page: its own, not the list's beside it */
+.pipes-tab:has(.pd-bar) .pipes-open, .pipes-tab:has(.pd-open) .pipes-open { display: none; }
+/* round 9p, item 13: a long branch label never takes the whole row: the subject keeps room for its start */
+.commit-subject > .s { min-width: min(9em, 40%) !important; flex: 1 1 60px; }
+.commit-subject > .ref, .commit-subject > .ref:first-child { flex-shrink: 1 !important; min-width: 34px; overflow: hidden; }
+/* round 9p, item 8: one role, one look. A pane header's or bar's button is 30 px with 13 px words (Commit merge,
+   Abort…, Swap, HEAD, Open in browser); a list row's is 24 px with 12 px. Touch keeps its 40 px targets. */
+@media (pointer: fine) {
+  .history-bar > .btn, .history-bar > * > .btn, .sheet-head .btn, .op-banner .btn, .cf-finish, .cf-abort, .cmp-swap { height: 30px !important; min-height: 30px !important; font-size: 13px !important; }
+  .review-row .btn, .item .btn, .pipe-row .btn, .rov-row .btn { height: 24px !important; min-height: 24px !important; font-size: 12px !important; }
+}

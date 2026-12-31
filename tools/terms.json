@@ -8,9 +8,13 @@
         "avoid": [
           "confirmación",
           "confirmar cambios",
-          "comitear"
+          "comitear",
+          "confirmar"
         ],
-        "source": "GitLab es, Git book es (commit)"
+        "source": "GitLab es, Git book es (commit)",
+        "except": [
+          "Confirm"
+        ]
       },
       {
         "en": "branch",
@@ -194,7 +198,8 @@
       "{name}: {state} ({n} jobs)",
       "{name}: {state} ({n} job)",
       "Pipelines · {branch}",
-      "Pipeline {name}"
+      "Pipeline {name}",
+      "Commit {hash}"
     ]
   },
   "ja": {
@@ -587,6 +592,22 @@
         "use": "นำไปใช้",
         "avoid": [],
         "source": "The Stash button and the text about it say the same"
+      },
+      {
+        "en": "discard",
+        "use": "ละทิ้ง",
+        "avoid": [
+          "Discard"
+        ],
+        "source": "Round 9p: one Thai word for Discard"
+      },
+      {
+        "en": "unstage",
+        "use": "ยกเลิก Stage",
+        "avoid": [
+          "Unstage"
+        ],
+        "source": "Round 9p: one Thai form for Unstage"
       }
     ],
     "english_ok": [

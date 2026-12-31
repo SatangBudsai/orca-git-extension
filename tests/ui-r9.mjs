@@ -67,6 +67,8 @@ export function r9Sizes() {
   for (const [k, sel] of Object.entries(kinds)) for (const e of document.querySelectorAll(sel)) {
     if (!vis(e) || e.closest('#__probe')) continue
     const v = m(e)
+    // round 9p, item 8: a pane header's or bar's button is 30/13 whatever its class; it is measured as a button
+    if (k === 'btn.sm' && e.closest('.history-bar, .sheet-head, .op-banner') && matchMedia('(pointer: fine)').matches) { ;((out.btn ||= {})[`h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}`] ||= []).push(nm(e)); continue }
     const key = k === 'row' ? `${e.className.split(' ')[0]} h${v.h} fs${v.fs}` : k === 'badge' || k === 'label' || k === 'check' ? `h${v.h} fs${v.fs} fw${v.fw}` : `h${v.h} fs${v.fs} fw${v.fw} p${v.pl} r${v.rad}${e.closest('.mrd-bar') ? ' mr-bar' : ''}${k === 'merge' && e.classList.contains('primary') ? ' filled' : ''}`
     ;((out[k] ||= {})[key] ||= []).push(nm(e))
   }

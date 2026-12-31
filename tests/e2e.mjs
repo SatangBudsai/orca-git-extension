@@ -1617,9 +1617,11 @@ await step('conflicts page: one file incoming, one by AI, the rest "accept all c
   await until(() => !g('diff', '--name-only', '--diff-filter=U').includes('m2.txt'), 'm2 resolved by AI', 20000)
   const m2 = readFileSync(path.join(repo, 'm2.txt'), 'utf8')
   if (!m2.includes('A2') || !m2.includes('B2') || m2.includes('<<<<<<<')) throw new Error('m2: ' + m2)
-  // the rest: accept all current
-  await until(() => page.evaluate(() => !!document.querySelector('.cf-all') && !document.querySelector('.cf-file[data-path="m2.txt"]:not(.cf-ok)')), 'page reopened without m2')
-  await clickText('.cf-all .btn', 'Accept all current')
+  // the last one (round 9p, item 1): no whole-merge row for one file; its place holds a line of the same height, so the
+  // list does not jump, and the file's own Current takes it
+  await until(() => page.evaluate(() => !!document.querySelector('.cf-all-last') && !document.querySelector('.cf-file[data-path="m2.txt"]:not(.cf-ok)')), 'page reopened without m2, the whole row a placeholder')
+  if (await page.evaluate(() => [...document.querySelectorAll('.cf-all:not(.cf-all-last) .btn')].some((b) => b.getClientRects().length))) throw new Error('one file left, and the whole-merge row still offers its commands')
+  await page.evaluate(() => [...document.querySelector('.cf-file[data-path="m3.txt"]').querySelectorAll('.btn')].find((b) => b.textContent.trim() === 'Current').click())
   await until(() => !g('diff', '--name-only', '--diff-filter=U'), 'no conflicts left')
   if (!readFileSync(path.join(repo, 'm3.txt'), 'utf8').includes('B3')) throw new Error('m3 did not keep current')
   await until(() => exists('.cf-ready'), 'ready to commit')

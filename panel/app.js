@@ -1242,13 +1242,54 @@ function gitNextStep(msg) {
     h('div', null, next),
     h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, h('summary', null, t("Git's message")), h('pre', null, raw)))
 }
+/** Round 9p, item 5: the one way to sign in to a host, the same box in the MR tab, Pipelines and wherever a login is
+ *  missing or refused: it names only that host's tool (glab for GitLab, gh for GitHub, an API token for Bitbucket). */
+function signInCard(p, { onCheck, onHttp } = {}) {
+  const step = (name) => () =>
+    request('reviews.setup', { host: p.host, step: name }, 30000).then(
+      (r) => toast(r.ran ? t('Running in a new terminal: {command}\nFollow it there, then press Refresh.', { command: r.command }) : t('Run this in a terminal, then press Refresh:\n{command}', { command: r.command }), 'ok', 10000),
+      (e) => toast(e.message, 'error')
+    )
+  return (
+      h(
+        'div',
+        { class: 'card setup-card' },
+        h('div', { class: 'row' }, icon('globe', 14), h('strong', { class: 'grow' }, t('Connect {host}', { host: p.host })), h('a', { href: `https://${p.host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${p.host}/`)) }, t('Open {host}', { host: p.host }))),
+        p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
+        p.http && onHttp && httpNotice(p.http, onHttp),
+        h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host })) : p.provider === 'github' ? t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli })),
+        h(
+          'div',
+          { class: 'actions-wrap' },
+          p.provider === 'bitbucket' && h('button', { class: 'btn', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
+          p.provider === 'bitbucket' && !p.problem && h('button', { class: 'btn', onClick: step('bb-login') }, icon('user', 12), t('Save it in Git')),
+          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn primary', onClick: async () => (await confirmBox(t('Replace the saved login for {host}?', { host: p.host }), t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }), t('Replace'))) && step('bb-relogin')() }, icon('user', 12), t('Replace the saved login')),
+          p.provider !== 'bitbucket' && !p.installed && p.canInstall && h('button', { class: 'btn', onClick: step(`${p.cli}-install`) }, icon('download', 12), t('1. Install {cli}', { cli: p.cli })),
+          p.provider !== 'bitbucket' && h('button', { class: 'btn', disabled: !p.installed, onClick: step(`${p.cli}-login`) }, icon('user', 12), p.installed ? t('Sign in') : t('2. Sign in')),
+          onCheck && h('button', { class: 'btn', onClick: onCheck }, icon('refresh', 12), t('Check again'))
+        )
+      )
+  )
+}
 /** For a refused login (HTTP 401): the web page of that server, and how to replace the saved login (nothing is stored here). */
 function loginHelp(msg) {
   const host = (String(msg).match(/^(\S+) refused the saved Git login/) || [])[1]
   if (!host) return null
-  return h('span', { class: 'login-help' },
-    h('a', { href: `https://${host}/`, class: 'linkish', onClick: (e) => (e.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })),
-    h('span', { class: 'dim' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')))
+  return signInCard(providerOf(host)) // round 9p, item 5: the one box
+}
+/** What the panel knows of a host's sign-in (from the last MR list), else what its name suggests. */
+// Round 9p, item 12: GitHub and Bitbucket call them pull requests; a text that names them without one host says
+// pull requests when no GitLab host is in the list
+function prOnly(d = state.reviews) {
+  const kinds = (d?.providers || []).map((p) => p.provider)
+  if (!kinds.length && d?.repoHost) kinds.push(providerOf(d.repoHost).provider)
+  return kinds.length > 0 && !kinds.includes('gitlab')
+}
+function providerOf(host) {
+  const known = (state.reviews?.providers || []).find((p) => p.host === host)
+  if (known) return { ...known, signedIn: false }
+  const provider = /bitbucket/i.test(host) ? 'bitbucket' : /github/i.test(host) ? 'github' : 'gitlab'
+  return { host, provider, cli: provider === 'github' ? 'gh' : provider === 'gitlab' ? 'glab' : '', installed: true, canInstall: false, signedIn: false }
 }
 // Round 9h, item 4: every failing server once: its line and its own "Open …" link, the repository's own server first;
 // then how to sign in again (once, when a login was refused) and one Try again
@@ -1265,12 +1306,12 @@ function serverProblems(errors, ownHost, retry) {
     }
     return e
   }
-  const list = [...new Set((errors || []).map((e) => runtimeWords(signedOut(String(e)))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
+  const list = [...new Set((errors || []).map((e) => runtimeWords(wt(signedOut(String(e))))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
   // round 9o: Pipelines' "not signed in" is the MR tab's, in the same words and with the same way in
   const outOf = (e) => /refused the saved Git login|no saved Git login/.test(e) || (!!hostOfError(e) && e === t('{host} is not signed in, or the login expired', { host: hostOfError(e) }))
   const refused = list.some(outOf)
   return h('div', { class: 'srv-problems' },
-    h('ul', { class: 'srv-list' }, list.map((e) => {
+    h('ul', { class: 'srv-list' }, list.filter((e) => !outOf(e)).map((e) => {
       const host = hostOfError(e)
       return h('li', { class: 'srv-line' },
         h('span', { class: 'srv-what' }, e),
@@ -1278,8 +1319,9 @@ function serverProblems(errors, ownHost, retry) {
         h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', outOf(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
         host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
     })),
-    refused && h('div', { class: 'dim srv-how' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')),
-    retry && h('button', { class: 'btn primary', onClick: retry }, icon('refresh', 14), t('Try again')))
+    // round 9p, item 5: a refused login gets the MR tab's box for that host (its tool only), not a second way
+    refused && [...new Set(list.filter(outOf).map(hostOfError).filter(Boolean))].map((host) => signInCard(providerOf(host), { onCheck: retry })),
+    retry && !list.every(outOf) && h('button', { class: 'btn primary', onClick: retry }, icon('refresh', 14), t('Try again')))
 }
 // Round 9h, item 5: the Pipelines table gives the title the free width; Branch, Stages and Started by take what their
 // widest cell needs (the branch at most 220 px, cut with an ellipsis after that), as GitLab's list does
@@ -2282,13 +2324,16 @@ async function viewRepos() {
     const d = state.reviews
     const again = () => document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary'))
     // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
-    const unread = () => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', t('Merge requests could not be loaded')), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
+    const unread = () => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded'))), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
     if (!d) {
       if (state.rovMrFailed) return unread()
       loadReviews().then(() => state.tab === 'repos' && again(), () => ((state.rovMrFailed = true), state.tab === 'repos' && again()))
       return [h('span', { class: 'rov-count dim' }, h('span', { class: 'spinner sm' }), ' ', t('Merge requests loading'))]
     }
     const open = (d.items || []).filter(isOpenMr)
+    // round 9p, item 4: signed out it says so in the same place, with the way to sign in (the MR tab's box)
+    const out = !(d.items || []).length && (d.providers || []).find((p) => p.signedIn === false && !p.implied)
+    if (out) return [h('span', { class: 'rov-count dim rov-mr-unread rov-mr-out' }, icon('user', 11), ' ', t('Not signed in to {host}', { host: out.host })), h('button', { class: 'linkish rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))]
     if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread()
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
@@ -4341,11 +4386,28 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
     if (!ln) return [h('span', { class: 'n' }), h('span', { class: 'c empty-cell' })]
     return [h('span', { class: 'n' }, side === 'old' ? ln.o : ln.n), h('span', { class: 'c' }, ...(ln.mark || [ln.t]))]
   }
+  const kbFirst = new Set() // round 9p, item 15: the files whose first commentable line holds the tab stop
   const clickable = (el, f, ln, side) => {
     if (!onLine || !ln) return el
     el.classList.add('commentable')
     el.title = t('Click to comment on this line')
-    el.addEventListener('click', () => onLine({ path: f.path, side, line: side === 'old' ? ln.o : ln.n, text: ln.t }))
+    const open = () => onLine({ path: f.path, side, line: side === 'old' ? ln.o : ln.n, text: ln.t })
+    el.addEventListener('click', open)
+    // round 9p, item 15: a line takes a comment by keyboard too: one tab stop per file (the first line), ↑/↓ move
+    // between its lines, Enter or Space opens the comment box
+    el.setAttribute('role', 'button')
+    el.setAttribute('aria-label', t('Comment on line {n}', { n: side === 'old' ? ln.o : ln.n }))
+    el.tabIndex = -1
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); return open() }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const all = [...(el.closest('.dv-file') || document).querySelectorAll('.commentable')]
+      const next = all[all.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)]
+      if (!next) return
+      e.preventDefault(); e.stopPropagation()
+      el.tabIndex = -1; next.tabIndex = 0; next.focus()
+    })
+    if (!kbFirst.has(f.path)) kbFirst.add(f.path), (el.tabIndex = 0)
     return el
   }
   // A huge file (a lockfile, generated code) shows its first lines; the rest on request.
@@ -6692,7 +6754,8 @@ function layoutGraph(commits) {
 // round 9, item 3: a finger needs 40 px rows: on a touch screen or up to 820 px wide the graph rows are 40 px (the sidebar panel always)
 // round 9n, P10-1: 40 px rows belong to touch (the pointer), not to a narrow panel: Orca's side bar with a mouse keeps 28 px
 const TOUCH_MQ = matchMedia('(pointer: coarse)')
-const rowHeight = () => (TOUCH_MQ.matches ? 40 : store.get('density', 'compact') === 'comfortable' ? 34 : 28)
+// round 9p, item 2: touch keeps its 40 px targets when compact; comfortable is higher, so the choice shows
+const rowHeight = () => (store.get('density', 'compact') === 'comfortable' ? (TOUCH_MQ.matches ? 48 : 34) : TOUCH_MQ.matches ? 40 : 28)
 let ROW_H = rowHeight()
 document.documentElement.style.setProperty('--row-h', `${ROW_H}px`)
 TOUCH_MQ.addEventListener?.('change', () => { ROW_H = rowHeight(); document.documentElement.style.setProperty('--row-h', `${ROW_H}px`); rowCache.clear(); renderView({ force: true }) })
@@ -6947,7 +7010,10 @@ function fitMrBar(bar, measured) {
   const kids = () => [...bar.children].filter((c) => c.getClientRects().length)
   const leaves = () => [...bar.querySelectorAll(':scope > .btn, :scope > .mrd-bar-state > .btn')].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect()).sort((a, b) => a.left - b.left)
   const apart = () => leaves().every((r, i, a) => !i || a[i - 1].right <= r.left + 1) && leaves().every((r) => r.right <= bar.getBoundingClientRect().right + 1)
-  const oneRow = () => new Set(kids().map((c) => Math.round(c.getBoundingClientRect().top / 4))).size <= 1 && bar.scrollWidth <= bar.clientWidth + 1 && apart()
+  // round 9p, item 9: one row means every item overlaps the others vertically; the note's text sits lower than the
+  // buttons, and comparing tops took it for a second row, so a wide bar fell back to icons
+  const sameRow = () => { const rs = kids().map((c) => c.getBoundingClientRect()).filter((r) => r.height > 1); return rs.every((r) => rs.every((q) => r.top < q.bottom - 1 && r.bottom > q.top + 1)) }
+  const oneRow = () => sameRow() && bar.scrollWidth <= bar.clientWidth + 1 && apart()
   if (one + stW <= avail + 0.5 && oneRow()) return
   // round 9o, item 18: one row, nothing behind "…": the state's words go, then Explain and AI review become the page
   // header's icons, then Comment… is its icon
@@ -7353,7 +7419,7 @@ async function viewHistory() {
     renderView()
   }
   const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
-  const dense = !TOUCH_MQ.matches && iconBtn('rows', ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > 28 ? 'on' : ''}` })
+  const dense = iconBtn('rows', ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
   // phone: search is an icon in the filter row; one tap opens the field over that row, focused (a typed search stays open)
@@ -7643,7 +7709,7 @@ function commitBody(c, { inline = false } = {}) {
   return body
 }
 
-const commitDesc = (hash) => ({ sheet: { kind: 'commit', hash }, label: `Commit ${hash.slice(0, 7)}` })
+const commitDesc = (hash) => ({ sheet: { kind: 'commit', hash }, label: t('Commit {hash}', { hash: hash.slice(0, 7) }) })
 async function openCommit(hash) {
   let sheet
   const detach = detachBtn(() => commitDesc(hash), () => state.sheets[state.sheets.length - 1] === sheet && closeSheet())
@@ -8880,7 +8946,7 @@ async function viewSettings() {
     inputs[f.key] = { el, cur }
     // one-line label (full text in its tooltip), the field, and the Git key as a small hint under it
     el.id ||= 'cfg-' + f.key.replace(/\W+/g, '-')
-    form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'ellipsis', title: f.label, for: el.id }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
+    form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'cfg-label', for: el.id }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
   }
   if (!profiles.isConnected) form.append(profiles)
   form.append(
@@ -9308,7 +9374,7 @@ function compareSheet(a, b) {
         'div',
         { class: 'detail' },
         h('div', null, h('strong', null, short(b)), r.ahead === 1 ? t(' is {ahead} commit ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }) : t(' is {ahead} commits ahead and {behind} behind ', { ahead: r.ahead, behind: r.behind }), h('strong', null, short(a))),
-        h('div', { class: 'actions-wrap' }, h('button', { class: 'btn sm', onClick: () => compareSheet(b, a) }, icon('compare', 12), t('Swap')))
+        h('div', { class: 'actions-wrap' }, h('button', { class: 'btn cmp-swap', onClick: () => compareSheet(b, a) }, icon('compare', 12), t('Swap')))
       ),
       h('div', { class: 'section-head' }, t('Files'), h('span', { class: 'count' }, r.files.length))
     )
@@ -10850,33 +10916,7 @@ async function viewReviews() {
 
   // hosts that are not connected yet
   const httpHosts = noList ? data.providers.filter((x) => !x.signedIn && x.http) : []
-  for (const p of data.providers.filter((x) => !x.signedIn && !httpHosts.includes(x))) {
-    const step = (name) => () =>
-      request('reviews.setup', { host: p.host, step: name }, 30000).then(
-        (r) => toast(r.ran ? t('Running in a new terminal: {command}\nFollow it there, then press Refresh.', { command: r.command }) : t('Run this in a terminal, then press Refresh:\n{command}', { command: r.command }), 'ok', 10000),
-        (e) => toast(e.message, 'error')
-      )
-    root.append(
-      h(
-        'div',
-        { class: 'card setup-card' },
-        h('div', { class: 'row' }, icon('globe', 14), h('strong', { class: 'grow' }, t('Connect {host}', { host: p.host })), h('a', { href: `https://${p.host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${p.host}/`)) }, t('Open {host}', { host: p.host }))),
-        p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
-        p.http && httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))),
-        h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host })) : p.provider === 'github' ? t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli })),
-        h(
-          'div',
-          { class: 'actions-wrap' },
-          p.provider === 'bitbucket' && h('button', { class: 'btn', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
-          p.provider === 'bitbucket' && !p.problem && h('button', { class: 'btn', onClick: step('bb-login') }, icon('user', 12), t('Save it in Git')),
-          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn primary', onClick: async () => (await confirmBox(t('Replace the saved login for {host}?', { host: p.host }), t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }), t('Replace'))) && step('bb-relogin')() }, icon('user', 12), t('Replace the saved login')),
-          p.provider !== 'bitbucket' && !p.installed && p.canInstall && h('button', { class: 'btn', onClick: step(`${p.cli}-install`) }, icon('download', 12), t('1. Install {cli}', { cli: p.cli })),
-          p.provider !== 'bitbucket' && h('button', { class: 'btn', disabled: !p.installed, onClick: step(`${p.cli}-login`) }, icon('user', 12), p.installed ? t('Sign in') : t('2. Sign in')),
-          h('button', { class: 'btn', onClick: async () => (await loadReviews(true).catch((e) => toast(e.message, 'error')), renderView({ force: true })) }, icon('refresh', 12), t('Check again'))
-        )
-      )
-    )
-  }
+  for (const p of data.providers.filter((x) => !x.signedIn && !httpHosts.includes(x))) root.append(signInCard(p, { onCheck: async () => (await loadReviews(true).catch((e) => toast(e.message, 'error')), renderView({ force: true })), onHttp: () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error')) }))
   // a server the saved login goes to over http because the person allowed it: said, with the way to stop it
   for (const p of data.providers.filter((x) => x.httpAllowed))
     root.append(
@@ -10896,7 +10936,7 @@ async function viewReviews() {
   // round 9, item 1: every host failed: one message and one Try again (the card below); only some: one banner per host that failed
   const signedHosts = (data.providers || []).filter((p) => p.signedIn).map((p) => p.host)
   const allFailed = (data.errors || []).length > 0 && signedHosts.length > 0 && signedHosts.every((host) => data.errors.some((e) => e.includes(host)))
-  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, runtimeWords(e)), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
+  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, runtimeWords(wt(e))), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
@@ -10929,11 +10969,11 @@ async function viewReviews() {
   )
   // nothing came back because every server failed: say so, not "nothing open"
   if (allFailed)
-    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), serverProblems(data.errors, data.repoHost, retryReviews)))
+    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), serverProblems(data.errors, data.repoHost, retryReviews)))
   else if (httpHosts.length)
-    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))))
+    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))))
   else if (!items.length && ((data.errors || []).length || noList))
-    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load merge requests')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
+    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
   else if (!items.length)
     root.append(
       h(
@@ -10941,7 +10981,7 @@ async function viewReviews() {
         { class: 'empty' },
         // round 9n, F1: a filter that hides every one says so, with the Pipelines tab's words and no check mark
         ...(scoped.length < inScope.length && inScope.some(fn) ? [h('div', null, t('Nothing matches')), h('div', { class: 'dim' }, t('Clear the filter to see every merge request.'))] : [icon('check', 28),
-        h('div', null, filter === 'todo' ? (who === 'me' ? t('Nothing waits for you') : who === 'can' ? t('Nothing open that you may merge') : who === 'mine' ? t('Nothing of yours is open') : t('No open merge requests')) : t('No merge requests')),
+        h('div', null, filter === 'todo' ? (who === 'me' ? t('Nothing waits for you') : who === 'can' ? t('Nothing open that you may merge') : who === 'mine' ? t('Nothing of yours is open') : (prOnly(data) ? t('No open pull requests') : t('No open merge requests'))) : (prOnly(data) ? t('No pull requests') : t('No merge requests'))),
         h('div', { class: 'dim' }, t('Push a branch, then create one with the button beside the branch name.'))])
       )
     )
@@ -11379,9 +11419,10 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
         'div',
         { class: 'review-meta' },
         h('span', { class: 'mono' }, `${it.repo} ${it.provider === 'gitlab' ? '!' : '#'}${it.number}`),
-        ` · ${it.author} · ${it.state === 'merged' && it.mergedAt ? t('merged {ago}', { ago: ago(it.mergedAt) }) : ago(it.updated)}`,
-        it.source && [' · ', h('span', { class: 'rv-route' }, nameChip(it.source), ' → ', nameChip(it.target))]
-      )
+        ` · ${it.author} · ${it.state === 'merged' && it.mergedAt ? t('merged {ago}', { ago: ago(it.mergedAt) }) : ago(it.updated)}`
+      ),
+      // round 9p, item 16: the branches have their own line; a long name is cut at its end, never dropped whole
+      it.source && h('div', { class: 'review-meta rv-route-line' }, h('span', { class: 'rv-route' }, nameChip(it.source), h('span', { class: 'rv-arrow', 'aria-hidden': 'true' }, '→'), nameChip(it.target)))
     ),
     h(
       'div',
@@ -12380,6 +12421,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const title = $('.sheet-title', sheet.el)
     title.textContent = it.provider === 'gitlab' ? t('Merge request') : t('Pull request')
     title.title = `${mrRef(it)} · ${d.title}`
+    // round 9p, item 20: where the word does not fit (es at 320: "Solicitud de f…") the heading is the request's number
+    requestAnimationFrame(() => { if (title.isConnected && title.scrollWidth > title.clientWidth + 1) title.textContent = mrRef(it) })
     const scroller = $('.sheet-body', sheet.el)
     const scroll = scroller.scrollTop
     const bar = h(
@@ -12649,7 +12692,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     const b = sha ? null : onRun ? onScreen.runBranch : branch || listBranch || state.status?.branch || null
     const s = sha || (b ? null : (onRun && onScreen.runSha) || state.status?.oid || null)
     const sheet = { kind: 'pipelines', ...(b ? { branch: b } : {}), ...(s ? { sha: s } : {}), ...(onScreen.pipelineId != null ? { pipelineId: onScreen.pipelineId } : {}), ...(onScreen.jobId != null ? { jobId: onScreen.jobId } : {}), project: onScreen.project }
-    return { sheet, label: `Pipelines ${b || s?.slice(0, 7) || 'HEAD'}` }
+    return { sheet, label: t('Pipelines {ref}', { ref: b || s?.slice(0, 7) || 'HEAD' }) }
   }
   const detach = detachBtn(
     async () => {
@@ -12884,7 +12927,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         failed.length > 0 && data.caps?.retryFailed !== false && h('button', { class: 'btn sm', onClick: (e) => act('retryFailed', t('Retrying the failed jobs'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry failed')),
         !running && h('button', { class: 'btn sm', onClick: (e) => act('retry', t('Pipeline restarted'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry all')),
         running && h('button', { class: 'btn sm danger', onClick: async (e) => (await confirmBox(t('Cancel pipeline {name}?', { name: p.name }), t('Running jobs are stopped.'), t('Cancel pipeline'), true)) && act('cancel', t('Pipeline canceled'), {}, e.currentTarget) }, icon('x', 12), t('Cancel…')),
-        h('button', { class: 'btn sm', onClick: () => openLink(p.url) }, icon('open', 12), t('Open')))
+        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), onClick: () => openLink(p.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))))
       ),
       failed.length > 0 &&
         h(
@@ -13024,7 +13067,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
         false && h('button', { class: 'btn sm', title: t('Jump to the first error line'), onClick: () => pre.querySelector('.pl.bad')?.scrollIntoView({ block: 'center' }) }, icon('alert', 12), errors > 1 ? t('{n} error lines', { n: errors }) : t('{n} error line', { n: errors })),
         h('button', { class: 'btn sm', onClick: () => copy(r.log).then(() => toast(t('Log copied'))) }, icon('copy', 12), t('Copy log')),
-        h('button', { class: 'btn sm', onClick: () => openLink(j.url) }, icon('open', 12), t('Open'))
+        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), onClick: () => openLink(j.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))
       ),
       h(
         'div',
@@ -13075,7 +13118,7 @@ function ciBadge() {
   const ci = state.ci
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null
   const label = { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci.state]
-  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha, fromTab: state.tab === 'pipelines' }), 'aria-label': label }, ciIcon(ci.state), h('span', { class: 'ci-words' }, label))
+  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha, fromTab: state.tab === 'pipelines' }), 'aria-label': label }, ciIcon(ci.state), h('span', { class: 'ci-words' }, label), h('span', { class: 'ci-mark', 'aria-hidden': 'true' }, 'CI'))
 }
 /**
  * The branch row's lookup: the open merge requests of the checked-out branch, asked of the worker in the
@@ -13473,7 +13516,7 @@ function openConflicts() {
   const files = st.files.filter((f) => f.conflict)
   const sides = conflictSides()
   const opKey = `${st.state}:${sides.incoming}>${sides.current}`
-  if (cfLog.key !== opKey) (cfLog.clear(), (cfLog.key = opKey)) // a new merge starts clean
+  if (cfLog.key !== opKey) (cfLog.clear(), (cfLog.key = opKey), (cfLog.many = false)) // a new merge starts clean
   const body = h('div', { class: 'cf-hub' })
   const finishLabel = st.state === 'merge' ? t('Commit merge') : t('Continue')
   let busy = false
@@ -13565,7 +13608,13 @@ function openConflicts() {
     )
   )
   // one step for everything
-  if (files.length)
+  // round 9p, item 1: with one file the whole merge is that file, so the row would repeat its Current / Incoming / AI.
+  // A merge that had more files and is down to its last one keeps a line of the same height in the row's place
+  // (it says one file is left), so the list under the pointer does not move
+  if (files.length > 1) cfLog.many = true
+  if (files.length === 1 && cfLog.many)
+    body.append(h('div', { class: 'cf-all cf-all-last' }, h('span', { class: 'cf-all-k' }, t('One file left: choose for it below')), h('span', { class: 'cf-auto-slot' })))
+  if (files.length > 1)
     body.append(
       h(
         'div',
@@ -13634,8 +13683,10 @@ function openConflicts() {
           'div',
           { class: 'cf-file', 'data-path': f.path },
           icon('alert', 13),
-          h('button', { class: 'link-btn grow ellipsis cf-name', title: t('Resolve {file} conflict by conflict', { file: f.path }), onClick: () => resolveConflict(f.path) }, f.path),
+          // round 9p, item 1: the name is text (Resolve opens the file); selectable, the full path in its title
+          h('span', { class: 'grow ellipsis cf-name', title: f.path }, f.path),
           h('span', { class: 'cf-state dim' }),
+          files.length === 1 && !cfLog.many && h('span', { class: 'cf-auto-slot' }),
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.current }), onClick: () => takeWhole([f.path], 'ours') }, t('Current')),
           h('button', { class: 'btn sm', title: t("Keep {branch}'s version of this file", { branch: sides.incoming }), onClick: () => takeWhole([f.path], 'theirs') }, t('Incoming')),
           h('button', { class: 'btn sm', title: t('Let AI merge this file; you review it'), onClick: () => aiFiles([f.path]) }, icon('wand', 12), t('AI')),
@@ -13670,8 +13721,8 @@ function openConflicts() {
     run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') })
   }
   openSheet(t('Conflicts · {incoming} → {current}', { incoming: midName(sides.incoming, 16), current: midName(sides.current, 16) }), body, [
-    h('button', { class: 'btn sm danger', onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort…')),
-    h('button', { class: `btn sm${files.length ? '' : ' primary'}`, disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
+    h('button', { class: 'btn danger cf-abort', onClick: async () => (await confirmBox(t('Abort {op}?', { op: opNoun(st.state) }), t('{branch} goes back to how it was before.', { branch: sides.current }), t('Abort'), true)) && (closeSheet(), cfLog.clear(), run('abort', {}, { success: t('Aborted') })) }, t('Abort…')),
+    h('button', { class: 'btn primary cf-finish', disabled: files.length > 0, title: files.length ? t('Resolve every file first') : '', onClick: finish }, icon('check', 12), finishLabel)
   ])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet', 'cf-sheet')
@@ -14066,7 +14117,7 @@ const DETACH_VIEWS = {
  */
 const mrDesc = (it, kind, extra = {}) => ({
   sheet: { kind, provider: it.provider, host: it.host, protocol: it.protocol, via: it.via, repo: it.repo, projectId: it.projectId, number: it.number, url: it.url, locator: it.locator, title: it.title, ...extra },
-  label: `${mrRef(it)}${kind === 'mrDiff' ? ' diff' : ''} ${it.title || ''}`.trim().slice(0, 40)
+  label: (kind === 'mrDiff' ? t('{ref} diff {title}', { ref: mrRef(it), title: it.title || '' }) : `${mrRef(it)} ${it.title || ''}`).trim().slice(0, 40)
 })
 const itemFrom = ({ kind, file, ...it }) => it
 const mrValid = (d) => ['gitlab', 'github', 'bitbucket'].includes(d.provider) && Number.isInteger(+d.number) && +d.number > 0 && typeof d.url === 'string' && (d.provider !== 'gitlab' || +d.projectId > 0)
@@ -14557,7 +14608,7 @@ function commandPalette() {
     [t('Undo history: go back to any earlier point'), 'history', () => setTab('reflog')],
     [t('Refresh'), 'refresh', () => manualRefresh()],
     // round 9n: offered only where it can change the rows (not with touch, where they are 40 px)
-    ...(TOUCH_MQ.matches ? [] : [[ROW_H > 28 ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > 28 ? 'compact' : 'comfortable')]]),
+    [ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable')], // round 9p, item 2: on touch too
     [t('Keyboard shortcuts…'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
     ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id)])

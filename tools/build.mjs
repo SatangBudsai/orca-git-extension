@@ -9,12 +9,15 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { workerKeys } from './worker-texts.mjs'
+import { cssFaults } from './css-check.mjs'
 
 const panel = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel')
 const read = (f) => readFileSync(path.join(panel, f), 'utf8')
 
 // "</style" inside the CSS (a comment, a content string) would end the inline element early
 const css = read('style.css').replace(/<\/style/gi, '<\\/style')
+// round 9p, item 14: a stray "}" or a block left open makes the browser drop rules without a word: the build stops
+{ const f = cssFaults(read('style.css')); if (f.length) { for (const x of f) console.error('style.css:', x); process.exit(1) } }
 // Translations: every panel/locales/<lang>.json goes into app.js's LOCALES placeholder (empty values fall back to English)
 const locDir = path.join(panel, 'locales')
 const locales = Object.fromEntries(
