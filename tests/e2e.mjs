@@ -138,6 +138,33 @@ async function until(fn, label, ms = 8000) {
   throw new Error(`timed out: ${label}`)
 }
 const exists = (sel) => page.$(sel).then(Boolean)
+// a page that draws itself anew (Settings, a dialog) drops the element a test holds: find it again and do it again.
+// Only for finding and clicking: once typing has begun, a lost text is a fault (see typeOnce)
+async function fresh(fn, label, ms = 8000) {
+  for (const end = Date.now() + ms; ; await sleep(150)) {
+    try {
+      return await fn()
+    } catch (e) {
+      if (Date.now() > end || !/Node is detached from document|Execution context was destroyed|Cannot find context with specified id/i.test(e.message)) throw new Error(`${label}: ${e.message}`)
+    }
+  }
+}
+// types into a field found by find() (a handle); the field is found again up to its click, never after the first key:
+// a dialog drawn anew under the user's hands that loses what they typed fails the step and says so
+async function typeOnce(find, value, label) {
+  const el = await fresh(async () => {
+    const h = await until(find, `${label}: the field`)
+    await h.click({ clickCount: 3 })
+    return h
+  }, label)
+  try {
+    await el.type(value)
+  } catch (e) {
+    throw new Error(`${label}: the field went away while typing (${e.message})`)
+  }
+  const got = await el.evaluate((x) => (x.isConnected ? x.value : null)).catch(() => null)
+  if (got !== value) throw new Error(`${label}: typed ${JSON.stringify(value)}, the field ${got === null ? 'went away' : `holds ${JSON.stringify(got)}`}`)
+}
 const clickSel = (sel) => until(() => page.$eval(sel, (el) => (el.click(), true)), `click ${sel}`)
 /** click the first element matching `sel` whose text contains `text` */
 const clickText = (sel, text) =>
@@ -463,8 +490,7 @@ await step('tooltips come from our own component, not the browser', async () => 
 })
 
 await step('menus: no trailing "…", and no tooltip on text that is shown in full', async () => {
-  const row = await page.$('.commit-row:last-child')
-  await row.click({ button: 'right' })
+  await fresh(async () => (await until(() => page.$('.commit-row:last-child'), 'last commit row')).click({ button: 'right' }), 'right-click the last commit')
   await until(() => page.$('.menu button').then(Boolean), 'commit menu')
   const labels = await page.$$eval('.menu button .grow', (s) => s.map((x) => x.textContent))
   const dotted = labels.filter((t) => /…$/.test(t))
@@ -940,9 +966,7 @@ async function createNow(branch, menuTarget = 'main', pickReviewer = false) {
     if (await page.$$eval('.mr-dialog .pp-chip', (c) => c.length > 0)) throw new Error('someone was picked by default')
     await clickText('.mr-dialog .link-btn', 'Assign to me')
     await until(() => page.$$eval('.mr-dialog .pp-chip', (c) => c.some((x) => x.textContent.includes('Me Myself'))), 'assigned to me')
-    const inputs = await page.$$('.mr-dialog .pp-input')
-    await inputs[1].click()
-    await inputs[1].type('dev')
+    await typeOnce(async () => (await page.$$('.mr-dialog .pp-input'))[1], 'dev', 'type a reviewer')
     await until(() => page.$$eval('.mr-dialog .pp-item', (i) => i.some((x) => x.textContent.includes('dev1'))), 'reviewer search lists dev1')
     await page.keyboard.press('Enter')
     await until(() => page.$$eval('.mr-dialog .pp-chip', (c) => c.some((x) => x.textContent.includes('Dev One') || x.textContent.includes('dev1'))), 'dev1 chosen as reviewer')
@@ -1888,11 +1912,12 @@ await step('identity profiles: save once, use for this repo or set global with o
   await until(() => exists('.idp-section'), 'profiles section')
   await page.click('.idp-group [title="New profile"]')
   await until(() => exists('.overlay .dialog'), 'new profile dialog')
-  const fill = async (label, value) => {
-    const i = await page.evaluateHandle((l) => [...document.querySelectorAll('.overlay .field')].find((f) => f.querySelector('label')?.textContent.includes(l))?.querySelector('input'), label)
-    await i.click({ clickCount: 3 })
-    await i.type(value)
-  }
+  const fill = (label, value) =>
+    typeOnce(
+      async () => (await page.evaluateHandle((l) => [...document.querySelectorAll('.overlay .field')].find((f) => f.querySelector('label')?.textContent.includes(l))?.querySelector('input') || null, label)).asElement(),
+      value,
+      `fill ${label}`
+    )
   await fill('Profile name', 'Work')
   await fill('Name (user.name)', 'Work Person')
   await fill('Email (user.email)', 'work@company.test')

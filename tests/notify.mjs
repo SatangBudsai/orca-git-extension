@@ -61,11 +61,16 @@ execFileSync('git', ['remote', 'add', 'origin', `http://127.0.0.1:${port}/group/
 
 let wsAsks = 0
 const store = new Map() // Orca's storage.get / set, kept across a restart of the worker
-const makeOrca = (notes, bar) => ({
+// Orca ends the old worker before it starts a new one: an ended fake has nothing and answers nothing, so the
+// earlier workers of this test stop polling and saving into the shared store (Orca kills their process)
+const makeOrca = (notes, bar, life = {}) => ({
   panels: { handle() {}, post() {} },
   host: {
-    has: (n) => ['statusBar.update', 'notifications.show', 'workspace.list', 'storage.get', 'storage.set'].includes(n),
+    has: (n) => !life.ended && ['statusBar.update', 'notifications.show', 'workspace.list', 'storage.get', 'storage.set'].includes(n),
     call: async (n, a) => {
+      if (life.ended) throw new Error('the worker was stopped')
+      // the new worker reads the saved list late, as when Orca is busy starting: the old one must not have spoiled it
+      if (n === 'storage.get' && life.slow) await new Promise((r) => setTimeout(r, 1500))
       if (n === 'storage.get') return { value: store.has(a.key) ? JSON.parse(store.get(a.key)) : null }
       if (n === 'storage.set') return store.set(a.key, JSON.stringify(a.value)), {}
       // like Orca: a status bar tooltip over 256 characters is refused
@@ -86,7 +91,8 @@ const makeOrca = (notes, bar) => ({
 })
 const notes = []
 const bar = []
-const orca = makeOrca(notes, bar)
+let life = {} // the running worker's; ended before the next one starts
+const orca = makeOrca(notes, bar, life)
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url)) // never the person's real Orca, gh or glab
 process.env.FAKE_ORCA_HOSTS = '[]'
 const mod = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
@@ -151,7 +157,9 @@ try {
   db[7] = mr(7, 'eve', { reviewers: [{ username: 'me' }] })
   const notes2 = []
   const bar2 = []
-  frozenActivate(mod)(makeOrca(notes2, bar2))
+  life.ended = true
+  life = { slow: true }
+  frozenActivate(mod)(makeOrca(notes2, bar2, life))
   await soon(() => notes2.length > 0)
   await sleep(1500)
   ok(notes2.some((n) => n.title === 'Review requested' && /!7/.test(n.body)), 'after a restart, one asked of me meanwhile notifies on the first poll', JSON.stringify(notes2))
@@ -166,7 +174,9 @@ try {
   db[1].state = 'merged'
   db[1].merged_at = new Date().toISOString()
   const notes3 = []
-  frozenActivate(mod)(makeOrca(notes3, []))
+  life.ended = true
+  life = { slow: true }
+  frozenActivate(mod)(makeOrca(notes3, [], life))
   await soon(() => notes3.length > 0)
   await sleep(1500)
   ok(notes3.some((n) => n.title === 'Review requested' && /!8/.test(n.body)), 'after a night, one asked of me notifies', JSON.stringify(notes3))

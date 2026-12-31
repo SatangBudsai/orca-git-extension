@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
 import path from 'node:path'
-import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator } from './hosts.mjs'
+import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator, driveSlashes } from './hosts.mjs'
 import { say, tr, trSaid, setLang, langTag, opInProgress } from './texts.mjs'
 
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
@@ -834,8 +834,8 @@ async function serverConfig({ toChange = false } = {}) {
   return { manual: Array.isArray(c.manual) ? c.manual.map(String) : [], prefs: c.prefs && typeof c.prefs === 'object' ? c.prefs : {} }
 }
 const cleanRoots = (roots) => {
-  const list = (Array.isArray(roots) ? roots : String(roots || '').split(/[;\n]+/)).map((r) => String(r).trim()).filter(Boolean)
-  for (const r of list) if (!/^(~(\/|$)|\/)/.test(r)) throw new GitError(say('"{folder}" is not a folder on the server: start it with / or ~', { folder: r }))
+  const list = (Array.isArray(roots) ? roots : String(roots || '').split(/[;\n]+/)).map((r) => driveSlashes(String(r).trim())).filter(Boolean) // a Windows server's D:\… as D:/…
+  for (const r of list) if (!/^(~(\/|$)|\/|[A-Za-z]:\/)/.test(r)) throw new GitError(say('"{folder}" is not a folder on the server: start it with /, ~ or a drive letter (D:/)', { folder: r }))
   return list.length ? [...new Set(list)].slice(0, 20) : DEFAULT_ROOTS
 }
 

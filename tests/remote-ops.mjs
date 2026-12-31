@@ -598,7 +598,7 @@ try {
       // the server's shell fails one branch command (FAIL_AT): that batch and every later one get no branch, the server
       // is not asked again, the folder still opens; the paths travel on stdin, never in the command
       const wrap = path.join(W, 'fail-branch.sh')
-      fs.writeFileSync(wrap, '#!/bin/sh\ncase "$2" in *"read -r d"*) case "$2" in *many-repos*) echo paths >> "$BRANCH_CALLS" ;; *) echo stdin >> "$BRANCH_CALLS" ;; esac; [ -n "$STALL" ] && { exec >/dev/null 2>&1; sleep 20; exit 1; }; [ -n "$SLOW" ] && { [ "$(wc -l < "$BRANCH_CALLS")" -eq 1 ] && sleep 1 || { exec >/dev/null 2>&1; sleep 6; exit 1; }; }; [ -n "$FAIL_AT" ] && [ "$(wc -l < "$BRANCH_CALLS")" -eq "$FAIL_AT" ] && exit 1 ;; esac\n[ -n "$STALL_CONNECT" ] && [ "$2" = "exit 0" ] && { exec >/dev/null 2>&1; sleep 4; exit 0; }\n[ -n "$STALL_LOGIN" ] && case "$2" in *gc-path*) exec >/dev/null 2>&1; sleep 4; exit 0 ;; esac\n[ -n "$FAIL_ALL" ] && [ -s "$BRANCH_CALLS" ] && exit 1\nexec sh "$@"\n', { mode: 0o755 })
+      fs.writeFileSync(wrap, '#!/bin/sh\ncase "$2" in *"read -r d"*) case "$2" in *many-repos*) echo paths >> "$BRANCH_CALLS" ;; *) echo stdin >> "$BRANCH_CALLS" ;; esac; [ -n "$STALL" ] && { exec >/dev/null 2>&1; sleep 20; exit 1; }; [ -n "$SLOW" ] && { [ "$(wc -l < "$BRANCH_CALLS")" -eq 1 ] && sleep 1 || { exec >/dev/null 2>&1; sleep 6; exit 1; }; }; [ -n "$FAIL_AT" ] && [ "$(wc -l < "$BRANCH_CALLS")" -eq "$FAIL_AT" ] && exit 1 ;; esac\n[ -n "$STALL_CONNECT" ] && case "$2" in "echo gc-%OS%"*) exec >/dev/null 2>&1; sleep 4; exit 0 ;; esac\n[ -n "$STALL_LOGIN" ] && case "$2" in *gc-path*) exec >/dev/null 2>&1; sleep 4; exit 0 ;; esac\n[ -n "$FAIL_ALL" ] && [ -s "$BRANCH_CALLS" ] && exit 1\nexec sh "$@"\n', { mode: 0o755 })
       for (const failAt of [1, 2]) {
         const calls = path.join(W, `branch-calls-${failAt}`)
         Object.assign(process.env, { FAKE_LOGIN_SHELL: wrap, BRANCH_CALLS: calls, FAIL_AT: String(failAt) })
@@ -877,7 +877,7 @@ try {
       // many reads at once after waking, every first try dropped: all answer, and the line is opened again once
       const box = 'wake-box'
       await onH(box, () => rem(box, 'echo warm', { again: true }))
-      const opens = () => fs.readFileSync(sshCmds, 'utf8').split('\n').filter((l) => l === `${box} exit 0`).length
+      const opens = () => fs.readFileSync(sshCmds, 'utf8').split('\n').filter((l) => l === `${box} echo gc-%OS%-$PSVersionTable-$OS-$IsWindows-gc`).length // the first line to a server (PROBE in hosts.mjs)
       const opened0 = opens()
       fs.writeFileSync(drop, JSON.stringify({ match: 'echo many', when: 'before', once: true }))
       const many8 = await Promise.all(Array.from({ length: 8 }, (_, k) => onH(box, () => rem(box, `echo many${k}`, { again: true })).then((r) => r.out.toString().trim(), (e) => e.message)))
@@ -1063,7 +1063,7 @@ try {
   ok((await handlers['servers.repos']({})).repos.length === 0, 'a hidden server lists no projects')
   await handlers['servers.update']({ id: 'office-alias', hidden: false })
   const badRoots = await handlers['servers.update']({ id: 'office-alias', roots: 'relative/dir' }).then(() => null, (e) => e)
-  ok(badRoots && /start it with \/ or ~/.test(badRoots.message), 'folders must be absolute or under ~', badRoots?.message)
+  ok(badRoots && /start it with \/, ~ or a drive letter \(D:\/\)/.test(badRoots.message), 'folders must be absolute or under ~', badRoots?.message)
   const two = (await handlers['servers.update']({ id: 'office-alias', roots: `${sp(W)}; ~/elsewhere` })).find((x) => x.id === 'office-alias')
   ok(two?.roots.length === 2 && two.roots[1] === '~/elsewhere', 'folders separated with ; as in Scan folders', JSON.stringify(two?.roots))
   await handlers['servers.update']({ id: 'office-alias', roots: sp(W) })

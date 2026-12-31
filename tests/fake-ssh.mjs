@@ -3,7 +3,8 @@
 //   ssh [options] <dest> <command> runs <command> with a POSIX shell, as if logged in on <dest>
 // It logs each destination to FAKE_SSH_LOG, uses FAKE_SSH_HOME as the server's home (its .gitconfig, when
 // it has one, replaces the desktop's GIT_CONFIG_GLOBAL for the command), and refuses
-// "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git).
+// "down-host". The shell is FAKE_LOGIN_SHELL, else sh (on Windows the one that comes with Git); on Windows
+// FAKE_SSH_SHELL=cmd or powershell makes it a Windows server with that DefaultShell.
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -68,7 +69,21 @@ if (process.env.FAKE_SSH_DROP && fs.existsSync(process.env.FAKE_SSH_DROP)) {
   }
   if (new RegExp(d.match).test(command) && (d.once ? first() : d.times > 0)) {
     if (!d.once) d.times--
-    if (!d.once) fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
+    // written whole, then put in place: another stand-in reading it meanwhile sees the old or the new count, never
+    // an empty file (writeFileSync empties it first; a reader then crashed on JSON.parse, remote-ops run 52943481467)
+    if (!d.once) {
+      const tmp = `${process.env.FAKE_SSH_DROP}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(d))
+      for (let i = 0; ; i++) {
+        try {
+          fs.renameSync(tmp, process.env.FAKE_SSH_DROP)
+          break
+        } catch (e) {
+          if (i > 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e // Windows: a reader has it open for a moment
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+        }
+      }
+    }
     fs.appendFileSync(process.env.FAKE_SSH_DROP + '.log', `${d.when} ${command}\n`)
     if (d.when === 'after') spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'ignore', 'ignore'], env: { ...process.env, HOME: process.env.FAKE_SSH_HOME || process.env.HOME } })
     process.stderr.write(d.when === 'after' ? `Connection to ${dest} closed by remote host.\n` : 'mux_client_request_session: read from master failed: Broken pipe\n')
@@ -96,6 +111,41 @@ const env = { ...process.env, HOME: home }
 if (fs.existsSync(path.join(home, '.gitconfig'))) delete env.GIT_CONFIG_GLOBAL
 // FAKE_SSH_LOGIN_MS: each login takes this long (a server far away)
 if (process.env.FAKE_SSH_LOGIN_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LOGIN_MS))
+// FAKE_SSH_SHELL=standin, on any system: a Windows server whose DefaultShell is cmd, for macOS and Linux, which have no
+// PowerShell. The probe gets cmd's answer; the fixed line (LAUNCH_LINE) waits FAKE_SSH_LAUNCH_MS (PowerShell starting,
+// about 500 ms) and then does what its launcher does: sh reads the command from stdin by its length and runs it with
+// the rest of stdin, then the exit code goes last on stderr. Each start is noted in FAKE_SSH_LAUNCHES, its pids in
+// FAKE_SSH_PIDS.
+if (process.env.FAKE_SSH_SHELL === 'standin') {
+  if (command.includes('gc-%OS%')) {
+    process.stdout.write('gc-Windows_NT-$PSVersionTable-$OS-$IsWindows-gc\r\n')
+    process.exit(0)
+  }
+  if (!/^powershell .*-EncodedCommand /.test(command)) {
+    process.stderr.write(`'${command.split(' ')[0]}' is not recognized as an internal or external command\r\n`)
+    process.exit(1)
+  }
+  if (process.env.FAKE_SSH_LAUNCHES) fs.appendFileSync(process.env.FAKE_SSH_LAUNCHES, `${process.pid}\n`)
+  if (process.env.FAKE_SSH_LAUNCH_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LAUNCH_MS))
+  // the length and the command are read here, not with head -c as the launcher does: macOS' head reads past them
+  let got = Buffer.alloc(0)
+  const take = (d) => {
+    got = Buffer.concat([got, d])
+    const n = got.length >= 8 ? parseInt(got.subarray(0, 8).toString('latin1'), 16) : -1
+    if (n < 0 || got.length < 8 + n) return
+    process.stdin.removeListener('data', take)
+    process.stdin.pause()
+    const rest = got.subarray(8 + n)
+    const child = spawn(posixShell(), ['-c', got.subarray(8, 8 + n).toString('utf8')], { stdio: ['pipe', 'inherit', 'inherit'], env: { ...env, GC_WINDOWS: '1' } })
+    if (process.env.FAKE_SSH_PIDS) fs.appendFileSync(process.env.FAKE_SSH_PIDS, `${process.pid} ${child.pid}\n`)
+    child.stdin.on('error', () => {})
+    if (rest.length) child.stdin.write(rest)
+    process.stdin.pipe(child.stdin)
+    process.stdin.resume()
+    child.on('close', (code) => process.stderr.write(`gc-exit:${code ?? 1}`, () => process.exit(code ?? 1)))
+  }
+  process.stdin.on('data', take)
+} else
 // a shell kept open (`ssh <dest> sh`): its answers are wanted as they come, not when it ends.
 //   FAKE_SSH_SILENT names a file holding a time (ms): a shell started before it is on a line that died without a
 //     word (nothing goes either way, the process stays)
@@ -133,6 +183,12 @@ if (command === 'sh') {
   child.stdin.on('error', () => {})
   // what is still on its way out goes first
   child.on('close', (code) => process.stderr.write('', () => process.stdout.write('', () => process.exit(code ?? 1))))
+} else if (process.env.FAKE_SSH_SHELL === 'cmd' || process.env.FAKE_SSH_SHELL === 'powershell') {
+  // FAKE_SSH_SHELL: a Windows server whose OpenSSH DefaultShell is cmd or PowerShell 5.1, started as Windows OpenSSH
+  // starts it (`cmd /c <command>`, `powershell -c <command>`); what it prints is not rewritten (git there prints C:/…)
+  const [bin, args] = process.env.FAKE_SSH_SHELL === 'cmd' ? ['cmd.exe', ['/d', '/c', command]] : ['powershell.exe', ['-NoLogo', '-NoProfile', '-c', command]]
+  const r = spawnSync(bin, args, { stdio: 'inherit', env, windowsHide: true, windowsVerbatimArguments: bin === 'cmd.exe' })
+  process.exit(r.status ?? 1)
 } else {
   if (process.platform !== 'win32') {
     const r = spawnSync(posixShell(), ['-c', command], { stdio: 'inherit', env })
