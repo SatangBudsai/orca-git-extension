@@ -53,6 +53,14 @@ console.log(`${keys.length} keys: ${panelCount} in panel/app.js, ${keys.length -
 console.log(`worker/: ${loose.length} texts a person reads without a key`)
 for (const l of loose.slice(0, mode === '--check' ? 1000 : 30)) console.log('  ✗ ' + l)
 if (mode === '--check' && loose.length) failed = true
+// round 9o, item 16: English labels hold to the table's 'en' rules (an action's label, not a sentence)
+if (TERMS.en) {
+  const enBad = []
+  for (const r of TERMS.en.labels || []) for (const k of keys) if (new RegExp(r.avoid).test(k) && !(r.except || []).includes(k)) enBad.push(`English label ${JSON.stringify(k)}: use "${r.use}" (${r.source})`)
+  console.log(`en: ${enBad.length} labels against tools/terms.json`)
+  for (const b of enBad) console.log('  ✗ ' + b)
+  if (mode === '--check' && enBad.length) failed = true
+}
 for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
   const file = path.join(locDir, f)
   const dict = JSON.parse(readFileSync(file, 'utf8'))

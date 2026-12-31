@@ -796,5 +796,32 @@
       "Pages",
       "AI"
     ]
+  },
+  "en": {
+    "labels": [
+      {
+        "avoid": "^Check out\\b",
+        "use": "Checkout",
+        "source": "VS Code, Fork and GitKraken: the action's label is Checkout; in a sentence the verb stays check out",
+        "except": [
+          "Check out the branch you want to merge first (HEAD is detached)"
+        ]
+      },
+      {
+        "avoid": "^Switch (to|branch)\\b",
+        "use": "Checkout",
+        "except": [
+          "Switch branch",
+          "Switch branch…",
+          "Switch to",
+          "Switch to SSH",
+          "Switch to HTTPS",
+          "Switch branch|tip",
+          "Switch to {branch}:",
+          "Switch to repository {name}"
+        ],
+        "source": "Switch branch and Switch to name the branch picker only"
+      }
+    ]
   }
 }

@@ -3610,7 +3610,7 @@ async function pipeTarget(repo, project) {
   const notice = !via && (await httpNotice(w, repo))
   if (notice) throw httpError(notice)
   if (!via && w.kind === 'bitbucket') throw new GitError(say('Save a Bitbucket API token in Git first (MR / PR tab: Connect {host})', { host: w.host }))
-  if (!via) throw new GitError(say('Sign in to {host} first: {cli}, or a saved Git login with API access', { host: w.host, cli: cliFor(w.kind) }))
+  if (!via) throw new GitError(say('{host} is not signed in, or the login expired', { host: w.host }) /* round 9o: the MR tab's words */)
   return { w, via }
 }
 const pipeId = (v) => {

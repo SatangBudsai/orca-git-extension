@@ -617,7 +617,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -3069,6 +3069,90 @@ try {
       await page.screenshot({ path: path.join(OUT, `r9n-conflicts-${VW}.png`) })
       await esc()
       n === 1 ? ok(`R9n-P3-2 ${tg}: the two sides are named once`) : say(`R9n-P3-2 ${tg}: "theme-tokens → main" shows ${n} times with the conflicts panel open`)
+    })
+    checkFails.push(...bad)
+  }
+  if (want('r9o')) {
+    // Round 9o: twelve small things from the pictures of 6e69ca7, and four from the first reviewer. Every check here fails on 6e69ca7.
+    const bad = []
+    const say = (m) => (bad.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const tg = `${VW}x${VH}${process.env.LOCALE ? ' ' + process.env.LOCALE : ''}${STATE ? ' ' + STATE : ''}`
+    const step = async (name, fn) => { try { await fn() } catch (e) { say(`R9o ${name} ${tg}: the check stopped: ${String(e.message).split('\n')[0]}`) } }
+    const esc = async (n = 3) => { for (let i = 0; i < n && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    const cutJs = 'e => !!e && e.getClientRects().length > 0 && e.scrollWidth > e.clientWidth + 1'
+    // 3 and 13: in the wide header the repository's and the branch's names (up to 24 characters) are whole while a shorter form is still left
+    // 5: on a phone the branch has the repository row; Language sits on the pills' row
+    await step('header', async () => {
+      await clickTab('Graph'); await sleep(800)
+      const H = await page.evaluate((cutS) => {
+        const cut = eval(cutS), vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'
+        const repo = document.querySelector('#repoBtn .ellipsis'), chip = document.querySelector('#branchLine .branch-chip'), chipT = chip?.querySelector('.ellipsis')
+        const lang = [...document.querySelectorAll('.lang-pick')].find(vis)
+        return { wide: document.body.classList.contains('wide') && innerWidth > 820, repoCut: cut(repo), chipCut: cut(chipT) && (chipT.textContent.length <= 24), chipName: chipT?.textContent,
+          shorter: [vis(document.querySelector('#toolbar [data-op="stash"] > .tb-label')) && 'Stash word', vis(lang?.querySelector('.lang-code')) && 'language code', vis(document.querySelector('#branchLine .ci .ci-words')) && 'CI words'].filter(Boolean),
+          chipY: chip ? Math.round(chip.getBoundingClientRect().top) : null, langY: lang ? Math.round(lang.getBoundingClientRect().top) : null, langAlt: !!lang?.classList.contains('lang-pick-alt'), pills: !!document.querySelector('#branchLine .mr-pill-wrap, #branchLine .ci') }
+      }, cutJs)
+      if (H.wide) {
+        if ((H.repoCut || H.chipCut) && H.shorter.length) say(`R9o-3 ${tg}: ${H.repoCut ? 'the repository name' : `the branch "${H.chipName}"`} is cut while ${H.shorter.join(', ')} still show`)
+        else ok(`R9o-3 ${tg}: the names are whole, or every shorter form is used (${H.shorter.join(', ') || 'none left'})`)
+      } else if (VW <= 420 && H.langAlt && H.pills) {
+        if (H.langY != null && H.chipY != null && Math.abs(H.langY - H.chipY) < 12) say(`R9o-5 ${tg}: Language sits beside the branch on the repository row while the pills' row has room`)
+        else ok(`R9o-5 ${tg}: Language is on the pills' row`)
+      }
+    })
+    // 14: the branch list says the short age; "… ago" in its tooltip and name
+    await step('ages', async () => {
+      const A = await page.evaluate(() => [...document.querySelectorAll('#side .item .meta-right, .view .item .meta-right')].filter((e) => e.getClientRects().length).map((e) => { const a = e.querySelector('.br-age'); return { t: (a || e).textContent.trim(), title: a?.title || '' } }).slice(0, 6))
+      const long = A.filter((a) => !a.title || a.t.length > 9)
+      if (!A.length) ok(`R9o-14 ${tg}: no branch list on screen`)
+      else if (long.length) say(`R9o-14 ${tg}: the branch list says the long age: ${long.map((a) => `"${a.t}"`).join(', ')}`)
+      else ok(`R9o-14 ${tg}: short ages (${A.map((a) => a.t).join(', ')}), the long one in the tooltip`)
+    })
+    // 1 and 4: the Merge blocked pill: a gap after the lock, a short label; the row keeps its branches
+    await step('mr-list', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 10000).catch(() => {}); await sleep(600)
+      await page.screenshot({ path: path.join(OUT, `r9o-mr-list.png`) })
+      const M = await page.evaluate(() => {
+        const out = { gap: null, routeOut: [] }
+        const pill = [...document.querySelectorAll('.rv-blocked')].find((e) => e.getClientRects().length)
+        if (pill) { const svg = pill.querySelector('svg'); const tn = [...pill.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim()); if (svg && tn) { const r = document.createRange(); r.selectNodeContents(tn); out.gap = Math.round(r.getBoundingClientRect().left - svg.getBoundingClientRect().right) } }
+        for (const row of document.querySelectorAll('.review-row')) { const rr = row.getBoundingClientRect(); if (!row.querySelector('.rv-route')) { out.routeOut.push(row.querySelector('.rv-title, .review-title')?.textContent.slice(0, 30) || '?'); continue } for (const c of row.querySelectorAll('.rv-route .ref-name, .rv-route')) { const q = c.getBoundingClientRect(); const pr = c.closest('.rv-route').parentElement.getBoundingClientRect(); if (!q.width || q.right > Math.min(rr.right, pr.right) + 1 || q.bottom > rr.bottom + 1 || c.scrollWidth > c.clientWidth + 1 || getComputedStyle(c).display === 'none') { out.routeOut.push(row.querySelector('.rv-title, .review-title')?.textContent.slice(0, 30)); break } } }
+        return out
+      })
+      if (M.gap == null) ok(`R9o-1 ${tg}: no Merge blocked pill on screen`)
+      else M.gap >= 3 ? ok(`R9o-1 ${tg}: ${M.gap} px between the lock and the word`) : say(`R9o-1 ${tg}: the lock touches the word (${M.gap} px)`)
+      if (VW < 700) ok(`R9o-4 ${tg}: narrow rows wrap their meta line`)
+      else M.routeOut.length ? say(`R9o-4 ${tg}: the branches fall out of the row: ${M.routeOut.join(', ')}`) : ok(`R9o-4 ${tg}: every row keeps its branches`)
+      // 6: on a phone the MR page's browser button is its icon
+      if (VW <= 420) {
+        await clickText('.review-row', 'price, brand and stock').catch(() => {}); await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 8000).catch(() => {}); await sleep(800)
+        const w = await page.evaluate(() => [...document.querySelectorAll('.mrd-open .btn-words')].some((b) => b.getClientRects().length > 0 && b.getBoundingClientRect().width > 0))
+        w ? say(`R9o-6 ${tg}: the MR page's browser button keeps its words beside the heading`) : ok(`R9o-6 ${tg}: the browser button is its icon`)
+        await esc()
+      }
+    })
+    // 2 and 15: Pipelines: the status column holds the longest status and time; the time in this language's units
+    await step('pipelines', async () => {
+      await esc(); await clickTab('Pipelines'); await until(() => page.$('.pipe-row'), 'pipelines', 10000).catch(() => {}); await sleep(1200)
+      const P = await page.evaluate(() => [...document.querySelectorAll('.pipe-list .pipe-row')].filter((r) => r.getClientRects().length).map((r) => { const t = r.querySelector('.pc-time'), m = r.querySelector('.pc-main, .pc-id'); const tr = t?.getBoundingClientRect(), mr = m?.getBoundingClientRect(); let tx = 0; if (t) { const g = document.createRange(); g.selectNodeContents(t); tx = Math.max(...[...g.getClientRects()].map((q) => q.right)) } return { time: t?.textContent.trim() || '', gap: m && t ? Math.round(mr.left - tx) : 99 } }))
+      const tight = P.filter((p) => p.gap < 4)
+      if (!P.length || VW <= 900) ok(`R9o-2 ${tg}: no status column (narrow layout)`)
+      else tight.length ? say(`R9o-2 ${tg}: the time runs into the pipeline: ${tight.slice(0, 3).map((p) => `"${p.time}" (${p.gap} px)`).join(', ')}`) : ok(`R9o-2 ${tg}: the status column holds its times`)
+      const raw = (process.env.LOCALE || 'en') !== 'en' ? P.filter((p) => /\b\d+m \d+s\b|\b\d+s\b|\b\d+h \d+m\b/.test(p.time)) : []
+      raw.length ? say(`R9o-15 ${tg}: durations in English units: ${raw.slice(0, 2).map((p) => `"${p.time}"`).join(', ')}`) : ok(`R9o-15 ${tg}: durations in this language's units`)
+      // 11: signed out, Pipelines says what the MR tab says
+      if (STATE === 'signedout') {
+        const words = await page.evaluate(() => [...document.querySelectorAll('#main .srv-what, #main .srv-short')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()).join(' | '))
+        const want = TRL('{host} is not signed in, or the login expired').replace('{host}', 'gitlab.example.test'), short = TRL('not signed in, or the login expired')
+        words.includes(want) || words.includes(short) ? ok(`R9o-11 ${tg}: Pipelines says the MR tab's words`) : say(`R9o-11 ${tg}: Pipelines says other words than the MR tab: "${words.slice(0, 120)}"`)
+      }
+    })
+    // 10: offline, Repo Overview says quietly that the merge requests could not be loaded, with Try again
+    if (STATE === 'offline') await step('overview', async () => {
+      await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 2), 'overview', 10000).catch(() => {}); await sleep(4000)
+      const O = await page.evaluate((w, tr) => ({ unread: document.body.innerText.includes(w), again: [...document.querySelectorAll('.rov-summary button, .rov-page button')].some((b) => b.textContent.includes(tr) && b.getClientRects().length) }), TRL('Merge requests could not be loaded'), TRL('Try again'))
+      O.unread && O.again ? ok(`R9o-10 ${tg}: the overview says the merge requests could not be loaded, with Try again`) : say(`R9o-10 ${tg}: offline, the overview drops the merge request counts and says nothing`)
     })
     checkFails.push(...bad)
   }

@@ -16,9 +16,23 @@ const RAW = [
   'Could not reach git.example.test (read ECONNRESET). Check the network or VPN, then try again.',
   'Could not reach git.example.test (fetch failed). Check the network or VPN, then try again.',
   'Could not reach git.example.test (self-signed certificate in certificate chain). Check the network or VPN, then try again.',
-  'Could not reach git.example.test (connect ETIMEDOUT 10.0.0.1:443). Check the network or VPN, then try again.'
+  'Could not reach git.example.test (connect ETIMEDOUT 10.0.0.1:443). Check the network or VPN, then try again.',
+  // round 9o: undici's and Node's other words
+  'Could not reach gitlab.example.test (other side closed). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (SocketError: other side closed). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (terminated). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (Headers Timeout Error). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (Body Timeout Error). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (write EPIPE). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (connect EHOSTUNREACH 10.0.0.1:443). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (connect ENETUNREACH 10.0.0.1:443). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (certificate has expired). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (unable to get local issuer certificate). Check the network or VPN, then try again.',
+  "Could not reach gitlab.example.test (Hostname/IP does not match certificate's altnames: Host: gitlab.example.test. is not in the cert's altnames: DNS:other.test). Check the network or VPN, then try again.",
+  'Could not reach gitlab.example.test (Client network socket disconnected before secure TLS connection was established). Check the network or VPN, then try again.',
+  'Could not reach gitlab.example.test (write EPROTO 1C4A0000:error:0A00010B:SSL routines:ssl3_get_record:wrong version number). Check the network or VPN, then try again.'
 ]
-const LEFT = /aborted|timeout|ENOTFOUND|ECONN|ETIMEDOUT|fetch failed|self-signed|getaddrinfo/i
+const LEFT = /aborted|timeout|ENOTFOUND|ECONN|ETIMEDOUT|fetch failed|self-signed|getaddrinfo|other side closed|SocketError|terminated|EPIPE|EHOSTUNREACH|ENETUNREACH|certificate has expired|issuer certificate|altnames|TLS connection|EPROTO|SSL routines|wrong version/i
 let bad = 0
 for (const r of RAW) {
   const w = runtimeWords(r)

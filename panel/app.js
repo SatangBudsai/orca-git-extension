@@ -68,7 +68,7 @@ try { document.documentElement.lang = LANG === 'qps' ? 'en' : LANG } catch {}
 const ONE_FORMS = () => [
   t('{n} selected|one'), t('{n} changed|one'), t('{n} open|one'), t('{n} unreachable|one'), t('{n} joined|one'), t('{n} dropped|one'),
   t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} automatic|one'),
-  t('opened by you|one')
+  t('opened by me|one')
 ]
 function t(s, vars) {
   // a key with a context ("Open|state") reads as the part before the bar in English
@@ -194,6 +194,22 @@ function ago(ts) {
   for (const [n, u] of units) if (s >= n) return u(Math.floor(s / n))
   return ''
 }
+// round 9o, item 14: the short age for a narrow list (the branches); "… ago" stays in its tooltip and name
+function agoShort(ts) {
+  const s = Date.now() / 1000 - ts
+  if (s < 60) return t('now|short')
+  const units = [
+    [31536000, (n) => t('{n}y|short', { n })],
+    [2592000, (n) => t('{n}mo|short', { n })],
+    [604800, (n) => t('{n}w|short', { n })],
+    [86400, (n) => t('{n}d|short', { n })],
+    [3600, (n) => t('{n}h|short', { n })],
+    [60, (n) => t('{n}m|short', { n })]
+  ]
+  for (const [n, u] of units) if (s >= n) return u(Math.floor(s / n))
+  return ''
+}
+const agoTag = (ts) => h('span', { class: 'dim br-age', style: { fontSize: '11px' }, title: ago(ts), 'aria-label': ago(ts) }, agoShort(ts))
 const fullDate = (t) => new Date(t * 1000).toLocaleString(LANG)
 
 /* =========================================================================
@@ -291,7 +307,12 @@ const RUNTIME_WORDS = [
   [/This operation was aborted|AbortError: [^)]*|The user aborted a request\.?/gi, () => t('stopped before an answer came')],
   [/getaddrinfo (?:ENOTFOUND|EAI_AGAIN) ([^\s)]+)/g, (m, host) => t('the name {host} could not be found', { host })],
   [/\bconnect ECONNREFUSED [^\s)]+|\bECONNREFUSED\b/g, () => t('the server refused the connection')],
-  [/\b(?:read |write )?ECONNRESET\b|socket hang up/g, () => t('the connection was cut')],
+  // round 9o: undici's and Node's other words for a line that went down, and for TLS and the network
+  [/\b(?:read |write )?(?:ECONNRESET|ECONNABORTED|EPIPE)\b|socket hang up|other side closed|\bSocketError\b:?\s*|\bterminated\b|socket closed|Client network socket disconnected before secure TLS connection was established/g, () => t('the connection was cut')],
+  [/Headers Timeout Error|Body Timeout Error|UND_ERR_(?:HEADERS|BODY|CONNECT)_TIMEOUT/g, () => t('the server did not answer')],
+  [/\b(?:connect )?(?:EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL|ENETDOWN)(?: [^\s)]+)?/g, () => t('the network could not reach the server')],
+  [/certificate has expired|CERT_HAS_EXPIRED|unable to get local issuer certificate|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|Hostname\/IP does not match certificate's altnames[^)]*|ERR_TLS_CERT_ALTNAME_INVALID/g, () => t('its certificate is not trusted')],
+  [/\bEPROTO\b[^)]*|wrong version number|ERR_SSL_[A-Z_]+/g, () => t('the secure connection failed')],
   [/\b(?:connect |read )?ETIMEDOUT(?: [^\s)]+)?|Connect Timeout Error/g, () => t('the server did not answer')],
   [/self[- ]signed certificate(?: in certificate chain)?|unable to verify the first certificate|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT/g, () => t('its certificate is not trusted')],
   [/^fetch failed$|\(fetch failed\)|\bfetch failed\b/g, (m) => (m.startsWith('(') ? `(${t('the connection failed')})` : t('the connection failed'))]
@@ -1226,14 +1247,16 @@ const hostOfError = (msg) => (String(msg).match(/\b((?:[a-z0-9-]+\.)+[a-z][a-z0-
 function serverProblems(errors, ownHost, retry) {
   const own = String(ownHost || '').toLowerCase()
   const list = [...new Set((errors || []).map((e) => runtimeWords(String(e))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
-  const refused = list.some((e) => /refused the saved Git login|no saved Git login/.test(e))
+  // round 9o: Pipelines' "not signed in" is the MR tab's, in the same words and with the same way in
+  const outOf = (e) => /refused the saved Git login|no saved Git login/.test(e) || (!!hostOfError(e) && e === t('{host} is not signed in, or the login expired', { host: hostOfError(e) }))
+  const refused = list.some(outOf)
   return h('div', { class: 'srv-problems' },
     h('ul', { class: 'srv-list' }, list.map((e) => {
       const host = hostOfError(e)
       return h('li', { class: 'srv-line' },
         h('span', { class: 'srv-what' }, e),
         // the phone: the server and what is wrong in a few words (the whole text in its title)
-        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', /refused the saved Git login|no saved Git login/.test(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
+        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', outOf(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
         host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
     })),
     refused && h('div', { class: 'dim srv-how' }, t('To replace the saved login, sign in again with your Git credential manager, or with "glab auth login" or "gh auth login".')),
@@ -1260,6 +1283,7 @@ function fitPipeColumns(list) {
       return Math.ceil(Math.min(cap, w))
     }
     const hd = [...(list.querySelector('.pc-head')?.children || [])].map((x) => { const s = x.style.width; x.style.width = 'max-content'; const v = x.getBoundingClientRect().width; x.style.width = s; return Math.ceil(v) })
+    list.style.setProperty('--pc-c1', Math.max(112, Math.min(200, need('.pc-status', 200) + 8), hd[0] || 0) + 'px') // round 9o: room for the longest status and time
     list.style.setProperty('--pc-c3', Math.max(need('.pc-ref', 220), hd[2] || 0, 80) + 'px')
     list.style.setProperty('--pc-c4', Math.max(need('.pc-stages', 220), hd[3] || 0) + 'px')
     list.style.setProperty('--pc-c5', Math.max(need('.pc-by', 180), hd[4] || 0) + 'px')
@@ -2237,16 +2261,21 @@ async function viewRepos() {
   // zeros hidden, each opens the MR / PR list
   function mrCounts() {
     const d = state.reviews
+    const again = () => document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary'))
+    // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
+    const unread = () => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', t('Merge requests could not be loaded')), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
     if (!d) {
-      loadReviews().then(() => state.tab === 'repos' && document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary')), () => {})
+      if (state.rovMrFailed) return unread()
+      loadReviews().then(() => state.tab === 'repos' && again(), () => ((state.rovMrFailed = true), state.tab === 'repos' && again()))
       return [h('span', { class: 'rov-count dim' }, h('span', { class: 'spinner sm' }), ' ', t('Merge requests loading'))]
     }
     const open = (d.items || []).filter(isOpenMr)
+    if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread()
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
     return [
       item(t('to review'), open.filter(needsMe).length, 'warn', t('Waiting for your approval')),
-      item(t('opened by you', { n: open.filter(isMine).length }), open.filter(isMine).length, '', t('Your open merge requests')),
+      item(t('opened by me', { n: open.filter(isMine).length }), open.filter(isMine).length, '', t('Your open merge requests')),
       item(t('approved, not merged'), open.filter((it) => it.myApproved && !isMine(it)).length, '', t('You approved them; waiting to be merged')),
       item(t('pipeline running'), open.filter(ciBusy).length, '', t('Their pipeline is still running')),
       item(t('with conflicts'), open.filter((it) => it.conflicts).length, 'bad', t('Need their conflicts resolved'))
@@ -2531,7 +2560,7 @@ async function viewRepos() {
       message: t('Creates the branch from the commit each repository is on now.'),
       fields: [
         { key: 'name', label: t('Branch name'), value: '', placeholder: 'feature/new-thing' },
-        { key: 'checkout', label: t('Switch to it'), type: 'check', value: true },
+        { key: 'checkout', label: t('Checkout the new branch'), type: 'check', value: true },
         ...rs.map((r, i) => ({ key: `r${i}`, label: t('{name}  (on {branch})', { name: r.name, branch: r.branch || t('detached') }), type: 'check', value: shown.has(r.path) }))
       ],
       ok: t('Create'),
@@ -2921,7 +2950,10 @@ function renderHeader() {
  */
 // round 9m: tighter gaps and the words in 11 px under their icons come before any word goes; then the words go
 // from the buttons in one fixed order (Stash, Fetch, Pull), Push last
-const FIT_STEPS = ['fit-rov', 'fit-tight', 'fit-stack', 'fit-tb-stash', 'fit-tb-fetch', 'fit-tb-pull', 'fit-tb']
+// round 9o: the repository's and branch's names count for more than a button's word: Stash, Fetch, then Pull lose
+// their words before the names are squeezed
+// round 9o, item 13: first the language code, the gaps, the CI pill's words (its mark stays, the words in its name)
+const FIT_STEPS = ['fit-rov', 'fit-lang-code', 'fit-gaps', 'fit-ci-mark', 'fit-tb-stash', 'fit-tb-fetch', 'fit-tb-pull', 'fit-tight', 'fit-stack', 'fit-tb']
 let fitWatch = false
 function fitHeader() {
   const head = document.querySelector('header')
@@ -2933,7 +2965,8 @@ function fitHeader() {
     const chip = line.querySelector('.branch-chip')
     if (chip) { chip.style.minWidth = '0'; chip.style.flexShrink = '0'; const own = chip.getBoundingClientRect().width; chip.style.flexShrink = ''; chip.style.minWidth = `${Math.ceil(Math.min(108, own))}px` }
     if (!document.body.classList.contains('wide') || innerWidth <= 820) return
-    const over = () => line.scrollWidth > line.clientWidth + 1 || [...line.children].some((c) => c.getBoundingClientRect().right > line.getBoundingClientRect().right + 1)
+    const cut = (e) => !!e && e.getClientRects().length > 0 && e.scrollWidth > e.clientWidth + 1
+    const over = () => line.scrollWidth > line.clientWidth + 1 || [...line.children].some((c) => c.getBoundingClientRect().right > line.getBoundingClientRect().right + 1) || cut(document.querySelector('#repoBtn .repo-label, #repoBtn .ellipsis, #repoBtn > span:not(.icon)')) || ((line.querySelector('.branch-chip .ellipsis')?.textContent.length || 99) <= 24 && cut(line.querySelector('.branch-chip .ellipsis')))
     const tbar = document.getElementById('toolbar')
     tbar?.classList.remove('tb-stack')
     for (const step of FIT_STEPS) {
@@ -7788,7 +7821,7 @@ async function checkoutRemoteOverLocal(remote, local) {
   if (!ab.behind) return afterSwitch() // local already has everything the remote has
   if (!ab.ahead) return afterSwitch(() => run('merge', { ref: remote, ffOnly: true }, { success: t('{local} is now at {remote}', { local, remote }), refresh: false }))
   const r = await dialog({
-    title: t('Check out {remote}', { remote }),
+    title: t('Checkout {remote}', { remote }),
     message: ab.ahead > 1 ? t('Your local {local} already exists and has gone its own way: {ahead} commits only on {local}, {behind} only on {remote}.', { local, ahead: ab.ahead, behind: ab.behind, remote }) : t('Your local {local} already exists and has gone its own way: {ahead} commit only on {local}, {behind} only on {remote}.', { local, ahead: ab.ahead, behind: ab.behind, remote }),
     fields: [
       {
@@ -7801,11 +7834,11 @@ async function checkoutRemoteOverLocal(remote, local) {
           ['rebase', t('Rebase {local} onto {remote} (your {n} commits on top)', { local, remote, n: ab.ahead })],
           ['reset', t('Reset {local} to {remote} (drops your {n} local commits)', { local, remote, n: ab.ahead })],
           ['detach', t('Just look at {remote} (detached, {local} unchanged)', { remote, local })],
-          ['local', t('Switch to {local} as it is', { local })]
+          ['local', t('Checkout {local} as it is', { local })]
         ]
       }
     ],
-    ok: t('Check out')
+    ok: t('Checkout|action')
   })
   if (!r) return
   if (r.how === 'detach') return checkout(remote, { detach: true, resolved: true })
@@ -8006,7 +8039,7 @@ async function newBranch(start) {
     fields: [
       { key: 'name', label: t('Branch name'), placeholder: 'feature/my-change' },
       { key: 'start', label: t('Start from'), value: start || '', placeholder: 'HEAD', suggestions: starts, combo: { allOnFocus: true, empty: t('Nothing matches'), limit: 200 } },
-      { key: 'checkout', label: t('Switch to it'), type: 'check', value: true }
+      { key: 'checkout', label: t('Checkout the new branch'), type: 'check', value: true }
     ],
     ok: t('Create')
   })
@@ -8131,7 +8164,7 @@ function localBranchRow(b) {
     { class: `item ${b.current ? 'current' : ''}`, draggable: 'true', 'data-drag-ref': b.name, 'data-drag-kind': 'branch', 'data-drop-ref': b.name, 'data-drop-kind': 'branch', title: `${b.name}${b.upstream ? ` → ${b.upstream}` : ''}\n${b.subject}\n${t('Drag onto another branch to merge or rebase')}`, onDblclick: () => !b.current && checkout(b.name) },
     b.current ? icon('check', 13) : icon('branch', 13),
     h('span', { class: 'grow ellipsis' }, b.name),
-    h('span', { class: 'meta-right row' }, trackInfo(b), h('span', { class: 'dim', style: { fontSize: '11px' } }, ago(b.date))),
+    h('span', { class: 'meta-right row' }, trackInfo(b), agoTag(b.date)),
     h(
       'div',
       { class: 'hover-actions', onClick: (e) => e.stopPropagation() },
@@ -8173,7 +8206,7 @@ function remoteBranchRow(b, local) {
     { class: 'item', draggable: 'true', 'data-drag-ref': b.name, 'data-drag-kind': 'remote', 'data-drop-ref': b.name, 'data-drop-kind': 'remote', title: `${b.name}\n${b.subject}` },
     icon('globe', 13),
     h('span', { class: 'grow ellipsis' }, b.name),
-    h('span', { class: 'meta-right dim', style: { fontSize: '11px' } }, ago(b.date)),
+    h('span', { class: 'meta-right dim' }, agoTag(b.date)),
     h(
       'div',
       { class: 'hover-actions', onClick: (e) => e.stopPropagation() },
@@ -9149,7 +9182,7 @@ document.addEventListener('drop', (e) => {
     items.push({ label: t('Rebase {branch} onto {onto}…', { branch: nm(cur), onto: nm(dst.name) }), icon: 'merge', onClick: () => rebaseOnto(dst.name) })
     if (dst.kind !== 'tag') items.push(...withAiReview(mrBoth(dst.kind === 'remote' ? remoteBranch(dst.name) : dst.name, cur)))
   } else {
-    items.push({ label: t('Switch to {dst}, then merge {src} in', { dst: nm(dst.name), src: nm(src.name) }), icon: 'merge', onClick: async () => (await checkout(dst.name, dst.kind === 'remote' ? { track: true } : {})) === true && matchesBranch(dst.kind === 'remote' ? remoteBranch(dst.name) : dst.name, state.status?.branch) && mergeRef(src.name) })
+    items.push({ label: t('Checkout {dst}, then merge {src} in', { dst: nm(dst.name), src: nm(src.name) }), icon: 'merge', onClick: async () => (await checkout(dst.name, dst.kind === 'remote' ? { track: true } : {})) === true && matchesBranch(dst.kind === 'remote' ? remoteBranch(dst.name) : dst.name, state.status?.branch) && mergeRef(src.name) })
   }
   if (!items.filter(Boolean).length) return toast(t('Nothing to do with {src} on {dst}', { src: src.name, dst: dst.name }))
   menuPoint = { x: e.clientX, y: e.clientY }
@@ -10603,7 +10636,7 @@ const forMe = (it) => isOpenMr(it) && (it.roles.includes('review') || it.roles.i
  */
 const RV_TABS = [
   ['todo', t('Open|state'), (it) => (isOpenMr(it) && (forMe(it) || isMine(it) || it.roles.includes('repo'))) || mergedStillRunning(it)],
-  ['all', t('All'), () => true]
+  ['all', t('All|mr'), () => true] // round 9o: es says Todas for merge requests
 ]
 const ciBusy = (it) => it.ci === 'running' || it.ci === 'pending'
 /** Merged in the last hours but its pipeline still runs: it stays in Review until that is done. */
@@ -10749,7 +10782,7 @@ async function viewReviews() {
         h(
           'div',
           { class: `segmented rv-who${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
-          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by you, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && allItems.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(allItems.filter(needsMe).length)) : null))
+          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by me, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && allItems.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(allItems.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
       // round 9k, item 9: nothing loaded: no time of an update that did not happen, no filters over a list that is not there
@@ -10868,7 +10901,7 @@ async function viewReviews() {
     h(
       'div',
       { class: 'section-head rv-head' },
-      { todo: { me: t('Asked of you, until merged'), can: t('You may merge these'), mine: t('Opened by you, until merged'), all: t('All open') }[who], all: t('Every merge request, open and merged') }[filter],
+      { todo: { me: t('Asked of you, until merged'), can: t('You may merge these'), mine: t('Opened by me, until merged'), all: t('All open') }[who], all: t('Every merge request, open and merged') }[filter],
       h('span', { class: 'count' }, items.length)
     )
   )
@@ -11333,7 +11366,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
       { class: 'review-actions' },
       h('span', { class: 'rv-result' }),
       !done && !isMine(it) && !it.myApproved && h('button', { class: 'btn sm rv-approve', title: t('Approve {ref}', { ref: mrRef(it) }), onClick: act('approve') }, icon('check', 12), t('Approve')),
-      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', role: 'img', title: mrBlockWord(it.mergeStatus), 'aria-label': `${t('Merge blocked')}: ${mrBlockWord(it.mergeStatus)}` }, icon('lock', 11), t('Merge blocked')),
+      !done && mrBlocked(it) && h('span', { class: 'pill rv-blocked', role: 'img', title: mrBlockWord(it.mergeStatus), 'aria-label': `${t('Merge blocked')}: ${mrBlockWord(it.mergeStatus)}` }, icon('lock', 11), t('Merge blocked|short')), // round 9o: the list's short label (ja マージ不可); the page keeps the sentence
       !done && !mrBlocked(it) && h('button', { class: 'btn sm rv-merge', title: ciBusy(it) ? (it.provider === 'gitlab' ? t('GitLab merges {ref} as soon as its pipeline passes', { ref: mrRef(it) }) : t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)')) : t('Merge {ref} now (if it can be merged)', { ref: mrRef(it) }), onClick: act('merge') }, icon('merge', 12), ciBusy(it) ? t('Merge when CI passes') : t('Merge now…')),
       h('button', { class: 'icon-btn', title: t('Open the {noun} in the browser', { noun }), onClick: (e) => (e.stopPropagation(), open()) }, icon('open', 14)),
       h('span', { class: 'review-chev', 'aria-hidden': 'true' }, icon('right', 14))
@@ -12408,7 +12441,8 @@ const pipeJobsLast = lastAnswers(20) // repository|project|run -> its jobs as la
 const jobLogLast = lastAnswers(4) // repository|project|job -> the log of a job that has ended (it does not change)
 const JOB_ENDED = new Set(['passed', 'failed', 'canceled', 'skipped'])
 const PIPE_LABEL = { passed: t('Passed'), failed: t('Failed'), running: t('Running'), pending: t('Pending'), canceled: t('Canceled'), manual: t('Manual') }
-const dur = (s) => (s == null ? '' : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
+// round 9o, item 15: durations in each language's units
+const dur = (s) => (s == null ? '' : s < 60 ? t('{s}s|dur', { s }) : s < 3600 ? t('{m}m {s}s|dur', { m: Math.floor(s / 60), s: s % 60 }) : t('{h}h {m}m|dur', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) }))
 const pipeBadge = (st) => h('span', { class: `ci ci-${st} pipe-state` }, ciIcon(st), PIPE_LABEL[st] || st)
 
 /* =========================================================================
@@ -13010,7 +13044,7 @@ function ciBadge() {
   const ci = state.ci
   if (!ci || !ci.state || ci.sha !== state.status?.oid) return null
   const label = { passed: t('CI passed'), failed: t('CI failed'), running: t('CI running'), canceled: t('CI canceled') }[ci.state]
-  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha, fromTab: state.tab === 'pipelines' }) }, ciIcon(ci.state), label)
+  return h('button', { class: `ci ci-${ci.state}`, title: t('{status} for {sha}. Click to see the pipeline.', { status: label, sha: ci.sha.slice(0, 7) }), onClick: () => openPipelines({ sha: ci.sha, fromTab: state.tab === 'pipelines' }), 'aria-label': label }, ciIcon(ci.state), h('span', { class: 'ci-words' }, label))
 }
 /**
  * The branch row's lookup: the open merge requests of the checked-out branch, asked of the worker in the

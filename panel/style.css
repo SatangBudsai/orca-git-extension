@@ -3223,7 +3223,7 @@ html.light .mrd-bar { box-shadow: 0 -8px 16px -10px rgba(20, 24, 32, .22); }
 /* nothing to filter: the search row goes (the segments stay, dimmed) */
 .rv-filters.off { display: none !important; }
 /* Round 9h, item 5: the title takes the free width; the other columns what they need (fitPipeColumns) */
-.pc-head, .pipe-list .pipe-row { grid-template-columns: 112px minmax(0, 1fr) var(--pc-c3, minmax(120px, 220px)) var(--pc-c4, max-content) var(--pc-c5, max-content) 16px; }
+.pc-head, .pipe-list .pipe-row { grid-template-columns: var(--pc-c1, 112px) minmax(0, 1fr) var(--pc-c3, minmax(120px, 220px)) var(--pc-c4, max-content) var(--pc-c5, max-content) 16px; }
 .pc-stages { flex-wrap: nowrap; }
 .pc-by { white-space: nowrap; }
 @media (max-width: 900px) { .pc-head, .pipe-list .pipe-row { grid-template-columns: 110px 1fr 16px; } }
@@ -3639,3 +3639,22 @@ input[type='radio']:checked::before { transform: scale(1); }
 .mrd-bar.acts-min > .mrd-comment-btn { display: none !important; }
 /* round 9n: a short word (Thai คงไว้, ลบ) still gives the finger 40 px in the interactive rebase's choices */
 @media (pointer: coarse) { .rb-acts button, .rb-acts .segmented > button { min-width: 40px; justify-content: center; } }
+.pill.rv-blocked { gap: 4px; } /* round 9o: the lock keeps the same gap as the other pills' icons */
+
+/* round 9o: the status column is as wide as its longest status and time (th, es), with a gap before the pipeline */
+.pipe-list .pipe-row > .pc-status { padding-right: 8px; }
+/* round 9o, item 5: on a phone the branch gets the repository row; Language (and Commands, when it moved up) go to the
+   end of the pills' row, which has room */
+@media (max-width: 420px) {
+  #branchLine > .lang-pick-alt, body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt { order: 2 !important; }
+  #branchLine > .lang-pick-alt { margin-left: auto !important; }
+  body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt { margin-left: auto !important; }
+  body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt ~ .lang-pick-alt { margin-left: 0 !important; }
+}
+/* round 9o, item 6: on a phone the MR page's browser button is its icon (the words in its name and tooltip), so the heading has the row */
+@media (max-width: 420px) { .btn.mrd-open > .btn-words { display: none !important; } .mrd-open { min-width: 40px; justify-content: center; padding: 0 !important; } }
+/* round 9o, item 13: the wide header's first ways to keep the repository's and the branch's names whole */
+header.fit-lang-code .lang-pick .lang-code { display: none; }
+header.fit-gaps, header.fit-gaps #branchLine, header.fit-gaps .toolbar { gap: 4px; }
+header.fit-ci-mark #branchLine .ci .ci-words { display: none; }
+header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
