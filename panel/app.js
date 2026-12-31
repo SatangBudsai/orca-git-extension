@@ -315,38 +315,41 @@ document.addEventListener('focusin', (e) => requestAnimationFrame(() => uncoverF
 // Round 9q, items 9 and 10: a part of a name (a branch chip's remote, "not published") that would show fewer than about
 // four letters shows its icon only; its whole name stays in the title and for screen readers. Measured, not guessed:
 // the part's words are shown again first, then hidden where they would be cut that short.
-let fitMeasure
-function fitTextWidth(w, cs) {
-  if (!fitMeasure) { fitMeasure = document.createElement('span'); fitMeasure.setAttribute('aria-hidden', 'true'); fitMeasure.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap' }
-  if (!fitMeasure.isConnected) document.body.append(fitMeasure)
-  fitMeasure.style.font = cs.font; fitMeasure.style.letterSpacing = cs.letterSpacing
-  fitMeasure.textContent = w.textContent
-  return fitMeasure.getBoundingClientRect().width
-}
+// round 9r, items 2 and 3: a part shows its whole word or only its icon, never a cut word ("ori…", "not publish…").
+// Clear, then read every part, then write: one layout for the lot. The text is measured unrounded through a Range
+// (scrollWidth rounds, so "origin" at 29.6 px in 29 read as whole while the eye saw "ori…")
 function fitParts(root = document) {
-  for (const part of root.querySelectorAll('.fit-part')) {
-    const w = part.querySelector(':scope > .fit-t')
-    if (!w) continue
+  const parts = [...root.querySelectorAll('.fit-part')]
+  for (const part of parts) {
     part.classList.remove('fit-icon')
     if (fitPartsRo && !part.__ro && part.parentElement) { fitPartsRo.observe(part.parentElement); part.__ro = true }
-    if (!part.getClientRects().length) continue
-    const fs = parseFloat(getComputedStyle(w).fontSize) || 12
-    // round 9r, items 2 and 3: a part shows its whole word or only its icon, never a cut word ("ori…", "not publish…")
-    // scrollWidth rounds, so a word 0.6 px too wide ("origin", 29.6 in 29) reads as whole while the eye sees "ori…":
-    // measure the text itself, unrounded
-    const cs = getComputedStyle(w), room = w.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
-    const cut = w.scrollWidth > w.clientWidth + 1 || fitTextWidth(w, cs) > room + 0.25
-    let icon = cut
+  }
+  const rg = document.createRange()
+  let name, nameShort
+  const icons = []
+  for (const part of parts) {
+    const w = part.querySelector(':scope > .fit-t')
+    if (!w || !part.getClientRects().length) continue
+    rg.selectNodeContents(w)
+    const box = w.getBoundingClientRect(), cs = getComputedStyle(w)
+    const room = box.width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    let icon = w.scrollWidth > w.clientWidth + 1 || rg.getBoundingClientRect().width > room + 0.25
     // and "not published" gives way to the branch name: an icon wherever the branch would keep fewer than about 12 letters
     if (!icon && part.classList.contains('sync-unpub')) {
-      const name = [...document.querySelectorAll('#branchLine .branch-chip .ellipsis, header .branch-chip .ellipsis')].find((e) => e.getClientRects().length)
-      if (name && name.scrollWidth > name.clientWidth + 1) {
-        const nfs = parseFloat(getComputedStyle(name).fontSize) || 12
-        if (name.clientWidth / (nfs * 0.58) < 12) icon = true
+      if (name === undefined) {
+        name = [...document.querySelectorAll('#branchLine .branch-chip .ellipsis, header .branch-chip .ellipsis')].find((e) => e.getClientRects().length) || null
+        nameShort = !!name && name.scrollWidth > name.clientWidth + 1 && name.clientWidth / ((parseFloat(getComputedStyle(name).fontSize) || 12) * 0.58) < 12
       }
+      icon = nameShort
     }
-    if (icon) part.classList.add('fit-icon')
+    if (icon) icons.push(part)
   }
+  for (const part of icons) part.classList.add('fit-icon')
+  // round 9r, item 16: "Open in browser" never stands alone on a line as a bare icon: where it wraps, it says its word
+  const opens = [...root.querySelectorAll('.pd-open')]
+  for (const o of opens) { o.classList.remove('pd-open-words'); if (fitPartsRo && !o.__ro && o.parentElement) { fitPartsRo.observe(o.parentElement); o.__ro = true } }
+  const alone = opens.filter((o) => { const f = o.parentElement?.firstElementChild; return o.getClientRects().length && f && f !== o && o.offsetTop > f.offsetTop + 4 })
+  for (const o of alone) o.classList.add('pd-open-words')
   // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
   // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
   // Two files of one name in a list keep enough of their folders to tell them apart (round 9k, item 11).
@@ -2666,7 +2669,7 @@ async function viewRepos() {
               { class: 'rov-sync', title: r.upstream ? t('Compared with {upstream}', { upstream: r.upstream }) : t('This branch has no upstream') },
               r.ahead ? h('span', { class: 'up' }, `↑${r.ahead}`) : null,
               r.behind ? h('span', { class: 'down' }, `↓${r.behind}`) : null,
-              !r.ahead && !r.behind ? h('span', { class: 'dim' }, r.upstream ? t('up to date') : t('no upstream')) : null
+              !r.ahead && !r.behind ? h('span', { class: 'dim' }, r.upstream ? t('up to date') : t('not published')) : null
             ),
             h(
               'span',
@@ -3870,6 +3873,23 @@ function emptyRepo() {
   )
 }
 
+// round 9r, item 15: in a narrow pane what a row opens below its list (Commit's diff at y 683 of 844, a sheet) is
+// brought up to its start, as the Graph's details are, with its head (Back, Close) on top and the focus in it
+function liftOpened(el) {
+  const lift = () => {
+    if (!el.isConnected || innerWidth > 600) return
+    const r = el.getBoundingClientRect()
+    if (r.top <= innerHeight * 0.35 && r.top >= 0) return
+    // a pane still loading is short, and the page cannot scroll it up: it gets the scroller's height first
+    let sc = el.parentElement
+    while (sc && sc !== document.body && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement
+    if (el.matches('.diff-pane') && sc && sc !== document.body) el.style.minHeight = `${sc.clientHeight}px`
+    el.scrollIntoView({ block: 'start' })
+    const b = el.querySelector('.sheet-body')
+    if (b && !el.contains(document.activeElement)) { if (!b.hasAttribute('tabindex')) b.setAttribute('tabindex', '-1'); b.focus({ preventScroll: true }) }
+  }
+  requestAnimationFrame(() => requestAnimationFrame(lift)); setTimeout(lift, 400); setTimeout(lift, 1000)
+}
 function openSheet(title, body, actions = []) {
   const under = state.sheets[state.sheets.length - 1]
   // stacked on another sheet: Back returns to it (Esc too); Close shuts them all
@@ -3893,6 +3913,7 @@ function openSheet(title, body, actions = []) {
   const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected || !!a.closest('[inert]') || !a.getClientRects().length || (a !== el && !el.contains(a) && el.contains(document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, a.getBoundingClientRect().left + 2)), Math.min(innerHeight - 1, Math.max(0, a.getBoundingClientRect().top + 2))))) }
   const take = () => { if (!el.isConnected || !lost()) return; const f = [...el.querySelectorAll('.sheet-head button, .sheet-body button, .sheet-body a[href], .sheet-body [tabindex="0"]')].find((x) => !x.disabled && x.getClientRects().length); f?.focus() }
   requestAnimationFrame(take); setTimeout(take, 120)
+  liftOpened(el)
 }
 // Round 9j, item 10: the row whose item is open in a sheet is marked as the commit list marks its open commit (ground,
 // 2 px edge, aria-current), apart from the ticks for bulk actions
@@ -4433,6 +4454,10 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
   let mode = store.get('diffMode', 'unified')
   let wrapOn = store.get('diffWrap', false)
   let wide = false
+  // round 9r, item 14: below SPLIT_MIN both sides have no room ("use inline view when space is limited", as VS Code
+  // does): Split shows as Unified and stays the chosen mode for when the pane is wide again
+  const SPLIT_MIN = 600
+  let roomy = true
   let measured = false
   let ro = null
   let hbarRo = null
@@ -4440,7 +4465,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
   let listWidth = Number(store.get('compareListWidth', 260)) || 260
   let syncListWidth = null
   let cmpJump = null
-  const activeMode = () => (mode === 'compare' && !wide ? 'unified' : mode)
+  const activeMode = () => ((mode === 'compare' && !wide) || (mode === 'split' && !roomy) ? 'unified' : mode)
   const seg = h('div', { class: 'segmented' })
   const wrapBtn = h('button', { type: 'button', class: 'btn sm dv-wrap', title: t('Wrap long lines') }, icon('layers', 12), t('Wrap'))
   const prevChangeBtn = h('button', { type: 'button', class: 'btn sm cmp-nav-btn', title: t('Previous change'), 'aria-label': t('Previous change'), disabled: true, onClick: () => cmpJump?.(-1) }, icon('up', 13))
@@ -4492,7 +4517,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
     const cur = activeMode()
     const btns = [
       h('button', { class: cur === 'unified' ? 'on' : '', onClick: () => ((mode = 'unified'), store.set('diffMode', mode), draw()) }, t('Unified')),
-      h('button', { class: cur === 'split' ? 'on' : '', onClick: () => ((mode = 'split'), store.set('diffMode', mode), draw()) }, t('Split'))
+      h('button', { class: cur === 'split' ? 'on' : mode === 'split' ? 'later' : '', title: roomy ? '' : t('The pane is too narrow for two sides, so Split shows as Unified until it is wider'), onClick: () => ((mode = 'split'), store.set('diffMode', mode), draw()) }, t('Split'))
     ]
     if (wide) btns.push(h('button', { class: cur === 'compare' ? 'on' : '', onClick: () => ((mode = 'compare'), store.set('diffMode', mode), draw()) }, t('Compare')))
     clear(seg).append(...btns)
@@ -5510,6 +5535,8 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
       // a sheet covered by another one is detached and comes back on Back: keep observing
       if (!root.isConnected) return
       const next = host.clientWidth >= MIN_COMPARE
+      const nextRoomy = host.clientWidth >= SPLIT_MIN
+      if (nextRoomy !== roomy) { roomy = nextRoomy; if (mode === 'split') { draw(); if (next === wide) { measured = true; return } } else drawBar() }
       const first = !measured
       measured = true
       if (!first && next === wide) {
@@ -5557,6 +5584,10 @@ function splitWrap(root, hint) {
   const empty = () => h('div', { class: 'empty' }, icon('file', 26), h('div', null, hint), h('div', { class: 'dim kbd-hint' }, t('↑ ↓ move between files')))
   const pane = h('div', { class: 'diff-pane' }, empty())
   pane._empty = (keepSelection = false) => {
+    // round 9r, item 15: Close takes a narrow pane back to the list, at the row that was open
+    const lifted = !!pane.style.minHeight
+    pane.style.minHeight = ''
+    if (lifted) root.querySelector('.item.sel')?.scrollIntoView({ block: 'nearest' })
     clear(pane).append(empty())
     if (keepSelection) return
     root.querySelectorAll('.item.sel').forEach((x) => x.classList.remove('sel'))
@@ -5654,6 +5685,7 @@ async function showDiff(title, loader, actions = [], hunkActions, images, whole)
       h('div', { class: 'sheet-body' }, h('div', { class: 'inline-skeleton' }, h('span'), h('span'), h('span')))
     )
     sheet = { el: pane, inPane: true }
+    if (!refilling) liftOpened(pane)
   } else {
     openSheet(title, h('div', { class: 'empty' }, t('Loading…')), actions)
     sheet = state.sheets[state.sheets.length - 1]
@@ -12582,7 +12614,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!title.isConnected) return
       title.textContent = word
       const cs = getComputedStyle(title)
-      if (title.scrollWidth > title.clientWidth + 1 || fitTextWidth(title, cs) > title.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + 0.25) title.textContent = mrRef(it)
+      const rg = document.createRange(); rg.selectNodeContents(title)
+      if (title.scrollWidth > title.clientWidth + 1 || rg.getBoundingClientRect().width > title.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + 0.25) title.textContent = mrRef(it)
     }
     title.__fit = fitTitle
     requestAnimationFrame(fitTitle)

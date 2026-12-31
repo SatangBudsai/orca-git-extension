@@ -66,5 +66,7 @@ has('ja', 'Delete source branch when merge request is accepted', 'マージさ�
 has('th', 'merged', 'Merge แล้ว', 'R9r-12 case'); not('th', 'Clear the filter to see every merge request.', 'Merge Request', 'R9r-12 case'); not('es', 'HEAD is detached; check out a branch to push', 'Push', 'R9r-12 case')
 // 13
 ;/rovScore\(r\) >= 3\)\.length/.test(app) && /t\('\{n\} need attention'/.test(app) && !/t\('\{n\} need you'/.test(app) ? ok('R9r-13: a group counts what the top counts, in its words') : fail('R9r-13: the group says "need you" over a different count')
+// 17 (third part): the header's word for a branch with no remote branch, on Repo Overview too
+!/t\('no upstream'\)/.test(app) && /r\.upstream \? t\('up to date'\) : t\('not published'\)/.test(app) ? ok('R9r-17: "not published" in the header and on Repo Overview') : fail('R9r-17: the header says "not published", Repo Overview "no upstream"')
 console.log(bad ? `R9r words: ${bad} failed` : 'R9r words: all passed')
 process.exit(bad ? 1 : 0)

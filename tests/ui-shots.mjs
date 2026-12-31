@@ -3898,6 +3898,73 @@ try {
       const cut = r.filter((x) => !x.startsWith('ok:'))
       !r.length ? say(`R9r-28 ${tg}: no sheet title found`) : cut.length ? say(`R9r-28 ${tg}: ${cut.join('; ')}`) : ok(`R9r-28 ${tg}: the sheet title is whole (${r.map((x) => x.slice(3)).join(', ')})`)
     })
+    // round 9r, item 15: at 390 and 320 a list row that opens something below or beside it shows that thing's first
+    // lines without a scroll (Commit's diff opened at y 683 of 844, only its toolbar seen)
+    if (doing('opened') && !process.env.SIDE) await step('opened', async () => {
+      const LISTS = [['Graph', '#main .commit-row[data-hash]'], ['Commit', '#main .changes-list .item[data-path], #main .item[data-path]'], ['Stash', '#main [data-stash], #main .stash-row'], ['Worktrees', '#main [data-wt]'], ['MR / PR', '#main .review-row'], ['Pipelines', '#main .pipe-row'], ['Reflog', '#main .reflog-row']]
+      const f = [], seen = []
+      for (const [tabName, sel] of LISTS) {
+        await esc(); await esc(); await clickTab(tabName).catch(() => {}); await sleep(1200)
+        const clicked = await page.evaluate((sel) => { const r = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length && e.getBoundingClientRect().top < innerHeight - 40); if (!r) return false; r.scrollIntoView({ block: 'nearest' }); r.click(); return true }, sel)
+        if (!clicked) continue
+        await sleep(1600)
+        const r = await page.evaluate(() => {
+          const vis = (e) => e && e.getClientRects().length
+          const el = [...document.querySelectorAll('.sheet, .inline-detail, .commit-inline, .inline-commit, .diff-pane:has(.dv)')].filter(vis).pop()
+          if (!el) return { dbg: [...document.querySelectorAll('[class*=dv-], .segmented')].filter(vis).slice(0, 3).map((e) => { let p = e, o = []; for (let i = 0; i < 6 && p; i++, p = p.parentElement) o.push(p.className + '@' + Math.round(p.getBoundingClientRect().top)); return o.join(' < ') }).join(' || ') }
+          const body = el.querySelector('.sheet-body, .inline-body') || el
+          const first = [...body.querySelectorAll('.dl, .diff-line, tr, .item, .row, p, .pl, .kv, h3, .commit-msg, .commit-subject')].find((x) => vis(x) && x.getBoundingClientRect().height > 4)
+          const top = el.getBoundingClientRect().top, ft = first ? first.getBoundingClientRect().top : body.getBoundingClientRect().top
+          return { top: Math.round(top), first: Math.round(ft), vh: innerHeight, focusIn: el.contains(document.activeElement) }
+        })
+        if (!r || r.dbg !== undefined) { seen.push(`${tabName}: nothing opened below ${r?.dbg || ''}`); continue }
+        seen.push(`${tabName} ${r.top}/${r.first}`)
+        if (r.first > r.vh - 48 || r.top > r.vh * 0.5) f.push(`${tabName}: opened at y ${r.top}, its first line at ${r.first} of ${r.vh}`)
+      }
+      f.length ? say(`R9r-15 ${tg}: ${f.join('; ')}`) : ok(`R9r-15 ${tg}: what a row opens shows its first lines (${seen.join(', ')})`)
+    })
+    // round 9r, item 14: Split where both sides have room (about 600 px), shown as Unified below it (the button says why),
+    // and Split comes back by itself when the pane is wide again
+    if (doing('split') && !process.env.SIDE) await step('split', async () => {
+      await esc(); await clickTab('Commit'); await sleep(1000)
+      await page.evaluate(() => [...document.querySelectorAll('#main .item[data-path]')].find((e) => e.getClientRects().length)?.click())
+      await until(() => page.$('#main .dv .segmented'), 'diff bar', 8000)
+      await page.evaluate(() => [...document.querySelectorAll('#main .dv .segmented button')].find((b) => /Split/.test(b.textContent))?.click())
+      await sleep(900)
+      const probe = () => page.evaluate(() => {
+        const dv = document.querySelector('#main .dv'), host = dv?.parentElement
+        const sb = [...document.querySelectorAll('#main .dv .segmented button')].find((b) => /Split/.test(b.textContent))
+        return { w: Math.round(host?.clientWidth || 0), split: !!dv?.classList.contains('dv-split'), over: dv ? dv.scrollWidth > dv.clientWidth + 2 : false, title: sb?.title || '' }
+      })
+      const a = await probe()
+      const out = []
+      if (a.w < 600 && (a.split || !a.title)) out.push(`pane ${a.w} px: Split ${a.split ? 'kept' : 'shown as Unified'}${a.title ? '' : ', the button does not say why'}`)
+      if (a.w >= 600 && !a.split) out.push(`pane ${a.w} px: Split not shown though there is room`)
+      if (a.over) out.push(`pane ${a.w} px: the diff is wider than its pane`)
+      // the other way: wider, and Split is back
+      const vp = page.viewport()
+      if (a.w < 600) { await page.setViewport({ ...vp, width: 1900 }); await sleep(900); const b = await probe(); if (b.w >= 600 && !b.split) out.push(`widened to ${b.w} px: Split did not come back`); await page.setViewport(vp); await sleep(600) }
+      await page.evaluate(() => [...document.querySelectorAll('#main .dv .segmented button')].find((b) => /Unified/.test(b.textContent))?.click())
+      out.length ? say(`R9r-14 ${tg}: ${out.join('; ')}`) : ok(`R9r-14 ${tg}: Split where it has room (pane ${a.w} px, ${a.split ? 'split' : 'unified, ' + JSON.stringify(a.title)})`)
+    })
+    // round 9r, item 16: an opened pipeline's "Open in browser" keeps its place beside the others, or its word
+    if (doing('pipeopen') && !process.env.SIDE) await step('pipeopen', async () => {
+      await esc(); await clickTab('Pipelines'); await until(() => page.$$eval('#main .pipe-row', (r) => r.length >= 1), 'pipelines', 8000)
+      for (const want of ['failed', null]) {
+        await page.evaluate((want) => { const rows = [...document.querySelectorAll('#main .pipe-row')].filter((e) => e.getClientRects().length); (rows.find((r) => want && r.querySelector('.ci-failed, [class*=failed]')) || rows[0])?.click() }, want)
+        await until(() => page.$('.pd-open'), 'pipeline open', 8000).catch(() => {})
+        await sleep(900)
+        const r = await page.evaluate(() => {
+          const o = [...document.querySelectorAll('.pd-open')].find((e) => e.getClientRects().length); if (!o) return null
+          const f = o.parentElement.firstElementChild, words = o.querySelector('.btn-words')
+          return { alone: f !== o && o.offsetTop > f.offsetTop + 4, words: !!words && getComputedStyle(words).display !== 'none', n: o.parentElement.children.length }
+        })
+        if (!r) { say(`R9r-16 ${tg}: no opened pipeline`); return }
+        if (r.alone && !r.words) { say(`R9r-16 ${tg}: "Open in browser" wraps alone as a bare icon (${r.n} buttons)`); return }
+        await esc(); await clickTab('Pipelines'); await sleep(800)
+      }
+      ok(`R9r-16 ${tg}: "Open in browser" beside the others or with its word`)
+    })
     if (doing('fields') && !process.env.SIDE) await step('fields', async () => {
       await esc()
       const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getClientRects().length && /^(Create MR|New merge request)/.test(x.textContent.trim())); b?.click(); return !!b })
