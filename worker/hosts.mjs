@@ -462,9 +462,17 @@ function controlOpts() {
 }
 /**
  * Where ssh cannot share a connection (Windows), reads go through shells kept open on the server instead (see
- * inShell). GIT_CONTROL_SSH_SHELLS=1 does the same on any system, for tests.
+ * inShell). On macOS and Linux the shared connection makes a login cheap, but a server whose shell is cmd or
+ * PowerShell (`kind.launch`) still starts PowerShell for each command, about half a second: its reads go through
+ * kept shells too, each one session on the shared connection (at most MAX_SESSIONS of sshd's 10). Every other
+ * server keeps the shared connection alone, as before. GIT_CONTROL_SSH_SHELLS=1 keeps shells on any system and
+ * server, 0 on none (tests).
  */
-const keepsShells = () => process.env.GIT_CONTROL_SSH_SHELLS === '1' || (process.platform === 'win32' && !process.env.GIT_CONTROL_SSH_NO_MUX)
+const keepsShells = (kind) => {
+  const forced = process.env.GIT_CONTROL_SSH_SHELLS
+  if (forced === '1' || forced === '0') return forced === '1'
+  return process.platform === 'win32' ? !process.env.GIT_CONTROL_SSH_NO_MUX : !!kind?.launch
+}
 /**
  * Run ssh on this machine, with the environment it needs (see baseEnv). `opts.env` and `opts.cwd` are
  * not used: what a remote command needs is in its command line (commandLine).
@@ -1002,7 +1010,7 @@ export async function remote(host, cmd, opts = {}) {
     try {
       if (signal?.aborted) throw cancelled()
       const there = lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd
-      const shell = again && rest.input == null && keepsShells() && !(noShells.get(dest) > Date.now())
+      const shell = again && rest.input == null && keepsShells(kind) && !(noShells.get(dest) > Date.now())
       let r = shell ? await inShell(dest, there, { ...rest, signal }) : null
       if (!r || r.fallback) r = kind.launch ? launched(dest, await ssh([...sshBaseArgs(), dest, LAUNCH_LINE], { ...rest, input: launchInput(there, rest.input), signal })) : await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
       if (r.code === 255 && !r.killedFor && !r.capped) {

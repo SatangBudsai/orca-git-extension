@@ -111,6 +111,41 @@ const env = { ...process.env, HOME: home }
 if (fs.existsSync(path.join(home, '.gitconfig'))) delete env.GIT_CONFIG_GLOBAL
 // FAKE_SSH_LOGIN_MS: each login takes this long (a server far away)
 if (process.env.FAKE_SSH_LOGIN_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LOGIN_MS))
+// FAKE_SSH_SHELL=standin, on any system: a Windows server whose DefaultShell is cmd, for macOS and Linux, which have no
+// PowerShell. The probe gets cmd's answer; the fixed line (LAUNCH_LINE) waits FAKE_SSH_LAUNCH_MS (PowerShell starting,
+// about 500 ms) and then does what its launcher does: sh reads the command from stdin by its length and runs it with
+// the rest of stdin, then the exit code goes last on stderr. Each start is noted in FAKE_SSH_LAUNCHES, its pids in
+// FAKE_SSH_PIDS.
+if (process.env.FAKE_SSH_SHELL === 'standin') {
+  if (command.includes('gc-%OS%')) {
+    process.stdout.write('gc-Windows_NT-$PSVersionTable-$OS-$IsWindows-gc\r\n')
+    process.exit(0)
+  }
+  if (!/^powershell .*-EncodedCommand /.test(command)) {
+    process.stderr.write(`'${command.split(' ')[0]}' is not recognized as an internal or external command\r\n`)
+    process.exit(1)
+  }
+  if (process.env.FAKE_SSH_LAUNCHES) fs.appendFileSync(process.env.FAKE_SSH_LAUNCHES, `${process.pid}\n`)
+  if (process.env.FAKE_SSH_LAUNCH_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LAUNCH_MS))
+  // the length and the command are read here, not with head -c as the launcher does: macOS' head reads past them
+  let got = Buffer.alloc(0)
+  const take = (d) => {
+    got = Buffer.concat([got, d])
+    const n = got.length >= 8 ? parseInt(got.subarray(0, 8).toString('latin1'), 16) : -1
+    if (n < 0 || got.length < 8 + n) return
+    process.stdin.removeListener('data', take)
+    process.stdin.pause()
+    const rest = got.subarray(8 + n)
+    const child = spawn(posixShell(), ['-c', got.subarray(8, 8 + n).toString('utf8')], { stdio: ['pipe', 'inherit', 'inherit'], env: { ...env, GC_WINDOWS: '1' } })
+    if (process.env.FAKE_SSH_PIDS) fs.appendFileSync(process.env.FAKE_SSH_PIDS, `${process.pid} ${child.pid}\n`)
+    child.stdin.on('error', () => {})
+    if (rest.length) child.stdin.write(rest)
+    process.stdin.pipe(child.stdin)
+    process.stdin.resume()
+    child.on('close', (code) => process.stderr.write(`gc-exit:${code ?? 1}`, () => process.exit(code ?? 1)))
+  }
+  process.stdin.on('data', take)
+} else
 // a shell kept open (`ssh <dest> sh`): its answers are wanted as they come, not when it ends.
 //   FAKE_SSH_SILENT names a file holding a time (ms): a shell started before it is on a line that died without a
 //     word (nothing goes either way, the process stays)
