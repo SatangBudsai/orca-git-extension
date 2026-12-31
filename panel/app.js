@@ -2327,7 +2327,7 @@ async function viewRepos() {
             h('span', { class: 'rov-sel-n' }, t('{n} selected', { n })),
             cmd('fetch', t('Fetch'), t('Fetch the {n} selected', { n }), () => fetchAll(), 'rov-fetch-sel'),
             cmd('pull', t('Pull…'), t('Pull the selected, where it is safe'), () => pullAll(), 'rov-pull-all'),
-            cmd('push', t('Push'), t('Push the selected, where it is safe'), () => pushAll(), 'rov-push-all'),
+            cmd('push', t('Push…'), t('Push the selected, where it is safe'), () => pushAll(), 'rov-push-all'), // round 9o: it asks first, so its label ends in …
             cmd('tag', t('Tag…'), t('Tag the selected, each with its next version'), () => tagManyModal(targets(), () => load()), 'rov-tag-btn'),
             cmd('branch', t('Switch branch…'), t('Switch the selected to one branch'), () => switchAll(), 'rov-switch-all'),
             cmd('plus', t('New branch…'), t('Create the same branch in the selected'), () => newBranchMany(), 'rov-new-branch'),
@@ -2388,7 +2388,7 @@ async function viewRepos() {
     body.append(summary, fbar, list)
     body.append(
       data.roots?.length
-        ? h('div', { class: 'rov-foot dim', title: data.roots.join('\n') }, icon('folder', 12), t('Also listing the repositories inside {folders}', { folders: data.roots.map(shortPath).join('; ') }), ' · ', h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Change')))
+        ? h('div', { class: 'rov-foot dim', title: data.roots.join('\n') }, icon('folder', 12), t('Also listing the repositories inside {folders}', { folders: data.roots.map(shortPath).join('; ') }), ' · ', h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Change…')))
         : h('div', { class: 'rov-foot dim' }, data.servers ? t('Lists the repositories opened in Orca and the ones on your servers. ') : t('Lists the repositories opened in Orca. '), h('button', { class: 'linkish', onClick: () => scanFolders() }, t('Scan a folder')), t(' to add the repositories inside it too.')) // i18n: "[Scan a folder] to add the repos inside it too."
     )
     drawList()
@@ -2906,7 +2906,7 @@ function renderHeader() {
   const diverged = st?.ahead > 0 && st?.behind > 0
   const counted = (b, n, title) => {
     if (n > 0) {
-      const up = b.title === t('Push')
+      const up = (b.getAttribute('aria-label') || b.title) === t('Push')
       b.append(h('span', { class: `tb-count ${up ? 'ab-up' : 'ab-down'}`, title: diverged ? t('{title}. The branch and its remote have gone separate ways: pull before pushing', { title }) : title }, h('span', { class: 'tb-arrow' }, up ? '↑' : '↓'), String(n)))
       b.classList.add('tb-hot')
       if (diverged) b.classList.add('diverged')
@@ -2930,7 +2930,7 @@ function renderHeader() {
     langPicker(),
   ])
   const ops = { [t('Fetch all (prune)')]: 'fetch', [t('Pull')]: 'pull', [t('Push')]: 'push', [t('Stash changes')]: 'stash', [t('Refresh')]: 'refresh', [t('Undo the last action (commit, reset, merge, rebase…)')]: 'undo' }
-  for (const b of tb.querySelectorAll('button')) if (ops[b.title]) b.dataset.op = ops[b.title]
+  for (const b of tb.querySelectorAll('button')) { const k = b.getAttribute('aria-label') || b.title; if (ops[k]) b.dataset.op = ops[k] } // round 9o: a disabled button's title carries its reason too
   paintWorking()
 
   // round 9b, item 3: the branch button is updated in place (never drawn again), so a keyboard user who switched
@@ -3207,7 +3207,7 @@ function renderTabs() {
   // on a narrow screen the tabs scroll: keep the chosen one in view
   // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
   fresh.prepend(
-    h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => state.tab !== 'repos' && reposOverview() /* round 9o, item 23: the open tab stays open (Enter, Space, a click) */ }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
+    h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: (e) => (state.tab !== 'repos' ? reposOverview() : e.detail > 0 && setTab(store.get('lastTabBeforeRepos', 'history'))) /* round 9o, item 23: Enter and Space on the open tab do nothing; a click still goes back */ }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     h('span', { class: 'tab-div', 'aria-hidden': 'true' })
   )
   const same = old.children.length === fresh.children.length && [...old.children].every((o, i) => o.tagName === fresh.children[i].tagName && o.className.split(' ')[0] === fresh.children[i].className.split(' ')[0] && (o.dataset.tab || '') === (fresh.children[i].dataset.tab || ''))
@@ -6929,7 +6929,7 @@ function fitMrBar(bar, measured) {
   if (bar._fitKey === key) return
   bar._fitKey = key
   const btns0 = () => [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min', 'acts-hdr', 'acts-cicon')
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min', 'acts-hdr', 'acts-cicon', 'acts-ricon')
   bar.querySelector(':scope > .mrd-more')?.remove()
   const btns = btns0()
   if (!btns.length) return
@@ -6951,7 +6951,7 @@ function fitMrBar(bar, measured) {
   if (one + stW <= avail + 0.5 && oneRow()) return
   // round 9o, item 18: one row, nothing behind "…": the state's words go, then Explain and AI review become the page
   // header's icons, then Comment… is its icon
-  for (const k of ['acts-notext', 'acts-hdr', 'acts-cicon']) { bar.classList.add(k); if (oneRow()) return }
+  for (const k of ['acts-notext', 'acts-hdr', 'acts-cicon', 'acts-ricon']) { bar.classList.add(k); if (oneRow()) return } // the narrowest: Request changes… is its icon too (named)
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -6960,7 +6960,7 @@ function fitCdActs(wrap, measured) {
   if (!wrap) return
   if (!measured) { cdActsRO?.observe(wrap); return requestAnimationFrame(() => fitCdActs(wrap, true)) }
   if (!wrap.isConnected) return cdActsRO?.unobserve(wrap)
-  wrap.classList.remove('cd-more-icon', 'cd-2x2', 'cd-no-revert', 'cd-no-merge')
+  wrap.classList.remove('cd-more-icon', 'cd-2x2', 'cd-no-revert', 'cd-no-merge', 'cd-no-branch')
   const btns = () => [...wrap.children].filter((b) => b.getClientRects().length)
   const rows = () => new Set(btns().map((b) => Math.round(b.getBoundingClientRect().top))).size
   // round 9o, item 17: no button narrower than its words; what does not fit goes into More (Revert, then Merge)
@@ -6971,7 +6971,10 @@ function fitCdActs(wrap, measured) {
   if (wrap.querySelector('.cd-merge')) { wrap.classList.add('cd-no-merge'); if (one()) return }
   wrap.classList.add('cd-more-icon')
   if (one()) return
-  wrap.classList.remove('cd-more-icon')
+  // then Branch (More has "Create branch here…")
+  wrap.classList.add('cd-no-branch')
+  if (one()) return
+  wrap.classList.remove('cd-more-icon', 'cd-no-branch')
   if (btns().length === 4) wrap.classList.add('cd-2x2')
 }
 /** Round 9k, item 4: drop Date, then Author, then Commit only while Message would be under 320 px (by room). */
@@ -7590,7 +7593,7 @@ function commitBody(c, { inline = false } = {}) {
         'div',
         { class: 'actions-wrap cd-acts' },
         h('button', { class: 'btn', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
-        h('button', { class: 'btn', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
+        h('button', { class: 'btn cd-branch', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
         h('button', { class: 'btn ai-gen', title: t('AI explains what this commit changes and why'), onClick: () => explainSheet({ hash: c.hash, subject: (c.message || '').split('\n')[0] }) }, icon('wand', 12), t('Explain')),
         // a branch of this commit that is not the one you are on: merge it in one click
         (() => {
@@ -12384,7 +12387,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       { class: 'mrd-bar' },
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
       // round 9o, item 18: Approve or Merge first (the state), then Request changes…, Comment…, Explain and AI review…; never behind "…"
-      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra mrd-changes', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…')),
+      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra mrd-changes', 'aria-label': t('Request changes…'), onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), h('span', { class: 'btn-words' }, t('Request changes…'))),
       d.state === 'open' && h('button', { class: 'btn mrd-comment-btn', 'aria-label': t('Comment…'), onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), h('span', { class: 'btn-words' }, t('Comment…'))),
       h('button', { class: 'btn mrd-extra mrd-ai', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
       h('button', { class: 'btn mrd-extra mrd-ai', onClick: () => aiReviewModal(it) }, icon('sparkle', 12), t('AI review…'))

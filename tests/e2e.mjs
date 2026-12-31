@@ -1945,7 +1945,7 @@ await step('Repos overview: every repo at once, filters, Fetch all, Pull all onl
   await clickSel('.tab-repos')
   await until(() => exists('.rov-page') && exists('.tab-repos.on'), 'Repo Overview opens as a page, its button marked')
   if (await exists('.sheet .rov')) throw new Error('Repos overview opened in a sheet')
-  await clickSel('.tab-repos')
+  await page.click('.tab-repos') // round 9o, item 23: a click on the open tab goes back (Enter and Space do nothing)
   await until(() => page.evaluate(() => !document.querySelector('.rov-page') && !document.querySelector('.tab-repos.on')), 'pressed again: back where it was')
   // the repository menu opens it too
   await clickSel('#repoBtn')

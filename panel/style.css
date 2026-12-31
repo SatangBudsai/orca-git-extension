@@ -3660,7 +3660,7 @@ header.fit-ci-mark #branchLine .ci .ci-words { display: none; }
 header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 /* round 9o, item 17: the commit's actions never shrink below their words; Merge goes into More (it is there too) */
 .cd-acts > .btn { flex-shrink: 0 !important; min-width: max-content !important; }
-.cd-acts.cd-no-merge > .cd-merge { display: none !important; }
+.cd-acts.cd-no-merge > .cd-merge, .cd-acts.cd-no-branch > .cd-branch { display: none !important; }
 .cd-acts.cd-2x2 > .btn { min-width: 0 !important; }
 /* round 9o, items 18 and 19: the MR bar holds Approve or Merge, Request changes…, Comment…, Explain and AI review… in one
    row, none behind "…"; where there is no room Explain and AI review are icons in the page's header, then Comment… is its icon */
@@ -3683,3 +3683,6 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 .rov-search { background: var(--surface-2) !important; }
 /* round 9o, item 22: on touch the sidebar's fold buttons (Remotes, Tags) fill their 40 px row */
 @media (pointer: coarse) { .side-head:has(> .side-fold) { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 40px; } .side-head > .side-fold { min-height: 40px; } }
+.mrd-bar.acts-ricon > .mrd-changes .btn-words { display: none !important; }
+.mrd-bar.acts-ricon > .mrd-changes { min-width: 40px !important; padding: 0 !important; }
+.mrd-bar.acts-ricon > .mrd-changes svg { display: inline !important; }
