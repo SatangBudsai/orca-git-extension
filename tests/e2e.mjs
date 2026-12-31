@@ -137,6 +137,16 @@ async function until(fn, label, ms = 8000) {
   throw new Error(`timed out: ${label}`)
 }
 const exists = (sel) => page.$(sel).then(Boolean)
+// a page that draws itself anew (Settings, a dialog) drops the element a test holds: find it again and do it again
+async function fresh(fn, label, ms = 8000) {
+  for (const end = Date.now() + ms; ; await sleep(150)) {
+    try {
+      return await fn()
+    } catch (e) {
+      if (Date.now() > end || !/detached|not clickable|Execution context was destroyed|Cannot find context|is not an Element|Cannot read properties of (null|undefined)|is not a function/i.test(e.message)) throw new Error(`${label}: ${e.message}`)
+    }
+  }
+}
 const clickSel = (sel) => until(() => page.$eval(sel, (el) => (el.click(), true)), `click ${sel}`)
 /** click the first element matching `sel` whose text contains `text` */
 const clickText = (sel, text) =>
@@ -450,8 +460,7 @@ await step('tooltips come from our own component, not the browser', async () => 
 })
 
 await step('menus: no trailing "…", and no tooltip on text that is shown in full', async () => {
-  const row = await page.$('.commit-row:last-child')
-  await row.click({ button: 'right' })
+  await fresh(async () => (await page.$('.commit-row:last-child')).click({ button: 'right' }), 'right-click the last commit')
   await until(() => page.$('.menu button').then(Boolean), 'commit menu')
   const labels = await page.$$eval('.menu button .grow', (s) => s.map((x) => x.textContent))
   const dotted = labels.filter((t) => /…$/.test(t))
@@ -900,9 +909,12 @@ async function createNow(branch, menuTarget = 'main', pickReviewer = false) {
     if (await page.$$eval('.mr-dialog .pp-chip', (c) => c.length > 0)) throw new Error('someone was picked by default')
     await clickText('.mr-dialog .link-btn', 'Assign to me')
     await until(() => page.$$eval('.mr-dialog .pp-chip', (c) => c.some((x) => x.textContent.includes('Me Myself'))), 'assigned to me')
-    const inputs = await page.$$('.mr-dialog .pp-input')
-    await inputs[1].click()
-    await inputs[1].type('dev')
+    await fresh(async () => {
+      const input = (await page.$$('.mr-dialog .pp-input'))[1]
+      await input.click({ clickCount: 3 })
+      await input.type('dev')
+      if ((await input.evaluate((x) => x.value)) !== 'dev') throw new Error('detached while typing')
+    }, 'type a reviewer')
     await until(() => page.$$eval('.mr-dialog .pp-item', (i) => i.some((x) => x.textContent.includes('dev1'))), 'reviewer search lists dev1')
     await page.keyboard.press('Enter')
     await until(() => page.$$eval('.mr-dialog .pp-chip', (c) => c.some((x) => x.textContent.includes('Dev One') || x.textContent.includes('dev1'))), 'dev1 chosen as reviewer')
@@ -1840,13 +1852,16 @@ await step('one page per file: its history with the diff, and who wrote each lin
 await step('identity profiles: save once, use for this repo or set global with one click', async () => {
   await tab('Settings')
   await until(() => exists('.idp-section'), 'profiles section')
-  await page.click('.idp-section [title="New profile"]')
+  await clickSel('.idp-section [title="New profile"]')
   await until(() => exists('.overlay .dialog'), 'new profile dialog')
-  const fill = async (label, value) => {
-    const i = await page.evaluateHandle((l) => [...document.querySelectorAll('.overlay .field')].find((f) => f.querySelector('label')?.textContent.includes(l))?.querySelector('input'), label)
-    await i.click({ clickCount: 3 })
-    await i.type(value)
-  }
+  // the field is found again at each try; if the dialog was drawn anew while typing, typed again
+  const fill = (label, value) =>
+    fresh(async () => {
+      const i = await page.evaluateHandle((l) => [...document.querySelectorAll('.overlay .field')].find((f) => f.querySelector('label')?.textContent.includes(l))?.querySelector('input'), label)
+      await i.click({ clickCount: 3 })
+      await i.type(value)
+      if ((await i.evaluate((x) => x.value)) !== value) throw new Error('detached while typing')
+    }, `fill ${label}`)
   await fill('Profile name', 'Work')
   await fill('Name (user.name)', 'Work Person')
   await fill('Email (user.email)', 'work@company.test')
