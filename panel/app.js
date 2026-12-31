@@ -1419,7 +1419,7 @@ function gitNextStep(msg) {
   const raw = maskLogin(msg.trim().split('\n').slice(-2).join('\n'))
   return h('div', { class: 'git-next' },
     h('div', null, next),
-    h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, h('summary', null, t("Git's message")), h('pre', null, raw)))
+    h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, foldSummary(t("Git's message")), h('pre', null, raw)))
 }
 /** Round 9p, item 5: the one way to sign in to a host, the same box in the MR tab, Pipelines and wherever a login is
  *  missing or refused: it names only that host's tool (glab for GitLab, gh for GitHub, an API token for Bitbucket). */
@@ -2197,6 +2197,11 @@ const ROV_FILTERS = [
   ['clean', t('up to date'), (r) => !r.error && !rovState.errors.has(r.path) && rovScore(r) === 0]
 ]
 /** Higher first: something to fix, then something to do, then clean ones. */
+/** round 9s, item 2: a fold's summary with the panel's chevron (▸, turned down when open), whatever its display: a
+ *  summary that is a flex box has no marker of its own */
+function foldSummary(...kids) {
+  return h('summary', { class: 'fold-sum' }, h('span', { class: 'fold-chev', 'aria-hidden': 'true' }, icon('right', 12)), ...kids)
+}
 function rovScore(r) {
   if (r.conflicts || r.state) return 5
   if (r.error) return 4
@@ -2271,7 +2276,7 @@ async function tagManyModal(repos, onDone) {
     // the whole choice as one sentence
     h('div', { class: 'tm-sentence' }, t('Create'), patternSel, t('tags on branch'), branchBox, h('span', { class: 'dim tm-fetch-note' }, t('fetched from origin first'))),
     table,
-    h('div', { class: 'tm-opts' }, h('label', { class: 'check' }, push, t('Push the tags')), h('details', { class: 'tm-more' }, h('summary', null, t('Message')), msgIn), h('span', { class: 'grow' }), status),
+    h('div', { class: 'tm-opts' }, h('label', { class: 'check' }, push, t('Push the tags')), h('details', { class: 'tm-more' }, foldSummary(t('Message')), msgIn), h('span', { class: 'grow' }), status),
     h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', onClick: () => !busy && close() }, t('Close')), okBtn)
   )
   const overlay = h('div', { class: 'overlay', onMousedown: (e) => e.target === overlay && !busy && close() }, box)
@@ -2667,16 +2672,37 @@ async function viewRepos() {
         // inside a group: Orca's own order, as its sidebar lists them
         g.rows.sort((a, b) => (a.group?.repoOrder ?? 1e9) - (b.group?.repoOrder ?? 1e9) || a.name.localeCompare(b.name))
         // round 9r, item 13: the group counts what the top's "need attention" counts (conflicts, errors, failed CI), in its words
-        const need = g.rows.filter((r) => rovScore(r) >= 3).length
-        list.append(h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), need ? h('span', { class: 'rov-grp-need' }, (need === 1 ? t('{n} needs attention', { n: need }) : t('{n} need attention', { n: need }))) : null))
+        const grp = h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), h('span', { class: 'rov-grp-need' }))
+        grp.__rows = g.rows
+        paintGroup(grp)
+        list.append(grp)
         g.rows.forEach(put)
       }
     } else rows.forEach(put)
   }
-  function paintRow(r) {
+  // round 9s, item 1: the top, a group and a row's dot count from one function (rovScore) and are drawn in one step,
+  // also when something arrives late (CI states, merge requests): a group's count is never left from before
+  function paintGroup(grp) {
+    const need = grp.__rows.filter((r) => rovScore(r) >= 3).length
+    const el = grp.querySelector('.rov-grp-need')
+    const said = need ? (need === 1 ? t('{n} needs attention', { n: need }) : t('{n} need attention', { n: need })) : ''
+    if (el.textContent !== said) el.textContent = said
+    el.hidden = !need
+  }
+  function paintCounts() {
+    if (!root.isConnected || !data) return
+    for (const grp of root.querySelectorAll('.rov-grp')) if (grp.__rows) paintGroup(grp)
+    drawSummary()
+  }
+  function paintRow(r, alone = true) {
     // the row on screen now (the tab may have been drawn again since this one was built)
     const row = [...document.querySelectorAll('.rov-row')].find((x) => x.dataset?.path === r.path)
     if (row) fillRow(row, r)
+    if (alone) paintCounts()
+  }
+  function paintAll() {
+    for (const r of data?.repos || []) paintRow(r, false)
+    paintCounts()
   }
   function fillRow(row, r) {
     const doing = busy.get(r.path)
@@ -2966,7 +2992,7 @@ async function viewRepos() {
     }
     load()
   }
-  root.addEventListener('rov-summary', () => data && drawSummary())
+  root.addEventListener('rov-summary', () => data && paintAll())
   if (data) draw()
   if (!data || Date.now() - rovState.at > 30000) load() // stale: read again behind what is shown
   return root

@@ -4132,6 +4132,46 @@ try {
       }
       f.length ? say(`R9r-24 ${tg}: ${f.join('; ')}`) : ok(`R9r-24 ${tg}: every row reads differently: ${seen0.join(', ')}`)
     })
+    // round 9s, item 1: Repo Overview's top, its groups and its rows' red dots count the same, after the CI states and the
+    // merge requests have come in late (the group was drawn once, before them). Looked at twice: early and settled
+    if (doing('rovcounts') && !process.env.SIDE) await step('rovcounts', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {})
+      const read = () => page.evaluate(() => {
+        const top = document.querySelector('.rov-count[data-k=attention]')
+        const n = top ? parseInt(top.textContent.replace(/\D+/g, ' ').trim(), 10) || 0 : 0
+        const grps = [...document.querySelectorAll('.rov-grp')].map((g) => { const e = g.querySelector('.rov-grp-need'); return e && !e.hidden && e.getClientRects().length ? parseInt(e.textContent.replace(/\D+/g, ' ').trim(), 10) || 0 : 0 })
+        const dots = [...document.querySelectorAll('.rov-row .rov-dot.bad')].filter((d) => d.getClientRects().length).length
+        return { top: n, groups: grps.reduce((a, b) => a + b, 0), hasGroups: grps.length > 0, dots }
+      })
+      await sleep(400); const early = await read()
+      await sleep(6000); const late = await read()
+      const f = []
+      for (const [w, r] of [['early', early], ['settled', late]]) if (r.top !== r.dots || (r.hasGroups && r.groups !== r.dots)) f.push(`${w}: top ${r.top}, groups ${r.groups}, red dots ${r.dots}`)
+      if (!late.dots) f.push('no repository needs attention in the fake data: nothing was compared')
+      if (!late.hasGroups) f.push('no groups shown')
+      f.length ? say(`R9s-1 ${tg}: ${f.join('; ')}`) : ok(`R9s-1 ${tg}: top, groups and red dots all count ${late.dots}`)
+    })
+    // round 9s, item 2: every fold (details/summary) shows a chevron, also where its summary is a flex box (no marker)
+    if (doing('folds') && !process.env.SIDE) await step('folds', async () => {
+      const f = []
+      const look = async (where) => {
+        const r = await page.evaluate(() => [...document.querySelectorAll('details > summary')].filter((s) => s.getClientRects().length).map((s) => {
+          const cs = getComputedStyle(s), mk = getComputedStyle(s, '::marker'), be = getComputedStyle(s, '::before'), af = getComputedStyle(s, '::after')
+          const marker = cs.display === 'list-item' && mk.content !== 'none' && cs.listStyleType !== 'none'
+          const pseudo = [be, af].some((p) => p.content && p.content !== 'none' && p.content !== 'normal' && (parseFloat(p.width) > 4 || p.borderRightWidth !== '0px' || /[▸▾›⌄]/.test(p.content)))
+          const svg = !!s.querySelector('.fold-chev, [data-i="chevron"], [data-i="chevron-right"], [data-i="chevron-down"]')
+          return marker || pseudo || svg ? null : s.textContent.trim().slice(0, 24) || s.className
+        }).filter(Boolean))
+        for (const x of r) f.push(`${where}: "${x}"`)
+      }
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(900); await look(tab) }
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(800)
+      if (await page.evaluate(() => { const b = [...document.querySelectorAll('#main .rov-tag-one, #main .rov-tag')].find((e) => e.getClientRects().length); b?.click(); return !!b })) {
+        await until(() => page.$('.tag-many-dialog'), 'Tag dialog', 8000).catch(() => {}); await sleep(800); await look('Tag dialog')
+      } else f.push('no Tag button')
+      await esc()
+      f.length ? say(`R9s-2 ${tg}: a fold without a chevron: ${f.join(' | ')}`) : ok(`R9s-2 ${tg}: every fold has its chevron`)
+    })
     // round 9r, item 27: one thing, one look. Buttons: 30 px / 13 px in a bar, a pane header, a box or a dialog; 24 px /
     // 12 px in a list row; 40 px high on touch. And one look each for tag chips, tab counts, text links, hints, segmented
     // switches and icons. LOOKS=1 prints what it measured

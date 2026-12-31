@@ -3882,7 +3882,15 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* icons: 12 in text, 14 in a control, 28 in an empty state */
 .mrd-route [data-i] > svg, .ci [data-i] > svg { width: 12px !important; height: 12px !important; }
 /* one segmented switch height on touch: 40 px outside, as the Graph's */
-@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg { box-sizing: border-box; height: 40px !important; border-width: 0 !important; box-shadow: inset 0 0 0 1px var(--border); } .segmented.set-scope-seg > button { min-height: 40px !important; height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg, .dv-bar .segmented { box-sizing: border-box; height: 40px !important; border-width: 0 !important; box-shadow: inset 0 0 0 1px var(--border); } .segmented.set-scope-seg > button, .dv-bar .segmented > button { min-height: 40px !important; height: 40px; } }
 /* the Tag dialog's fields look like every other field: the panel's font, 13 px, regular */
 :is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel { font-family: inherit !important; font-size: var(--text-md) !important; font-weight: 400 !important; }
 @media (max-width: 820px), (pointer: coarse) { .overlay :is(:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel) { font-size: 16px !important; } }
+/* round 9s, item 2: every fold the panel draws has the same chevron, turned down when open; the native marker is off so
+   it never shows twice (and a flex summary, which has none, still has the chevron) */
+summary.fold-sum { list-style: none; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+summary.fold-sum::-webkit-details-marker { display: none; }
+summary.fold-sum::marker { content: ''; }
+.fold-chev { display: inline-flex; flex: none; color: var(--text-subtle); transition: transform 0.12s; }
+.fold-chev [data-i] > svg { width: 12px !important; height: 12px !important; }
+details[open] > summary.fold-sum .fold-chev { transform: rotate(90deg); }
