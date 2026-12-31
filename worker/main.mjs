@@ -2851,7 +2851,11 @@ async function defaultRemote(repo, preferred) {
 
 // ---------- the saved Git login (credential helper) as an API token ----------
 
-const credCache = new Map() // protocol://host -> { at, p }
+const credCache = new Map() // protocol://host -> { at, p, cwd }
+// round 9o, item 12: a repository's own config may name the helper. A lookup with no folder (a merge, an approval) asks
+// from the folder where this host's login was last found; a "no login" found with no folder is asked again from a repository
+const credDir = new Map() // protocol://host -> the folder Git last found its login from
+const dropCred = (host) => credCache.delete(host)
 /**
  * The token Git already uses for this host (`git credential fill`, never interactive). Only ever
  * used for API calls to that same host; never logged or sent to the panel.
@@ -2859,7 +2863,8 @@ const credCache = new Map() // protocol://host -> { at, p }
 function gitCredential(where, cwd) {
   const key = hostKey(`${where.protocol}://${where.host}`)
   const hit = credCache.get(key)
-  if (hit && Date.now() - hit.at < hit.ttl) return hit.p
+  if (hit && Date.now() - hit.at < hit.ttl) return cwd && !hit.cwd ? hit.p.then((c) => c || (credCache.get(key) === hit && credCache.delete(key), gitCredential(where, cwd))) : hit.p
+  cwd ||= credDir.get(key) || null
   const fill = (dir) =>
     gitOnce(dir, ['-c', 'credential.interactive=never', 'credential', 'fill'], {
       input: `protocol=${where.protocol}\nhost=${where.host}\n\n`,
@@ -2890,9 +2895,9 @@ function gitCredential(where, cwd) {
     if (credCache.get(key) === entry) credCache.delete(key)
     throw Object.assign(new GitError(say('Could not read the saved Git login for {host}: {reason}. Try again.', { host: where.host, reason: c.unread })), { data: { kind: 'git-login-unread' } })
   })
-  const entry = { at: Date.now(), p, ttl: 10 * 60_000 }
+  const entry = { at: Date.now(), p, ttl: 10 * 60_000, cwd }
   credCache.set(key, entry)
-  p.then((c) => c || (entry.ttl = 60_000), () => {}) // no login: look again in a minute
+  p.then((c) => (c ? cwd && credDir.set(key, cwd) : (entry.ttl = 60_000)), () => {}) // no login: look again in a minute
   return p
 }
 // A saved login is a login Git has, that may also be sent to this server now (httpBlock)
@@ -3058,7 +3063,7 @@ function forgeError(where, res, text) {
     return Object.assign(new GitError(reset ? say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: res.status, time: new Date(reset).toLocaleTimeString() }) : say('{host} rate limit reached (HTTP {status})', { host: where.host, status: res.status })), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
-    if (res.status === 401) credCache.delete(hostKey(`${where.protocol}://${where.host}`))
+    if (res.status === 401) dropCred(hostKey(`${where.protocol}://${where.host}`))
     const detail = json?.message || json?.error_description || json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || ''
     // GitHub, GitLab: 401 is a login that expired or was revoked, not a missing scope (that is 403)
     if (res.status === 401 && where.kind !== 'bitbucket') {

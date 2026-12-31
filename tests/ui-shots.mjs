@@ -2040,10 +2040,6 @@ try {
       const answerV = `Verdict: ${words.toLowerCase()}\n\n## Summary\nThe filters work; ${verdict === 'changes' ? 'one guard is missing' : 'nothing blocks it'}.\n`
       for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
       await settle(); await closeSheets(); await restore()
-      // round 9o: open question: on CI the MR tab once showed "Connect gitlab.example.test" here (the login helper answered no login);
-      // one second try, logged with what the tab said, until the cause is found
-      for (let attempt = 0; attempt < 2 && !(await page.$('.ai-review-dialog')); attempt++) {
-      if (attempt) { console.log('SCENE note: AI review opened on a second try; the tab said:', await page.evaluate(() => (document.querySelector('#main')?.innerText || '').replace(/\s+/g, ' ').slice(0, 200))); await page.keyboard.press('Escape'); await sleep(500); await closeSheets(); await sleep(3000) }
       await tabGo('MR page')()
       // round 9o: on a phone AI review is an icon in the page's header (named); the bar's "…" is gone
       if (!(await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((x) => x.getClientRects().length && (x.textContent.trim() || x.getAttribute('aria-label') || '').trim().startsWith(w)); b?.click(); return !!b }, TRL('AI review')))) {
@@ -2052,7 +2048,6 @@ try {
         await page.evaluate((w) => [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
       }
       await until(() => page.$('.ai-review-dialog'), 'AI review', 6000).catch(() => {})
-      }
       if (process.env.DEBUG_AIR) console.log('AIRDBG', await page.evaluate(() => JSON.stringify({ tab: document.querySelector('.tab.active, [role=tab][aria-selected=true]')?.textContent, rows: [...document.querySelectorAll('.review-row')].map((r) => r.textContent.slice(0, 40)), main: document.querySelector('#main')?.innerText.slice(0, 200), ov: [...document.querySelectorAll('.overlay [role=dialog]')].map((d) => d.className + ':' + d.textContent.slice(0, 60)), bar: [...document.querySelectorAll('.mrd-bar > *')].map((b) => b.className + '|' + b.textContent.trim().slice(0, 20) + '|' + b.getClientRects().length), menu: [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim()) })))
       await page.evaluate((w) => [...document.querySelectorAll('.ai-review-dialog button')].find((b) => b.textContent.trim().startsWith(w))?.click(), TRL('Start review'))
       await until(() => page.evaluate((w) => !!document.querySelector('.ai-review-dialog .ai-result')?.value.trim() && ![...document.querySelectorAll('.ai-review-dialog button')].some((b) => b.textContent.trim().startsWith(w)), TRL('Stop')), 'review done', 20000).catch(async () => (console.log('SCENE note: the review did not finish'), await page.screenshot({ path: path.join(OUT, `scene-review-${verdict}.png`) })))
