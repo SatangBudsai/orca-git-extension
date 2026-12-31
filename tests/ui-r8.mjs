@@ -50,7 +50,7 @@ export function r8Scan() {
       if (!shown(wrap)) out.push(`R8-bar ${Math.round(w)} px: the search field is an icon`)
       else if (wrap.getBoundingClientRect().width < 159) out.push(`R8-bar ${Math.round(w)} px: the search field is ${Math.round(wrap.getBoundingClientRect().width)} px`)
     }
-    if (w >= 371 && shown(head) && !covered()) {
+    if (w > 600 && shown(head) && !covered()) { // round 9r, item 21: below 600 px HEAD is an icon (its name in the title), so the density button has room
       const words = head.querySelector('.btn-words')
       if (!shown(words)) out.push(`R8-bar ${Math.round(w)} px: HEAD shows no word`)
     }

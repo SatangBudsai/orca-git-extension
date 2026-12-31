@@ -101,7 +101,8 @@ export function r9Bar() {
   if (!bar || !document.querySelector('#main .commit-row')) return null
   const kids = [...bar.querySelectorAll(':scope > *, :scope > .bar-group > *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' })
   const mids = [...new Set(kids.map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 6) }))]
-  const lost = [...bar.querySelectorAll('.btn-words')].filter((w) => w.closest('button')?.getClientRects().length && getComputedStyle(w).display === 'none').map((w) => w.textContent.trim())
+  // round 9r, item 21: HEAD is an icon in a bar of 600 px or less, on purpose
+  const lost = [...bar.querySelectorAll('.btn-words')].filter((w) => w.closest('button')?.getClientRects().length && getComputedStyle(w).display === 'none' && !(w.closest('.head-btn') && (document.getElementById('main')?.getBoundingClientRect().width || 1e9) <= 600)).map((w) => w.textContent.trim())
   const a = document.querySelector('#main .commit-row .col-author')
   const author = !!a && a.getBoundingClientRect().width > 20 && getComputedStyle(a).display !== 'none'
   const docked = !!document.querySelector('.sheet.dock')

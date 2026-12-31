@@ -2092,5 +2092,8 @@
   "revert in progress": "revert en curso",
   "merge in progress": "fusión en curso",
   "Fetch every repository": "Fetch de cada repositorio",
-  "All|branches": "Todas"
+  "All|branches": "Todas",
+  "Branch to tag": "Rama que etiquetar",
+  "Tag message": "Mensaje de la etiqueta",
+  "New tag in {name}": "Nueva etiqueta en {name}"
 }

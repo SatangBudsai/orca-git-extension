@@ -318,6 +318,7 @@ document.addEventListener('focusin', (e) => requestAnimationFrame(() => uncoverF
 // round 9r, items 2 and 3: a part shows its whole word or only its icon, never a cut word ("ori…", "not publish…").
 // Clear, then read every part, then write: one layout for the lot. The text is measured unrounded through a Range
 // (scrollWidth rounds, so "origin" at 29.6 px in 29 read as whole while the eye saw "ori…")
+const TWO_LINE_MQ = matchMedia('(max-width: 600px)')
 function fitParts(root = document) {
   const parts = [...root.querySelectorAll('.fit-part')]
   for (const part of parts) {
@@ -357,9 +358,43 @@ function fitParts(root = document) {
   const nameOf = (d) => (d.closest('.item, .cmp-file, [data-path]')?.querySelector('.file-name, .cmp-name')?.textContent || d.previousElementSibling?.textContent || d.nextElementSibling?.textContent || '').trim()
   const count = new Map()
   for (const d of dirs) { const k = nameOf(d); count.set(k, (count.get(k) || 0) + 1) }
+  // round 9r, item 24: a two-line row (a narrow pane) gives its folder the whole width, cut in the middle where it must:
+  // the head, "…", and the folder from the part where it differs from the rows above and below ("src/…/region-007/…")
+  const twoLine = TWO_LINE_MQ.matches
+  const fullOf = (d) => d.dataset.full ?? d.textContent
+  const cuts = []
+  if (twoLine) {
+    const ctx = (fitParts.ctx ||= document.createElement('canvas').getContext('2d'))
+    const lists = new Map()
+    for (const d of dirs) { const l = d.closest('.item, .cmp-file')?.parentElement; if (l) (lists.get(l) || lists.set(l, []).get(l)).push(d) }
+    const common = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i }
+    for (const ds of lists.values()) ds.forEach((d, i) => {
+      if (!d.getClientRects().length) return
+      const full = fullOf(d)
+      if (!full) return
+      const cs = getComputedStyle(d)
+      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+      const room = d.clientWidth - 2
+      const w = (x) => ctx.measureText(x).width
+      let text = full
+      if (w(full) > room) {
+        const near = Math.max(i > 0 ? common(full, fullOf(ds[i - 1])) : 0, i < ds.length - 1 ? common(full, fullOf(ds[i + 1])) : 0)
+        const from = Math.max(0, full.lastIndexOf('/', Math.min(near, full.length - 1) - 1) + 1) // the start of the part that differs
+        let head = full.slice(0, full.indexOf('/') + 1)
+        let tail = full.slice(from)
+        if (from <= head.length) { head = ''; tail = full }
+        while (head && w(head + '…' + tail) > room) head = head.slice(0, -1)
+        text = (head || from > 0 ? head + '…' : '') + tail
+        while (tail.length > 1 && w(text) > room) { tail = tail.slice(0, -1); text = (head || from > 0 ? head + '…' : '') + tail + '…' }
+      }
+      cuts.push([d, full, text])
+    })
+  }
+  for (const [d, full, text] of cuts) { if (d.dataset.full !== full) d.dataset.full = full; if (d.textContent !== text) d.textContent = text; if (d.title !== full) d.title = full }
   for (const d of dirs) {
     d.classList.remove('fit-gone', 'fit-keep')
-    if (!d.getClientRects().length || !d.textContent.trim()) continue
+    if (!twoLine && d.dataset.full != null && d.textContent !== d.dataset.full) d.textContent = d.dataset.full // wide again: the whole folder
+    if (twoLine || !d.getClientRects().length || !d.textContent.trim()) continue
     if (count.get(nameOf(d)) > 1) { d.classList.add('fit-keep'); continue }
     const fs = parseFloat(getComputedStyle(d).fontSize) || 12
     if (d.scrollWidth > d.clientWidth + 1 && d.clientWidth < fs * 3.4) d.classList.add('fit-gone')
@@ -374,6 +409,14 @@ function fitParts(root = document) {
   }
 }
 let fitPartsTick = 0
+// round 9r, item 25: a field's frame is its target too: a tap on the frame around a search or people field (40 px on
+// touch) focuses the field inside it
+document.addEventListener('pointerdown', (e) => {
+  const w = e.target?.closest?.('.rv-search-wrap, .graph-search-wrap, .pp-box, .combo')
+  if (!w || e.target.closest('input, textarea, select, button, a')) return
+  const f = w.querySelector('input:not([type=hidden]), textarea')
+  if (f && !f.disabled) { e.preventDefault(); f.focus() }
+}, true)
 const fitPartsSoon = () => fitPartsTick || (fitPartsTick = requestAnimationFrame(() => ((fitPartsTick = 0), fitParts())))
 new MutationObserver(fitPartsSoon).observe(document.documentElement, { childList: true, subtree: true })
 addEventListener('resize', fitPartsSoon)
@@ -2199,15 +2242,16 @@ async function tagManyModal(repos, onDone) {
   let planSeq = 0
   let busy = false
 
-  const patternSel = h('select', { class: 'tm-sel mono' })
+  // round 9r, item 26: every field has a name a screen reader says, not only a placeholder
+  const patternSel = h('select', { class: 'tm-sel mono', 'aria-label': t('Tag pattern') })
   const branchItems = []
-  const branchIn = h('input', { type: 'text', class: 'tm-branch-in mono', spellcheck: 'false', placeholder: 'branch' })
+  const branchIn = h('input', { type: 'text', class: 'tm-branch-in mono', spellcheck: 'false', placeholder: 'branch', 'aria-label': t('Branch to tag') })
   const branchBox = combo(branchIn, branchItems, { empty: t('No branch by that name in these repositories') })
   const branchSel = { disabled: false, set disabled(v) { branchIn.disabled = v } } // enabled with the pattern
   const table = h('div', { class: 'tm-table' }, h('div', { class: 'inline-skeleton', style: { margin: '12px' } }, h('span'), h('span')))
   const status = h('div', { class: 'tm-status dim' })
-  const push = h('input', { type: 'checkbox', checked: prefs.push !== false })
-  const msgIn = h('input', { type: 'text', placeholder: t('A message makes annotated tags') })
+  const push = h('input', { type: 'checkbox', checked: prefs.push !== false }) // named by its label
+  const msgIn = h('input', { type: 'text', placeholder: t('A message makes annotated tags'), 'aria-label': t('Tag message') })
   const okBtn = h('button', { type: 'button', class: 'btn primary', disabled: true, onClick: () => apply() }, icon('tag', 13), t('Create tags'))
 
   const close = () => {
@@ -2310,12 +2354,12 @@ async function tagManyModal(repos, onDone) {
     for (const row of plan) {
       const done = row.already?.length
       const b = branchFor(row.repo)
-      const take = h('input', { type: 'checkbox', checked: !row.error && !done, disabled: !!row.error || !!done })
-      const name = h('input', { type: 'text', class: 'tm-name mono', value: row.next || '', spellcheck: 'false' })
+      const take = h('input', { type: 'checkbox', checked: !row.error && !done, disabled: !!row.error || !!done, 'aria-label': t('Tag {name}', { name: byPath.get(row.repo)?.name || row.repo }) })
+      const name = h('input', { type: 'text', class: 'tm-name mono', value: row.next || '', spellcheck: 'false', 'aria-label': t('New tag in {name}', { name: byPath.get(row.repo)?.name || row.repo }) })
       name.addEventListener('input', () => ((take.checked = !!name.value.trim()), countUp()))
       take.addEventListener('change', countUp)
       const own_ = branchesOf.get(row.repo) || new Set()
-      const rowIn = h('input', { type: 'text', class: 'tm-row-branch mono', value: b, spellcheck: 'false', title: t('The branch to tag in this repository') })
+      const rowIn = h('input', { type: 'text', class: 'tm-row-branch mono', value: b, spellcheck: 'false', title: t('The branch to tag in this repository'), 'aria-label': t('The branch to tag in this repository') })
       const sel = combo(rowIn, [...own_].sort((a, c) => (a === b ? -1 : c === b ? 1 : a.localeCompare(c))).map((x) => ({ value: x })), { empty: t('No branch by that name here') })
       let rowT = null
       rowIn.addEventListener('input', () => {
@@ -9069,7 +9113,7 @@ async function viewSettings() {
 
   const seg = h(
     'div',
-    { class: 'segmented' },
+    { class: 'segmented set-scope-seg' },
     h('button', { class: scope === 'global' ? 'on' : '', onClick: () => setScope('global') }, t('Global')),
     h('button', { class: scope === 'local' ? 'on' : '', onClick: () => setScope('local') }, t('This repository'))
   )
@@ -14853,6 +14897,9 @@ function commandPalette() {
   const draw = () => {
     const q = input.value.trim().toLowerCase()
     shown = q ? cmds.filter((c) => q.split(/\s+/).every((w) => c[0].toLowerCase().includes(w))) : cmds
+    // round 9r, item 29: an entry whose name is what was typed comes first, then one that starts with it, then one that
+    // holds it whole; the rest keep their order ("Go to Commit" before "Go to the checked-out commit"), in every language
+    if (q) { const fit = (c) => { const n = c[0].toLowerCase().replace(/[…]+$/, ''); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3 }; shown = shown.map((c, i) => [fit(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) }
     sel = Math.min(sel, Math.max(0, shown.length - 1))
     clear(list)
     shown.forEach((c, i) =>

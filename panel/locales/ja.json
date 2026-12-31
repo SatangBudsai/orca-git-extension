@@ -2092,5 +2092,8 @@
   "revert in progress": "リバート中",
   "merge in progress": "マージ中",
   "Fetch every repository": "全リポジトリをフェッチ",
-  "All|branches": "すべて"
+  "All|branches": "すべて",
+  "Branch to tag": "タグを付けるブランチ",
+  "Tag message": "タグのメッセージ",
+  "New tag in {name}": "{name} の新しいタグ"
 }

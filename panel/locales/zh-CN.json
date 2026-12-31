@@ -2092,5 +2092,8 @@
   "revert in progress": "正在还原",
   "merge in progress": "正在合并",
   "Fetch every repository": "获取所有仓库",
-  "All|branches": "全部"
+  "All|branches": "全部",
+  "Branch to tag": "要打标签的分支",
+  "Tag message": "标签消息",
+  "New tag in {name}": "{name} 中的新标签"
 }

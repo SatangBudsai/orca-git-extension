@@ -2092,5 +2092,8 @@
   "revert in progress": "กำลัง Revert",
   "merge in progress": "กำลัง Merge",
   "Fetch every repository": "Fetch ทุก Repository",
-  "All|branches": "ทั้งหมด"
+  "All|branches": "ทั้งหมด",
+  "Branch to tag": "Branch ที่จะติด Tag",
+  "Tag message": "ข้อความ Tag",
+  "New tag in {name}": "Tag ใหม่ใน {name}"
 }

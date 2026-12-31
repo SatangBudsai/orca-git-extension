@@ -8,10 +8,11 @@
 //   6 equal gaps between equal things (check boxes, fields, list rows)
 //   7 one text size for every text field of a dialog; 16 px or more on touch
 //   8 the dialog inside the window with a margin all round, its footer not at the window's edge
-export function r9cDialog({ touch, cancelWords }) {
+export function r9cDialog({ touch, cancelWords, root }) {
   const bad = []
-  const ov = [...document.querySelectorAll('.overlay')].at(-1)
-  const d = ov ? ov.querySelector('.palette, [role=dialog], .dialog') || ov.firstElementChild : [...document.querySelectorAll('.menu:not([hidden])')].filter((m) => m.getClientRects().length).at(-1) // the topmost: a submenu over its parent
+  // round 9r, item 25: root measures a sheet or a view the same way (rules 1 and 10 are what apply there)
+  const ov = root ? null : [...document.querySelectorAll('.overlay')].at(-1)
+  const d = root ? [...document.querySelectorAll(root)].filter((e) => e.getClientRects().length).at(-1) : ov ? ov.querySelector('.palette, [role=dialog], .dialog') || ov.firstElementChild : [...document.querySelectorAll('.menu:not([hidden])')].filter((m) => m.getClientRects().length).at(-1) // the topmost: a submenu over its parent
   if (!d) return ['nothing open']
   const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && +cs.opacity !== 0 && !e.closest('[hidden]') }
   const R = (e) => e.getBoundingClientRect()
@@ -34,12 +35,12 @@ export function r9cDialog({ touch, cancelWords }) {
 
   // 1: touch targets
   if (touch) {
-    const ctl = [...d.querySelectorAll('button, a[href], input, select, textarea, [role=option], [role=menuitem], [role=button], [role=group][tabindex], label.check, .combo-item, .pal-item')].filter((e) => vis(e) && whole(e) && !e.closest('label.check:not(:scope)') && !(e.matches('input[type=checkbox]') && e.closest('label')))
+    const ctl = [...d.querySelectorAll('button, a[href], input, select, textarea, summary, [role=option], [role=menuitem], [role=button], [role=group][tabindex], label.check, .combo-item, .pal-item')].filter((e) => vis(e) && whole(e) && !e.closest('label.check:not(:scope)') && !(e.matches('input[type=checkbox]') && e.closest('label')))
     const small = []
     for (const e of ctl) {
       const r = R(e), cx = r.left + r.width / 2, cy = r.top + r.height / 2
       // how far the finger reaches from the centre and still lands on it (its own box, padding or an enlarging ::before)
-      const hits = (x, y) => { const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t) || (!!e.closest('label') && t.closest('label') === e.closest('label')) || (!!e.closest('.combo, .pp-box') && t.closest('.combo, .pp-box') === e.closest('.combo, .pp-box'))) }
+      const hits = (x, y) => { const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t) || (!!e.closest('label') && t.closest('label') === e.closest('label')) || (!!e.closest('.combo, .pp-box, .rv-search-wrap, .graph-search-wrap') && t.closest('.combo, .pp-box, .rv-search-wrap, .graph-search-wrap') === e.closest('.combo, .pp-box, .rv-search-wrap, .graph-search-wrap'))) }
       // 40 px of its own box (at least 39.5, rounding) free of anything on top near its edges, or 40 px of an enlarged hit area
       const free = (dx, dy) => hits(cx - dx, cy - dy) && hits(cx + dx, cy + dy)
       const w = (r.width >= 39.5 && free(r.width / 2 - 1.5, 0)) || free(19.75, 0)
@@ -53,6 +54,27 @@ export function r9cDialog({ touch, cancelWords }) {
     if (small.length) bad.push(`1 under 40x40 on touch: ${[...new Set(small)].slice(0, 8).join('; ')}${small.length > 8 ? ` (+${small.length - 8})` : ''}`)
   }
 
+  // 10 (round 9r, item 26): every field and button has a name a screen reader says, not only a placeholder
+  {
+    // the same as the exported r9rUnnamed below: page.evaluate sends this function's own source only
+    function r9rUnnamed(root) {
+      const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[hidden], [aria-hidden=true]')
+      const txt = (e) => (e?.textContent || '').replace(/\s+/g, ' ').trim()
+      const out = []
+      for (const e of root.querySelectorAll('input:not([type=hidden]), select, textarea, button, [role=checkbox], [role=switch], summary')) {
+        if (!vis(e) && !(e.matches('input[type=checkbox], input[type=radio]') && e.closest('label') && vis(e.closest('label')))) continue
+        const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => txt(document.getElementById(id))).join(' ')
+        const forL = e.id ? txt(document.querySelector(`label[for="${CSS.escape(e.id)}"]`)) : ''
+        const wrap = e.matches('input, select, textarea') ? txt(e.closest('label')) : ''
+        const own = e.matches('button, summary, [role=checkbox], [role=switch]') ? txt(e) : ''
+        const name = (e.getAttribute('aria-label') || '').trim() || by || forL || wrap || own || (e.title || '').trim() || (e.matches('input[type=button], input[type=submit]') ? e.value : '')
+        if (!name) out.push(`${e.tagName.toLowerCase()}${e.type && e.tagName === 'INPUT' ? '[' + e.type + ']' : ''}.${String(e.className).split(' ')[0] || ''}${e.placeholder ? ' (placeholder "' + e.placeholder + '")' : ''}`)
+      }
+      return [...new Set(out)]
+    }
+    const noName = r9rUnnamed(d)
+    if (noName.length) bad.push(`10 no name for a screen reader: ${noName.slice(0, 6).join('; ')}`)
+  }
   // 9 (round 9d, item 2): a person reads the short hash; 40 hex characters only in the commit details and Copy
   {
     const long = []
@@ -554,4 +576,21 @@ export function r9kLook() {
     if (rr.bottom - bottom < 5.5 || top - rr.top < 5.5) { out.push(`R9k-18 reflog row content ${Math.round(top - rr.top)} px from its top, ${Math.round(rr.bottom - bottom)} px from its bottom (want 6)`); break }
   }
   return out
+}
+
+// round 9r, item 26: the controls under root that have no accessible name (a placeholder alone is not one)
+export function r9rUnnamed(root) {
+  const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[hidden], [aria-hidden=true]')
+  const txt = (e) => (e?.textContent || '').replace(/\s+/g, ' ').trim()
+  const out = []
+  for (const e of root.querySelectorAll('input:not([type=hidden]), select, textarea, button, [role=checkbox], [role=switch], summary')) {
+    if (!vis(e) && !(e.matches('input[type=checkbox], input[type=radio]') && e.closest('label') && vis(e.closest('label')))) continue
+    const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => txt(document.getElementById(id))).join(' ')
+    const forL = e.id ? txt(document.querySelector(`label[for="${CSS.escape(e.id)}"]`)) : ''
+    const wrap = e.matches('input, select, textarea') ? txt(e.closest('label')) : ''
+    const own = e.matches('button, summary, [role=checkbox], [role=switch]') ? txt(e) : ''
+    const name = (e.getAttribute('aria-label') || '').trim() || by || forL || wrap || own || (e.title || '').trim() || (e.matches('input[type=button], input[type=submit]') ? e.value : '')
+    if (!name) out.push(`${e.tagName.toLowerCase()}${e.type && e.tagName === 'INPUT' ? '[' + e.type + ']' : ''}.${String(e.className).split(' ')[0] || ''}${e.placeholder ? ' (placeholder "' + e.placeholder + '")' : ''}`)
+  }
+  return [...new Set(out)]
 }

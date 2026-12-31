@@ -2092,5 +2092,8 @@
   "revert in progress": "되돌리기 진행 중",
   "merge in progress": "병합 진행 중",
   "Fetch every repository": "모든 저장소 페치",
-  "All|branches": "전체"
+  "All|branches": "전체",
+  "Branch to tag": "태그를 달 브랜치",
+  "Tag message": "태그 메시지",
+  "New tag in {name}": "{name}의 새 태그"
 }

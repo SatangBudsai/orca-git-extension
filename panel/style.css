@@ -3832,3 +3832,53 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* round 9r, item 21: "All branches" says its short word in a narrow graph bar */
 .segmented .seg-short { display: none; }
 @container gmain (max-width: 360px) { .history-bar .segmented .seg-full { display: none; } .history-bar .segmented .seg-short { display: inline; } }
+
+/* round 9r, item 28: in the three-line rows (a phone, or beside an opened pipeline) the rows share their columns, so every
+   title starts at one x whatever the width of its state pill */
+@media (max-width: 820px) {
+  .pipe-list:has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+  .pipe-list:has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
+  .pipe-list > .pipe-row { grid-template-columns: subgrid !important; }
+}
+.sheet-host.covered .pipe-list:has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+.sheet-host.covered .pipe-list:has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
+.sheet-host.covered .pipe-list > .pipe-row { grid-template-columns: subgrid !important; }
+
+/* round 9r, item 25: More as an icon keeps a 40 px wide target on touch */
+@media (max-width: 820px), (pointer: coarse) { .cd-acts.cd-more-icon > .btn:last-child { min-width: 40px; justify-content: center; flex-shrink: 0; } }
+
+/* round 9r, item 25: the Tag dialog's Message toggle is a 40 px target on touch */
+@media (max-width: 820px), (pointer: coarse) { .tm-more summary { display: inline-flex; align-items: center; min-height: 40px; min-width: 40px; padding: 0 8px; box-sizing: border-box; } }
+
+/* round 9r, item 25: the diff's Unified | Split keeps 40 px wide targets on touch */
+@media (max-width: 820px), (pointer: coarse) { .dv-bar .segmented button { min-width: 40px; } }
+
+/* round 9r, item 24: in a narrow pane a file row is two lines: its name, then its folder smaller over the whole width
+   (cut in the middle where it must, keeping the part that differs from the rows around it) */
+@media (max-width: 600px) {
+  .item:has(> .file-name + .file-dir) { display: grid !important; grid-template-columns: auto minmax(0, 1fr); grid-auto-columns: auto; grid-auto-flow: column; column-gap: 8px; row-gap: 0; align-items: center; }
+  .item:has(> .file-name + .file-dir) > * { grid-row: 1 / 3; }
+  .item:has(> .file-name + .file-dir) > .file-name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 17px; }
+  .item:has(> .file-name + .file-dir) > .file-dir { grid-column: 2; grid-row: 2; display: block !important; max-width: none !important; min-width: 0 !important; flex: none !important; line-height: 15px; font-size: var(--text-xs); text-overflow: clip; }
+  .item:has(> .file-name + .file-dir) > .grow:empty { display: none; }
+  .cmp-file-main:has(> .cmp-dir) { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; min-width: 0; }
+  .cmp-file-main:has(> .cmp-dir) > .cmp-dir { max-width: none !important; min-width: 0 !important; flex: none !important; text-overflow: clip; font-size: var(--text-xs); line-height: 15px; }
+}
+
+/* Round 9r, item 27: one look per thing. A small button is 24 px / 12 px only in a list row; in a bar, a pane header,
+   a box or a dialog it is 30 px / 13 px like the others (40 px high on touch either way). */
+.btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note) *) { font-size: var(--text-md) !important; }
+@media (min-width: 821px) and (pointer: fine) { .btn.sm:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note) *) { height: 30px !important; } }
+/* one tab count: the tab badge's 11 px / 500 in the panel's own font */
+.tb-count, .mrd-count { font-family: inherit !important; font-size: var(--text-xs) !important; font-weight: 500 !important; }
+#toolbar.tb-stack :is([data-op]) > .tb-count { font-size: var(--text-xs) !important; }
+/* one hint size */
+.hint, .field-hint, .dialog-hint, .rov-sel-hint, .tm-fetch-note, .cb-hint, .field .hint { font-size: var(--text-sm) !important; }
+/* one tag chip: the Graph's 11 px, 18 px high (40 px to tap on touch stays with the row) */
+.rov-tag { font-size: var(--text-xs) !important; height: 18px; padding: 0 6px; }
+/* icons: 12 in text, 14 in a control, 28 in an empty state */
+.mrd-route [data-i] > svg, .ci [data-i] > svg { width: 12px !important; height: 12px !important; }
+/* one segmented switch height on touch: 40 px outside, as the Graph's */
+@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg { box-sizing: border-box; height: 40px !important; border-width: 0 !important; box-shadow: inset 0 0 0 1px var(--border); } .segmented.set-scope-seg > button { min-height: 40px !important; height: 40px; } }
+/* the Tag dialog's fields look like every other field: the panel's font, 13 px, regular */
+:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel { font-family: inherit !important; font-size: var(--text-md) !important; font-weight: 400 !important; }

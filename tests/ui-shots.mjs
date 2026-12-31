@@ -10,7 +10,7 @@ import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
 import { r9oFit } from './ui-r9o.mjs'
-import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
+import { r9cDialog, r9rUnnamed, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -2924,7 +2924,8 @@ try {
         if (!st || !st.getBoundingClientRect().width) bad.push('job state not shown')
         return { bad, sig: [...bar.children].map((e) => e.className.split(' ')[0] || e.tagName).join(' ') + '|' + (document.querySelector('.sheet:last-of-type .sheet-title')?.textContent.replace(/^.*?(?=#)/, '') || '') }
       })
-      // round 9j, item 6: the log's first line high enough on a phone
+      // round 9j, item 6: the log's first line high enough on a phone (measured once fonts and the fitted parts are settled)
+      await page.evaluate(() => document.fonts?.ready); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); await sleep(300)
       const geo = await page.evaluate(() => { const r = (s) => { const e = document.querySelector('.sheet:last-of-type ' + s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)] }; return { title: r('.sheet-head, .sheet-title'), head: r('.pipe-jobhead'), bar: r('.pipe-logbar'), log: r('.pipe-log') } })
       console.log('LOGGEO', VW, door, JSON.stringify(geo))
       const lim6 = VW === 390 && VH === 844 ? 440 : VW === 320 && VH === 700 ? 520 : null
@@ -4028,6 +4029,161 @@ try {
       const miss = want.filter((w) => !txt.some((x) => w.test(x)))
       miss.length ? say(`R9r-23 ${tg}: missing ${miss.map(String).join(', ')} (shown: ${txt.join(' | ')})`) : ok(`R9r-23 ${tg}: ${txt.join(' | ')}`)
     })
+    // round 9r, item 29: an entry whose name is what was typed comes first, in every language
+    if (doing('palrank')) await step('palrank', async () => {
+      await esc()
+      const want = TRL('Go to {tab}').replace('{tab}', TRL('Commit'))
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
+      await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control')
+      await until(() => page.$('.pal-input'), 'palette', 4000)
+      await page.evaluate((v) => { const i = document.querySelector('.pal-input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, want)
+      await sleep(400)
+      const first = await page.evaluate(() => document.querySelector('.pal-list .pal-item')?.textContent.trim() || '')
+      await esc()
+      first === want ? ok(`R9r-29 ${tg}: "${want}" comes first`) : say(`R9r-29 ${tg}: typed "${want}", first is "${first}"`)
+    })
+    // round 9r, item 28: the pipelines beside an opened pipeline: every title starts at one x, whatever the state pill
+    if (doing('pipex') && !process.env.SIDE) await step('pipex', async () => {
+      await esc(); await clickTab('Pipelines'); await until(() => page.$$eval('#main .pipe-row', (r) => r.length >= 3), 'pipelines', 8000)
+      await page.evaluate(() => [...document.querySelectorAll('#main .pipe-row')].find((e) => e.getClientRects().length)?.click())
+      await until(() => page.$('.pd-bar'), 'pipeline open', 8000).catch(() => {})
+      await sleep(1000)
+      const r = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.pipe-row')].filter((e) => e.getClientRects().length)
+        return rows.map((row) => {
+          const ttl = row.querySelector('.pipe-title, .pc-title, .pipe-msg, b, .grow')
+          return ttl ? Math.round(ttl.getBoundingClientRect().left) : null
+        }).filter((x) => x !== null)
+      })
+      if (process.env.SHOT) await page.screenshot({ path: path.join(OUT, 'pipex.png') })
+      const xs = [...new Set(r)]
+      r.length < 3 ? say(`R9r-28 ${tg}: only ${r.length} rows measured`) : xs.length === 1 ? ok(`R9r-28 ${tg}: ${r.length} titles start at x ${xs[0]}`) : say(`R9r-28 ${tg}: titles start at x ${xs.join(', ')}`)
+    })
+    // round 9r, items 25 and 26: into the sheets and views too, not only the dialogs: every control a 40x40 target on touch
+    // (measured with elementFromPoint, as the dialogs are) and every field and button with a name
+    if (doing('audit') && !process.env.SIDE) await step('audit', async () => {
+      const touchNow = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
+      const f = [], seen = []
+      const look = async (where, root) => {
+        const bad = (await page.evaluate(r9cDialog, { touch: touchNow, cancelWords: [], root })).filter((b) => /^(1|10) /.test(b))
+        seen.push(where)
+        for (const b of bad) f.push(`${where}: ${b}`)
+      }
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+        await esc(); await esc(); await clickTab(tab).catch(() => {}); await sleep(1100)
+        await look(tab, '#main')
+      }
+      // the sheets a row opens
+      const open = async (tab, sel, where, wait) => {
+        await esc(); await esc(); await clickTab(tab).catch(() => {}); await sleep(1000)
+        const hit = await page.evaluate((sel) => { const r = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length); r?.click(); return !!r }, sel)
+        if (!hit) return
+        await until(() => page.$(wait), where, 8000).catch(() => {})
+        await sleep(1200)
+        await look(where, '.sheet, .diff-pane:has(.dv)')
+      }
+      await open('Graph', '#main .commit-row[data-hash]', 'commit details', '.sheet, .cd-acts')
+      await open('MR / PR', '#main .review-row', 'merge request', '.sheet .mrw, .sheet')
+      await open('Pipelines', '#main .pipe-row', 'pipeline', '.pd-bar')
+      await open('Commit', '#main .item[data-path]', 'diff', '.dv')
+      // the Tag dialog (its fields and its Message toggle)
+      await esc(); await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(1000)
+      if (await page.evaluate(() => { const b = [...document.querySelectorAll('#main .rov-tag-one, #main .rov-tag')].find((e) => e.getClientRects().length); b?.click(); return !!b })) {
+        await until(() => page.$('.tag-many-dialog .tm-branch-in'), 'Tag dialog', 8000).catch(() => {})
+        await sleep(1200)
+        if (await page.$('.tag-many-dialog')) await look('Tag dialog', '.tag-many-dialog'); else f.push('the Tag dialog did not open')
+      } else f.push('no Tag button in Repo Overview')
+      await esc()
+      f.length ? say(`R9r-25/26 ${tg}: ${f.slice(0, 8).join(' | ')}${f.length > 8 ? ` (+${f.length - 8})` : ''}`) : ok(`R9r-25/26 ${tg}: targets and names in ${seen.join(', ')}`)
+    })
+    // round 9r, item 24 (STATE=bulk): no two file rows show the same visible text (120 files in region-NNN folders)
+    if (doing('samerows')) await step('samerows', async () => {
+      const f = [], seen0 = []
+      for (const tab of ['Commit']) {
+        await esc(); await clickTab(tab).catch(() => {}); await sleep(1500)
+        const r = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll('#main .item')].filter((e) => e.getClientRects().length && e.querySelector('.file-dir'))
+          const seen = new Map()
+          const bad = []
+          for (const row of rows) {
+            const nm = row.querySelector('.file-name'), dir = row.querySelector('.file-dir')
+            const v = [nm, dir].map((e) => e?.innerText.trim() || '').join(' | '); seen.set(v, (seen.get(v) || 0) + 1)
+            // what shows is what is read: the folder on line 2, smaller than the name, and not cut by the box (an ellipsis drawn
+            // by CSS would hide the part that differs while innerText still holds it)
+            if (nm && dir && dir.innerText.trim()) {
+              const a = nm.getBoundingClientRect(), b = dir.getBoundingClientRect()
+              if (b.top < a.bottom - 2) bad.push(`"${v}" folder beside the name`)
+              else if (parseFloat(getComputedStyle(dir).fontSize) >= parseFloat(getComputedStyle(nm).fontSize)) bad.push(`"${v}" folder not smaller`)
+              else if (dir.scrollWidth > dir.clientWidth + 1) bad.push(`"${v}" folder cut by the box`)
+            }
+          }
+          document.querySelector('#main .item .file-dir[data-full*=region]')?.closest('.item')?.scrollIntoView({ block: 'start' })
+          return { n: rows.length, bad, twins: [...seen].filter(([, c]) => c > 1).map(([v, c]) => `${c}× "${v}"`), sample: [...seen.keys()].slice(0, 3) }
+        })
+        await sleep(300); if (process.env.SHOT) await page.screenshot({ path: path.join(OUT, `samerows-${tg.replace(/\W+/g, '-')}.png`) })
+        if (r.n < 3) f.push(`${tab}: only ${r.n} rows`)
+        else if (r.twins.length) f.push(`${tab}: ${r.twins.slice(0, 3).join(', ')}`)
+        else if (r.bad.length) f.push(`${tab}: ${r.bad.length} rows: ${r.bad.slice(0, 3).join(', ')}`)
+        else seen0.push(`${tab} ${r.n} rows (${r.sample.join(' / ')})`)
+      }
+      f.length ? say(`R9r-24 ${tg}: ${f.join('; ')}`) : ok(`R9r-24 ${tg}: every row reads differently: ${seen0.join(', ')}`)
+    })
+    // round 9r, item 27: one thing, one look. Buttons: 30 px / 13 px in a bar, a pane header, a box or a dialog; 24 px /
+    // 12 px in a list row; 40 px high on touch. And one look each for tag chips, tab counts, text links, hints, segmented
+    // switches and icons. LOOKS=1 prints what it measured
+    if (doing('looks') && !process.env.SIDE) await step('looks', async () => {
+      const f = [], all = []
+      const measure = (where) => page.evaluate((where) => {
+        const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight }
+        const touch = matchMedia('(pointer: coarse)').matches
+        const cs = (e) => getComputedStyle(e)
+        const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note'
+        const out = []
+        for (const b of document.querySelectorAll('.btn')) {
+          if (!vis(b) || b.matches('.icon-btn, .crumb, .linkish') || b.closest('.segmented, .menu, .pal-list, .tabs, #tabs')) continue
+          const inRow = !!b.closest(ROW)
+          const r = b.getBoundingClientRect(), fs = parseFloat(cs(b).fontSize)
+          const wantFs = inRow ? 12 : 13, wantH = touch ? 40 : inRow ? 24 : 30
+          if (Math.abs(fs - wantFs) > 0.2 || Math.abs(r.height - wantH) > 0.6) out.push(`button "${b.textContent.trim().slice(0, 18)}" ${fs}px/${Math.round(r.height)} (want ${wantFs}/${wantH}${inRow ? ', a row' : ''})`)
+        }
+        const groups = []
+        const group = (name, sel, props) => {
+          for (const e of [...document.querySelectorAll(sel)].filter(vis)) groups.push([name, props.map((p) => p === 'height' ? Math.round(e.getBoundingClientRect().height) + 'h' : cs(e)[p].split(',')[0]).join(' '), (e.textContent.trim() || e.className).slice(0, 14)])
+        }
+        group('tag chip', '.ref.tag, .ref-tag, .rov-tag, .chip.tag', ['fontSize', 'height'])
+        group('tab count', '#tabs .tab .badge, .mrd-count, .rv-tabs .rv-n, .tb-count', ['fontSize', 'fontWeight', 'fontFamily'])
+        group('text link', '.linkish', ['fontWeight'])
+        group('hint', '.hint, .field-hint, .dialog-hint, .rov-sel-hint, .tm-fetch-note, .cb-hint', ['fontSize'])
+        group('segmented switch', '.segmented', ['height'])
+        group('dialog field', '.overlay input[type=text], .overlay input:not([type]), .overlay select, .overlay textarea', ['fontSize', 'fontWeight', 'fontFamily'])
+        const sizes = new Map()
+        for (const s of document.querySelectorAll('[data-i] > svg')) { if (!vis(s)) continue; const w = Math.round(parseFloat(getComputedStyle(s).width)); sizes.set(w, (sizes.get(w) || 0) + 1); if (![12, 14, 28].includes(w)) out.push(`icon ${w}px: ${s.parentElement.dataset.i} in ${(s.parentElement.parentElement.className || s.parentElement.parentElement.tagName).toString().split(' ')[0]}`) }
+        return { out, sizes: [...sizes], groups }
+      }, where)
+      const views = ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']
+      const isz = new Map(), gs = []
+      for (const v of views) {
+        await esc(); await esc(); await clickTab(v).catch(() => {}); await sleep(1100)
+        const r = await measure(v); for (const x of r.out) f.push(`${v}: ${x}`); for (const [k, n] of r.sizes) isz.set(k, (isz.get(k) || 0) + n); gs.push(...r.groups.map((g) => [...g, v]))
+      }
+      for (const [tab, sel, wait] of [['Graph', '#main .commit-row[data-hash]', '.cd-acts'], ['MR / PR', '#main .review-row', '.mrw'], ['Pipelines', '#main .pipe-row.pr-failed, #main .pipe-row', '.pd-bar']]) {
+        await esc(); await esc(); await clickTab(tab).catch(() => {}); await sleep(900)
+        await page.evaluate((sel) => [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length)?.click(), sel)
+        await until(() => page.$(wait), wait, 8000).catch(() => {}); await sleep(1000)
+        const r = await measure(tab + ' opened'); for (const x of r.out) f.push(`${tab} opened: ${x}`); for (const [k, n] of r.sizes) isz.set(k, (isz.get(k) || 0) + n); gs.push(...r.groups.map((g) => [...g, tab + ' opened']))
+      }
+      // one look per group across every view
+      const byG = new Map()
+      for (const [g, sig, sample, v] of gs) { const m = byG.get(g) || byG.set(g, new Map()).get(g); if (!m.has(sig)) m.set(sig, `${sample} in ${v}`) }
+      for (const [g, m] of byG) if (m.size > 1) f.push(`${g} in ${m.size} looks: ${[...m].map(([k, w]) => `${k} (${w})`).join(' | ')}`)
+      const ICONS = [12, 14, 28]
+      const odd = [...isz].filter(([k]) => !ICONS.includes(k))
+      if (process.env.LOOKS) console.log('LOOKS icons', JSON.stringify([...isz].sort((a, b) => a[0] - b[0])))
+      if (odd.length) f.push(`icon sizes outside ${ICONS.join('/')}: ${odd.map(([k, n]) => `${k}px×${n}`).join(', ')}`)
+      const u = [...new Set(f)]
+      if (process.env.LOOKS) for (const x of u) console.log('LOOKS', x)
+      u.length ? say(`R9r-27 ${tg}: ${u.length} faults: ${u.slice(0, 6).join(' | ')}`) : ok(`R9r-27 ${tg}: one look for buttons, chips, counts, links, hints, switches and icons`)
+    })
     if (doing('fields') && !process.env.SIDE) await step('fields', async () => {
       await esc()
       const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getClientRects().length && /^(Create MR|New merge request)/.test(x.textContent.trim())); b?.click(); return !!b })
@@ -4035,7 +4191,7 @@ try {
         await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))
         await sleep(400)
         await page.evaluate(() => { const m = [...document.querySelectorAll('.menu button')].find((b) => /Merge request|merge request|MR/.test(b.textContent)); m?.click() }); await sleep(400)
-        await page.evaluate(() => { const m = [...document.querySelectorAll('.menu button')].find((b) => /→/.test(b.textContent)); m?.click() })
+        await page.evaluate(() => { const ms = [...document.querySelectorAll('.menu')]; const m = [...(ms[ms.length - 1]?.querySelectorAll('button') || [])].find((b) => /→/.test(b.textContent)); m?.click() })
       }
       await until(() => page.$('.mr-dialog'), 'MR dialog', 8000)
       await sleep(1500)
