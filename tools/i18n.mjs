@@ -127,6 +127,33 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
       if (!st) { const v = dict[btn].replace(/[…?.:]+$/, '').trim(); st = lang === 'es' ? v.split(/\s+/)[0].slice(0, 4) : lang === 'ko' ? v[0] : v }
       for (const k of ks) if (dict[k] && !dict[k].toLowerCase().includes(st.toLowerCase())) termBad.push(`says "${btn}" (${JSON.stringify(dict[btn])}) by another word: ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
     }
+    // round 9s, item 3: two different English labels that stand on one screen (the tabs, headings, buttons and menu entries
+    // a view draws: its short t('...') labels, three words at most, no {placeholder}, not a sentence) have two words in every
+    // language (ja and ko Description / Explain were both 説明 / 설명). The same thing said twice (singular and plural, a state
+    // and its longer form) is listed in TERMS.same_screen_ok with its reason
+    {
+      const lines = src.split('\n')
+      const at = (n) => lines.findIndex((l) => new RegExp(`^(async )?function ${n}\\(`).test(l))
+      const okPair = new Set(Object.keys(TERMS.same_screen_ok || {})
+        .filter((k) => !k.startsWith('_')).map((k) => k.split(' | ').map((x) => x.toLowerCase()).sort().join(' | ')))
+      const base = (k) => k.replace(/\|.*$/, '').replace(/…$/, '').replace(/:\s*$/, '').trim()
+      const norm = (v) => v.replace(/…$/, '').replace(/[:：]\s*$/, '').trim().toLocaleLowerCase(lang)
+      for (const [name, [a, b]] of Object.entries(TERMS.screens || {})) {
+        if (name.startsWith('_')) continue
+        const i = at(a), j = at(b)
+        if (i < 0 || j < 0) { termBad.push(`screens: no function ${i < 0 ? a : b} in app.js (for ${name})`); continue }
+        const text = lines.slice(i, j).join('\n')
+        const labels = new Set([...text.matchAll(/\bt\((['"])((?:(?!\1).){1,40})\1\s*\)/g)].map((m) => m[2]).filter((k) => !k.includes('{') && !/[.!?]$/.test(k) && base(k).split(/\s+/).length <= 3 && dict[k]))
+        const by = new Map()
+        for (const k of labels) { const w = norm(dict[k]); (by.get(w) || by.set(w, new Map()).get(w)).set(base(k).toLowerCase(), base(k)) }
+        for (const [w, m] of by) if (m.size > 1) {
+          const ks = [...new Set(m.values())].sort((x, y) => x.localeCompare(y))
+          const pairs = []
+          for (let x = 0; x < ks.length; x++) for (let y = x + 1; y < ks.length; y++) if (!okPair.has([ks[x], ks[y]].map((z) => z.toLowerCase()).sort().join(' | '))) pairs.push(`${ks[x]} | ${ks[y]}`)
+          if (pairs.length) termBad.push(`one word for two labels on ${name}: ${pairs.join(', ')} → ${JSON.stringify(w)} (give each its own word, or list the pair in terms.json same_screen_ok with the reason)`)
+        }
+      }
+    }
     console.log(`  terms: ${termBad.length} against tools/terms.json`)
     for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)
   }

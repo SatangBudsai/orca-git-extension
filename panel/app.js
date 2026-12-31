@@ -3038,7 +3038,7 @@ function renderServers() {
     const status = x.scanning
       ? h('span', { class: 'pill' }, t('Searching…'))
       : x.error
-        ? h('span', { class: 'pill server-bad' }, t('Can’t connect'))
+        ? h('span', { class: 'pill server-bad' }, t("Can't connect"))
         : x.hidden
           ? h('span', { class: 'pill' }, t('Hidden'))
           : x.repoCount != null

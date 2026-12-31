@@ -1052,5 +1052,62 @@
     "zh-CN:Discard changes": "放弃",
     "ja:Remove remote": "削除",
     "zh-CN:Remove remote": "移除"
+  },
+  "screens": {
+    "_about": "Round 9s, item 3: each view as the range of app.js between two top-level functions; i18n --check reads the short labels of each range and fails when two different English labels share a word in a language",
+    "Repo Overview": [
+      "viewRepos",
+      "renderServers"
+    ],
+    "header": [
+      "renderHeader",
+      "renderAll"
+    ],
+    "Commit": [
+      "viewChanges",
+      "viewHistory"
+    ],
+    "Graph": [
+      "viewHistory",
+      "viewBranches"
+    ],
+    "Worktrees": [
+      "viewWorktrees",
+      "viewStash"
+    ],
+    "Stash": [
+      "viewStash",
+      "viewSettings"
+    ],
+    "Settings": [
+      "viewSettings",
+      "viewReflog"
+    ],
+    "Reflog": [
+      "viewReflog",
+      "renderSide"
+    ],
+    "MR / PR": [
+      "viewReviews",
+      "viewPipelinesTab"
+    ]
+  },
+  "same_screen_ok": {
+    "_about": "Pairs of English labels (sorted, without … or |variant) that may share a word on one screen, each with why: they say one thing",
+    "All open | Every open one": "one filter: its name and its description",
+    "Amend | Amend last commit": "one action: the button and its longer title",
+    "Approvals | Approve": "the button grants what the heading counts",
+    "Can merge | You can merge": "one fact: the filter and the pill",
+    "Changes requested | Requested changes": "one state, in two word orders",
+    "Delete source branch | Delete source branches": "singular and plural of one option",
+    "Delete | Drop": "drop is delete for a stash and a rebase step; the range holds two screens (Stash and the profiles of Settings, the rebase editor and its confirm), never both words on one",
+    "Delete | removed": "removed is the result of Delete",
+    "Drop | removed": "removed is the result of Drop",
+    "Labels | label": "plural heading and singular unit of one thing",
+    "Newest first | latest first": "one order: the menu entry and the group hint",
+    "Parent | Parents": "singular and plural of one thing",
+    "Pending | Waiting": "one state: a reviewer waiting, a job pending",
+    "need attention | needs attention": "singular and plural verb of one count",
+    "repositories | repository": "plural and singular unit of one count"
   }
 }

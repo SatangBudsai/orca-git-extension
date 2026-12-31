@@ -4151,6 +4151,48 @@ try {
       if (!late.hasGroups) f.push('no groups shown')
       f.length ? say(`R9s-1 ${tg}: ${f.join('; ')}`) : ok(`R9s-1 ${tg}: top, groups and red dots all count ${late.dots}`)
     })
+    // round 9s, item 3: the longer Explain (ja AIで説明, ko AI 설명) is whole on its buttons: the merge request's header and
+    // box, a commit's details, and the Explain sheet's title, at every width
+    if (doing('explain') && !process.env.SIDE) await step('explain', async () => {
+      const f = [], seen = []
+      const whole = (where) => page.evaluate((where) => {
+        const out = []
+        const W = innerWidth
+        for (const b of document.querySelectorAll('.mrd-hdr-ai, .mrd-ai, .btn.ai-gen, .sheet-title')) {
+          if (!b.getClientRects().length) continue
+          if (b.matches('.sheet-title') && !/説明|설명|Explain/.test(b.textContent)) continue
+          const r = b.getBoundingClientRect()
+          const words = [...b.querySelectorAll('.btn-words, span:not([data-i])')].filter((e) => e.getClientRects().length)
+          let cut = [b, ...words].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible')
+          if (b.matches('.sheet-title')) {
+            // a sheet's title may end cut (the merge request's own title after it): the Explain word at its start must show whole
+            const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let n, hit = null
+            while ((n = tw.nextNode())) { const i = n.data.search(/AIで説明|AI 설명|Explain/); if (i >= 0) { hit = [n, i, n.data.match(/AIで説明|AI 설명|Explain/)[0].length]; break } }
+            if (hit) { const rg = document.createRange(); rg.setStart(hit[0], hit[1]); rg.setEnd(hit[0], hit[1] + hit[2]); const wr = rg.getBoundingClientRect(); cut = wr.right > r.right - 12 }
+          }
+          const text = b.textContent.trim()
+          if (cut) out.push(`${where}: "${text}" cut`)
+          if (r.right > W + 0.5 || r.left < -0.5) out.push(`${where}: "${text}" past the screen`)
+          if (text && !b.matches('.sheet-title') && !b.getAttribute('aria-label') && !text.length) out.push(`${where}: empty`)
+          out.push('#seen ' + where + ': ' + (text || b.getAttribute('aria-label')))
+        }
+        return out
+      }, where)
+      const take = (xs) => { for (const x of xs) x.startsWith('#seen ') ? seen.push(x.slice(6)) : f.push(x) }
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1000)
+      await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((e) => e.getClientRects().length)?.click())
+      await until(() => page.$('.mrd-hdr-ai, .mrd-ai'), 'merge request', 8000).catch(() => {}); await sleep(1200)
+      take(await whole('merge request'))
+      await page.evaluate(() => [...document.querySelectorAll('.mrd-ai, .mrd-hdr-ai')].find((e) => e.getClientRects().length)?.click())
+      await until(() => page.evaluate(() => [...document.querySelectorAll('.sheet-title')].some((e) => /説明|설명|Explain/.test(e.textContent))), 'explain sheet', 8000).catch(() => {}); await sleep(800)
+      take(await whole('Explain sheet'))
+      await esc(); await esc(); await clickTab('Graph').catch(() => {}); await sleep(800)
+      await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500)
+      take(await whole('commit details'))
+      await esc()
+      if (!seen.length) f.push('no Explain button found')
+      f.length ? say(`R9s-3 ${tg}: ${f.join(' | ')}`) : ok(`R9s-3 ${tg}: Explain whole: ${seen.join('; ')}`)
+    })
     // round 9s, item 2: every fold (details/summary) shows a chevron, also where its summary is a flex box (no marker)
     if (doing('folds') && !process.env.SIDE) await step('folds', async () => {
       const f = []
