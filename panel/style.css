@@ -3725,3 +3725,6 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
 /* round 9p, item 1: a lone file's AI slot takes no cell while empty, the whole row when it shows something */
 .cf-file > .cf-auto-slot:empty { display: none; }
 .cf-hub .cf-file:not(.cf-ok) > .cf-auto-slot { grid-column: 1 / -1; }
+/* round 9p, item 14: with the 700 px block live, a tag row's first line may be under 40 px (ja line heights), so the
+   box's 40 px hit area reached into the branch below; the first line keeps 40 px */
+@media (max-width: 700px) { .tm-row:not(.tm-head) > .tm-repo { min-height: 40px; display: flex; align-items: center; } }
