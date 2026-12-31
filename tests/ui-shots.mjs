@@ -3876,6 +3876,28 @@ try {
       mr === pp && mr && !/nested/.test(mr) ? ok(`R9r-1 ${tg}: one notice in both tabs: ${mr}`) : say(`R9r-1 ${tg}: MR / PR shows "${mr}", Pipelines "${pp}"`)
     })
     // 5: every text field of a dialog is one field: border, corner, text size and height (the people picker's too)
+    // round 9r, row 28: the MR sheet's title is never cut, in any language (it wraps or becomes the short !42)
+    if (doing('sheet') && !process.env.SIDE) await step('sheet', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 1), 'mr list', 8000)
+      await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((x) => x.textContent.includes('price, brand and stock'))?.click())
+      await until(() => page.evaluate(() => [...document.querySelectorAll('.sheet-title')].some((e) => e.getClientRects().length && /!\d|Merge|Solicitud|マージ|머지|合并|Merge/i.test(e.textContent))), 'mr sheet', 8000).catch(() => {})
+      await sleep(900)
+      const r = await page.evaluate(() => {
+        const out = []
+        for (const e of document.querySelectorAll('.sheet-title')) {
+          if (!e.getClientRects().length) continue
+          const cs = getComputedStyle(e), c = document.createElement('span')
+          c.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing}`; c.textContent = e.textContent; document.body.append(c)
+          const nat = c.getBoundingClientRect().width; c.remove()
+          const room = e.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+          if (cs.whiteSpace === 'nowrap' && nat > room + 0.25) out.push(`"${e.textContent}" is cut (${nat.toFixed(1)} in ${room.toFixed(1)} px)`)
+          else out.push('ok:' + e.textContent)
+        }
+        return out
+      })
+      const cut = r.filter((x) => !x.startsWith('ok:'))
+      !r.length ? say(`R9r-28 ${tg}: no sheet title found`) : cut.length ? say(`R9r-28 ${tg}: ${cut.join('; ')}`) : ok(`R9r-28 ${tg}: the sheet title is whole (${r.map((x) => x.slice(3)).join(', ')})`)
+    })
     if (doing('fields') && !process.env.SIDE) await step('fields', async () => {
       await esc()
       const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getClientRects().length && /^(Create MR|New merge request)/.test(x.textContent.trim())); b?.click(); return !!b })

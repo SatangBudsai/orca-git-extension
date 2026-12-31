@@ -4476,6 +4476,8 @@ const BB_REPO = /^[\w.-]+\/[\w.-]+$/ // workspace/repo
 const bbPr = (path, id) => `/repositories/${path}/pullrequests/${id}`
 // reviewers and participants (who approved, who asked for changes) are not in a list by default
 const BB_FIELDS = `fields=${encodeURIComponent('+values.reviewers,+values.participants,+values.draft')}`
+// round 9r, item 7: one sentence per state (es: "Está fusionada", never "Está merged")
+const itIsState = (st) => ({ merged: say('It is merged'), closed: say('It is closed'), locked: say('It is locked'), open: say('It is open') }[st] || say('It is {state}', { state: st }))
 const bbState = (s) => (s === 'MERGED' ? 'merged' : s === 'OPEN' ? 'open' : 'closed') // DECLINED, SUPERSEDED
 const bbWho = (u) => u?.nickname || u?.display_name || u?.username || ''
 const bbMe = new Map() // host + the saved login → the signed-in account (a replaced login is another account)
@@ -4691,7 +4693,7 @@ async function bitbucketMerge(w, it) {
   const base = bbPr(w.path, w.number)
   const before = await forgeApi(w, 'GET', base).catch(() => null)
   if (before?.state === 'MERGED') return { ok: true, state: 'merged' }
-  if (before && before.state !== 'OPEN') throw new GitError(say('It is {state}', { state: bbState(before.state) }))
+  if (before && before.state !== 'OPEN') throw new GitError(itIsState(bbState(before.state)))
   // the strategies the target branch allows (a repository can allow only squash or fast-forward, say)
   const target = before?.destination?.branch?.name
   const br = target ? await forgeApi(w, 'GET', `/repositories/${w.path}/refs/branches/${encodeURIComponent(target)}`).catch(() => null) : null
@@ -5774,7 +5776,7 @@ async function runMergeJob(job) {
   while (Date.now() - started < 60 * 60_000) {
     const d = await reviewDetail(it)
     if (d.state === 'merged') return set('merged', say('Merged'))
-    if (d.state !== 'open') throw new GitError(say('It is {state}', { state: d.state }))
+    if (d.state !== 'open') throw new GitError(itIsState(d.state))
     const m = d.merge || {}
     const st = d.mergeable || ''
     if (m.ready) {
@@ -7846,7 +7848,7 @@ ${tr('Click to open Git Control')}`
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
     await openTabRetry(repo)
-    return tr('Opened Reviews')
+    return tr('Opened MR / PR')
   })
   // Several repositories open (or scanned): "⎇ 3 of 5 repos" in the status bar while some have
   // changes, commits to push or pull; a click opens Repos overview. Hidden with a single repo.

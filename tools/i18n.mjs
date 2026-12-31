@@ -108,6 +108,25 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
       const v0 = same(dict[ks[0]])
       for (const k of ks.slice(1)) if (same(dict[k]) !== v0 && !okTwin(k) && !okTwin(ks[0])) termBad.push(`twins say two things: ${JSON.stringify(ks[0])} → ${JSON.stringify(dict[ks[0]])}, ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
     }
+    // round 9r, item 6: a text that names a control ("press Check again", "use the Reflog tab", "Settings → Remotes")
+    // holds that control's own translation, so nobody is sent to a button the panel does not show. Every English text
+    // that names one of TERMS.controls is listed in TERMS.control_names with the controls it names; an unlisted one fails
+    const ctl = TERMS.controls || [], named = TERMS.control_names || {}
+    const lc = (x) => String(x || '').toLowerCase().replace(/[“”"「」『』]/g, '')
+    for (const k of keys) {
+      const found = ctl.filter((c) => k !== c && !k.startsWith(c + '|') && new RegExp(`(?<![\\w-])${c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\w-])`).test(k))
+      for (const c of found) {
+        if (!(named[k] || []).includes(c)) { termBad.push(`names the control "${c}" but is not listed in terms.json control_names: ${JSON.stringify(k)}`); continue }
+        if (dict[k] && dict[c] && !lc(dict[k]).includes(lc(dict[c]))) termBad.push(`names "${c}" (${JSON.stringify(dict[c])}) by another word: ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
+      }
+    }
+    // round 9r, item 10: one word for an action from its button to its result (TERMS.families)
+    for (const [btn, ks] of Object.entries(TERMS.families || {})) {
+      if (!dict[btn]) continue
+      let st = (TERMS.family_stems || {})[`${lang}:${btn}`]
+      if (!st) { const v = dict[btn].replace(/[…?.:]+$/, '').trim(); st = lang === 'es' ? v.split(/\s+/)[0].slice(0, 4) : lang === 'ko' ? v[0] : v }
+      for (const k of ks) if (dict[k] && !dict[k].toLowerCase().includes(st.toLowerCase())) termBad.push(`says "${btn}" (${JSON.stringify(dict[btn])}) by another word: ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
+    }
     console.log(`  terms: ${termBad.length} against tools/terms.json`)
     for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)
   }

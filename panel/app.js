@@ -2614,8 +2614,9 @@ async function viewRepos() {
       for (const g of [...groups.values()].sort((a, b) => a.order - b.order)) {
         // inside a group: Orca's own order, as its sidebar lists them
         g.rows.sort((a, b) => (a.group?.repoOrder ?? 1e9) - (b.group?.repoOrder ?? 1e9) || a.name.localeCompare(b.name))
-        const need = g.rows.filter((r) => rovScore(r) >= 2).length
-        list.append(h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), need ? h('span', { class: 'rov-grp-need' }, (need === 1 ? t('{n} needs you', { n: need }) : t('{n} need you', { n: need }))) : null))
+        // round 9r, item 13: the group counts what the top's "need attention" counts (conflicts, errors, failed CI), in its words
+        const need = g.rows.filter((r) => rovScore(r) >= 3).length
+        list.append(h('div', { class: 'rov-grp' }, icon(g.server ? 'server' : 'folder', 12), h('span', { class: 'rov-grp-name' }, g.name), h('span', { class: 'rov-group-n' }, String(g.rows.length)), need ? h('span', { class: 'rov-grp-need' }, (need === 1 ? t('{n} needs attention', { n: need }) : t('{n} need attention', { n: need }))) : null))
         g.rows.forEach(put)
       }
     } else rows.forEach(put)
@@ -8001,7 +8002,7 @@ function commitMenu(anchor, c, clicked, { noRevert = false, noCheckout = false, 
         !isHead && { label: t('Squash later commits into one…'), icon: 'layers', onClick: () => squashSince(c.hash) },
         { label: t('Create fixup! commit of staged changes'), icon: 'commit', disabled: !staged, onClick: () => run('fixupCommit', { hash: c.hash, kind: 'fixup' }, { success: t('fixup! commit for {hash}', { hash: short }) }) },
         !isHead && { label: t('Cherry-pick without committing'), icon: 'commit', onClick: () => run('cherryPick', { hash: c.hash, mainline: isMerge, noCommit: true }, { success: t('Changes applied; review and commit') }) },
-        { label: t('Revert without committing'), icon: 'undo', onClick: () => run('revert', { hash: c.hash, mainline: isMerge, noCommit: true }, { success: t('Undo applied; review and commit') }) },
+        { label: t('Revert without committing'), icon: 'undo', onClick: () => run('revert', { hash: c.hash, mainline: isMerge, noCommit: true }, { success: t('Revert applied; review and commit') }) },
         '-',
         { label: t('Browse files at this commit'), icon: 'folder', onClick: () => treeSheet(c.hash) },
         { label: t('Save as patch…'), icon: 'download', onClick: () => savePatch(c) },
@@ -8791,7 +8792,7 @@ async function viewStash() {
    ========================================================================= */
 const COMMON = [
   { group: t('Identity') },
-  { key: 'user.name', label: t('Name'), placeholder: 'Jane Doe' },
+  { key: 'user.name', label: t('Name|person'), placeholder: 'Jane Doe' },
   { key: 'user.email', label: t('Email'), placeholder: 'jane@example.com' },
   { group: t('Behavior') },
   {
@@ -11373,7 +11374,8 @@ function watchQueue() {
 async function doReviewAction(it, action, options) {
   if (action === 'merge' && !options) {
     const d = await request('reviews.detail', { ...it, ci: undefined }, 90000)
-    if (d.state !== 'open') throw new Error(t('it is already {state}', { state: mrStateWord(d.state) }))
+    // round 9r, item 7: one sentence per state, so es says "ya está fusionada" (an MR is feminine, one of it)
+    if (d.state !== 'open') throw new Error({ merged: t('it is already merged'), closed: t('it is already closed'), locked: t('it is already locked') }[d.state] || t('it is already {state}', { state: mrStateWord(d.state) }))
     if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason ? mergeReason(d.merge.reason) : t('it cannot be merged yet'))
     options = { squash: d.merge.squash, removeSource: d.merge.removeSource, auto: !d.merge.ready }
   }
@@ -12574,7 +12576,17 @@ async function reviewDetailSheet(it, tab = 'overview') {
     title.textContent = it.provider === 'gitlab' ? t('Merge request') : t('Pull request')
     title.title = `${mrRef(it)} · ${d.title}`
     // round 9p, item 20: where the word does not fit (es at 320: "Solicitud de f…") the heading is the request's number
-    requestAnimationFrame(() => { if (title.isConnected && title.scrollWidth > title.clientWidth + 1) title.textContent = mrRef(it) })
+    // round 9r, row 28: measured unrounded, and again when the pane changes width, so no language keeps a cut title
+    const word = title.textContent
+    const fitTitle = () => {
+      if (!title.isConnected) return
+      title.textContent = word
+      const cs = getComputedStyle(title)
+      if (title.scrollWidth > title.clientWidth + 1 || fitTextWidth(title, cs) > title.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + 0.25) title.textContent = mrRef(it)
+    }
+    title.__fit = fitTitle
+    requestAnimationFrame(fitTitle)
+    if (window.ResizeObserver && !title.__fitRo) { title.__fitRo = new ResizeObserver(() => title.__fit?.()); title.__fitRo.observe(title.parentElement) }
     const scroller = $('.sheet-body', sheet.el)
     const scroll = scroller.scrollTop
     const bar = h(
@@ -13268,7 +13280,7 @@ function opWord(s) {
 }
 // round 9q, item 6: the word in a badge is one casing in every view (Passed, Failed…), the Pipelines tab's; ciWord is
 // the same state inside a sentence. Neither ever shows the raw state (item 4)
-const mrStateWord = (st) => ({ open: t('open'), opened: t('open'), merged: t('merged'), closed: t('closed'), locked: t('locked'), draft: t('draft') }[st] || t('unknown'))
+const mrStateWord = (st) => ({ open: t('open'), opened: t('open'), merged: t('merged'), closed: t('closed'), locked: t('locked|mr'), draft: t('draft') }[st] || t('unknown'))
 function ciLabel(s) {
   return PIPE_LABEL[s] || t('Unknown')
 }

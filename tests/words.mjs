@@ -13,7 +13,7 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
 // English: each count with a plural verb or noun has its singular beside it
 for (const [one, many] of [
   ["t('needs attention')", "t('need attention')"],
-  ["t('{n} needs you'", "t('{n} need you'"],
+  ["t('{n} needs attention'", "t('{n} need attention'"],
   ["t('{n} file changed'", "t('{n} files changed'"],
   ["t('{n} commit behind'", "t('{n} commits behind'"],
   ["t('{n} commit ahead'", "t('{n} commits ahead'"],
@@ -45,7 +45,7 @@ for (const f of readdirSync(path.join(root, 'panel', 'locales')).filter((f) => f
   check(i >= 0 && keys.length >= 30, `pipeline sources cover GitLab, GitHub and Bitbucket (${keys.length} words)`)
   for (const l of ['th', 'es', 'ja', 'ko', 'zh-CN']) {
     const d = loc(l)
-    const SAME = { es: ['wiki', 'push', 'pull request'] } // a Spanish word too (RAE), or a Git name tools/terms.json keeps in English
+    const SAME = { es: ['wiki', 'push', 'pull request', 'label'] } // a Spanish word too (RAE), or a Git name tools/terms.json keeps in English (round 9r: an MR label is "label" in es)
     const raw = keys.filter((k) => !d[k] || (d[k] === k && !(SAME[l] || []).includes(k)))
     check(!raw.length, `${l}: every pipeline source in words${raw.length ? ' (left: ' + raw.slice(0, 4).join(', ') + ')' : ''}`)
   }

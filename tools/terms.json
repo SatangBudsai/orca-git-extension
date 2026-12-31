@@ -142,6 +142,12 @@
         "use": "identidad",
         "avoid": [],
         "source": "GitLab es"
+      },
+      {
+        "en": "label",
+        "use": "label",
+        "avoid": [],
+        "source": "Round 9r: an MR label stays \"label\" in es, so it is not the Git tag (Etiqueta)"
       }
     ],
     "english_ok": [
@@ -200,7 +206,9 @@
       "{name}: {state} ({n} job)",
       "Pipelines · {branch}",
       "Pipeline {name}",
-      "Commit {hash}"
+      "Commit {hash}",
+      "Labels",
+      "label"
     ]
   },
   "ja": {
@@ -804,6 +812,12 @@
           "合并申请"
         ],
         "source": "GitHub zh-CN"
+      },
+      {
+        "en": "label",
+        "use": "标记",
+        "avoid": [],
+        "source": "GitLab zh (Round 9r: 标签 is the Git tag)"
       }
     ],
     "english_ok": [
@@ -848,7 +862,7 @@
       }
     ]
   },
-  "twins_ok_about": "Round 9q, item 5: English words used in two senses, so their two keys may translate differently: Tag… (verb) / Tag (noun); Review… (verb) / review (noun, a pipeline source); Comment (verb) / comment (noun); approved and requested changes (what one reviewer did, on a comment) / Approved and Requested changes (the request's state); Skipped (a toast) / skipped (a job's state); Deleted and Renamed (toasts) / deleted and renamed (a file's badge); repository (a counter's unit) / Repository (a heading); merging, rebasing, reverting, cherry-picking (the operation's noun inside \"Abort {op}?\") / the same words as a status. Open (a verb, a button) / open (a merge request's state). opened by me (a counter's unit, plural) / Opened by me (one request's pill, singular in es; round 9o, item 8). Round 9r, item 4 (key and key|variant): All|mr agrees with the feminine solicitudes (es Todas) where All is general (Todos); Commit|hash names a commit's ID, not the commit; Merge|op and Revert|op are the operation's noun inside a sentence, the plain keys are the verb on a button. Plural forms (|one, |few, ...) may differ by their number.",
+  "twins_ok_about": "Round 9q, item 5: English words used in two senses, so their two keys may translate differently: Tag… (verb) / Tag (noun); Review… (verb) / review (noun, a pipeline source); Comment (verb) / comment (noun); approved and requested changes (what one reviewer did, on a comment) / Approved and Requested changes (the request's state); Skipped (a toast) / skipped (a job's state); Deleted and Renamed (toasts) / deleted and renamed (a file's badge); repository (a counter's unit) / Repository (a heading); merging, rebasing, reverting, cherry-picking (the operation's noun inside \"Abort {op}?\") / the same words as a status. Open (a verb, a button) / open (a merge request's state). opened by me (a counter's unit, plural) / Opened by me (one request's pill, singular in es; round 9o, item 8). Round 9r, item 4 (key and key|variant): All|mr agrees with the feminine solicitudes (es Todas) where All is general (Todos); Commit|hash names a commit's ID, not the commit; Merge|op and Revert|op are the operation's noun inside a sentence, the plain keys are the verb on a button. Plural forms (|one, |few, ...) may differ by their number. Round 9r: es 'locked|mr' is feminine (an MR, bloqueada), 'locked' masculine (a worktree); zh-CN 'Name|person' is 姓名 (the Git identity), 'Name' 名称 (a remote); es 'Merged' heads a list of them (Fusionadas), 'merged' says one MR's state (fusionada).",
   "twins_ok": [
     "tag",
     "review",
@@ -868,6 +882,174 @@
     "All|mr",
     "Commit|hash",
     "Merge|op",
-    "Revert|op"
-  ]
+    "Revert|op",
+    "locked|mr",
+    "name|person",
+    "merged"
+  ],
+  "_controls_about": "round 9r, item 6: i18n --check: a text whose English names one of these controls holds that control's own translation; every such text is listed in control_names with the controls it names, and a new one that is not listed fails. Sign in, Try again, Refresh and Undo stand in sentences as plain verbs (\"Inicia sesión de nuevo\"), so they are not on the list",
+  "controls": [
+    "Check again",
+    "Retry all",
+    "Settings",
+    "Reflog",
+    "Remotes",
+    "Repo Overview",
+    "MR / PR",
+    "Pipelines",
+    "Worktrees",
+    "Open in the editor",
+    "Open in browser"
+  ],
+  "control_names": {
+    "The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.": [
+      "MR / PR"
+    ],
+    "Git could not reach {host}. Check the network or VPN, and the remote's address in Settings, Remotes; then try again.": [
+      "Settings",
+      "Remotes"
+    ],
+    "The server refused your Git login. Sign in again (Settings, Servers), then try again.": [
+      "Settings"
+    ],
+    "Repo Overview also lists the Git repositories inside these folders (up to two levels deep), for repositories not opened in Orca. Separate folders with ;": [
+      "Repo Overview"
+    ],
+    "Repo Overview: every repository, its changes, pipelines and merge requests": [
+      "Repo Overview"
+    ],
+    "{local} will point at {remote}. The dropped commits stay in the Reflog tab for a while if you need them back.": [
+      "Reflog"
+    ],
+    "Remember my choice (change it in Settings)": [
+      "Settings"
+    ],
+    "Removes the records of worktrees whose folders no longer exist. Worktrees on disk are not touched.": [
+      "Worktrees"
+    ],
+    "Running in a new terminal: {command}\nFollow it there, then press \"Check again\".": [
+      "Check again"
+    ],
+    "Run this in a terminal, then press \"Check again\":\n{command}": [
+      "Check again"
+    ],
+    "Pipelines {ref}": [
+      "Pipelines"
+    ],
+    "Pipelines · {branch}": [
+      "Pipelines"
+    ],
+    "The Reflog tab can take you forward again.": [
+      "Reflog"
+    ],
+    "Local branches already merged into {branch}, or whose remote branch was deleted. Their commits stay reachable in the Reflog for a while.": [
+      "Reflog"
+    ],
+    "Uncommitted changes cannot be recovered; the commits can, from Reflog.": [
+      "Reflog"
+    ],
+    "You can get the commits back with Undo or from Reflog.": [
+      "Reflog"
+    ],
+    "this repository has no remote; add one in Settings → Remotes": [
+      "Settings",
+      "Remotes"
+    ],
+    "Save a Bitbucket API token in Git first (MR / PR tab: Connect {host})": [
+      "MR / PR"
+    ],
+    "Git asks for your Bitbucket user name, then the password: paste the API token. Then press Check again in Git Control.": [
+      "Check again"
+    ],
+    "Git has no credential helper here, so it cannot keep the token. Set one up first (git-scm.com/doc/credential-helpers), then press Check again in Git Control.": [
+      "Check again"
+    ],
+    "Bitbucket runs a pipeline again as a whole: use Retry all": [
+      "Retry all"
+    ],
+    "The rebase left HEAD detached; use the Reflog tab to go back": [
+      "Reflog"
+    ],
+    "Can't find where {branch} was before the rebase; use the Reflog tab": [
+      "Reflog"
+    ],
+    "\"{what}\" can't be undone automatically; use the Reflog tab": [
+      "Reflog"
+    ],
+    "Click to open MR / PR": [
+      "MR / PR"
+    ],
+    "Click to open Repo Overview": [
+      "Repo Overview"
+    ],
+    "Opened Repo Overview": [
+      "Repo Overview"
+    ],
+    "Opened MR / PR": [
+      "MR / PR"
+    ]
+  },
+  "_families_about": "round 9r, item 10: i18n --check: a button, its dialog title, its progress line and its result say the action with one word. Each family is the button's key and the keys of what follows it; a value holds the button's word (es: its first four letters; ko: its first syllable; family_stems gives the shared part where a language bends the word, as ja 元に戻す / 元に戻しました)",
+  "families": {
+    "Drop": [
+      "Drop stash?",
+      "Dropped",
+      "{n} dropped",
+      "{n} dropped|one"
+    ],
+    "Reword": [
+      "{n} reworded",
+      "{n} reworded|one",
+      "Reword last commit",
+      "Reword message…"
+    ],
+    "Revert": [
+      "Revert {hash}?",
+      "Reverting",
+      "Revert without committing",
+      "Revert applied; review and commit"
+    ],
+    "Undo": [
+      "Undo the last action?",
+      "Undone: {what}",
+      "Nothing to undo"
+    ],
+    "Discard changes": [
+      "Discarded"
+    ],
+    "Rename…": [
+      "Renamed"
+    ],
+    "Remove remote": [
+      "Remove remote {remote}?",
+      "Remote removed"
+    ],
+    "Sign in": [
+      "Sign in…",
+      "2. Sign in",
+      "Sign in to {service}",
+      "2. Sign in to {service}",
+      "Not signed in to {host}"
+    ],
+    "Squash": [
+      "Squash commits"
+    ],
+    "Cherry-pick": [
+      "Cherry-picking"
+    ],
+    "Stash": [
+      "Stash changes",
+      "Stashed"
+    ]
+  },
+  "family_stems": {
+    "es:Revert": "rev",
+    "ja:Undo": "元に戻",
+    "ja:Discard changes": "破棄",
+    "ko:Discard changes": "버",
+    "th:Discard changes": "ละทิ้ง",
+    "zh-CN:Discard changes": "放弃",
+    "ja:Remove remote": "削除",
+    "zh-CN:Remove remote": "移除"
+  }
 }
