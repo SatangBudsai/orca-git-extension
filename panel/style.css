@@ -3728,3 +3728,87 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
 /* round 9p, item 14: with the 700 px block live, a tag row's first line may be under 40 px (ja line heights), so the
    box's 40 px hit area reached into the branch below; the first line keeps 40 px */
 @media (max-width: 700px) { .tm-row:not(.tm-head) > .tm-repo { min-height: 40px; display: flex; align-items: center; } }
+/* round 9q, items 9 and 10: a name part too narrow for four letters is its icon (fitParts in app.js) */
+.fit-part { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.fit-part > .fit-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fit-part.fit-icon > .fit-t { display: none; }
+.sync-unpub { flex: 0 1 auto; }
+/* round 9q, item 11: the longer branch gives way first; the shorter keeps its whole name up to half the line */
+.rv-route-line .rv-route .ref.rv-keep { flex-shrink: 0; max-width: 50%; }
+/* round 9q, item 12: in every list with a name and its folder the folder gives way first: the name keeps its width
+   (cut only when it alone does not fit), the folder takes what is left, down to nothing */
+:is(.item, .cmp-file-main, .cmp-file) > :is(.file-name, .cmp-name) { flex: 0 1 auto !important; min-width: 4ch; }
+:is(.item, .cmp-file-main, .cmp-file) > :is(.file-dir, .cmp-dir) { flex: 1 1 0 !important; min-width: 0 !important; max-width: none !important; }
+
+/* round 9q, item 13: the history switch keeps each choice on one line */
+.segmented > button { white-space: nowrap; }
+/* round 9q, item 14: where the search wrap draws the frame (narrow widths), the field inside draws none (one frame, no second line) */
+@media (max-width: 820px) {
+  .graph-search-wrap .graph-search { border-color: transparent !important; }
+  .graph-search-wrap::before { border-color: var(--field-edge); }
+}
+/* round 9q, item 15: one control height and one text size per bar, per width: 30/13 with a mouse above 820, 40 on touch and at 820 and less */
+.history-bar .segmented { box-sizing: border-box; height: 30px; align-items: stretch; }
+.history-bar .segmented > button { min-height: 0 !important; height: auto; }
+.rov-selbar .rov-fetch-all, .rov-counts .btn.sm, .history-bar .btn.sm, .history-bar .head-btn { height: 30px; min-height: 30px; font-size: var(--text-md, 13px); }
+@media (max-width: 820px) {
+  .history-bar .segmented { height: 40px; }
+  .rov-selbar .rov-fetch-all, .rov-counts .btn.sm, .history-bar .btn.sm, .history-bar .head-btn { height: 40px; min-height: 40px; font-size: var(--text-md, 13px); }
+  .history-bar .graph-search-wrap { min-height: 40px; }
+  .history-bar .graph-search-wrap .graph-search { margin: 0 !important; }
+}
+@media (pointer: fine) {
+  .history-bar .segmented { height: 30px !important; }
+  .history-bar .graph-search-wrap { min-height: 30px !important; }
+  .history-bar .graph-search-wrap .graph-search { height: 30px !important; min-height: 30px !important; margin: 0 !important; }
+}
+/* round 9q, item 17: a disabled button keeps its own shape and is quieter than its neighbours: no dashed box, muted text
+   at full opacity (at least 3:1), a primary keeps its fill shape in a quiet tone; the reason stays in its title.
+   This replaces the dashed edge of round 9p. */
+.btn:disabled, .btn.primary:disabled, .btn.danger.solid:disabled, .btn.ai-gen:disabled, .toolbar .icon-btn:disabled, .icon-btn:disabled, .hunk-btn:disabled {
+  border-style: solid !important; border-color: transparent !important; opacity: 1 !important; color: var(--text-muted) !important;
+}
+.btn.primary:disabled, .btn.danger.solid:disabled { background: var(--surface-3) !important; }
+html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { background: var(--surface-4) !important; }
+.btn:disabled svg, .icon-btn:disabled svg { opacity: 1 !important; }
+/* round 9q, item 16: one filter field (MR, Pipelines, Repo Overview, Graph): the frame with the magnifier, padding 0 8,
+   the field inside without its own frame */
+.rov-search-wrap { flex: 0 1 auto; margin-left: auto; height: 28px; box-sizing: border-box; }
+.rov-search-wrap .rov-search { height: 100%; min-width: 0 !important; padding: 0 !important; }
+.graph-search-wrap.rv-search-wrap { position: relative; }
+.graph-search-wrap.rv-search-wrap::before { content: none !important; }
+.graph-search-wrap.rv-search-wrap .graph-search { height: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.graph-search-wrap.rv-search-wrap:has(.search-clear) { padding-right: 32px; }
+.graph-search-wrap.rv-search-wrap:focus-within { border-color: var(--focus-color) !important; box-shadow: var(--focus) !important; }
+.history-bar .rv-search-wrap { height: 30px; box-sizing: border-box; }
+@media (max-width: 820px) { .history-bar .rv-search-wrap, .rov-search-wrap { height: 40px; } }
+@media (pointer: fine) { .history-bar .rv-search-wrap, .rov-search-wrap { height: 30px !important; min-height: 0 !important; } }
+/* round 9q, item 16: one branch switcher: the header's and Repo Overview rows' chips share text size, weight, corner and icon */
+.branch-chip, .rov-branch { font-size: var(--text-sm) !important; font-weight: 500 !important; border-radius: var(--radius-sm) !important; }
+.branch-chip svg:first-child, .rov-branch svg:first-child { width: 12px !important; height: 12px !important; }
+/* round 9q, item 20: busy from the confirm on: a spinner on the button that asked, and no second press */
+.is-busy { position: relative; pointer-events: none; cursor: progress; }
+.is-busy::after { content: ''; width: 10px; height: 10px; margin-left: 6px; flex: none; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: spin .7s linear infinite; }
+/* round 9q, item 3: a control reached with Tab is never under a sticky bar: the scroll panes keep room for their bars */
+:is(#main, #main > .view, .sheet-body, .settings, .cfg):has(.cfg-save) { scroll-padding-bottom: 72px; }
+:is(#main, #main > .view):has(.rov-filterbar-wrap, .rov-group-head) { scroll-padding-top: 96px; }
+@media (max-height: 480px) { .rov-filterbar-wrap, .rov-group-head, .cfg-save { position: static !important; } }
+/* round 9q, item 13: the graph's This branch / All branches choices stay on one line at 320 (ja wrapped in two) */
+@media (max-width: 360px) { .history-bar .segmented > button { white-space: nowrap !important; padding-left: 8px; padding-right: 8px; } .history-bar:has(> .graph-search-wrap) { gap: 4px; } }
+.fit-gone { display: none !important; }
+/* round 9q, item 7: the reason a list could not load stands above it, the same box in MR / PR and Pipelines */
+.pipes-problem { margin: 12px 16px 0; padding: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+.pipes-problem:empty { display: none; }
+.rov-count.rov-mr-unread { white-space: normal; height: auto; min-height: 30px; text-align: left; }
+/* round 9q, items 15-16: with a mouse every segmented control is 30 px (Settings' too), Fetch all is a bar button 30/13,
+   and a tag chip in a Repo Overview row has the branch chip's text size */
+@media (pointer: fine) {
+  .segmented { height: 30px !important; }
+  .rov-selbar .rov-fetch-all, .rov-counts .btn.sm { height: 30px !important; min-height: 30px !important; font-size: 13px !important; }
+}
+.rov-tag { font-size: var(--text-sm) !important; }
+/* round 9q, item 16: the one filter field is one height wherever it stands (MR, Pipelines, Repo Overview, Graph) */
+.rv-search-wrap { box-sizing: border-box; }
+.rv-search-wrap > .rv-search { height: 100% !important; min-height: 0 !important; }
+@media (pointer: fine) { .rv-search-wrap { height: 30px !important; min-height: 0 !important; } }
+@media (pointer: coarse) { .rv-search-wrap { min-height: 40px; } }

@@ -34,10 +34,13 @@ const RAW = [
 ]
 const LEFT = /aborted|timeout|ENOTFOUND|ECONN|ETIMEDOUT|fetch failed|self-signed|getaddrinfo|other side closed|SocketError|terminated|EPIPE|EHOSTUNREACH|ENETUNREACH|certificate has expired|issuer certificate|altnames|TLS connection|EPROTO|SSL routines|wrong version/i
 let bad = 0
-for (const r of RAW) {
+// round 9q: the worker marks the runtime's own words (U+2063 around them); only those are put in ours
+const mark = (r) => r.replace(/ \((.*)\)\. Check/, (m, x) => ` (\u2063${x}\u2063). Check`)
+for (const r0 of RAW) {
+  const r = mark(r0)
   const w = runtimeWords(r)
   if (LEFT.test(w)) { bad++; console.log('CHECK FAIL R9n-runtime still the runtime\'s words:', w) }
   else console.log('CHECK ok R9n-runtime', w)
 }
-if (!/60 seconds/.test(runtimeWords(RAW[0]))) { bad++; console.log('CHECK FAIL R9n-runtime the timeout does not say how long we waited') }
+if (!/60 seconds/.test(runtimeWords(mark(RAW[0])))) { bad++; console.log('CHECK FAIL R9n-runtime the timeout does not say how long we waited') }
 process.exit(bad ? 1 : 0)

@@ -93,6 +93,17 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
       if (english && !allowed) termBad.push(`English only, not on the allowed list: ${JSON.stringify(k)} → ${JSON.stringify(v)}`)
       if ((lang === 'ja' || lang === 'zh-CN') && (/\{(?:op|when|ago)\} [\u3040-\u30ff\u4e00-\u9fff]/.test(v) || /[\u3040-\u30ff\u4e00-\u9fff] \{(?:op|when|ago)\}/.test(v))) termBad.push(`a space between a {placeholder} and the text beside it: ${JSON.stringify(k)} → ${JSON.stringify(v)}`)
     }
+    // round 9q, item 5: two keys that differ only in case or a trailing "…" / ":" say the same thing, so their
+    // translations differ by exactly that (zh-CN 通过 / 已通过, es "en curso" / "En ejecución" were two words)
+    const tail = (x) => x.replace(/[…:：]+$/, '').replace(/\.\.\.$/, '').trim()
+    const same = (x) => tail(x).toLocaleLowerCase(lang)
+    const groups = new Map()
+    for (const k of keys) if (dict[k] && !k.includes('|')) { const g = same(k); (groups.get(g) || groups.set(g, []).get(g)).push(k) }
+    const twinOk = new Set(TERMS.twins_ok || [])
+    for (const ks of groups.values()) if (ks.length > 1) {
+      const v0 = same(dict[ks[0]])
+      for (const k of ks.slice(1)) if (same(dict[k]) !== v0 && !twinOk.has(same(k))) termBad.push(`twins say two things: ${JSON.stringify(ks[0])} → ${JSON.stringify(dict[ks[0]])}, ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
+    }
     console.log(`  terms: ${termBad.length} against tools/terms.json`)
     for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)
   }

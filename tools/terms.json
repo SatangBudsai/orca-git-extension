@@ -184,6 +184,7 @@
       "Fixup ↑",
       "Pull request",
       "Manual",
+      "manual",
       "Base",
       "Git Control",
       "bin",
@@ -846,5 +847,22 @@
         "source": "Switch branch and Switch to name the branch picker only"
       }
     ]
-  }
+  },
+  "twins_ok_about": "Round 9q, item 5: English words used in two senses, so their two keys may translate differently: Tag… (verb) / Tag (noun); Review… (verb) / review (noun, a pipeline source); Comment (verb) / comment (noun); approved and requested changes (what one reviewer did, on a comment) / Approved and Requested changes (the request's state); Skipped (a toast) / skipped (a job's state); Deleted and Renamed (toasts) / deleted and renamed (a file's badge); repository (a counter's unit) / Repository (a heading); merging, rebasing, reverting, cherry-picking (the operation's noun inside \"Abort {op}?\") / the same words as a status. Open (a verb, a button) / open (a merge request's state).",
+  "twins_ok": [
+    "tag",
+    "review",
+    "comment",
+    "approved",
+    "requested changes",
+    "skipped",
+    "deleted",
+    "renamed",
+    "repository",
+    "merging",
+    "rebasing",
+    "reverting",
+    "cherry-picking",
+    "open"
+  ]
 }

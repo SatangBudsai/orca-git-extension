@@ -9,6 +9,10 @@ import path from 'node:path'
 import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator, driveSlashes } from './hosts.mjs'
 import { say, tr, trSaid, setLang, langTag, opInProgress } from './texts.mjs'
 
+// Round 9q, item 1: the words the runtime itself gave (Node, undici) are marked, so the panel puts only those in its own
+// words; git's, a hook's, an editor's and the forge's words are never marked and never rewritten
+const RT = '\u2063'
+const runtimeSaid = (m) => `${RT}${String(m ?? '').split(RT).join('')}${RT}`
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
 const BASE_ENV = baseEnv()
 
@@ -3047,7 +3051,7 @@ async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
     }
     return res
   } catch (e) {
-    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: e.cause?.message || e.message }))
+    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: runtimeSaid(e.cause?.message || e.message) }))
   }
 }
 
@@ -3080,6 +3084,15 @@ function forgeError(where, res, text) {
     )
   }
   const detail = json ? [json.message, json.error?.message, ...(Array.isArray(json.errors) ? json.errors.map((x) => x.message || x) : json.errors ? [JSON.stringify(json.errors)] : [])].filter(Boolean).join('; ') || JSON.stringify(json) : text.slice(0, 300)
+  // round 9q, item 7: a gateway's page (HTML) is not shown as markup: a gateway that timed out or a server that is down
+  // is said in words, with its status line
+  if (!json && /<\/?(html|body|h1|head|title)\b/i.test(text)) {
+    const line = text.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const msg = [502, 503, 504].includes(res.status)
+      ? say('{host} did not answer in time (HTTP {status}{line}). Try again in a moment.', { host: where.host, status: res.status, line: line ? ': ' + line.replace(/^\d{3}\s*/, '') : '' })
+      : say('{host}: HTTP {status}', { host: where.host, status: line ? `${res.status}: ${line.replace(/^\d{3}\s*/, '')}` : res.status })
+    return Object.assign(new GitError(msg), { status: res.status, json })
+  }
   return Object.assign(new GitError(detail ? `${where.host}: ${detail}` : say('{host}: HTTP {status}', { host: where.host, status: res.status })), { status: res.status, json })
 }
 
@@ -3141,7 +3154,7 @@ async function forgeBytes(where, apiPath, { accept, max = TEXT_MAX_BYTES, cwd } 
   try {
     r = await readBodyBytes(res, res.ok ? max : 64 * 1024)
   } catch (e) {
-    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: e.cause?.message || e.message }))
+    throw new GitError(say('Could not reach {host} ({error}). Check the network or VPN, then try again.', { host: where.host, error: runtimeSaid(e.cause?.message || e.message) }))
   }
   if (!res.ok) throw forgeError(where, res, r.bytes ? r.bytes.toString('utf8') : '')
   return r.tooLarge ? { status: res.status, tooLarge: true } : { status: res.status, bytes: r.bytes }

@@ -144,6 +144,8 @@ try {
   if (process.env.FORGE) g('config', 'gitcontrol.provider', process.env.FORGE)
   g('remote', 'set-url', '--push', 'origin', origin.replace(/\\/g, '/'))
   g('config', 'credential.helper', '!f() { echo username=kit; echo password=TESTTOKEN; }; f')
+  // round 9q, item 10: NOPUB=1 leaves the branch unpublished (no upstream), so the header shows "not published"
+  if (process.env.NOPUB) try { g('branch', '--unset-upstream') } catch {} // (no upstream yet: already unpublished)
   const head = g('rev-parse', 'HEAD')
 
   // ---------- fake GitLab ----------
@@ -180,6 +182,9 @@ try {
       if (STATE === 'offline') return req.socket.destroy() // the server cannot be reached
       if (STATE === 'signedout') return (res.writeHead(401, { 'Content-Type': 'application/json' }), res.end(JSON.stringify({ message: '401 Unauthorized' })))
       if (STATE === 'loading') return // never answers: the views stay loading
+      // round 9q, item 7: two more states for the state table: the forge answers 504 (a gateway that timed out), or has nothing
+      if (STATE === 'timeout') return (res.writeHead(504, { 'Content-Type': 'text/html' }), res.end('<html><body><h1>504 Gateway Time-out</h1></body></html>'))
+      if (STATE === 'empty' && req.method === 'GET' && /\/(merge_requests|pipelines|pulls|pullrequests)(\?|$)/.test(req.url.replace(/^\/api\/v4/, ''))) return (res.writeHead(200, { 'Content-Type': 'application/json' }), res.end(FORGE === 'bitbucket' ? '{"values":[]}' : FORGE === 'github' && /pipelines|actions/.test(req.url) ? '{"workflow_runs":[]}' : '[]'))
       const u = new URL(req.url, 'http://x')
       const p = u.pathname.replace(/^\/api\/v4/, '')
       ;(globalThis.__reqLog ||= []).push(`${req.method} ${p}`) // round 9k: what the server was asked to do (keyboard tasks check it)
@@ -208,7 +213,9 @@ try {
             reviewers: [{ username: 'kit' }, { username: 'niran' }],
             assignees: [{ username: 'mali' }],
             changes_count: '6',
-            head_pipeline: { status: 'success' },
+            // round 9q, item 8: !42 is the checked-out branch's request: its head pipeline is that commit's newest one (#318,
+            // failed), as the header and the Pipelines tab say; the others' pipelines passed
+            head_pipeline: m.iid === 42 ? { id: 318, status: 'failed', web_url: 'https://gitlab.example.test/acme/web/-/pipelines/318' } : { status: 'success' },
             detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved',
             squash: true,
             force_remove_source_branch: true,
@@ -619,7 +626,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p', 'r9q'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -2511,7 +2518,7 @@ try {
     if (process.env.CLOSEUPS) { const b = await page.$eval('#__probe', (e) => { const r = e.getBoundingClientRect(); return { x: r.x - 12, y: r.y - 10, width: r.width + 24, height: r.height + 20 } }); await page.screenshot({ path: path.join(OUT, 'closeup-red-hover.png'), clip: b }) }
     if (hover < 4.5 || hover < rest - 1) fail(`1. solid red button: text ${rest}:1 at rest, ${hover}:1 on hover`); else ok(`1. solid red ${rest} → ${hover}`)
     await page.evaluate(() => document.querySelector('#__probe').remove())
-    // 3. disabled is clear for every button kind, not by colour alone (a dashed edge and a no-entry cursor)
+    // 3. disabled is clear for every button kind: its own shape, quiet text at full opacity, a no-entry cursor (round 9q, item 17: no dashed box)
     const kinds = ['btn', 'btn sm', 'btn primary', 'btn sm primary', 'btn danger', 'btn danger solid', 'btn sm ai-gen', 'icon-btn', 'hunk-btn']
     // the real themes: Orca passes its colours as --orca-* variables and the page picks light or dark from them
     const setTheme = async (light) => {
@@ -2529,7 +2536,7 @@ try {
           const b = Object.assign(document.createElement('button'), { className: k + ' __dis', textContent: 'Merge', disabled: true })
           box.append(b)
           const cs = getComputedStyle(b)
-          if (cs.borderTopStyle !== 'dashed' || cs.cursor !== 'not-allowed') out.push(`${k} (${light ? 'light' : 'dark'}: ${cs.borderTopStyle}, ${cs.cursor})`)
+          if (cs.borderTopStyle === 'dashed' || cs.cursor !== 'not-allowed' || parseFloat(cs.opacity) < 1) out.push(`${k} (${light ? 'light' : 'dark'}: ${cs.borderTopStyle}, ${cs.cursor})`)
         }
         if (!window.__keepDis) document.querySelectorAll('.__dis').forEach((b) => b.remove())
         return out
@@ -3328,8 +3335,11 @@ try {
         await esc(); await clickTab('MR / PR'); await sleep(1500)
         const mrBox = await box()
         const both = [pipesBox, mrBox].join(' ')
+        // round 9q, item 7: the boxes are one but for the sentence that says what the tab shows (pipelines / merge requests)
+        const PURPOSE = ['See its pipelines here. Needs {cli}, set up once.', 'See and approve its pull requests here. Needs {cli}, set up once.', 'See and approve its merge requests here. Needs {cli}, set up once.', 'See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', 'See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.']
+        const purposeless = (x) => PURPOSE.reduce((o, k) => o.replace(new RegExp(TRL(k).replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\?\{(cli|host)\\?\}/g, '\\S+?')), '§'), x)
         const two = /credential manager|gh auth login|Administrador de credenciales/i.test(both) || (/glab/.test(both) && /\bgh\b/.test(both))
-        !pipesBox ? say(`R9o-11 ${tg}: Pipelines has no sign-in box (the MR tab has "${mrBox.slice(0, 80)}")`) : pipesBox !== mrBox ? say(`R9p-5 ${tg}: two boxes: Pipelines "${pipesBox.slice(0, 80)}", MR tab "${mrBox.slice(0, 80)}"`) : two ? say(`R9p-5 ${tg}: the box sends people two ways: "${both.slice(0, 160)}"`) : ok(`R9o-11 R9p-5 ${tg}: one box in both tabs, one tool`)
+        !pipesBox ? say(`R9o-11 ${tg}: Pipelines has no sign-in box (the MR tab has "${mrBox.slice(0, 80)}")`) : purposeless(pipesBox) !== purposeless(mrBox) ? say(`R9p-5 ${tg}: two boxes: Pipelines "${pipesBox.slice(0, 80)}", MR tab "${mrBox.slice(0, 80)}"`) : two ? say(`R9p-5 ${tg}: the box sends people two ways: "${both.slice(0, 160)}"`) : ok(`R9o-11 R9p-5 ${tg}: one box in both tabs, one tool`)
       }
     })
     // 10: offline, Repo Overview says quietly that the merge requests could not be loaded, with Try again
@@ -3501,6 +3511,297 @@ try {
       const O = await page.evaluate(() => !!document.querySelector('.rov-mr-out') && [...document.querySelectorAll('.rov-mr-signin')].some((b) => b.getClientRects().length))
       await page.screenshot({ path: path.join(OUT, `r9p-overview-${STATE}.png`) })
       O ? ok(`R9p-4 ${tg}: the overview says it is not signed in, with Sign in…`) : say(`R9p-4 ${tg}: signed out, the overview says nothing about the merge request counts`)
+    })
+    checkFails.push(...bad)
+  }
+  if (want('r9q')) {
+    // Round 9q: the page checks of points 2, 3, 9-20. Every check here fails on 4c49e95.
+    const bad = []
+    const say = (m) => (bad.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const TOUCH = !process.env.MOUSE && VW <= 820
+    const tg = `${VW}x${VH}${TOUCH ? ' touch' : ' mouse'}${process.env.SIDE ? ' side' : ''}${process.env.LOCALE ? ' ' + process.env.LOCALE : ''}${STATE ? ' ' + STATE : ''} ${THEME}`
+    const step = async (name, fn) => { try { await fn() } catch (e) { say(`R9q ${name} ${tg}: the check stopped: ${String(e.message).split('\n')[0]}`) } }
+    const esc = async (n = 3) => { for (let i = 0; i < n && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    const VIEWS = process.env.SIDE ? ['Graph', 'MR / PR'] : ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Settings']
+    const only = (process.env.R9Q || '').split(',').filter(Boolean)
+    const doing = (k) => !only.length || only.includes(k)
+    // 15-17: controls in the same bar have one height and one text size; a disabled button has no box of its own and keeps 3:1
+    if (doing('bars')) await step('bars', async () => {
+      const out = []
+      for (const v of VIEWS) {
+        await esc(); await clickTab(v).catch(() => {}); await sleep(1200)
+        const r = await page.evaluate(() => {
+          const res = []
+          const lum = (c) => { const m = c.match(/[\d.]+/g); if (!m) return 0; const [r, g, b] = m.slice(0, 3).map((x) => { x = +x / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+          const bgOf = (e) => { for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p).backgroundColor; if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c) && !/, 0\)$/.test(c)) return c } return getComputedStyle(document.body).backgroundColor }
+          const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+          for (const bar of document.querySelectorAll('#main .history-bar, #main .rov-counts, #main .rov-selbar, #main .rv-bar, #main .pd-bar, header #toolbar, header .toolbar')) {
+            if (!bar.getClientRects().length) continue
+            const ctl = [...bar.querySelectorAll(':scope > button, :scope > .btn, :scope > * > button.btn, :scope > .segmented, :scope > .branch-chip, :scope > .graph-search-wrap, :scope > .rv-search-wrap, :scope > input')].filter((e) => e.getClientRects().length && !e.closest('.menu') && !e.matches('.rov-pick, label') && getComputedStyle(e).visibility !== 'hidden')
+            const btns = ctl.filter((e) => e.matches('button, .btn') && !e.matches('.icon-btn, .rov-count, .tab, .search-clear') && e.textContent.trim())
+            const hs = new Map(), fs = new Map()
+            for (const e of ctl.filter((e) => !e.matches('.icon-btn, .rov-count, .search-clear'))) { const h = Math.round(e.getBoundingClientRect().height); (hs.get(h) || hs.set(h, []).get(h)).push(e.textContent.trim().slice(0, 14) || e.className.split(' ')[0]) }
+            for (const e of btns) { const f = getComputedStyle(e).fontSize; (fs.get(f) || fs.set(f, []).get(f)).push(e.textContent.trim().slice(0, 14)) }
+            const nm = bar.className.split(' ')[0] || bar.id
+            if (hs.size > 1) res.push(`${nm}: heights ${[...hs].map(([h, w]) => `${h} (${w.join(', ')})`).join(' / ')}`)
+            if (fs.size > 1) res.push(`${nm}: text sizes ${[...fs].map(([f, w]) => `${f} (${w.join(', ')})`).join(' / ')}`)
+            for (const e of bar.querySelectorAll('button:disabled, button[aria-disabled=true]')) {
+              if (!e.getClientRects().length) continue
+              const cs = getComputedStyle(e)
+              if (cs.borderTopStyle === 'dashed' || cs.borderTopStyle === 'dotted') res.push(`${nm}: disabled "${e.textContent.trim().slice(0, 14)}" has a ${cs.borderTopStyle} box`)
+              const op = parseFloat(cs.opacity) || 1
+              const c = ratio(cs.color, bgOf(e))
+              if (c * op < 3 && c < 3) res.push(`${nm}: disabled "${e.textContent.trim().slice(0, 14)}" at ${c.toFixed(1)}:1`)
+              if (!e.title && !e.getAttribute('aria-describedby') && !e.closest('[title]')) res.push(`${nm}: disabled "${e.textContent.trim().slice(0, 14)}" gives no reason`)
+            }
+          }
+          return res
+        })
+        for (const x of r) out.push(`${v}: ${x}`)
+      }
+      out.length ? say(`R9q-15 ${tg}: ${out.slice(0, 8).join('; ')}`) : ok(`R9q-15 ${tg}: one height and text size per bar; disabled buttons quiet with a reason`)
+    })
+    // 14: one frame around the graph search (the field inside draws none)
+    if (doing('frame')) await step('frame', async () => {
+      await esc(); await clickTab('Graph'); await sleep(900)
+      if (await page.evaluate(() => !!document.querySelector('.history-bar:not(.search-open) .graph-search-btn')?.getClientRects().length)) await page.evaluate(() => document.querySelector('.graph-search-btn').click())
+      await sleep(300)
+      const n = await page.evaluate(() => {
+        const sb = [...document.querySelectorAll('.history-bar .graph-search')].find((e) => e.getClientRects().length)
+        if (!sb) return -1
+        let frames = 0
+        const drawn = (cs, pre) => { const w = parseFloat(cs.borderTopWidth); return w > 0 && cs.borderTopStyle !== 'none' && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.borderTopColor) && (!pre || (cs.content && cs.content !== 'none' && cs.content !== 'normal')) }
+        for (let e = sb; e && !e.classList.contains('history-bar'); e = e.parentElement) { if (drawn(getComputedStyle(e))) frames++; if (drawn(getComputedStyle(e, '::before'), true)) frames++ }
+        return frames
+      })
+      n < 0 ? ok(`R9q-14 ${tg}: no graph search on screen`) : n === 1 ? ok(`R9q-14 ${tg}: one frame around the search`) : say(`R9q-14 ${tg}: the graph search has ${n} frames (a second line inside)`)
+    })
+    // 2: every shortcut the shortcuts dialog lists does what it says, at every width and in the side panel
+    if (doing('keys')) await step('keys', async () => {
+      await esc(); await clickTab('Graph'); await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {}); await sleep(600)
+      const off = async () => { await page.evaluate(() => { document.activeElement?.blur?.(); window.__r9qMark = 1 }); await sleep(100) }
+      const out = []
+      await off(); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control'); await sleep(500)
+      if (!(await page.evaluate(() => !!document.querySelector('.palette')?.getClientRects().length))) out.push('Ctrl+. opened no command palette')
+      await esc()
+      await off()
+      const sel = () => page.evaluate(() => (document.querySelector('#main .commit-row.kbd') || document.querySelector('#main .commit-row.selected, #main .commit-row[aria-selected=true]'))?.dataset.hash || '')
+      const s0 = await sel(); await page.keyboard.press('j'); await sleep(300); const s1 = await sel(); await page.keyboard.press('ArrowDown'); await sleep(300); const s2 = await sel()
+      if (!s1 || s1 === s0 || !s2 || s2 === s1) out.push(`j / ↓ did not move through the graph (${s0.slice(0, 7) || '-'} → ${s1.slice(0, 7) || '-'} → ${s2.slice(0, 7) || '-'})`)
+      await page.keyboard.press('Enter'); await sleep(900)
+      const open = await page.evaluate(() => !![...document.querySelectorAll('.cd-acts, .commit-inline')].find((e) => e.getClientRects().length))
+      if (!open) { out.push('Enter did not open the commit'); await page.screenshot({ path: path.join(OUT, `r9q-enter-${VW}.png`) }) }
+      await page.keyboard.press('Escape'); await sleep(500)
+      if (open && (await page.evaluate(() => !!document.querySelector('.sheet .cd-acts')?.getClientRects().length))) out.push('Esc did not close the commit')
+      await off(); await page.keyboard.press('/'); await sleep(500)
+      const sl = await page.evaluate(() => { const a = document.activeElement; return !!a && a.matches('.graph-search, input') && a.getClientRects().length > 0 && a.getBoundingClientRect().width > 40 })
+      if (!sl) out.push('/ did not open and focus the search')
+      await off(); await page.keyboard.press('F5'); await sleep(800)
+      if (!(await page.evaluate(() => window.__r9qMark === 1))) out.push('F5 reloaded the page instead of refreshing')
+      out.length ? say(`R9q-2 ${tg}: ${out.join('; ')}`) : ok(`R9q-2 ${tg}: every listed shortcut works`)
+    })
+    // 3: tabbing forwards and backwards, the focused control is never under a sticky or fixed bar
+    if (doing('focus')) await step('focus', async () => {
+      const out = []
+      for (const v of VIEWS) {
+        await esc(); await clickTab(v).catch(() => {}); await sleep(1000)
+        await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelector('#tabs .tab[aria-selected="true"]')?.focus() })
+        for (const key of ['Tab', 'Shift+Tab']) {
+          for (let i = 0; i < 45; i++) {
+            if (key === 'Tab') await page.keyboard.press('Tab'); else { await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift') }
+            await sleep(60)
+            const c = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+              const a = document.activeElement
+              if (!a || a === document.body || a.closest('.overlay, .menu, .sheet, header, #tabs')) return done(null)
+              const r = a.getBoundingClientRect()
+              if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) return done(null)
+              const pts = [[r.left + r.width / 2, r.top + Math.min(r.height / 2, 6)], [r.left + r.width / 2, r.bottom - Math.min(r.height / 2, 6)]]
+              for (const [x, y] of pts) {
+                if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) continue
+                const top = document.elementFromPoint(x, y)
+                if (!top || a.contains(top) || top.contains(a)) continue
+                for (let p = top; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p).position; if ((ps === 'sticky' || ps === 'fixed') && !p.contains(a)) return done(`${(a.getAttribute('aria-label') || a.textContent || a.placeholder || a.className).trim().slice(0, 24)} under ${p.className.split(' ')[0] || p.tagName}`) }
+              }
+              done(null)
+            }))))
+            if (c) out.push(`${v} (${key}): ${c}`)
+          }
+        }
+      }
+      const u = [...new Set(out)]
+      u.length ? say(`R9q-3 ${tg}: ${u.slice(0, 6).join('; ')}`) : ok(`R9q-3 ${tg}: no focused control is covered, forwards and backwards`)
+    })
+    // 9-13: no visible text is cut without an ellipsis; none is an ellipsis after fewer than four letters while something
+    // beside it has room; no two neighbours overlap; no separator ends a wrapped line; a switch's choice is one line
+    if (doing('cut')) await step('cut', async () => {
+      const out = []
+      for (const v of VIEWS) {
+        await esc(); await clickTab(v).catch(() => {}); await sleep(v === 'Repo Overview' ? 4500 : 1300)
+        const r = await page.evaluate(() => {
+          const res = []
+          const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('.menu, .overlay, [aria-hidden=true], .sr-only, .fit-icon')
+          const root = document.querySelector('#main') || document.body
+          const scope = [...root.querySelectorAll('*'), ...document.querySelectorAll('header *')]
+          for (const e of scope) {
+            if (!vis(e) || !e.childNodes.length || ![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue
+            if (e.matches('input, textarea, select, option, pre, code, .diff *, .log *, .cm-line, .dv *')) continue
+            const cs = getComputedStyle(e)
+            const r = e.getBoundingClientRect()
+            if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue
+            const txt = e.textContent.trim()
+            const cut = e.scrollWidth > e.clientWidth + 1 && cs.overflowX !== 'visible'
+            if (cut && !/auto|scroll/.test(cs.overflowX) && (cs.textOverflow !== 'ellipsis' || /flex|grid/.test(cs.display))) res.push(`"${txt.slice(0, 20)}" cut without an ellipsis${cs.textOverflow === 'ellipsis' ? ' (a flex box draws none)' : ''}`)
+            // its text runs out of its own box (overflow visible), under whatever follows
+            if (!cut && cs.overflowX === 'visible' && !/^inline$|contents/.test(cs.display) && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2 && cs.whiteSpace !== 'normal') {
+              const n = e.nextElementSibling, nb = n && n.getClientRects().length && n.getBoundingClientRect()
+              if (nb && Math.abs(nb.top - r.top) < r.height && nb.left < r.left + e.scrollWidth - 2 && nb.left >= r.right - 2) res.push(`"${txt.slice(0, 20)}" runs out of its box under "${n.textContent.trim().slice(0, 14)}"`)
+            }
+            // cut hard by its box: the text runs past an ancestor that clips (no ellipsis there)
+            if (!cut) {
+              for (let a = e.parentElement, k = 0; a && k < 4 && a !== root; a = a.parentElement, k++) {
+                const as = getComputedStyle(a)
+                if (/auto|scroll/.test(as.overflowX)) break
+                if (as.overflowX === 'hidden' || as.overflowX === 'clip') {
+                  const q = a.getBoundingClientRect()
+                  if (r.right > q.right + 2 && r.left < q.right - 2 && as.textOverflow !== 'ellipsis') res.push(`"${txt.slice(0, 20)}" is cut hard by its box`)
+                  break
+                }
+              }
+            }
+            if (cut && cs.textOverflow === 'ellipsis') {
+              const fs = parseFloat(cs.fontSize) || 12
+              const wide = /[\u2e80-\u9fff\uac00-\ud7af]/.test(txt) ? fs : fs * 0.58
+              const kept = Math.floor(Math.max(0, e.clientWidth - fs) / wide)
+              if (kept < 4 && [...txt].length >= 4) {
+                const p = e.parentElement, pr = p.getBoundingClientRect()
+                const used = [...p.children].filter((c) => c.getClientRects().length && getComputedStyle(c).position !== 'absolute').reduce((w, c) => w + c.getBoundingClientRect().width, 0)
+                const gp = getComputedStyle(p)
+                const room = p.clientWidth - used - (parseFloat(gp.paddingLeft) + parseFloat(gp.paddingRight)) - (parseFloat(gp.columnGap) || 0) * Math.max(0, p.children.length - 1)
+                const sib = [...p.children].find((c) => c !== e && c.getClientRects().length && c.textContent.trim() && (c.scrollWidth <= c.clientWidth ? c.getBoundingClientRect().width > 80 : c.clientWidth > Math.max(fs * 6, e.clientWidth * 3)))
+                const part = e.closest('.ref, .sync, .rv-route, .fit-part')
+                if (room > 24 || sib || part) res.push(`"${txt.slice(0, 20)}" shows ${kept} letters while ${room > 24 ? Math.round(room) + ' px beside it are free' : sib ? 'its neighbour "' + sib.textContent.trim().slice(0, 14) + '" keeps its room' : 'a part of a name shows its letters, not its icon'}`)
+              }
+            }
+          }
+          // neighbours that overlap (a pill cut by the next one)
+          for (const p of root.querySelectorAll('.sync, .pill, .ref, .chip, .rv-chip')) {
+            const n = p.nextElementSibling
+            if (!n || !vis(p) || !vis(n) || getComputedStyle(n).position === 'absolute') continue
+            const a = p.getBoundingClientRect(), b = n.getBoundingClientRect()
+            if (Math.abs(a.top - b.top) < 4 && a.right > b.left + 1.5 && a.left < b.left) res.push(`"${p.textContent.trim().slice(0, 16)}" runs under "${n.textContent.trim().slice(0, 16)}"`)
+          }
+          // a separator at a line's end or start
+          for (const s of root.querySelectorAll('.rov-count-sep')) {
+            if (!s.getClientRects().length || getComputedStyle(s).display === 'none') continue // (it is aria-hidden: not the text filter)
+            const mid = (x) => { const q = x.getBoundingClientRect(); return (q.top + q.bottom) / 2 }
+            const a = s.previousElementSibling, b = s.nextElementSibling
+            if (!a || !b || !vis(b) || Math.abs(mid(a) - mid(s)) > 6 || Math.abs(mid(b) - mid(s)) > 6) res.push('a separator ends or starts a line of the counts')
+          }
+          // a switch's choice on one line
+          for (const b of root.querySelectorAll('.segmented > button')) {
+            if (!vis(b)) continue
+            const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
+            for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+              if (!n.textContent.trim()) continue
+              const rs = document.createRange(); rs.selectNodeContents(n)
+              const lines = new Set([...rs.getClientRects()].filter((q) => q.width > 1).map((q) => Math.round(q.top / 4)))
+              if (lines.size > 1) { res.push(`the switch's "${b.textContent.trim()}" wraps onto ${lines.size} lines`); break }
+            }
+          }
+          return [...new Set(res)]
+        })
+        for (const x of r) out.push(`${v}: ${x}`)
+      }
+      out.length ? say(`R9q-9 ${tg}: ${out.slice(0, 8).join('; ')}${out.length > 8 ? ` (+${out.length - 8})` : ''}`) : ok(`R9q-9 ${tg}: no text cut hard, none squeezed under four letters beside room, no overlap, no separator at a line's end`)
+    })
+    // 7: the state table: each view's words for this state, logged for the report; one wording per state
+    if (doing('states') && STATE && !process.env.SIDE) await step('states', async () => {
+      const rows = {}
+      for (const v of ['Repo Overview', 'MR / PR', 'Pipelines']) {
+        await esc(); await clickTab(v).catch(() => {}); await sleep(v === 'Repo Overview' ? 4500 : 2500)
+        rows[v] = await page.evaluate((v) => {
+          const sel = v === 'Repo Overview' ? '.rov-counts [class*="rov-mr"], .rov-mr-out, .rov-mr-http, .rov-mr-err' : '#main .banner, #main .empty, #main .signin-card, #main .setup-card, #main .pipes-problem, #main [role=alert], #main [role=status]'
+          return [...new Set([...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | ').slice(0, 400)
+        }, v)
+        await page.screenshot({ path: path.join(OUT, `r9q-state-${STATE}-${v.replace(/\W+/g, '')}.png`) })
+      }
+      rows.header = await page.evaluate(() => [...document.querySelectorAll('#branchLine .ci, #branchLine .rv-chip, #branchLine .mr-pill, #branchLine [class*="mr-"]')].filter((e) => e.getClientRects().length).map((e) => (e.title || e.innerText).replace(/\s+/g, ' ').trim()).join(' | ').slice(0, 200))
+      for (const [k, x] of Object.entries(rows)) console.log(`STATE-TABLE ${STATE} | ${k} | ${x || '(nothing)'}`)
+      const out = []
+      if (STATE === 'signedout' && /merge request/i.test(rows.Pipelines)) out.push('signed out, Pipelines speaks of merge requests')
+      if (STATE === 'http' && !/http/i.test(rows['Repo Overview'])) out.push('http not yet allowed, Repo Overview does not say why')
+      if (STATE === 'offline') {
+        const reach = Object.entries(rows).filter(([k]) => k !== 'header').map(([k, x]) => [k, (x.match(/Could not reach[^.]*\./) || [''])[0]]).filter(([, s]) => s)
+        if (new Set(reach.map(([, s]) => s)).size > 1) out.push(`offline is said in ${new Set(reach.map(([, s]) => s)).size} wordings`)
+      }
+      out.length ? say(`R9q-7 ${tg}: ${out.join('; ')}`) : ok(`R9q-7 ${tg}: one wording for ${STATE}`)
+    })
+    // 18: the commit's More menu leaves out what has a button beside it, and names no commit again
+    if (doing('more') && VW >= 1024 && !process.env.SIDE) await step('more', async () => {
+      await esc(); await clickTab('Graph'); await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {})
+      await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][3]?.click()); await sleep(1200)
+      const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('.cd-acts button')].find((x) => x.getClientRects().length && /more/i.test(x.getAttribute('aria-label') || '')); b?.click(); return !!b })
+      await sleep(500)
+      const M = await page.evaluate(() => {
+        const m = document.querySelector('.menu'); if (!m) return null
+        const besides = [...document.querySelectorAll('.cd-acts > .btn')].filter((b) => b.getClientRects().length).map((b) => b.textContent.trim())
+        return { head: !!m.querySelector(':scope > .label'), items: [...m.querySelectorAll(':scope > button, :scope > .item, :scope > [role=menuitem]')].map((b) => b.textContent.trim()), besides }
+      })
+      await esc()
+      if (!opened || !M) return say(`R9q-18 ${tg}: the commit's More menu did not open`)
+      const out = []
+      if (M.head) out.push('it starts with a line naming the commit')
+      const ck = TRL('Checkout'), br = TRL('Create branch here…')
+      if (M.besides.includes(ck) && M.items.some((x) => x === ck)) out.push('Checkout is a button beside it and in it')
+      if (M.besides.includes(TRL('Branch')) && M.items.some((x) => x === br)) out.push('Create branch is a button beside it and in it')
+      out.length ? say(`R9q-18 ${tg}: ${out.join('; ')}`) : ok(`R9q-18 ${tg}: More holds only what has no button beside it`)
+    })
+    // 19: one file's +/− is shown once, on its own header (MR file view, Commit, Compare)
+    if (doing('stat') && !process.env.SIDE) await step('stat', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 1), 'mr list', 10000).catch(() => {})
+      await page.evaluate(() => document.querySelector('.review-row')?.click()); await until(() => page.$('.mr-detail'), 'mr page', 8000).catch(() => {}); await sleep(800)
+      await page.evaluate(() => [...document.querySelectorAll('.mrd-tabs button, .mr-detail [role=tab]')].find((b) => /^(Changes|⟦Changes)/.test(b.textContent.trim()) || b.dataset.tab === 'changes')?.click()); await sleep(1200)
+      await page.evaluate(() => document.querySelector('.mr-detail .cmp-file, .mr-detail [data-path]')?.click()); await sleep(1500)
+      const S = await page.evaluate(() => {
+        const files = [...document.querySelectorAll('.dv-file')].filter((e) => e.getClientRects().length)
+        const bar = [...document.querySelectorAll('.dv-bar .dv-count')].filter((e) => e.getClientRects().length && e.textContent.trim())
+        return { files: files.length, bar: bar.length }
+      })
+      if (!S.files) return ok(`R9q-19 ${tg}: no file view on screen`)
+      S.files === 1 && S.bar ? say(`R9q-19 ${tg}: one file, and its +/− is in the bar and on its header`) : ok(`R9q-19 ${tg}: +/− once (${S.files} file(s))`)
+    })
+    // 8: the header's CI state and MR !42's pipeline say the same (one source in the fake data)
+    if (doing('ci') && !process.env.SIDE && VW >= 1024 && !STATE) await step('ci', async () => {
+      await esc()
+      const hd = await page.evaluate(() => { const c = [...document.querySelectorAll('#branchLine .ci')].find((e) => e.getClientRects().length); return c ? ((c.className.match(/\bci-(\w+)/) || [])[1] || '') : '' })
+      await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 1), 'mr list', 10000).catch(() => {})
+      await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((r) => /!42\b/.test(r.textContent))?.click()); await until(() => page.$('.mr-detail'), 'mr page', 8000).catch(() => {}); await sleep(1500)
+      const mr = await page.evaluate(() => { const d = document.querySelector('.mr-detail'); if (!d) return ''; const c = [...d.querySelectorAll('.mrw-row')].map((e) => (e.className.match(/\bci-(failed|success|passed|running|pending|canceled|skipped|manual)\b/) || [])[1]).find(Boolean); return c || '' })
+      await esc()
+      const same = (x) => ({ success: 'passed' }[x] || x)
+      if (!hd || !mr) ok(`R9q-8 ${tg}: header CI "${hd || '-'}", MR !42 "${mr || '-'}" (one of them not shown)`)
+      else same(hd) === same(mr) ? ok(`R9q-8 ${tg}: the header and MR !42 both say ${same(hd)}`) : say(`R9q-8 ${tg}: the header says CI ${hd} while MR !42 says ${mr}`)
+    })
+    // 20: after a confirm that starts work, the button that asked is busy from the click on
+    if (doing('busy') && !process.env.SIDE && VW >= 1024) await step('busy', async () => {
+      const g = (...x) => { try { return execFileSync('git', ['-C', repo, ...x], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return '' } }
+      const head0 = g('rev-parse', 'HEAD')
+      g('reset', '-q')
+      await esc(); await clickTab('Commit'); await until(() => page.$('#main [data-path]'), 'changed files', 8000).catch(() => {}); await sleep(600)
+      await page.evaluate(() => { const ta = document.querySelector('.commit-box textarea'); if (ta) { ta.focus(); ta.value = 'chore: r9q busy check'; ta.dispatchEvent(new Event('input', { bubbles: true })) } }); await sleep(300)
+      const btn = await page.evaluateHandle(() => [...document.querySelectorAll('.commit-box .btn.primary')].find((b) => b.getClientRects().length && !b.title))
+      if (!btn.asElement()) return say(`R9q-20 ${tg}: no commit button`)
+      await btn.asElement().click()
+      await until(() => page.$('.overlay .dialog'), 'confirm', 6000).catch(() => {})
+      const okBtn = await page.evaluateHandle(() => [...document.querySelectorAll('.overlay .dialog button')].reverse().find((b) => b.classList.contains('primary')))
+      if (!okBtn.asElement()) { await esc(); return ok(`R9q-20 ${tg}: no confirm asked (something was staged)`) }
+      await okBtn.asElement().click()
+      await sleep(60)
+      const busy = await page.evaluate(() => ({ btn: [...document.querySelectorAll('.commit-box .btn.primary')].some((b) => b.getAttribute('aria-busy') === 'true'), bar: !!document.querySelector('.loading') }))
+      await sleep(3500)
+      if (g('rev-parse', 'HEAD') !== head0) { g('reset', '-q', '--soft', head0); g('reset', '-q') }
+      busy.btn ? ok(`R9q-20 ${tg}: Commit all is busy from the confirm on${busy.bar ? ', with the loading bar' : ''}`) : say(`R9q-20 ${tg}: after "Commit all" is confirmed nothing shows it is working`)
     })
     checkFails.push(...bad)
   }

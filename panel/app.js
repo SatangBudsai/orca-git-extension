@@ -279,6 +279,73 @@ const readDoc = () =>
           }
         }
       })())
+// Round 9q, item 3: a control that takes the focus is never left under a sticky or fixed bar (a filter bar, a group
+// heading, a Save bar): its scrolling pane moves just enough to show it whole, above or below the bar
+function stuckOver(el) {
+  const r = el.getBoundingClientRect()
+  if (r.width < 1 || r.height < 1) return null
+  const xs = [r.left + Math.min(8, r.width / 2), r.left + r.width / 2, r.right - Math.min(8, r.width / 2)]
+  for (const y of [r.top + 1, r.bottom - 1]) for (const x of xs) {
+    if (y < 0 || y >= innerHeight || x < 0 || x >= innerWidth) continue
+    const top = document.elementFromPoint(x, y)
+    if (!top || top === el || el.contains(top) || top.contains(el)) continue
+    for (let b = top; b && b !== document.body; b = b.parentElement) {
+      const pos = getComputedStyle(b).position
+      if ((pos === 'sticky' || pos === 'fixed') && !b.contains(el)) return b.getBoundingClientRect()
+    }
+  }
+  return null
+}
+function uncoverFocus(el) {
+  if (!el || el === document.body || el.closest?.('.overlay, .menu, .toast')) return
+  for (let i = 0; i < 3; i++) {
+    const bar = stuckOver(el)
+    if (!bar) return
+    const r = el.getBoundingClientRect()
+    let sc = el.parentElement
+    while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement
+    if (!sc) sc = document.scrollingElement
+    const before = sc.scrollTop
+    // a bar above the control: scroll up by the overlap; a bar below it (a Save bar): scroll down
+    sc.scrollTop += bar.top < r.top + r.height / 2 ? -(bar.bottom - r.top + 6) : r.bottom - bar.top + 6
+    if (sc.scrollTop === before) return
+  }
+}
+document.addEventListener('focusin', (e) => requestAnimationFrame(() => uncoverFocus(e.target)))
+// Round 9q, items 9 and 10: a part of a name (a branch chip's remote, "not published") that would show fewer than about
+// four letters shows its icon only; its whole name stays in the title and for screen readers. Measured, not guessed:
+// the part's words are shown again first, then hidden where they would be cut that short.
+function fitParts(root = document) {
+  for (const part of root.querySelectorAll('.fit-part')) {
+    const w = part.querySelector(':scope > .fit-t')
+    if (!w) continue
+    part.classList.remove('fit-icon')
+    if (!part.getClientRects().length) continue
+    const fs = parseFloat(getComputedStyle(w).fontSize) || 12
+    const cut = w.scrollWidth > w.clientWidth + 1
+    if (cut && w.clientWidth < fs * 3.4) part.classList.add('fit-icon')
+  }
+  // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
+  // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
+  for (const d of root.querySelectorAll('.file-dir, .cmp-dir')) {
+    d.classList.remove('fit-gone')
+    if (!d.getClientRects().length || !d.textContent.trim()) continue
+    const fs = parseFloat(getComputedStyle(d).fontSize) || 12
+    if (d.scrollWidth > d.clientWidth + 1 && d.clientWidth < fs * 3.4) d.classList.add('fit-gone')
+  }
+  // round 9q, item 13: a separator never ends or starts a wrapped line
+  for (const sep of root.querySelectorAll('.rov-count-sep')) {
+    sep.style.display = ''
+    const a = sep.previousElementSibling, b = sep.nextElementSibling
+    if (!a || !b || !sep.getClientRects().length) continue
+    const mid = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2 }
+    if (Math.abs(mid(a) - mid(sep)) > 6 || Math.abs(mid(b) - mid(sep)) > 6) sep.style.display = 'none'
+  }
+}
+let fitPartsTick = 0
+const fitPartsSoon = () => fitPartsTick || (fitPartsTick = requestAnimationFrame(() => ((fitPartsTick = 0), fitParts())))
+new MutationObserver(fitPartsSoon).observe(document.documentElement, { childList: true, subtree: true })
+addEventListener('resize', fitPartsSoon)
 const fullTabStarts = []
 /** Boot work of the full tab and the sidebar (timers, listeners, requests): started once the page is known not to be a detached tab. */
 const fullTab = (fn) => fullTabStarts.push(fn)
@@ -325,10 +392,15 @@ const RUNTIME_WORDS = [
   [/self[- ]signed certificate(?: in certificate chain)?|unable to verify the first certificate|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT/g, () => t('its certificate is not trusted')],
   [/^fetch failed$|\(fetch failed\)|\bfetch failed\b/g, (m) => (m.startsWith('(') ? `(${t('the connection failed')})` : t('the connection failed'))]
 ]
+// round 9q, item 1: only the part the worker marked as the runtime's own (between two U+2063) is put in our words;
+// everything else (git, a hook, an editor, the forge's answer) is shown word for word, whatever words it uses
 function runtimeWords(msg) {
-  let out = msg
-  for (const [re, fn] of RUNTIME_WORDS) out = out.replace(re, fn)
-  return out
+  if (typeof msg !== 'string' || !msg.includes('\u2063')) return msg
+  return msg.replace(/\u2063([^\u2063]*)\u2063/g, (m, part) => {
+    let out = part
+    for (const [re, fn] of RUNTIME_WORDS) out = out.replace(re, fn)
+    return out
+  }).split('\u2063').join('')
 }
 async function request(name, input, timeoutMs = 30000) {
   if (!hasOrca) throw new Error(t('Open this panel inside Orca'))
@@ -982,8 +1054,32 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
 }
 
 /** Asked from inside an open modal, the confirm stacks over it: Cancel returns to the modal intact. */
-const confirmBox = (title, message, ok = t('Confirm'), danger = false) =>
-  dialog({ title, message, ok, danger, stack: !!document.querySelector('.overlay') }).then((r) => r !== null)
+// round 9q, item 20: a confirm that starts work leaves its opener busy from the click on, until the work is done
+// (no quiet seconds between "Commit all" and the result); the loading bar runs meanwhile
+function busyFromConfirm(opener) {
+  if (!opener || opener === document.body || !opener.isConnected) opener = null
+  opener?.setAttribute('aria-busy', 'true')
+  opener?.classList.add('is-busy')
+  setProgress(1)
+  const t0 = Date.now()
+  let seen = false
+  const tick = () => {
+    if (repoActions || state.busy) seen = true
+    const done = Date.now() - t0 > 120000 || (seen ? !repoActions && !state.busy : Date.now() - t0 > 400)
+    if (!done) return setTimeout(tick, 80)
+    setProgress(-1)
+    opener?.removeAttribute('aria-busy')
+    opener?.classList.remove('is-busy')
+  }
+  setTimeout(tick, 0)
+}
+const confirmBox = (title, message, ok = t('Confirm'), danger = false) => {
+  const opener = document.activeElement?.closest?.('button, [role=menuitem]')
+  return dialog({ title, message, ok, danger, stack: !!document.querySelector('.overlay') }).then((r) => {
+    if (r !== null) busyFromConfirm(opener?.closest('.menu') ? null : opener)
+    return r !== null
+  })
+}
 
 /** A right-click opens the row's menu at the pointer; `menu` reads it once. */
 let menuPoint = null
@@ -1245,6 +1341,8 @@ function gitNextStep(msg) {
 /** Round 9p, item 5: the one way to sign in to a host, the same box in the MR tab, Pipelines and wherever a login is
  *  missing or refused: it names only that host's tool (glab for GitLab, gh for GitHub, an API token for Bitbucket). */
 function signInCard(p, { onCheck, onHttp } = {}) {
+  // round 9q, item 7: in the Pipelines tab the box says what signing in gives there (its pipelines), in the same order
+  const pipes = state.tab === 'pipelines'
   const step = (name) => () =>
     request('reviews.setup', { host: p.host, step: name }, 30000).then(
       (r) => toast(r.ran ? t('Running in a new terminal: {command}\nFollow it there, then press Refresh.', { command: r.command }) : t('Run this in a terminal, then press Refresh:\n{command}', { command: r.command }), 'ok', 10000),
@@ -1257,7 +1355,7 @@ function signInCard(p, { onCheck, onHttp } = {}) {
         h('div', { class: 'row' }, icon('globe', 14), h('strong', { class: 'grow' }, t('Connect {host}', { host: p.host })), h('a', { href: `https://${p.host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${p.host}/`)) }, t('Open {host}', { host: p.host }))),
         p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
         p.http && onHttp && httpNotice(p.http, onHttp),
-        h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host })) : p.provider === 'github' ? t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli })),
+        h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : (pipes ? t('See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host }))) : p.provider === 'github' ? (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli })) : (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli }))),
         h(
           'div',
           { class: 'actions-wrap' },
@@ -1316,7 +1414,7 @@ function serverProblems(errors, ownHost, retry) {
       return h('li', { class: 'srv-line' },
         h('span', { class: 'srv-what' }, e),
         // the phone: the server and what is wrong in a few words (the whole text in its title)
-        h('span', { class: 'srv-short', title: e }, host && h('b', null, host), ' ', outOf(e) ? t('not signed in, or the login expired') : /timed out|could not reach|offline|ENOTFOUND|ECONN/i.test(e) ? t('cannot be reached') : e.replace(host, '').replace(/^[\s:]+/, '').slice(0, 80)),
+        h('span', { class: 'srv-short', title: e }, ...(outOf(e) ? [host && h('b', null, host), ' ', t('not signed in, or the login expired')] : [e])), // round 9q, item 7: the same words as the full line (no second wording)
         host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
     })),
     // round 9p, item 5: a refused login gets the MR tab's box for that host (its tool only), not a second way
@@ -2324,17 +2422,19 @@ async function viewRepos() {
     const d = state.reviews
     const again = () => document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary'))
     // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
-    const unread = () => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded'))), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
+    const unread = (said) => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded'))), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
     if (!d) {
       if (state.rovMrFailed) return unread()
-      loadReviews().then(() => state.tab === 'repos' && again(), () => ((state.rovMrFailed = true), state.tab === 'repos' && again()))
+      loadReviews().then(() => state.tab === 'repos' && again(), (e) => ((state.rovMrFailed = (typeof e?.message === 'string' && e.message) || true), state.tab === 'repos' && again())) // round 9q, item 7: the same words as the MR tab
       return [h('span', { class: 'rov-count dim' }, h('span', { class: 'spinner sm' }), ' ', t('Merge requests loading'))]
     }
     const open = (d.items || []).filter(isOpenMr)
     // round 9p, item 4: signed out it says so in the same place, with the way to sign in (the MR tab's box)
     const out = !(d.items || []).length && (d.providers || []).find((p) => p.signedIn === false && !p.implied)
+    // round 9q, item 7: an http address not yet allowed says that (the real reason), as the MR and Pipelines tabs do
+    if (out?.http) return [h('span', { class: 'rov-count dim rov-mr-unread rov-mr-out rov-mr-http' }, icon('alert', 11), ' ', httpText(out.host)), h('button', { class: 'linkish rov-mr-signin', onClick: () => setTab('reviews') }, t('Allow http for {host}', { host: out.host }))]
     if (out) return [h('span', { class: 'rov-count dim rov-mr-unread rov-mr-out' }, icon('user', 11), ' ', t('Not signed in to {host}', { host: out.host })), h('button', { class: 'linkish rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))]
-    if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread()
+    if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(String(d.errors[0]))) // round 9q, item 7: the MR tab's words
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
     return [
@@ -2409,9 +2509,11 @@ async function viewRepos() {
       h('span', { class: 'rov-phone-acts' },
         h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')))
     )
-    const search = h('input', { class: 'rov-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
+    const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)
-    search.style.minWidth = `${Math.min(340, Math.max(200, 26 + [...search.placeholder].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 15 : 7.5), 0)))}px`
+    // round 9q, item 16: one filter field everywhere (the MR list's: a frame with the magnifier, the field inside)
+    const rovSearchWrap = h('div', { class: 'rv-search-wrap rov-search-wrap' }, icon('search', 12), search)
+    rovSearchWrap.style.minWidth = `${Math.min(340, Math.max(200, 26 + [...search.placeholder].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 15 : 7.5), 0)))}px`
     search.addEventListener('input', () => ((text = search.value), (rovState.text = text), drawList()))
     const label = ROV_FILTERS.find(([x]) => x === filter)?.[1]
     // round 9k, item 5: the totals behind the counts, on one dim line (zeros left out)
@@ -2423,7 +2525,7 @@ async function viewRepos() {
     ].filter(Boolean)
     append(clear(summary), [counts]) // round 9n: no totals line; the counts' tooltips and names carry the totals, each row its own
     append(clear(fbar), [
-      h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), search)
+      h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), rovSearchWrap)
     ])
     drawSelBar()
   }
@@ -2528,7 +2630,7 @@ async function viewRepos() {
               r.state ? h('span', { class: 'pill rv-conflict', title: t('A {op} is in progress', { op: opWord(r.state) }) }, opWord(r.state)) : null
             ),
             h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, icon('tag', 10), h('span', { class: 'ellipsis' }, r.tag)) : h('span', { class: 'dim' }, t('no tags'))),
-            h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: ciWord(r.ci) }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), ciWord(r.ci)) : null),
+            h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: ciWord(r.ci) }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), ciLabel(r.ci)) : null),
             h(
               'span',
               { class: 'rov-rv' },
@@ -2994,7 +3096,7 @@ function renderHeader() {
   if (chip.parentElement !== bl) bl.prepend(chip) // never moved once there: moving a node drops its focus
   append(bl, [
     // ahead/behind live on the Pull and Push buttons; here only what they cannot say
-    !st.upstream && st.branch && h('span', { class: 'sync', title: t('This branch has no remote branch yet: Push publishes it') }, t('not published')),
+    !st.upstream && st.branch && h('span', { class: 'sync sync-unpub fit-part', title: t('This branch has no remote branch yet: Push publishes it'), 'aria-label': t('not published') }, icon('cloud', 11), h('span', { class: 'fit-t' }, t('not published'))),
     branchMrChip(),
     ciBadge(),
     // round 9, item 2: where the toolbar has no room for it (320 px), Language sits at the end of this row
@@ -3635,7 +3737,7 @@ async function renderView({ force = false } = {}) {
     el = await views[state.tab]()
   } catch (e) {
     if (seq !== renderSeq) return // an older draw that failed: its error page would take the search box in use
-    el = h('div', { class: 'view' }, state.tab === 'history' && searchBox && h('div', { class: 'history-bar' }, h('div', { class: 'graph-search-wrap' }, searchBox, iconBtn('x', t('Clear search'), () => ((searchBox.value = ''), (state.history.search = ''), resetHistory(), renderView()), { class: 'icon-btn search-clear' }))), h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message)))
+    el = h('div', { class: 'view' }, state.tab === 'history' && searchBox && h('div', { class: 'history-bar' }, h('div', { class: 'graph-search-wrap rv-search-wrap' }, icon('search', 12), searchBox, iconBtn('x', t('Clear search'), () => ((searchBox.value = ''), (state.history.search = ''), resetHistory(), renderView()), { class: 'icon-btn search-clear' }))), h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message)))
   }
   clearTimeout(placeholder)
   if (seq !== renderSeq || !state.status) return
@@ -4376,7 +4478,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
       h('span', { class: 'grow' }),
       files.length > 1 && h('span', { class: 'dim' }, t('{n} files', { n: files.length })),
       openSlot,
-      totals
+      files.length > 1 && totals // round 9q, item 19: one file shows its +/− once, on its own header
     ),
     // 0.29.3: a diff over the limit (8 MB) comes cut: said in words above it, not only by the "…" after the counts
     ...(textCut ? [h('div', { class: 'dv-cut-note', role: 'note' }, icon('alert', 12), h('span', null, t('This diff is too large to show whole: the end is cut. Open the file to see all of it.')))] : []), // native append: a false would be written as text
@@ -7122,7 +7224,7 @@ function refPills(refs, lane, { collapse = false } = {}) {
     if (!rs) return el
     el.classList.add('synced')
     el.title += '\n' + t('In sync with {remotes}', { remotes: rs.join(', ') })
-    el.append(h('span', { class: 'ref-remote' }, icon('cloud', 10), h('span', null, rs.map(remoteName).join(', '))))
+    el.append(h('span', { class: 'ref-remote fit-part', title: rs.join(', ') }, icon('cloud', 10), h('span', { class: 'fit-t' }, rs.map(remoteName).join(', '))))
     return el
   }
 
@@ -7386,7 +7488,7 @@ async function viewHistory() {
   // itself, so nothing typed meanwhile is lost and the caret stays put.
   const search = (searchBox ||= h('input', {
     type: 'text',
-    class: 'graph-search',
+    class: 'graph-search rv-search',
     placeholder: t('Search commits'),
     title: t('Messages, authors, changed files, hashes, branches and tags'),
     value: H.search,
@@ -7421,7 +7523,7 @@ async function viewHistory() {
   const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
   const dense = iconBtn('rows', ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
-  const searchWrap = h('div', { class: 'graph-search-wrap' }, liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
+  const searchWrap = h('div', { class: 'graph-search-wrap rv-search-wrap' }, icon('search', 12), liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
   // phone: search is an icon in the filter row; one tap opens the field over that row, focused (a typed search stays open)
   const bar = h('div', { class: `history-bar ${H.search ? 'search-open' : ''}` })
   const searchBtn = iconBtn('search', t('Search commits'), () => { bar.classList.add('search-open'); search.focus() }, { class: 'icon-btn graph-search-btn' })
@@ -7658,7 +7760,7 @@ function commitBody(c, { inline = false } = {}) {
       h(
         'div',
         { class: 'actions-wrap cd-acts' },
-        h('button', { class: 'btn', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
+        h('button', { class: 'btn cd-checkout', onClick: () => checkoutCommit(c.hash) }, icon('commit', 12), t('Checkout')),
         h('button', { class: 'btn cd-branch', onClick: () => newBranch(c.hash) }, icon('branch', 12), t('Branch')),
         h('button', { class: 'btn ai-gen', title: t('AI explains what this commit changes and why'), onClick: () => explainSheet({ hash: c.hash, subject: (c.message || '').split('\n')[0] }) }, icon('wand', 12), t('Explain')),
         // a branch of this commit that is not the one you are on: merge it in one click
@@ -7681,7 +7783,9 @@ function commitBody(c, { inline = false } = {}) {
                 now = { ...c, refs: fresh && refs ? fresh.refs || [] : undefined, remotes: fresh?.remotes } // unread now: no branches, and HEAD from the status
               }
               // round 9d: Revert stands in the row where it fits, and is then not in More as well
-              commitMenu(at, now, undefined, { noRevert: !!at.parentElement.querySelector('.cd-revert')?.getClientRects().length })
+              // round 9q, item 18: what has a button beside More is not in it again, and the details name the commit already (no header line)
+              const beside = (sel) => !!at.parentElement.querySelector(sel)?.getClientRects().length
+              commitMenu(at, now, undefined, { noRevert: beside('.cd-revert'), noCheckout: beside('.cd-checkout'), noBranch: beside('.cd-branch'), noMerge: beside('.cd-merge'), noHeader: true })
             }, 'aria-label': t('More'), title: t('More') }, icon('more', 12), h('span', { class: 'btn-words' }, t('More')))
       )
     )
@@ -7750,7 +7854,7 @@ async function revertCommit(c) {
   const isMerge = (c.parents?.length ?? 0) > 1
   if (await confirmBox(t('Revert {hash}?', { hash: c.hash.slice(0, 7) }), t('A new commit that undoes it will be created.'), t('Revert'))) run('revert', { hash: c.hash, mainline: isMerge }, { success: t('Reverted') })
 }
-function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
+function commitMenu(anchor, c, clicked, { noRevert = false, noCheckout = false, noBranch = false, noMerge = false, noHeader = false } = {}) {
   if (!DETACHED && !refsReady) return
   const cur = state.status?.branch || 'HEAD'
   const short = c.hash.slice(0, 7)
@@ -7800,12 +7904,12 @@ function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
       ? { label: t('Merge into {current}', { current: nm(cur) }), icon: 'merge', items: [...mergeables.map(mergeOne), { label: t('This commit ({hash}) → {current}', { hash: short, current: nm(cur) }), icon: 'commit', onClick: () => mergeRef(c.hash) }] }
       : mergeOne(mergeables[0] || c.hash)
   menu(anchor, [
-    { header: pickRef ? (clicked.kind === 'tag' ? t('Tag {name}', { name: pickRef }) : clicked.kind === 'remote' ? t('Remote branch {name}', { name: pickRef }) : t('Branch {name}', { name: pickRef })) : `${short} · ${(c.subject || c.message || '').split('\n')[0].slice(0, 48)}` },
+    !(noHeader && !pickRef) && { header: pickRef ? (clicked.kind === 'tag' ? t('Tag {name}', { name: pickRef }) : clicked.kind === 'remote' ? t('Remote branch {name}', { name: pickRef }) : t('Branch {name}', { name: pickRef })) : `${short} · ${(c.subject || c.message || '').split('\n')[0].slice(0, 48)}` },
     pickRef && cur && mergeOne(pickRef),
     pickRef && '-',
-    {
+    !noCheckout && {
       label: t('Checkout'),
-      icon: 'right',
+      icon: 'commit', // round 9q, item 18: its own icon (an arrow beside the submenu's arrow read as two)
       items: [
         ...local.filter((b) => !isCur(b)).map((b) => ({ label: t('Branch {branch}', { branch: b }), icon: 'branch', onClick: () => checkout(b) })),
         ...remote.map((b) => ({ label: state.localNames?.has(remoteBranch(b)) ? t('Remote {branch}…', { branch: b }) : t('Remote {branch}', { branch: b }), icon: 'globe', onClick: () => checkout(b, { track: true }) })),
@@ -7814,11 +7918,11 @@ function commitMenu(anchor, c, clicked, { noRevert = false } = {}) {
     },
     ...local.map((b) => ({ label: isCur(b) && state.status?.ahead ? t('Push {branch} ({n})', { branch: b, n: state.status.ahead }) : t('Push {branch}', { branch: b }), icon: 'push', onClick: () => run('push', isCur(b) ? {} : { branch: b }, { success: t('Pushed {ref}', { ref: b }) }) })),
     c.refs && !local.length && cur && cur !== 'HEAD' && state.status?.ahead > 0 && { label: t('Push {branch} up to here', { branch: cur }), icon: 'push', hint: short, onClick: () => run('push', { branch: cur, hash: c.hash }, { success: t('Pushed {branch} up to {hash}', { branch: cur, hash: short }) }) },
-    { label: t('Create branch here…'), icon: 'plus', onClick: () => newBranch(c.hash) },
+    !noBranch && { label: t('Create branch here…'), icon: 'plus', onClick: () => newBranch(c.hash) },
     { label: t('Create tag here…'), icon: 'tag', onClick: () => newTag(c.hash) },
     { label: t('New worktree here…'), icon: 'worktree', onClick: () => addWorktree({ base: c.hash }) },
     '-',
-    !pickRef && !isHead && cur && mergeItem,
+    !pickRef && !isHead && cur && !(noMerge && mergeables.length === 1) && mergeItem,
     ...withAiReview(mrItem(local, remote, cur)),
     !isHead && { label: pickRef ? t('Rebase {branch} onto {onto}…', { branch: nm(cur), onto: nm(pickRef) }) : t('Rebase {branch} onto this…', { branch: cur }), icon: 'merge', onClick: () => rebaseOnto(pickRef || local[0] || c.hash) },
     !isHead && { label: t('Cherry-pick'), icon: 'commit', onClick: () => run('cherryPick', { hash: c.hash, mainline: isMerge }, { success: t('Cherry-picked') }) },
@@ -10971,7 +11075,11 @@ async function viewReviews() {
   if (allFailed)
     root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), serverProblems(data.errors, data.repoHost, retryReviews)))
   else if (httpHosts.length)
-    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))))
+    // round 9q, item 7: the reason first, then what could not be loaded, in the order offline and Pipelines use
+    root.append(
+      h('div', { class: 'pipes-problem', role: 'alert' }, ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))),
+      h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')))
+    )
   else if (!items.length && ((data.errors || []).length || noList))
     root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
   else if (!items.length)
@@ -11221,7 +11329,7 @@ function watchQueue() {
 async function doReviewAction(it, action, options) {
   if (action === 'merge' && !options) {
     const d = await request('reviews.detail', { ...it, ci: undefined }, 90000)
-    if (d.state !== 'open') throw new Error(t('it is already {state}', { state: d.state }))
+    if (d.state !== 'open') throw new Error(t('it is already {state}', { state: mrStateWord(d.state) }))
     if (!d.merge?.ready && !d.merge?.canAuto) throw new Error(d.merge?.reason ? mergeReason(d.merge.reason) : t('it cannot be merged yet'))
     options = { squash: d.merge.squash, removeSource: d.merge.removeSource, auto: !d.merge.ready }
   }
@@ -11404,7 +11512,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
         isOpenMr(it) && it.noAssignee && (it.noReviewer || it.provider === 'github') && !isMine(it) && !it.roles.includes('review') && h('span', { class: 'pill rv-noreviewer', title: it.provider === 'github' ? t('Nobody is assigned') : t('Nobody is assigned and nobody was asked to review it') }, t('Unassigned')),
         isOpenMr(it) && it.noReviewer && !it.noAssignee && !isMine(it) && !it.roles.includes('review') && h('span', { class: 'pill rv-noreviewer', title: t('Nobody was asked to review it') }, t('No reviewer')),
         isOpenMr(it) && it.canMerge === true && !forMe(it) && !isMine(it) && h('span', { class: 'pill rv-canmerge', title: t('You may merge it (your role in the project allows it)') }, icon('merge', 10), t('You can merge')),
-        it.ci && !ciBusy(it) && h('span', { class: `ci ci-${it.ci}`, title: t('CI: {state}', { state: it.ci }) }, ciIcon(it.ci), { passed: t('passed'), failed: t('failed'), running: t('running'), canceled: t('canceled') }[it.ci] || it.ci), // a running one: the pill below says it
+        it.ci && !ciBusy(it) && h('span', { class: `ci ci-${it.ci}`, title: t('CI {state}', { state: ciWord(it.ci) }) }, ciIcon(it.ci), ciLabel(it.ci)), // a running one: the pill below says it
         approvals,
         it.myApproved && h('span', { class: 'pill rv-waiting', title: t('You approved it; it is not merged yet') }, icon('check', 10), t('Approved · waiting merge')),
         it.conflicts && h('span', { class: 'pill rv-conflict', title: t('Merge conflicts: resolve them before merging') }, icon('alert', 10), t('Conflicts')),
@@ -11422,7 +11530,7 @@ function reviewRow(it, { onSelect, filter, showRepo = filter === 'all' } = {}) {
         ` · ${it.author} · ${it.state === 'merged' && it.mergedAt ? t('merged {ago}', { ago: ago(it.mergedAt) }) : ago(it.updated)}`
       ),
       // round 9p, item 16: the branches have their own line; a long name is cut at its end, never dropped whole
-      it.source && h('div', { class: 'review-meta rv-route-line' }, h('span', { class: 'rv-route' }, nameChip(it.source), h('span', { class: 'rv-arrow', 'aria-hidden': 'true' }, '→'), nameChip(it.target)))
+      it.source && h('div', { class: 'review-meta rv-route-line' }, h('span', { class: 'rv-route' }, nameChip(it.source, 'branch', String(it.source).length < String(it.target).length ? 'rv-keep' : ''), h('span', { class: 'rv-arrow', 'aria-hidden': 'true' }, '→'), nameChip(it.target, 'branch', String(it.target).length <= String(it.source).length ? 'rv-keep' : '')))
     ),
     h(
       'div',
@@ -12337,7 +12445,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const rows = []
     if (ci)
       rows.push(
-        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: PIPE_LABEL[ci]?.toLowerCase() || ci })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
+        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: ciWord(ci) })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
       )
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
@@ -12428,7 +12536,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const bar = h(
       'div',
       { class: 'mrd-bar' },
-      h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
+      h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: mrStateWord(d.state) })) : ''),
       // round 9o, item 18: Approve or Merge first (the state), then Request changes…, Comment…, Explain and AI review…; never behind "…"
       d.state === 'open' && !own && h('button', { class: 'btn mrd-extra mrd-changes', 'aria-label': t('Request changes…'), onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), h('span', { class: 'btn-words' }, t('Request changes…'))),
       d.state === 'open' && h('button', { class: 'btn mrd-comment-btn', 'aria-label': t('Comment…'), onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), h('span', { class: 'btn-words' }, t('Comment…'))),
@@ -12514,10 +12622,10 @@ const ciIcon = (st) => icon(st === 'passed' ? 'check' : st === 'failed' ? 'x' : 
 const pipeJobsLast = lastAnswers(20) // repository|project|run -> its jobs as last read
 const jobLogLast = lastAnswers(4) // repository|project|job -> the log of a job that has ended (it does not change)
 const JOB_ENDED = new Set(['passed', 'failed', 'canceled', 'skipped'])
-const PIPE_LABEL = { passed: t('Passed'), failed: t('Failed'), running: t('Running'), pending: t('Pending'), canceled: t('Canceled'), manual: t('Manual') }
+const PIPE_LABEL = { passed: t('Passed'), failed: t('Failed'), running: t('Running'), pending: t('Pending'), canceled: t('Canceled'), manual: t('Manual'), skipped: t('Skipped') }
 // round 9o, item 15: durations in each language's units
 const dur = (s) => (s == null ? '' : s < 60 ? t('{s}s|dur', { s }) : s < 3600 ? t('{m}m {s}s|dur', { m: Math.floor(s / 60), s: s % 60 }) : t('{h}h {m}m|dur', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) }))
-const pipeBadge = (st) => h('span', { class: `ci ci-${st} pipe-state` }, ciIcon(st), PIPE_LABEL[st] || st)
+const pipeBadge = (st) => h('span', { class: `ci ci-${st} pipe-state` }, ciIcon(st), ciLabel(st))
 
 /* =========================================================================
    Pipelines tab: the latest runs of every branch in one place
@@ -12602,7 +12710,9 @@ async function viewPipelinesTab() {
     if (c?.error && !pipesLoading) {
       const again = () => (pipesCache.delete(repo), renderView({ force: true }))
       // round 9, item 1: one message and one Try again
-      root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), c.http ? httpNotice(c.http, again) : serverProblems([c.error], null, again), c.http && h('button', { class: 'btn primary', onClick: again }, icon('refresh', 12), t('Try again'))))
+      // round 9q, item 7: the MR tab's order: what is wrong (or the sign-in box) first, then what could not be loaded
+      root.append(h('div', { class: 'pipes-problem', role: 'alert' }, c.http ? httpNotice(c.http, again) : serverProblems([c.error], null, again)))
+      root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -12654,7 +12764,7 @@ async function viewPipelinesTab() {
           // branch, tag or merge request, and the commit
           h('div', { class: 'pc-ref' }, refChip(p), h('span', { class: 'mono dim pc-sha' }, icon('commit', 10), (p.sha || '').slice(0, 8))),
           // the stages, like GitLab's dots
-          h('div', { class: 'pc-stages' }, (p.stages || []).map((s) => h('span', { class: `pc-dot st-${s.state}`, title: s.jobs > 1 ? t('{name}: {state} ({n} jobs)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) : t('{name}: {state} ({n} job)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) }, s.state === 'passed' ? icon('check', 9) : s.state === 'failed' ? icon('x', 9) : s.state === 'running' ? h('span', { class: 'spinner sm' }) : s.state === 'canceled' ? icon('minus', 9) : s.state === 'pending' ? icon('history', 9) : null))),
+          h('div', { class: 'pc-stages' }, (p.stages || []).map((s) => h('span', { class: `pc-dot st-${s.state}`, title: s.jobs > 1 ? t('{name}: {state} ({n} jobs)', { name: s.name, state: ciLabel(s.state), n: s.jobs }) : t('{name}: {state} ({n} job)', { name: s.name, state: ciLabel(s.state), n: s.jobs }) }, s.state === 'passed' ? icon('check', 9) : s.state === 'failed' ? icon('x', 9) : s.state === 'running' ? h('span', { class: 'spinner sm' }) : s.state === 'canceled' ? icon('minus', 9) : s.state === 'pending' ? icon('history', 9) : null))),
           // narrow: number, branch, duration and age on one line (the cells above are hidden there)
           h('div', { class: 'pc-line' }, h('span', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'pc-line-t' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · '))),
           // who started it
@@ -12951,7 +13061,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                 h(
                   'div',
                   { class: `pipe-job s-${j.state}`, role: 'button', tabindex: 0, onClick: () => showLog(p, j, data), onKeydown: (e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !e.repeat && (e.preventDefault(), showLog(p, j, data)), _aim: (pressed) => !(JOB_ENDED.has(j.state) && jobLogLast.get(jobLogKey(j.id, target))) && readAhead(jobLogKey(j.id, target), () => call('jobLog', { id: j.id, project: target }), pressed) },
-                  h('span', { class: `ci ci-${j.state} pipe-dot`, title: PIPE_LABEL[j.state] || j.state }, ciIcon(j.state)),
+                  h('span', { class: `ci ci-${j.state} pipe-dot`, title: ciLabel(j.state) }, ciIcon(j.state)),
                   h('span', { class: 'pipe-job-name' }, j.name, j.allowFailure && h('span', { class: 'dim' }, ' ' + t('(allowed to fail)'))),
                   h('span', { class: 'dim mono' }, dur(j.duration)),
                   j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'icon-btn', title: t('Retry this job'), onClick: (e) => (e.stopPropagation(), act('retryJob', t('Retrying {name}', { name: j.name }), { job: j.id }, e.currentTarget)) }, icon('refresh', 12))
@@ -13111,8 +13221,14 @@ function opNoun(s) {
 function opWord(s) {
   return { merge: t('merging'), rebase: t('rebasing'), 'cherry-pick': t('cherry-picking'), revert: t('reverting') }[s] || s
 }
+// round 9q, item 6: the word in a badge is one casing in every view (Passed, Failed…), the Pipelines tab's; ciWord is
+// the same state inside a sentence. Neither ever shows the raw state (item 4)
+const mrStateWord = (st) => ({ open: t('open'), opened: t('open'), merged: t('merged'), closed: t('closed'), locked: t('locked'), draft: t('draft') }[st] || t('unknown'))
+function ciLabel(s) {
+  return PIPE_LABEL[s] || t('Unknown')
+}
 function ciWord(s) {
-  return { passed: t('passed'), failed: t('failed'), running: t('running'), canceled: t('canceled'), pending: t('pending'), skipped: t('skipped') }[s] || s
+  return { passed: t('passed'), failed: t('failed'), running: t('running'), canceled: t('canceled'), pending: t('pending'), skipped: t('skipped'), manual: t('manual') }[s] || t('unknown')
 }
 function ciBadge() {
   const ci = state.ci
@@ -14543,11 +14659,14 @@ fullTab(() => document.addEventListener('keydown', (e) => {
     e.preventDefault()
     return commandPalette()
   }
-  if (!IN_TAB || !refsReady || state.tab !== 'history' || $('#main .view')?.inert || e.ctrlKey || e.metaKey || e.altKey) return
+  // round 9q, item 2: the side panel takes the graph's keys too (the dialog lists them); it gets them only while it has the focus
+  if (!refsReady || state.tab !== 'history' || $('#main .view')?.inert || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.target.closest?.('input, textarea, select, [contenteditable], .overlay, .menu, .sheet:not(.dock), .dv') || document.querySelector('.overlay, .menu')) return
   const H = state.history
   if (e.key === '/') {
     e.preventDefault()
+    // round 9q, item 2: where the search is folded behind its magnifier (phone, side panel) it opens first
+    searchBox?.closest('.history-bar')?.classList.add('search-open')
     searchBox?.focus()
     return searchBox?.select()
   }
@@ -14563,6 +14682,9 @@ fullTab(() => document.addEventListener('keydown', (e) => {
     rows.forEach((r) => r.classList.remove('kbd'))
     next.classList.add('kbd')
     next.scrollIntoView({ block: 'nearest' })
+    // round 9q, item 2: the focus goes with the row, so Enter opens it even when a tab or a button had the focus
+    if (!next.hasAttribute('tabindex')) next.setAttribute('tabindex', '-1')
+    next.focus({ preventScroll: true })
     // docked: the details follow the selection; inline: Enter opens it
     if (dockMode() && state.sheets.some((s) => s.dock)) {
       const c = H.commits.find((x) => x.hash === next.dataset.hash)
