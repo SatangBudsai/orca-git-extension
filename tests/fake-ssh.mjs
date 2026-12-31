@@ -127,9 +127,24 @@ if (process.env.FAKE_SSH_SHELL === 'standin') {
   }
   if (process.env.FAKE_SSH_LAUNCHES) fs.appendFileSync(process.env.FAKE_SSH_LAUNCHES, `${process.pid}\n`)
   if (process.env.FAKE_SSH_LAUNCH_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SSH_LAUNCH_MS))
-  const child = spawn(posixShell(), ['-c', 'gc_n=$(head -c 8); gc_c=$(head -c $((0x$gc_n))); eval "$gc_c"'], { stdio: 'inherit', env: { ...env, GC_WINDOWS: '1' } })
-  if (process.env.FAKE_SSH_PIDS) fs.appendFileSync(process.env.FAKE_SSH_PIDS, `${process.pid} ${child.pid}\n`)
-  child.on('close', (code) => process.stderr.write(`gc-exit:${code ?? 1}`, () => process.exit(code ?? 1)))
+  // the length and the command are read here, not with head -c as the launcher does: macOS' head reads past them
+  let got = Buffer.alloc(0)
+  const take = (d) => {
+    got = Buffer.concat([got, d])
+    const n = got.length >= 8 ? parseInt(got.subarray(0, 8).toString('latin1'), 16) : -1
+    if (n < 0 || got.length < 8 + n) return
+    process.stdin.removeListener('data', take)
+    process.stdin.pause()
+    const rest = got.subarray(8 + n)
+    const child = spawn(posixShell(), ['-c', got.subarray(8, 8 + n).toString('utf8')], { stdio: ['pipe', 'inherit', 'inherit'], env: { ...env, GC_WINDOWS: '1' } })
+    if (process.env.FAKE_SSH_PIDS) fs.appendFileSync(process.env.FAKE_SSH_PIDS, `${process.pid} ${child.pid}\n`)
+    child.stdin.on('error', () => {})
+    if (rest.length) child.stdin.write(rest)
+    process.stdin.pipe(child.stdin)
+    process.stdin.resume()
+    child.on('close', (code) => process.stderr.write(`gc-exit:${code ?? 1}`, () => process.exit(code ?? 1)))
+  }
+  process.stdin.on('data', take)
 } else
 // a shell kept open (`ssh <dest> sh`): its answers are wanted as they come, not when it ends.
 //   FAKE_SSH_SILENT names a file holding a time (ms): a shell started before it is on a line that died without a
