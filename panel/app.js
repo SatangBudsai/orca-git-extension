@@ -327,9 +327,15 @@ function fitParts(root = document) {
   }
   // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
   // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
-  for (const d of root.querySelectorAll('.file-dir, .cmp-dir')) {
-    d.classList.remove('fit-gone')
+  // Two files of one name in a list keep enough of their folders to tell them apart (round 9k, item 11).
+  const dirs = [...root.querySelectorAll('.file-dir, .cmp-dir')]
+  const nameOf = (d) => (d.closest('.item, .cmp-file, [data-path]')?.querySelector('.file-name, .cmp-name')?.textContent || d.previousElementSibling?.textContent || d.nextElementSibling?.textContent || '').trim()
+  const count = new Map()
+  for (const d of dirs) { const k = nameOf(d); count.set(k, (count.get(k) || 0) + 1) }
+  for (const d of dirs) {
+    d.classList.remove('fit-gone', 'fit-keep')
     if (!d.getClientRects().length || !d.textContent.trim()) continue
+    if (count.get(nameOf(d)) > 1) { d.classList.add('fit-keep'); continue }
     const fs = parseFloat(getComputedStyle(d).fontSize) || 12
     if (d.scrollWidth > d.clientWidth + 1 && d.clientWidth < fs * 3.4) d.classList.add('fit-gone')
   }
@@ -14683,8 +14689,11 @@ fullTab(() => document.addEventListener('keydown', (e) => {
     next.classList.add('kbd')
     next.scrollIntoView({ block: 'nearest' })
     // round 9q, item 2: the focus goes with the row, so Enter opens it even when a tab or a button had the focus
-    if (!next.hasAttribute('tabindex')) next.setAttribute('tabindex', '-1')
-    next.focus({ preventScroll: true })
+    // (a list that moves its own focus with the arrows, as the sidebar's branches and the rows themselves, keeps it)
+    if (!e.target.closest?.('#side, .commit-row, [role=tree], [role=treeitem], [role=listbox], [role=grid], [role=row]')) {
+      if (!next.hasAttribute('tabindex')) next.setAttribute('tabindex', '-1')
+      next.focus({ preventScroll: true })
+    }
     // docked: the details follow the selection; inline: Enter opens it
     if (dockMode() && state.sheets.some((s) => s.dock)) {
       const c = H.commits.find((x) => x.hash === next.dataset.hash)

@@ -848,7 +848,7 @@
       }
     ]
   },
-  "twins_ok_about": "Round 9q, item 5: English words used in two senses, so their two keys may translate differently: Tag… (verb) / Tag (noun); Review… (verb) / review (noun, a pipeline source); Comment (verb) / comment (noun); approved and requested changes (what one reviewer did, on a comment) / Approved and Requested changes (the request's state); Skipped (a toast) / skipped (a job's state); Deleted and Renamed (toasts) / deleted and renamed (a file's badge); repository (a counter's unit) / Repository (a heading); merging, rebasing, reverting, cherry-picking (the operation's noun inside \"Abort {op}?\") / the same words as a status. Open (a verb, a button) / open (a merge request's state).",
+  "twins_ok_about": "Round 9q, item 5: English words used in two senses, so their two keys may translate differently: Tag… (verb) / Tag (noun); Review… (verb) / review (noun, a pipeline source); Comment (verb) / comment (noun); approved and requested changes (what one reviewer did, on a comment) / Approved and Requested changes (the request's state); Skipped (a toast) / skipped (a job's state); Deleted and Renamed (toasts) / deleted and renamed (a file's badge); repository (a counter's unit) / Repository (a heading); merging, rebasing, reverting, cherry-picking (the operation's noun inside \"Abort {op}?\") / the same words as a status. Open (a verb, a button) / open (a merge request's state). opened by me (a counter's unit, plural) / Opened by me (one request's pill, singular in es; round 9o, item 8).",
   "twins_ok": [
     "tag",
     "review",
@@ -863,6 +863,7 @@
     "rebasing",
     "reverting",
     "cherry-picking",
-    "open"
+    "open",
+    "opened by me"
   ]
 }

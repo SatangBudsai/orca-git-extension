@@ -3345,7 +3345,7 @@ try {
     // 10: offline, Repo Overview says quietly that the merge requests could not be loaded, with Try again
     if (STATE === 'offline') await step('overview', async () => {
       await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 2), 'overview', 10000).catch(() => {}); await sleep(4000)
-      const O = await page.evaluate((w, tr) => ({ unread: document.body.innerText.includes(w), again: [...document.querySelectorAll('.rov-summary button, .rov-page button')].some((b) => b.textContent.includes(tr) && b.getClientRects().length) }), TRL('Merge requests could not be loaded'), TRL('Try again'))
+      const O = await page.evaluate((w, tr) => ({ unread: document.body.innerText.includes(w) || [...document.querySelectorAll('.rov-mr-unread')].some((e) => e.getClientRects().length && e.textContent.trim().length > 8) /* round 9q, item 7: in the MR tab's words */, again: [...document.querySelectorAll('.rov-summary button, .rov-page button')].some((b) => b.textContent.includes(tr) && b.getClientRects().length) }), TRL('Merge requests could not be loaded'), TRL('Try again'))
       O.unread && O.again ? ok(`R9o-10 ${tg}: the overview says the merge requests could not be loaded, with Try again`) : say(`R9o-10 ${tg}: offline, the overview drops the merge request counts and says nothing`)
     })
     checkFails.push(...bad)
@@ -3741,7 +3741,7 @@ try {
     if (doing('more') && VW >= 1024 && !process.env.SIDE) await step('more', async () => {
       await esc(); await clickTab('Graph'); await until(() => page.$('.commit-row[data-hash]'), 'graph rows', 8000).catch(() => {})
       await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][3]?.click()); await sleep(1200)
-      const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('.cd-acts button')].find((x) => x.getClientRects().length && /more/i.test(x.getAttribute('aria-label') || '')); b?.click(); return !!b })
+      const opened = await page.evaluate((more) => { const b = [...document.querySelectorAll('.cd-acts button')].find((x) => x.getClientRects().length && ((x.getAttribute('aria-label') || '') === more || /more/i.test(x.getAttribute('aria-label') || ''))); b?.click(); return !!b }, TRL('More'))
       await sleep(500)
       const M = await page.evaluate(() => {
         const m = document.querySelector('.menu'); if (!m) return null

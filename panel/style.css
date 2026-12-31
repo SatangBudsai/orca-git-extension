@@ -3737,7 +3737,7 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
 .rv-route-line .rv-route .ref.rv-keep { flex-shrink: 0; max-width: 50%; }
 /* round 9q, item 12: in every list with a name and its folder the folder gives way first: the name keeps its width
    (cut only when it alone does not fit), the folder takes what is left, down to nothing */
-:is(.item, .cmp-file-main, .cmp-file) > :is(.file-name, .cmp-name) { flex: 0 1 auto !important; min-width: 4ch; }
+:is(.item, .cmp-file-main, .cmp-file) > :is(.file-name, .cmp-name) { flex: 0 1 auto !important; min-width: min(6ch, 100%); }
 :is(.item, .cmp-file-main, .cmp-file) > :is(.file-dir, .cmp-dir) { flex: 1 1 0 !important; min-width: 0 !important; max-width: none !important; }
 
 /* round 9q, item 13: the history switch keeps each choice on one line */
@@ -3792,7 +3792,7 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* round 9q, item 3: a control reached with Tab is never under a sticky bar: the scroll panes keep room for their bars */
 :is(#main, #main > .view, .sheet-body, .settings, .cfg):has(.cfg-save) { scroll-padding-bottom: 72px; }
 :is(#main, #main > .view):has(.rov-filterbar-wrap, .rov-group-head) { scroll-padding-top: 96px; }
-@media (max-height: 480px) { .rov-filterbar-wrap, .rov-group-head, .cfg-save { position: static !important; } }
+@media (max-height: 400px) { .rov-group-head, .cfg-save { position: static !important; } } /* the selection bar stays (e2e: in view at 300 px) */
 /* round 9q, item 13: the graph's This branch / All branches choices stay on one line at 320 (ja wrapped in two) */
 @media (max-width: 360px) { .history-bar .segmented > button { white-space: nowrap !important; padding-left: 8px; padding-right: 8px; } .history-bar:has(> .graph-search-wrap) { gap: 4px; } }
 .fit-gone { display: none !important; }
@@ -3812,3 +3812,4 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 .rv-search-wrap > .rv-search { height: 100% !important; min-height: 0 !important; }
 @media (pointer: fine) { .rv-search-wrap { height: 30px !important; min-height: 0 !important; } }
 @media (pointer: coarse) { .rv-search-wrap { min-height: 40px; } }
+:is(.item, .cmp-file-main, .cmp-file) > :is(.file-dir, .cmp-dir).fit-keep { min-width: 7ch !important; flex: 0 1 auto !important; max-width: 40% !important; }
