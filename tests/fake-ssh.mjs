@@ -69,7 +69,21 @@ if (process.env.FAKE_SSH_DROP && fs.existsSync(process.env.FAKE_SSH_DROP)) {
   }
   if (new RegExp(d.match).test(command) && (d.once ? first() : d.times > 0)) {
     if (!d.once) d.times--
-    if (!d.once) fs.writeFileSync(process.env.FAKE_SSH_DROP, JSON.stringify(d))
+    // written whole, then put in place: another stand-in reading it meanwhile sees the old or the new count, never
+    // an empty file (writeFileSync empties it first; a reader then crashed on JSON.parse, remote-ops run 52943481467)
+    if (!d.once) {
+      const tmp = `${process.env.FAKE_SSH_DROP}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(d))
+      for (let i = 0; ; i++) {
+        try {
+          fs.renameSync(tmp, process.env.FAKE_SSH_DROP)
+          break
+        } catch (e) {
+          if (i > 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e // Windows: a reader has it open for a moment
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+        }
+      }
+    }
     fs.appendFileSync(process.env.FAKE_SSH_DROP + '.log', `${d.when} ${command}\n`)
     if (d.when === 'after') spawnSync(posixShell(), ['-c', command], { stdio: ['inherit', 'ignore', 'ignore'], env: { ...process.env, HOME: process.env.FAKE_SSH_HOME || process.env.HOME } })
     process.stderr.write(d.when === 'after' ? `Connection to ${dest} closed by remote host.\n` : 'mux_client_request_session: read from master failed: Broken pipe\n')
