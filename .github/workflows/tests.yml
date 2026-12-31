@@ -279,6 +279,7 @@ jobs:
               run proc-stop node proc-stop.mjs
               run notify node notify.mjs
               run keep-last-list node keep-last-list.mjs
+              run r9o-login node r9o-login.mjs
               run md node md.mjs
               run wsl-focus node --test wsl-focus.test.mjs
               ;;

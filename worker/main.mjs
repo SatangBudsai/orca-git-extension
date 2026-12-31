@@ -2863,30 +2863,40 @@ function gitCredential(where, cwd) {
   const fill = (dir) =>
     gitOnce(dir, ['-c', 'credential.interactive=never', 'credential', 'fill'], {
       input: `protocol=${where.protocol}\nhost=${where.host}\n\n`,
-      timeout: 15_000,
+      timeout: +process.env.GITX_CRED_TIMEOUT || 15_000, // tests: a shorter wait
       env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
     }).then(
       (out) => {
         const kv = Object.fromEntries(out.split(/\r?\n/).filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
         return kv.password ? { username: kv.username || '', token: kv.password } : null
       },
-      () => null
+      // round 9o: Git that did not answer in time (or could not be started) is not "no login"; Git that answered
+      // without one ("terminal prompts disabled", "could not read Username") is
+      (e) => { const m = String(e?.message || e); return /timed out after|killed|SIGTERM|spawn|EAGAIN|EBUSY|EMFILE/i.test(m) ? { unread: (m.match(/[^\n]*timed out after[^\n]*/) || [m.split('\n')[0]])[0].trim().slice(0, 200) } : null }
     )
+  // round 9o: a read that failed is tried once more; failing twice it is an error, never "not signed in", and is not kept
+  const fillTwice = (dir) => fill(dir).then((c) => (c?.unread ? new Promise((r) => setTimeout(r, 1000)).then(() => fill(dir)) : c))
   // A repository on a remote host: the login git uses there (it pushes from there), else this machine's.
   // Over http, never the server's login: an http address is read on this computer, where a name such as
   // localhost or a short host name of the server's network may be another machine (httpBlock)
-  const p = currentHost()
+  const read = currentHost()
     ? where.protocol === 'http'
-      ? onHost(null, () => fill(os.homedir()))
-      : fill(cwd || null).then((c) => c || onHost(null, () => fill(os.homedir())))
-    : fill(cwd || os.homedir())
+      ? onHost(null, () => fillTwice(os.homedir()))
+      : fillTwice(cwd || null).then((c) => (c && !c.unread ? c : onHost(null, () => fillTwice(os.homedir())).then((d) => (d && !d.unread ? d : c?.unread ? c : d))))
+    : fillTwice(cwd || os.homedir())
+  const p = read.then((c) => {
+    if (!c?.unread) return c
+    if (credCache.get(key) === entry) credCache.delete(key)
+    throw Object.assign(new GitError(say('Could not read the saved Git login for {host}: {reason}. Try again.', { host: where.host, reason: c.unread })), { data: { kind: 'git-login-unread' } })
+  })
   const entry = { at: Date.now(), p, ttl: 10 * 60_000 }
   credCache.set(key, entry)
-  p.then((c) => c || (entry.ttl = 60_000)) // no login: look again in a minute
+  p.then((c) => c || (entry.ttl = 60_000), () => {}) // no login: look again in a minute
   return p
 }
 // A saved login is a login Git has, that may also be sent to this server now (httpBlock)
-const hasGitLogin = async (where, cwd) => !(await httpBlock(where)) && (await gitCredential(where, cwd).then((c) => !!c, () => false))
+const unreadOnly = (e) => { if (e?.data?.kind === 'git-login-unread') throw e; return false }
+const hasGitLogin = async (where, cwd) => !(await httpBlock(where)) && (await gitCredential(where, cwd).then((c) => !!c, unreadOnly))
 
 // ---------- a saved login over http ----------
 
@@ -2939,7 +2949,7 @@ async function httpNotice(where, cwd) {
   if (!b) return null
   // the server's own login is never read for http, so whether it has one is not known: said in any case
   if (b.kind === 'http-server-local') return b
-  return (await gitCredential(where, cwd).then((c) => !!c, () => false)) ? b : null
+  return (await gitCredential(where, cwd).then((c) => !!c, unreadOnly)) ? b : null
 }
 /** An error that carries the http notice, for a view the person opened. */
 const httpError = (b) => Object.assign(new GitError(b.message), { data: b })
@@ -5415,12 +5425,14 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
     hosts.map(async (h) => {
       const cli = cliFor(h.kind)
       const [inst, cliIn] = await Promise.all([installed(cli), cliSignedIn(h.kind, h.host)])
-      const login = !cliIn && (await hasGitLogin(h, repo))
+      // round 9o: a login Git could not read in time is said as such (an error line with Try again), not as "not signed in"
+      let unread = null
+      const login = !cliIn && (await hasGitLogin(h, repo).catch((e) => ((unread = e.message), true)))
       // http: the notice and its Allow button (no gh / glab, and Git has a login it may not send yet);
       // httpAllowed: sent over http because the person allowed it, with the way to take that back
       const http = !cliIn && !login ? await httpNotice(h, repo) : null
       const httpAllowed = login && overHttp(h) && !isLoopback(h.hostname)
-      return { provider: h.kind, host: h.host, cli: setupName(h.kind), installed: cli ? inst : true, signedIn: cliIn || login, via: cliIn ? cli : login ? 'git' : null, canInstall: cli ? await install : false, ...(http ? { http } : {}), ...(httpAllowed ? { httpAllowed: true } : {}), _h: h }
+      return { provider: h.kind, host: h.host, cli: setupName(h.kind), installed: cli ? inst : true, signedIn: cliIn || login, via: cliIn ? cli : login ? 'git' : null, unread, canInstall: cli ? await install : false, ...(http ? { http } : {}), ...(httpAllowed ? { httpAllowed: true } : {}), _h: h }
     })
   )).filter((p, _, all) => !(p._h.implied && !p.signedIn && all.length > 1)) // no "Connect github.com" for someone whose repositories are all elsewhere (Bitbucket, GitLab)
   const others = await othersAsked
@@ -5428,7 +5440,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
   await Promise.all(
     providers
-      .filter((p) => p.signedIn)
+      .filter((p) => p.signedIn && !(p.unread && errors.push(p.unread.includes(p.host) ? p.unread : `${p.host}: ${p.unread}`)))
       .map((p) => {
         const via = p.via === 'git' ? 'git' : 'cli'
         const opt = { page: Math.max(1, Math.min(50, +page || 1)), mergedOnly: !!mergedOnly, merged: !!merged, others }
