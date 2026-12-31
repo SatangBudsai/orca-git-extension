@@ -63,8 +63,9 @@ export const currentHost = () => CTX.getStore()?.host ?? null
 export const onHost = (host, fn) => CTX.run({ host: host || null }, fn)
 /** Run `fn(path)` where the locator (or local path) `repo` lives. */
 export function inRepo(repo, fn) {
-  const { host, path: p } = parseLocator(repo)
-  return onHost(host, () => fn(p))
+  const { host } = parseLocator(repo)
+  // the server's kind first (see knowHost): it decides how the path reads
+  return onHost(host, () => (needsKnowing(host) ? knowHost(host).then(() => fn(parseLocator(repo).path)) : fn(parseLocator(repo).path)))
 }
 /** An absolute path on the current host, as the panel names it. */
 export function toLocator(p) {
@@ -677,6 +678,19 @@ const POSIX = { windows: false, launch: false, shell: 'sh' }
 const kinds = new Map() // dest -> serverKind, from the last time a connection was opened
 /** What is known of a server (for tests and messages): its kind once a command went there. */
 export const serverKindOf = (dest) => kinds.get(dest) || null
+/**
+ * Learn what kind of server `host` is before anything reads a path there (hpath, toLocator, parseLocator): its first
+ * contact, which every command waits for anyway (no extra round trip). A server that cannot be reached is left
+ * unknown here; the command that follows says why.
+ */
+/** The kind of `host` is not known yet (knowHost would ask): a request there waits for it, any other runs at once. */
+export const needsKnowing = (host) => !!host && !hostKinds.has(host)
+export async function knowHost(host) {
+  if (!host || hostKinds.has(host)) return
+  try {
+    hostKinds.set(host, await connect(sshDestination(await resolveDestination(host))))
+  } catch {}
+}
 /** For tests: what is known of a server, as the worker names it. */
 export const hostKindOf = (host) => hostKinds.get(host) || null
 

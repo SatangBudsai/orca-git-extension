@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'node:os'
 import path from 'node:path'
-import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator, driveSlashes } from './hosts.mjs'
+import { baseEnv, collect as collectProc, stopProgram, release, STOP_GRACE, findProgram, forgetPrograms, pathDirs, pathOf, programPath, spawnProgram, terminalCommand, commandLine, currentHost, fsx, hostKey, hpath, inRepo, isLocator, locator, onHost, parseLocator, remote, findRepos, branchesOf, HostError, setDestinationResolver, sshDestination, sshConfigAlias, sshConfigAliases, sshResolve, toLocator, driveSlashes, knowHost, needsKnowing } from './hosts.mjs'
 
 // Orca starts workers with a minimal environment: git and the Orca CLI get it with the missing folders filled in
 const BASE_ENV = baseEnv()
@@ -7244,7 +7244,7 @@ export default function activate(orca) {
         handle(name, async (raw) => {
           // a request about repositories on several machines (Repo Overview) runs each one where it is
           const { host, input } = MANY_HOSTS.has(name) ? { host: null, input: raw } : unwrapRequest(raw)
-          const r = await onHost(host, () => fn(input))
+          const r = await onHost(host, () => (needsKnowing(host) ? knowHost(host).then(() => fn(input)) : fn(input))) // the server's kind before its paths are read
           if (r === undefined) return null
           const text = JSON.stringify(r)
           // Orca refuses answers over 1 MiB (counted in UTF-8 bytes) and the whole page breaks. A big but
