@@ -3646,7 +3646,7 @@ input[type='radio']:checked::before { transform: scale(1); }
 /* round 9o, item 5: on a phone the branch gets the repository row; Language (and Commands, when it moved up) go to the
    end of the pills' row, which has room */
 @media (max-width: 420px) {
-  #branchLine > .lang-pick-alt, body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt { order: 2 !important; }
+  #branchLine > .lang-pick-alt, body:has(#toolbar.tb-lang-up) #branchLine > .lang-pick-alt, body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt { order: 2 !important; }
   #branchLine > .lang-pick-alt { margin-left: auto !important; }
   body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt { margin-left: auto !important; }
   body:has(#toolbar.tb-cmd-up) #branchLine > .tb-cmds-alt ~ .lang-pick-alt { margin-left: 0 !important; }
@@ -3658,3 +3658,28 @@ header.fit-lang-code .lang-pick .lang-code { display: none; }
 header.fit-gaps, header.fit-gaps #branchLine, header.fit-gaps .toolbar { gap: 4px; }
 header.fit-ci-mark #branchLine .ci .ci-words { display: none; }
 header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
+/* round 9o, item 17: the commit's actions never shrink below their words; Merge goes into More (it is there too) */
+.cd-acts > .btn { flex-shrink: 0 !important; min-width: max-content !important; }
+.cd-acts.cd-no-merge > .cd-merge { display: none !important; }
+.cd-acts.cd-2x2 > .btn { min-width: 0 !important; }
+/* round 9o, items 18 and 19: the MR bar holds Approve or Merge, Request changes…, Comment…, Explain and AI review… in one
+   row, none behind "…"; where there is no room Explain and AI review are icons in the page's header, then Comment… is its icon */
+.mrd-hdr-ai { display: none !important; }
+.mr-detail:has(.mrd-bar.acts-hdr) .mrd-hdr-ai { display: inline-flex !important; min-width: 32px; justify-content: center; padding: 0 !important; }
+@media (pointer: coarse) { .mr-detail:has(.mrd-bar.acts-hdr) .mrd-hdr-ai { min-width: 40px; min-height: 40px; } .mrd-bar > .btn { min-height: 40px; } }
+.mrd-bar.acts-hdr > .mrd-ai { display: none !important; }
+.mrd-bar > .mrd-more { display: none !important; }
+.mrd-bar.acts-menu > .mrd-extra, .mrd-bar.acts-menu > .mrd-comment-btn { display: inline-flex !important; }
+.mrd-bar.acts-cicon > .mrd-comment-btn .btn-words { display: none !important; }
+.mrd-bar.acts-cicon > .mrd-comment-btn { min-width: 40px !important; padding: 0 !important; }
+.mrd-bar.acts-cicon > .mrd-comment-btn svg { display: inline !important; }
+.mrd-bar-t.mrd-t-off { display: none !important; }
+/* round 9o, item 18: the state (Approve, Merge) shares the bar's one row; the bar's note takes what is left */
+.mrd-bar.with-state > .mrd-bar-state, .mr-detail .mrd-bar.with-state > .mrd-bar-state:not([hidden]) { flex: 0 1 auto !important; min-width: 0; }
+.mrd-bar > .grow, .mr-detail .mrd-bar > .grow:not(:empty) { flex: 1 1 0 !important; flex-basis: 0 !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* round 9o, item 20: every section heading in one style (the sidebar's): weight 600; their counts stay 500 */
+.side-head, .section-head, .cfg-group, .side-head > .side-fold, .rv-repo-head, .rov-group-head, .fold-head .fold-btn { font-weight: 600 !important; }
+/* round 9o, item 21: Repo Overview's filter has every other field's background */
+.rov-search { background: var(--surface-2) !important; }
+/* round 9o, item 22: on touch the sidebar's fold buttons (Remotes, Tags) fill their 40 px row */
+@media (pointer: coarse) { .side-head:has(> .side-fold) { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 40px; } .side-head > .side-fold { min-height: 40px; } }

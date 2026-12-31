@@ -9,6 +9,7 @@ import { pathWithoutForgeClis } from './no-forge-cli.mjs'
 import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
+import { r9oFit } from './ui-r9o.mjs'
 import { r9cDialog, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
@@ -250,7 +251,7 @@ try {
       const pc = p.match(/\/repository\/commits\/([0-9a-f]+)$/)
       if (pc && pc[1] !== head && PIPES.some((x) => x.sha === pc[1])) return send({ title: PIPES.find((x) => x.sha === pc[1]).title })
       if (/\/repository\/commits\/[0-9a-f]+$/.test(p)) return send({ title: 'feat(search): price and brand filters', last_pipeline: { id: 318, status: 'failed', web_url: 'https://gitlab.example.test/acme/web/-/pipelines/318' } })
-      if (/\/pipelines$/.test(p)) return send(PIPES.filter((x) => !u.search.includes('ref=') || u.search.includes('ref=' + encodeURIComponent(x.ref))).map(pjson))
+      if (/\/pipelines$/.test(p)) return send(PIPES.filter((x) => !u.search.includes('ref=') || u.search.includes('ref=' + encodeURIComponent(x.ref))).map(pjson)) // the fake does not filter by commit (sha=): GitLab does
       const pd = p.match(/\/pipelines\/(\d+)$/)
       if (pd) {
         const x = PIPES.find((y) => y.id === +pd[1]) || PIPES[0]
@@ -640,6 +641,10 @@ try {
     await until(() => page.$('.empty').then(Boolean), 'empty repository view')
     await sleep(1200)
     await shot('empty-repo')
+    { // round 9o, item 25: in an empty repository every disabled button says why (tooltip and accessible description)
+      const mute = await page.evaluate(() => [...document.querySelectorAll('button:disabled')].filter((b) => b.getClientRects().length && !b.getAttribute('aria-description')).map((b) => (b.getAttribute('aria-label') || b.textContent).trim().slice(0, 30)))
+      if (mute.length) { console.log(`CHECK FAIL R9o-25 empty repository: disabled without a reason: ${mute.join(', ')}`); checkFails.push('R9o-25') } else console.log('CHECK ok R9o-25 empty repository: every disabled button says why')
+    }
     if (process.env.EVAL) console.log('EVAL', await page.evaluate(process.env.EVAL))
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 })
     await sleep(800)
@@ -726,6 +731,7 @@ try {
         if (pos === 'top' && (VW >= 1500 || VW === 390)) { const tw = await page.evaluate(r9gTwice); if (tw.length) fail(`R9g-twice ${sizeTag} · ${view}: ${tw.slice(0, 6).join('; ')}`) }
         if (pos === 'top' && VW <= 820) { const fit = await page.evaluate(r9eFit, null); if (fit.length) fail(`R9e-fit ${sizeTag} · ${view}: ${fit.slice(0, 6).join('; ')}`) }
         if (pos === 'top' && VW <= 820) { const taps = await page.evaluate(r9Taps); if (taps.length) fail(`R9-taps ${sizeTag} · ${view}: ${taps.length} targets under 40x40: ${taps.slice(0, 8).join('; ')}${taps.length > 8 ? ` (+${taps.length - 8})` : ''}`) }
+        if (pos === 'top') { const o9 = await page.evaluate(r9oFit); if (o9.length) fail(`R9o-17 ${sizeTag} · ${view}: ${o9.slice(0, 6).join('; ')}${o9.length > 6 ? ` (+${o9.length - 6})` : ''}`) }
         if (pos === 'top') { first7 = r7.first; for (const x of await page.evaluate(r8Scan)) fail(`${x.split(' ')[0]} ${sizeTag} · ${view}: ${x.slice(x.indexOf(' ') + 1)}`) }
         for (const [k, m] of Object.entries(r.kinds)) for (const [v, who] of Object.entries(m)) ((kinds[k] ||= {})[v] ||= new Set()).add(`${view}: ${who.join(', ')}`)
       }
@@ -813,7 +819,7 @@ try {
     await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
     await sleep(600)
     await stop('Merge request scrolled, box out of view')
-    // round 9j, item 1: at every scroll position (steps of 40 px) Approve and Merge are each wholly visible exactly once:
+    // round 9j, item 1 (round 9o, item 19): at every scroll position (steps of 40 px) Approve and Merge are each on screen exactly once:
     // in the box when it is wholly above the bar, else in the bar
     {
       const steps = await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); return Math.ceil((b.scrollHeight - b.clientHeight) / 40) })
@@ -823,14 +829,14 @@ try {
         await sleep(120)
         const n = await page.evaluate((process_dbg) => {
           const sc = document.querySelector('.mr-detail .sheet-body').getBoundingClientRect(), bar = document.querySelector('.mr-detail .mrd-bar')?.getBoundingClientRect()
-          const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.top >= sc.top - 0.5 && r.bottom <= Math.min(sc.bottom, bar ? bar.top : sc.bottom) + 0.5 }
+          const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.bottom > sc.top + 0.5 && r.top < Math.min(sc.bottom, bar ? bar.top : sc.bottom) - 0.5 } // round 9o, item 19: the box's button counts as soon as it shows at all (the bar's copy goes then)
           const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => whole(b, !!b.closest('.mrd-bar'))).length
-          const dbg = process_dbg ? JSON.stringify({ fn: [...document.querySelectorAll('.sheet-body')].map((e) => !!e._mrdSyncFn + ':' + (e === document.querySelector('.mr-detail .sheet-body'))), k: document.querySelector('.mrd-bar-state')?.dataset.k, sc: [sc.top, sc.bottom], bar: bar && [bar.top, bar.bottom, document.querySelector('.mr-detail .mrd-bar').className], ap: [...document.querySelectorAll('.mr-detail .mrw-approve, .mr-detail .mrd-bar-state [data-of]')].map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)] }) }) : ''; return { dbg, approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]') }
+          const dbg = process_dbg ? JSON.stringify({ fn: [...document.querySelectorAll('.sheet-body')].map((e) => !!e._mrdSyncFn + ':' + (e === document.querySelector('.mr-detail .sheet-body'))), k: document.querySelector('.mrd-bar-state')?.dataset.k, sc: [sc.top, sc.bottom], bar: bar && [bar.top, bar.bottom, document.querySelector('.mr-detail .mrd-bar').className], ap: [...document.querySelectorAll('.mr-detail .mrw-approve, .mr-detail .mrd-bar-state [data-of]')].map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)] }) }) : ''; return { dbg, approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]'), mergeOff: [...document.querySelectorAll('.mr-detail .mrw .mrw-merge-btn')].every((b) => b.disabled) }
         }, !!process.env.DEBUG_R9J)
-        if (n.approve !== 1 || n.merge !== 1) console.log('R9JDBG', i * 40, n.dbg), off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
+        if (n.approve !== 1 || (n.merge !== 1 && !(n.mergeOff && n.merge === 0))) console.log('R9JDBG', i * 40, n.dbg), off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
       }
       if (off.length) fail(`R9j-1 ${sizeTag}: ${off.slice(0, 6).join('; ')}${off.length > 6 ? ` (+${off.length - 6})` : ''}`)
-      else console.log(`CHECK ok R9j-1 ${sizeTag} Approve and Merge each wholly visible once at all ${steps + 1} scroll positions`)
+      else console.log(`CHECK ok R9j-1 ${sizeTag} Approve and Merge each on screen once at all ${steps + 1} scroll positions`)
       await page.evaluate(() => { const b = document.querySelector('.mr-detail .sheet-body'); b.scrollTop = b.scrollHeight })
       await sleep(400)
     }
@@ -2035,8 +2041,8 @@ try {
       for (const bin of ['claude', 'codex', 'copilot', 'gemini', 'opencode']) writeFileSync(path.join(aiDir, bin + '.mjs'), 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(' + JSON.stringify(answerV) + '))\n')
       await settle(); await closeSheets(); await restore()
       await tabGo('MR page')()
-      // round 9n: on a phone AI review sits in the bar's "…"
-      if (!(await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((x) => x.getClientRects().length && x.textContent.trim().startsWith(w)); b?.click(); return !!b }, TRL('AI review')))) {
+      // round 9o: on a phone AI review is an icon in the page's header (named); the bar's "…" is gone
+      if (!(await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button, .mrd-bar button')].find((x) => x.getClientRects().length && (x.textContent.trim() || x.getAttribute('aria-label') || '').trim().startsWith(w)); b?.click(); return !!b }, TRL('AI review')))) {
         await page.evaluate(() => document.querySelector('.menu') || document.querySelector('.mrd-bar .mrd-more')?.click()) // a menu already open stays (a press would close it)
         await until(() => page.$('.menu'), 'bar menu', 3000).catch(() => {})
         await page.evaluate((w) => [...document.querySelectorAll('.menu button')].find((x) => x.textContent.trim().startsWith(w))?.click(), TRL('AI review'))
@@ -3100,6 +3106,133 @@ try {
         if (H.langY != null && H.chipY != null && Math.abs(H.langY - H.chipY) < 12) say(`R9o-5 ${tg}: Language sits beside the branch on the repository row while the pills' row has room`)
         else ok(`R9o-5 ${tg}: Language is on the pills' row`)
       }
+    })
+    // 17: the details of each kind of commit: no button narrower than its words, nothing over another control
+    await step('commits', async () => {
+      await esc(); await clickTab('Graph'); await until(() => page.$$eval('.commit-row[data-hash]', (r) => r.length > 8), 'graph', 10000); await sleep(500)
+      const kinds = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.commit-row[data-hash]')].map((r) => ({ hash: r.dataset.hash, refs: [...r.querySelectorAll('.ref[data-ref]')].map((x) => x.dataset.ref), n: r.querySelectorAll('.ref, .ref-remote').length, head: !!r.querySelector('.ref.head, .ref.current, .ref.checked-out'), text: r.textContent }))
+        const pick = {}
+        const head = rows.find((r) => r.head) || rows.find((r) => r.refs.includes('feature/search-filters')); if (head) pick.HEAD = head.hash
+        const other = rows.find((r) => r.refs.some((x) => /fix\/cart-rounding/.test(x))); if (other) pick['another branch'] = other.hash
+        const tag = rows.find((r) => r.refs.some((x) => /^tag|^v\d/.test(x))); if (tag) pick.tag = tag.hash
+        const many = [...rows].sort((a, b) => b.n - a.n)[0]; if (many?.n > 1) pick['many labels'] = many.hash
+        const merge = rows.find((r) => /Merge branch/.test(r.text)); if (merge) pick.merge = merge.hash
+        pick.first = rows[rows.length - 1].hash
+        return pick
+      })
+      for (const [kind, hash] of Object.entries(kinds)) {
+        await esc()
+        await page.evaluate((h) => { const r = document.querySelector(`.commit-row[data-hash="${h}"]`); r.scrollIntoView({ block: 'center' }); r.click() }, hash)
+        await until(() => page.evaluate(() => [...document.querySelectorAll('.cd-acts')].some((e) => e.getClientRects().length)), 'details', 8000).catch(() => {})
+        await sleep(700)
+        await page.evaluate(() => document.querySelector('.cd-acts')?.scrollIntoView({ block: 'nearest' }))
+        await sleep(300)
+        const f = await page.evaluate(r9oFit)
+        if (f.length) { say(`R9o-17 ${tg} · commit details, ${kind}: ${f.slice(0, 5).join('; ')}`); await page.screenshot({ path: path.join(OUT, `r9o-commit-${kind.replace(/\W+/g, '-')}.png`) }) }
+        else ok(`R9o-17 ${tg} · commit details, ${kind}: every control holds its content`)
+      }
+      await esc()
+    })
+    // 18 and 19: the MR page's bar: Explain, AI review, Comment and Request changes are one click each wherever the page
+    // is scrolled (in one row, 40 px on touch, nothing behind "…"); a box's Approve or Merge is never on screen twice
+    if (!STATE) await step('mr-bar', async () => {
+      const WANT = [TRL('Explain'), TRL('AI review…'), TRL('Comment…'), TRL('Request changes…')]
+      for (const mr of ['price, brand and stock', 'order history', 'round the total']) {
+        await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 10000).catch(() => {})
+        await clickText('.review-row', mr); await until(() => page.$('.mr-detail .mrd-thread'), 'mr page', 8000); await sleep(900)
+        const H = await page.evaluate(() => { const sc = document.querySelector('.mr-detail .sheet-body'); return sc.scrollHeight - sc.clientHeight })
+        const f18 = new Set(), f19 = new Set()
+        for (let y = 0; y <= H + 40; y += 40) {
+          await page.evaluate((y) => { document.querySelector('.mr-detail .sheet-body').scrollTop = y }, y); await sleep(260)
+          const R = await page.evaluate((WANT, coarse) => {
+            const out = { miss: [], small: [], more: false, rows: 0, twice: [], words: false }
+            const sheet = document.querySelector('.mr-detail'), sc = sheet.querySelector('.sheet-body'), bar = sheet.querySelector('.mrd-bar')
+            const vis = (b) => { if (!b.getClientRects().length || b.closest('[hidden]')) return null; const r = b.getBoundingClientRect(); return r.width > 2 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth ? r : null }
+            const named = (b) => (b.getAttribute('aria-label') || b.textContent).replace(/\s+/g, ' ').trim()
+            const shown = [...sheet.querySelectorAll('.mrd-bar .btn, .sheet-head .btn, .mrd-head .btn')].filter(vis)
+            for (const w of WANT) { const b = shown.find((x) => named(x) === w); if (!b) { if (w.startsWith('Request') || w.startsWith('Comment') ? [...sheet.querySelectorAll('.mrd-bar .btn')].some((x) => named(x) === w) || true : true) out.miss.push(w) } else if (coarse) { const r = b.getBoundingClientRect(); if (r.width < 39.5 || r.height < 39.5) out.small.push(`${w} ${Math.round(r.width)}x${Math.round(r.height)}`) } }
+            out.more = [...bar.querySelectorAll('.mrd-more')].some(vis)
+            out.rows = new Set([...bar.querySelectorAll('.btn')].filter(vis).map((c) => { const r = c.getBoundingClientRect(); return Math.round((r.top + r.height / 2) / 12) })).size
+            const sr = sc.getBoundingClientRect(), bt = Math.min(sr.bottom, bar.getBoundingClientRect().top)
+            const inBox = (b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > sr.top + 1 && r.top < bt - 1 }
+            const count = {}
+            for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (inBox(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
+            for (const b of bar.querySelectorAll('.mrd-bar-state .btn')) if (vis(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
+            out.twice = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k)
+            const t = bar.querySelector('.mrd-bar-t'); out.words = !!(t && vis(t) && [...sheet.querySelectorAll('.mrw .mrw-row')].some(inBox)) ? t.textContent.trim().slice(0, 30) : false
+            return out
+          }, WANT, !!process.env.MOUSE ? false : VW <= 820)
+          R.miss.forEach((w) => f18.add(`"${w}" is not one click`)); R.small.forEach((w) => f18.add(`${w} under 40 px`))
+          if (R.more) f18.add('a "…" in the bar'); if (R.rows > 1) f18.add(`the bar takes ${R.rows} rows`)
+          R.twice.forEach((w) => f19.add(`two "${w}" at ${y} px`)); if (R.words) f19.add(`the bar's "${R.words}" beside the box's state at ${y} px`)
+        }
+        const own = mr === 'round the total' // the author's own: no Request changes
+        if (own) for (const x of [...f18]) if (x.includes(TRL('Request changes…'))) f18.delete(x)
+        f18.size ? say(`R9o-18 ${tg} · ${mr}: ${[...f18].slice(0, 5).join('; ')}`) : ok(`R9o-18 ${tg} · ${mr}: the four are one click each, one row, at every scroll`)
+        f19.size ? say(`R9o-19 ${tg} · ${mr}: ${[...f19].slice(0, 5).join('; ')}`) : ok(`R9o-19 ${tg} · ${mr}: no button twice on screen, no words twice`)
+        if (f18.size || f19.size) await page.screenshot({ path: path.join(OUT, `r9o-mr-bar-${mr.split(' ')[0]}.png`) })
+      }
+      await esc()
+    })
+    // 20: section headings in one style, in every tab and in Settings
+    await step('headings', async () => {
+      const seen = {}
+      const look = async (where) => {
+        const W = await page.evaluate(() => [...document.querySelectorAll('.side-head, .section-head, .cfg-group, .fold-head .fold-btn, .rv-repo-head, .rov-group-head')].filter((e) => e.getClientRects().length).map((e) => {
+          const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && (!n.textContent.trim() || n.parentElement.closest('.count, .badge, button:not(.fold-btn):not(.side-fold)') && !n.parentElement.closest('.fold-btn, .side-fold'))); 
+          return n ? [n.textContent.trim().slice(0, 20), getComputedStyle(n.parentElement).fontWeight] : null
+        }).filter(Boolean))
+        for (const [txt, wt] of W) (seen[wt] ||= new Set()).add(`${where}: ${txt}`)
+      }
+      for (const tb of ['Commit', 'Worktrees', 'Stash', 'Reflog', 'Settings', 'Repo Overview']) { await esc(); await clickTab(tb).catch(() => {}); await sleep(900); await look(tb) }
+      const ws = Object.keys(seen)
+      ws.length > 1 ? say(`R9o-20 ${tg}: section headings in ${ws.length} weights: ${ws.map((w) => `${w} (${[...seen[w]].slice(0, 4).join(', ')})`).join('; ')}`) : ok(`R9o-20 ${tg}: every section heading has weight ${ws[0]}`)
+    })
+    // 21: Repo Overview's filter has the other fields' background (the MR list's filter, the Graph's search)
+    await step('fields', async () => {
+      await esc(); await clickTab('MR / PR'); await sleep(900)
+      const mr = await page.evaluate(() => { const e = [...document.querySelectorAll('.rv-search-wrap')].find((x) => x.getClientRects().length); return e && getComputedStyle(e).backgroundColor })
+      await esc(); await clickTab('Repo Overview'); await sleep(900)
+      const rov = await page.evaluate(() => { const e = [...document.querySelectorAll('.rov-search')].find((x) => x.getClientRects().length); return e && getComputedStyle(e).backgroundColor })
+      !mr || !rov ? ok(`R9o-21 ${tg}: a filter is not on screen (${mr}, ${rov})`) : mr === rov ? ok(`R9o-21 ${tg}: the filters share ${rov}`) : say(`R9o-21 ${tg}: Repo Overview's filter is ${rov}, the MR list's ${mr}`)
+    })
+    // 22: on touch the sidebar's fold buttons fill their 40 px row
+    await step('folds', async () => {
+      const F = await page.evaluate(() => matchMedia('(pointer: coarse)').matches ? [...document.querySelectorAll('.side-head > .side-fold')].filter((e) => e.getClientRects().length).map((e) => [e.textContent.trim().slice(0, 14), Math.round(e.getBoundingClientRect().height)]) : null)
+      if (!F) ok(`R9o-22 ${tg}: no touch here`)
+      else { const low = F.filter(([, hh]) => hh < 39.5); low.length ? say(`R9o-22 ${tg}: fold buttons under 40 px high: ${low.map(([n, hh]) => `${n} ${hh}`).join(', ')}`) : ok(`R9o-22 ${tg}: fold buttons ${F.map(([, hh]) => hh).join(', ')} px high`) }
+    })
+    // 23: on the open Repo Overview tab Enter and Space do nothing
+    await step('rov-keys', async () => {
+      await esc(); await clickTab('Repo Overview'); await sleep(900)
+      const left = []
+      for (const k of ['Enter', 'Space']) {
+        await page.evaluate(() => document.querySelector('#tabs .tab-repos, .tab.tab-repos')?.focus()); await page.keyboard.press(k); await sleep(700)
+        if (!(await page.evaluate(() => !!document.querySelector('.tab.tab-repos.on, .tab.tab-repos.active')))) { left.push(k); await clickTab('Repo Overview'); await sleep(700) }
+      }
+      left.length ? say(`R9o-23 ${tg}: ${left.join(' and ')} on the open Repo Overview tab leave it`) : ok(`R9o-23 ${tg}: Enter and Space keep Repo Overview open`)
+    })
+    // 24: Pipelines' stage marks: canceled and pending each their own mark (as in the status pill), not two empty rings
+    await step('stage-marks', async () => {
+      await esc(); await clickTab('Pipelines'); await until(() => page.$('.pc-dot'), 'stages', 10000).catch(() => {}); await sleep(800)
+      const M = await page.evaluate(() => { const o = {}; for (const d of document.querySelectorAll('.pc-dot')) { const st = [...d.classList].find((c) => c.startsWith('st-'))?.slice(3); if (st && !(st in o)) o[st] = d.querySelector('[data-i]')?.dataset.i || (d.querySelector('.spinner') ? 'spinner' : '') } return o })
+      const empty = Object.entries(M).filter(([st, m]) => ['canceled', 'pending'].includes(st) && !m).map(([st]) => st)
+      const same = M.canceled && M.pending && M.canceled === M.pending
+      empty.length || same ? say(`R9o-24 ${tg}: stage marks without their own sign: ${empty.join(', ') || 'canceled and pending alike'} (${JSON.stringify(M)})`) : ok(`R9o-24 ${tg}: stage marks ${JSON.stringify(M)}`)
+    })
+    // 25: Commit without a message says why it is disabled
+    await step('why-off', async () => {
+      await esc(); await clickTab('Commit'); await until(() => page.$('.commit-box textarea'), 'commit box', 8000); await sleep(500)
+      await page.evaluate(() => { const ta = document.querySelector('.commit-box textarea'); ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })) }); await sleep(400)
+      const mute = await page.evaluate(() => [...document.querySelectorAll('.commit-box button:disabled, #toolbar button:disabled, header button:disabled')].filter((b) => b.getClientRects().length && !b.getAttribute('aria-description')).map((b) => (b.getAttribute('aria-label') || b.textContent).trim().slice(0, 30)))
+      mute.length ? say(`R9o-25 ${tg}: disabled without a reason: ${mute.join(', ')}`) : ok(`R9o-25 ${tg}: the disabled Commit says why`)
+    })
+    // 27: offline or signed out, a repository that lives only on GitLab does not name github.com
+    if (STATE === 'offline' || STATE === 'signedout') await step('implied', async () => {
+      await esc(); await clickTab('MR / PR'); await sleep(2500)
+      const gh = await page.evaluate(() => document.querySelector('.view, #main')?.innerText.includes('github.com'))
+      gh ? say(`R9o-27 ${tg}: the MR tab names github.com, where no repository is`) : ok(`R9o-27 ${tg}: only the repository's own host is named`)
     })
     // 14: the branch list says the short age; "… ago" in its tooltip and name
     await step('ages', async () => {

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 const root = process.argv[2] || '.'
-const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8')
+const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8').replace(/\r\n/g, '\n')
 const L = Object.fromEntries(['es', 'ja', 'ko', 'th', 'zh-CN'].map((l) => [l, JSON.parse(readFileSync(path.join(root, 'panel', 'locales', `${l}.json`), 'utf8'))]))
 let bad = 0
 const check = (id, good, what) => { console.log(`CHECK ${good ? 'ok' : 'FAIL'} ${id}: ${what}`); if (!good) bad++ }
@@ -21,4 +21,14 @@ for (const [l, d] of Object.entries(L)) check(`R9o-14 ${l}`, !!d['{n}w|short'] &
 for (const [l, d] of Object.entries(L)) check(`R9o-15 ${l}`, !!d['{m}m {s}s|dur'] && d['{m}m {s}s|dur'] !== '{m}m {s}s', `durations (${d['{m}m {s}s|dur']})`)
 // 16: English says Checkout as the label
 check('R9o-16 en', !/t\('Check out(\||')/.test(app) && !/t\('Switch to it'\)/.test(app), 'the action\'s label is "Checkout"')
+// 26: a lock left by another Git is said in our words, with Git's text folded under it
+{
+  const a = app.indexOf('function gitNextStep(msg)'), b = app.indexOf('\n}\n', a)
+  const h = (tag, attrs, ...kids) => ({ tag, kids: kids.flat(9).filter((k) => k != null && k !== false) })
+  const text = (n) => (typeof n === 'string' ? n : n.kids.map(text).join(''))
+  const fn = a < 0 ? null : new Function('t', 'h', 'maskLogin', app.slice(a, b + 2) + '\nreturn gitNextStep')((k) => k, h, (x) => x)
+  const r = fn && fn("fatal: Unable to create '/home/dev/code/web/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository")
+  const good = r && typeof r === 'object' && /Another Git command/.test(text(r.kids[0])) && JSON.stringify(r).includes('"details"')
+  check('R9o-26', !!good, good ? 'the lock is said in our words, Git\'s text folded' : 'the lock is shown as Git wrote it')
+}
 process.exit(bad ? 1 : 0)

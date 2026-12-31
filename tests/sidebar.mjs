@@ -1814,7 +1814,7 @@ try {
           to.dispatchEvent(new DragEvent('drop', opt))
           from.dispatchEvent(new DragEvent('dragend', opt))
         })
-        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes('Switch to')); b?.click(); return !!b }), 'switch and merge offered')
+        await until(() => page.evaluate(() => { const b = [...document.querySelectorAll('.menu button')].find((x) => /^Checkout .* then merge/.test(x.textContent)); b?.click(); return !!b }), 'switch and merge offered')
       }
       await dropTopic()
       await until(() => asked.length || page.evaluate(() => { document.querySelector('form.dialog .btn.primary')?.click() }), 'switch asked for')

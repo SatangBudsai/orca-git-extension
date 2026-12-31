@@ -3639,11 +3639,12 @@ async function pipelines(repo, { branch, sha, all, light, project } = {}) {
   // all: every branch's recent runs (the Pipelines tab); otherwise one branch (the current one by default)
   const b = all ? null : branch ? req(branch, 'branch') : (await headInfo(repo)).branch
   const n = all ? 50 : 20
-  if (w.kind === 'bitbucket') return { ...(await bitbucketPipelines(w, repo, { b, sha, n, details: all && !light })), project: projectOf(w) }
+  // round 9o, item 27: asked by commit, the list holds that commit's runs on any ref: it names the commit, not a branch
+  if (w.kind === 'bitbucket') return { ...(await bitbucketPipelines(w, repo, { b, sha, n, details: all && !light })), ...(sha ? { branch: null, sha } : {}), project: projectOf(w) }
   if (w.kind === 'github') {
     const q = sha ? `head_sha=${encodeURIComponent(sha)}` : b ? `branch=${encodeURIComponent(b)}` : ''
     const r = await forgeCall(w, via, 'GET', `/repos/${w.path}/actions/runs?per_page=${n}${q ? '&' + q : ''}`, null, repo)
-    return { kind: 'github', host: w.host, branch: b, web: `${w.web}/actions`, project: projectOf(w), items: (r?.workflow_runs || []).map(ghRunItem) }
+    return { kind: 'github', host: w.host, branch: sha ? null : b, sha: sha || null, web: `${w.web}/actions`, project: projectOf(w), items: (r?.workflow_runs || []).map(ghRunItem) }
   }
   const p = projectPath(w.path)
   const q = sha ? `sha=${encodeURIComponent(sha)}` : b ? `ref=${encodeURIComponent(b)}` : ''
@@ -3688,7 +3689,8 @@ async function pipelines(repo, { branch, sha, all, light, project } = {}) {
   return {
     kind: 'gitlab',
     host: w.host,
-    branch: b,
+    branch: sha ? null : b,
+    sha: sha || null,
     web: `${w.web}/-/pipelines`,
     project: projectOf(w),
     items: (Array.isArray(list) ? list : []).map((x) => ({
@@ -5421,7 +5423,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   const [where, hosts] = await Promise.all([whereAsked, forgeHosts(workspaces, whereAsked)])
   const install = canInstall()
   // via: 'gh' | 'glab' (the CLI is signed in) or 'git' (the saved Git login), null when neither
-  const providers = (await Promise.all(
+  let providers = (await Promise.all(
     hosts.map(async (h) => {
       const cli = cliFor(h.kind)
       const [inst, cliIn] = await Promise.all([installed(cli), cliSignedIn(h.kind, h.host)])
@@ -5438,6 +5440,7 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
   const others = await othersAsked
   const scanFailed = (await scan)?.scanFailed
   if (scanFailed) errors.push(WORKSPACES_UNAVAILABLE)
+  const all1 = providers.length > 1
   await Promise.all(
     providers
       .filter((p) => p.signedIn && !(p.unread && errors.push(p.unread.includes(p.host) ? p.unread : `${p.host}: ${p.unread}`)))
@@ -5458,11 +5461,15 @@ async function reviewsListUncached(orca, repo, { page = 1, mergedOnly = false, m
             // GitHub, GitLab: the login expired or was revoked (401): not signed in, so the page offers Sign in
             // (with its own translated texts; the worker's English message is not shown there)
             if (e.data?.kind === 'git-login-denied' && e.status === 401) return Object.assign(p, { signedIn: false, via: null })
+            // round 9o, item 27: github.com is asked only in case (no repository is there): its failure is not shown
+            if (p._h.implied && all1) return
             errors.push(e.message.includes(p.host) ? e.message : `${p.host}: ${e.message}`)
           }
         )
       })
   )
+  // round 9o, item 27: a github.com that turned out signed out is not offered either, when the repositories are elsewhere
+  providers = providers.filter((p, _, all) => !(p._h.implied && !p.signedIn && all.length > 1))
   providers.forEach((p) => delete p._h)
   items.sort((a, b) => b.updated - a.updated)
   // grouped like Orca's sidebar: the Project Group of the repository each one belongs to

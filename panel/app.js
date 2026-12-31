@@ -67,7 +67,7 @@ try { document.documentElement.lang = LANG === 'qps' ? 'en' : LANG } catch {}
 // eslint-disable-next-line no-unused-vars
 const ONE_FORMS = () => [
   t('{n} selected|one'), t('{n} changed|one'), t('{n} open|one'), t('{n} unreachable|one'), t('{n} joined|one'), t('{n} dropped|one'),
-  t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} automatic|one'),
+  t('{n} reworded|one'), t('{n} failed|one'), t('{n} recent on {branch}|one'), t('{n} recent on all branches|one'), t('{n} runs of commit {sha}|one'), t('{n} automatic|one'),
   t('opened by me|one')
 ]
 function t(s, vars) {
@@ -172,8 +172,16 @@ function icon(name, size = 14) {
   span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`
   return span
 }
-const iconBtn = (name, title, onClick, extra = {}) =>
-  h('button', { class: 'icon-btn', title, 'aria-label': title, onClick, ...extra }, icon(name))
+// round 9o, item 25: a disabled button says why, in its tooltip and its accessible description
+const iconBtn = (name, title, onClick, { why, ...extra } = {}) => {
+  const off = extra.disabled && why
+  return h('button', { class: 'icon-btn', title: off ? `${title}\n${why}` : title, 'aria-label': title, 'aria-description': off ? why : null, onClick, ...extra }, icon(name))
+}
+/** Round 9o, item 25: the reason a button is disabled, in its tooltip and accessible description (none when enabled). */
+function whyOff(b, why, label = b.dataset.tip0 ?? (b.dataset.tip0 = b.title || '')) {
+  if (b.disabled && why) { b.title = label ? `${label}\n${why}` : why; b.setAttribute('aria-description', why) }
+  else { b.title = label; b.removeAttribute('aria-description') }
+}
 
 const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop()
 const dirname = (p) => {
@@ -1224,7 +1232,9 @@ function gitNextStep(msg) {
         ? t('The remote has commits you do not have. Pull first, then push again.')
         : /Your local changes .* would be overwritten|commit your changes or stash them/i.test(msg)
           ? t('Your uncommitted changes are in the way. Commit or stash them, then try again.')
-          : ''
+          : /Unable to create '[^']*\.lock': File exists|index\.lock': File exists/i.test(msg) // round 9o, item 26
+            ? t('Another Git command is working in this repository, or one was cut off and left its lock behind. Wait a moment and try again; if it keeps happening, close the other Git program.')
+            : ''
   if (!next) return msg
   // round 9h, item 8: our words, once; Git's own text only on request (it says the same thing in Git's words)
   const raw = maskLogin(msg.trim().split('\n').slice(-2).join('\n'))
@@ -1246,7 +1256,16 @@ function loginHelp(msg) {
 const hostOfError = (msg) => (String(msg).match(/\b((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d+)?)\b/i) || [])[1] || ''
 function serverProblems(errors, ownHost, retry) {
   const own = String(ownHost || '').toLowerCase()
-  const list = [...new Set((errors || []).map((e) => runtimeWords(String(e))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
+  // round 9o, item 11: a refused login (HTTP 401) is said as the MR tab says it
+  const signedOut = (e) => {
+    for (const k of ['The saved Git login for {host} was refused (HTTP 401: {detail}): it has expired or was revoked. Sign in again.', 'The saved Git login for {host} was refused (HTTP 401): it has expired or was revoked. Sign in again.']) {
+      const re = new RegExp('^' + t(k).replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace('\\{host\\}', '(\\S+?)').replace('{host}', '(\\S+?)').replace('{detail}', '.*').replace('\\{detail\\}', '.*') + '$')
+      const m = String(e).match(re)
+      if (m) return t('{host} is not signed in, or the login expired', { host: m[1] })
+    }
+    return e
+  }
+  const list = [...new Set((errors || []).map((e) => runtimeWords(signedOut(String(e)))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
   // round 9o: Pipelines' "not signed in" is the MR tab's, in the same words and with the same way in
   const outOf = (e) => /refused the saved Git login|no saved Git login/.test(e) || (!!hostOfError(e) && e === t('{host} is not signed in, or the login expired', { host: hostOfError(e) }))
   const refused = list.some(outOf)
@@ -2877,6 +2896,8 @@ function renderHeader() {
   const dis = !state.repo || !st
   // An empty repository (no commit yet): only what can work is offered; Pull, Push, Stash and Undo need a commit.
   const unborn = !!st && !st.oid && !!st.branch
+  const whyDis = !state.repo ? t('Open a repository first') : !st ? t('The repository is still being read') : null
+  const whyUnborn = whyDis || (unborn ? t('The repository has no commits yet') : null)
   document.body.classList.toggle('unborn', unborn)
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
   const phoneLbl = (b, text) => (b.append(h('span', { class: 'tb-label tb-phone' }, text)), b) // only phones show it
@@ -2895,17 +2916,17 @@ function renderHeader() {
   const st0 = st || {}
   const sep = () => IN_TAB && h('span', { class: 'tb-sep' })
   append(tb, [
-    lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis }), t('Fetch')),
-    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis || unborn }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
-    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
+    lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis, why: whyDis }), t('Fetch')),
+    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
-    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length }), t('Stash')),
+    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length, why: whyUnborn || t('No changes to stash') }), t('Stash')),
     sep(),
     phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview && state.tab !== 'repos' }), t('Refresh')),
-    phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn }), t('Undo')),
+    phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn, why: whyUnborn }), t('Undo')),
     // round 9, item 2: Commands and Language take one tap at every width and in the side panel, as on main
-    iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis, class: 'icon-btn tb-cmds' }),
-    !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis }),
+    iconBtn('search', t('Commands ({key})', { key: MOD + '.' }), () => commandPalette(), { disabled: dis, why: whyDis, class: 'icon-btn tb-cmds' }),
+    !IN_TAB && iconBtn('expand', t('Open Git Control in a full tab'), openTab, { disabled: dis, why: whyDis }),
     langPicker(),
   ])
   const ops = { [t('Fetch all (prune)')]: 'fetch', [t('Pull')]: 'pull', [t('Push')]: 'push', [t('Stash changes')]: 'stash', [t('Refresh')]: 'refresh', [t('Undo the last action (commit, reset, merge, rebase…)')]: 'undo' }
@@ -3186,7 +3207,7 @@ function renderTabs() {
   // on a narrow screen the tabs scroll: keep the chosen one in view
   // Repo Overview first, set apart by a thin divider: it covers every repository, not only this one (like GitLab's group overview before a project's tabs)
   fresh.prepend(
-    h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => (state.tab === 'repos' ? setTab(store.get('lastTabBeforeRepos', 'history')) : reposOverview()) }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
+    h('button', { class: `tab tab-repos ${state.tab === 'repos' ? 'active on' : ''}`, title: t('Repo Overview: every repository, its changes, pipelines and merge requests'), onClick: () => state.tab !== 'repos' && reposOverview() /* round 9o, item 23: the open tab stays open (Enter, Space, a click) */ }, icon('grid', 13), h('span', { class: 'rov-nav-t' }, t('Repo Overview'))),
     h('span', { class: 'tab-div', 'aria-hidden': 'true' })
   )
   const same = old.children.length === fresh.children.length && [...old.children].every((o, i) => o.tagName === fresh.children[i].tagName && o.className.split(' ')[0] === fresh.children[i].className.split(' ')[0] && (o.dataset.tab || '') === (fresh.children[i].dataset.tab || ''))
@@ -6330,10 +6351,12 @@ async function viewChanges() {
       commitBtn.disabled = true; commitMore.disabled = true
       commitBtn.title = left ? t('Resolve the conflicts first') : t('Finish with {button} in the banner above', { button: st.state === 'merge' ? t('Commit merge') : t('Continue') })
       commitBtn.setAttribute('aria-label', t('Commit') + ': ' + commitBtn.title)
+      commitBtn.setAttribute('aria-description', commitBtn.title)
       clear(commitBtn).append(icon('check', 13), t('Commit'))
       return
     }
     commitBtn.removeAttribute('aria-label')
+    commitBtn.removeAttribute('aria-description')
     pushMode = nothing && st.branch && !st.detached ? (!st.upstream ? 'publish' : st.ahead > 0 ? 'push' : null) : null
     commitBtn.classList.toggle('push-mode', !!pushMode)
     commitMore.style.display = pushMode ? 'none' : ''
@@ -6347,6 +6370,11 @@ async function viewChanges() {
     const can = !!state.commitDraft.trim() && (n > 0 || state.amend || (unstaged.length > 0))
     commitBtn.disabled = !can
     commitMore.disabled = !state.commitDraft.trim()
+    const noMsg = t('Write a commit message first')
+    commitBtn.dataset.tip0 = ''
+    whyOff(commitBtn, !state.commitDraft.trim() ? noMsg : t('Nothing to commit'))
+    commitMore.dataset.tip0 = t('More commit options')
+    whyOff(commitMore, noMsg)
     clear(commitBtn).append(icon('check', 13), state.amend ? t('Amend') : n ? (n > 1 ? t('Commit {n} files', { n }) : t('Commit {n} file', { n })) : unstaged.length ? t('Commit all') : t('Commit'))
   }
   updateCommitBtn()
@@ -6900,8 +6928,10 @@ function fitMrBar(bar, measured) {
   const key = `${bar.clientWidth}|${stK ? stK.hidden + '|' + stK.dataset.k : ''}|${bar.childElementCount}`
   if (bar._fitKey === key) return
   bar._fitKey = key
-  const btns = [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
-  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min')
+  const btns0 = () => [...bar.querySelectorAll(':scope > .btn:not(.mrd-more)')].filter((b) => b.getClientRects().length)
+  bar.classList.remove('acts-2x2', 'acts-1col', 'acts-own', 'acts-menu', 'acts-notext', 'acts-min', 'acts-hdr', 'acts-cicon')
+  bar.querySelector(':scope > .mrd-more')?.remove()
+  const btns = btns0()
   if (!btns.length) return
   const cs = getComputedStyle(bar)
   const avail = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
@@ -6919,21 +6949,9 @@ function fitMrBar(bar, measured) {
   const apart = () => leaves().every((r, i, a) => !i || a[i - 1].right <= r.left + 1) && leaves().every((r) => r.right <= bar.getBoundingClientRect().right + 1)
   const oneRow = () => new Set(kids().map((c) => Math.round(c.getBoundingClientRect().top / 4))).size <= 1 && bar.scrollWidth <= bar.clientWidth + 1 && apart()
   if (one + stW <= avail + 0.5 && oneRow()) return
-  // round 9n: one row at every width: Approve, Merge, Comment and "…" with the rest; the state's words go first
-  let more = bar.querySelector(':scope > .mrd-more')
-  if (!more) {
-    more = h('button', { type: 'button', class: 'btn mrd-more', title: t('More'), 'aria-label': t('More'), 'aria-haspopup': 'menu', onClick: (e) => menu(e.currentTarget, [...bar.querySelectorAll(bar.classList.contains('acts-min') ? ':scope > .mrd-extra, :scope > .mrd-comment-btn' : ':scope > .mrd-extra')].map((b) => ({ label: b.textContent.trim(), icon: b.querySelector('[data-i]')?.dataset.i, onClick: () => b.click() }))) }, icon('more', 14))
-    bar.append(more)
-  }
-  bar.classList.add('acts-menu')
-  // the state's words give way first: they go when the buttons and 80 px of words do not fit
-  const vis = (e) => e.getClientRects().length
-  const fixed = [...bar.querySelectorAll(':scope > .btn')].filter(vis).concat(st && !st.hidden ? [...st.children].filter((c) => vis(c) && !c.matches('.mrd-bar-t, .sr-only')) : [])
-  const need = fixed.reduce((a, b) => a + b.getBoundingClientRect().width / ZOOM, 0) + gap * fixed.length + (st && !st.hidden ? 80 : 0)
-  if (need > avail + 0.5) bar.classList.add('acts-notext')
-  if (!oneRow()) bar.classList.add('acts-notext')
-  // the narrowest: Comment goes into "…" too
-  if (!oneRow()) bar.classList.add('acts-min')
+  // round 9o, item 18: one row, nothing behind "…": the state's words go, then Explain and AI review become the page
+  // header's icons, then Comment… is its icon
+  for (const k of ['acts-notext', 'acts-hdr', 'acts-cicon']) { bar.classList.add(k); if (oneRow()) return }
 }
 /** Round 9l, item 4: the commit's actions on one row: More becomes "…" (named for screen readers) when the words do
  *  not fit; where even that wraps (320), two rows of two. */
@@ -6942,18 +6960,19 @@ function fitCdActs(wrap, measured) {
   if (!wrap) return
   if (!measured) { cdActsRO?.observe(wrap); return requestAnimationFrame(() => fitCdActs(wrap, true)) }
   if (!wrap.isConnected) return cdActsRO?.unobserve(wrap)
-  wrap.classList.remove('cd-more-icon', 'cd-2x2', 'cd-no-revert')
+  wrap.classList.remove('cd-more-icon', 'cd-2x2', 'cd-no-revert', 'cd-no-merge')
   const btns = () => [...wrap.children].filter((b) => b.getClientRects().length)
   const rows = () => new Set(btns().map((b) => Math.round(b.getBoundingClientRect().top))).size
-  if (rows() <= 1) return
-  // Revert goes into More first (More then offers it), as in round 9d
-  if (wrap.querySelector('.cd-revert')) { wrap.classList.add('cd-no-revert'); if (rows() <= 1) return }
-  wrap.classList.add('cd-more-icon')
-  // one row only while every word still fits its button
+  // round 9o, item 17: no button narrower than its words; what does not fit goes into More (Revert, then Merge)
   const fits = () => wrap.scrollWidth <= wrap.clientWidth + 1 && btns().every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= wrap.getBoundingClientRect().right + 1)
-  if ((rows() <= 1 && fits()) || btns().length !== 4) return
+  const one = () => rows() <= 1 && fits()
+  if (one()) return
+  if (wrap.querySelector('.cd-revert')) { wrap.classList.add('cd-no-revert'); if (one()) return }
+  if (wrap.querySelector('.cd-merge')) { wrap.classList.add('cd-no-merge'); if (one()) return }
+  wrap.classList.add('cd-more-icon')
+  if (one()) return
   wrap.classList.remove('cd-more-icon')
-  wrap.classList.add('cd-2x2')
+  if (btns().length === 4) wrap.classList.add('cd-2x2')
 }
 /** Round 9k, item 4: drop Date, then Author, then Commit only while Message would be under 320 px (by room). */
 function fitGraphCols() {
@@ -7577,7 +7596,7 @@ function commitBody(c, { inline = false } = {}) {
         (() => {
           const cur = state.status?.branch
           const other = labelsOf(c).map((r) => r.replace(/^HEAD -> /, '')).find((r) => r !== 'HEAD' && !r.startsWith('tag: ') && state.localNames?.has(r) && !matchesBranch(r, cur))
-          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
+          return cur && other && c.hash !== state.status?.oid ? h('button', { class: 'btn cd-merge', title: t('Merge {branch} into {current}, the branch you are on', { branch: other, current: cur }), onClick: () => mergeRef(listedName(other, 'branch')) }, icon('merge', 12), t('Merge {branch} → {current}', { branch: nm(other, 18), current: nm(cur, 18) })) : null
         })(),
         h('button', { class: 'btn cd-revert', title: t('A new commit that undoes it will be created.'), onClick: () => revertCommit(c) }, icon('undo', 12), t('Revert…')),
         h('button', { class: 'btn', onClick: async (e) => {
@@ -11932,6 +11951,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
   const body = h('div', { class: 'mrd' }, h('div', { class: 'inline-skeleton', style: { margin: '16px' } }, h('span'), h('span'), h('span')))
   const refresh = h('button', { class: 'btn sm mrd-refresh', title: t('Refresh'), onClick: () => reread('manual') }, icon('refresh', 12), t('Refresh'))
   openSheet(`${mrRef(it)} · ${it.title}`, body, [
+    // round 9o, item 18: where the bar has no room, Explain and AI review are icon buttons here, one click each
+    h('button', { class: 'btn sm mrd-hdr-ai', title: t('AI explains what this changes and why, in plain words'), 'aria-label': t('Explain'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12)),
+    h('button', { class: 'btn sm mrd-hdr-ai', title: t('AI review…'), 'aria-label': t('AI review…'), onClick: () => aiReviewModal(it) }, icon('sparkle', 12)),
     h('button', { class: 'btn sm mrd-open', title: t('Open the {noun} in the browser', { noun: mrNoun(it) }), 'aria-label': t('Open in browser'), onClick: () => openLink(it.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))),
     detachBtn(() => mrDesc(it, 'mrDetail'), () => state.sheets.at(-1) === sheet && closeSheet())
   ])
@@ -12361,10 +12383,11 @@ async function reviewDetailSheet(it, tab = 'overview') {
       'div',
       { class: 'mrd-bar' },
       h('span', { class: 'dim grow' }, own ? t('Your own {noun}', { noun: mrNoun(it) }) : d.state !== 'open' ? (d.state === 'merged' ? t('This {noun} is merged', { noun: mrNoun(it) }) : d.state === 'closed' ? t('This {noun} is closed', { noun: mrNoun(it) }) : t('This {noun} is {state}', { noun: mrNoun(it), state: d.state })) : ''),
-      h('button', { class: 'btn mrd-extra', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
-      h('button', { class: 'btn mrd-extra', onClick: () => aiReviewModal(it) }, icon('wand', 12), t('AI review…')),
-      d.state === 'open' && h('button', { class: 'btn mrd-comment-btn', onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), t('Comment…')),
-      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…'))
+      // round 9o, item 18: Approve or Merge first (the state), then Request changes…, Comment…, Explain and AI review…; never behind "…"
+      d.state === 'open' && !own && h('button', { class: 'btn mrd-extra mrd-changes', onClick: () => reviewDialog(it, 'changes') }, icon('x', 12), t('Request changes…')),
+      d.state === 'open' && h('button', { class: 'btn mrd-comment-btn', 'aria-label': t('Comment…'), onClick: () => reviewDialog(it, 'comment') }, icon('edit', 12), h('span', { class: 'btn-words' }, t('Comment…'))),
+      h('button', { class: 'btn mrd-extra mrd-ai', title: t('AI explains what this changes and why, in plain words'), onClick: () => explainSheet({ item: it }) }, icon('wand', 12), t('Explain')),
+      h('button', { class: 'btn mrd-extra mrd-ai', onClick: () => aiReviewModal(it) }, icon('sparkle', 12), t('AI review…'))
     )
     fitMrBar(bar)
     // One bar: while the box's Approve / Merge rows are not wholly in view, the bar itself shows the state and those buttons first
@@ -12378,19 +12401,24 @@ async function reviewDetailSheet(it, tab = 'overview') {
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
       const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
-      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= st - 0.5 && r.bottom <= top + 0.5 }).map((b) => b.textContent.trim()))
+      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > st + 0.5 && r.top < top - 0.5 }).map((b) => b.textContent.trim()))
       for (const c of state.querySelectorAll('button[data-of]')) c.hidden = seen.has(c.textContent.trim())
+      // round 9o, item 19: the bar's words never stand beside the box's own state line
+      const boxSeen = [...body.querySelectorAll('.mrw .mrw-row')].some((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.bottom > st + 0.5 && q.top < top - 0.5 })
+      state.querySelector('.mrd-bar-t')?.classList.toggle('mrd-t-off', boxSeen)
+      state.hidden = !state.querySelector('button[data-of]:not([hidden])') && (boxSeen || !state.querySelector('button[data-of]'))
+      bar.classList.toggle('with-state', !state.hidden)
     }
     const syncOnce = () => {
       if (!bar.isConnected) return false
       const rows = [...body.querySelectorAll('.mrw .mrw-row')].filter((row) => row.querySelector('.mrw-approve, .mrw-merge-btn'))
-      const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')])
+      const btns = rows.flatMap((row) => [...row.querySelectorAll('.mrw-approve, .mrw-merge-btn')]).filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true') // round 9o, item 18: a disabled Merge takes no room (the box says why)
       const sr = scroller.getBoundingClientRect(), br = bar.getBoundingClientRect()
       // round 9h, item 8: the bar copies the buttons only while none of the box's own buttons is on screen (never both)
       // round 9n: judged against the bar as it is with the state in it, so the choice does not flip as the bar's height changes
       const bottom = Math.min(sr.bottom, br.top)
       // round 9j, item 1: a button counts as seen only when it is wholly visible above the bar; until then the bar shows it
-      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.top >= sr.top - 0.5 && r.bottom <= bottom + 0.5) })
+      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 0.5 && r.top < bottom - 0.5) }) // round 9o, item 19: gone as soon as the box's button shows at all
       const show = unseen.length > 0
       const key = unseen.map((b) => b.textContent.trim()).join('|')
       if (state.dataset.k !== key) { clear(state); state.dataset.k = key }
@@ -12409,7 +12437,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // the bar's height changed with it: what is seen above it changed too, so look once more
       // round 9n: the bar's height changed with it, so what is seen above it changed too: tell the caller to look again
       const b2 = Math.min(sr.bottom, bar.getBoundingClientRect().top)
-      return btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.top >= sr.top - 0.5 && r.bottom <= b2 + 0.5) }).map((b) => b.textContent.trim()).join('|') !== key
+      return btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 0.5 && r.top < b2 - 0.5) }).map((b) => b.textContent.trim()).join('|') !== key
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
@@ -12432,7 +12460,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
 /* =========================================================================
    CI status, undo, branch clean-up, conflict resolver, review diffs
    ========================================================================= */
-const ciIcon = (st) => icon(st === 'passed' ? 'check' : st === 'failed' ? 'x' : st === 'running' || st === 'pending' ? 'refresh' : 'minus', 11)
+const ciIcon = (st) => icon(st === 'passed' ? 'check' : st === 'failed' ? 'x' : st === 'running' ? 'refresh' : st === 'pending' ? 'history' : 'minus', 11) // round 9o, item 24: pending its own mark (the stage marks too)
 /* =========================================================================
    Pipelines: GitHub Actions runs / GitLab pipelines, their jobs and logs
    ========================================================================= */
@@ -12580,7 +12608,7 @@ async function viewPipelinesTab() {
           // branch, tag or merge request, and the commit
           h('div', { class: 'pc-ref' }, refChip(p), h('span', { class: 'mono dim pc-sha' }, icon('commit', 10), (p.sha || '').slice(0, 8))),
           // the stages, like GitLab's dots
-          h('div', { class: 'pc-stages' }, (p.stages || []).map((s) => h('span', { class: `pc-dot st-${s.state}`, title: s.jobs > 1 ? t('{name}: {state} ({n} jobs)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) : t('{name}: {state} ({n} job)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) }, s.state === 'passed' ? icon('check', 9) : s.state === 'failed' ? icon('x', 9) : s.state === 'running' ? h('span', { class: 'spinner sm' }) : null))),
+          h('div', { class: 'pc-stages' }, (p.stages || []).map((s) => h('span', { class: `pc-dot st-${s.state}`, title: s.jobs > 1 ? t('{name}: {state} ({n} jobs)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) : t('{name}: {state} ({n} job)', { name: s.name, state: PIPE_LABEL[s.state] || s.state, n: s.jobs }) }, s.state === 'passed' ? icon('check', 9) : s.state === 'failed' ? icon('x', 9) : s.state === 'running' ? h('span', { class: 'spinner sm' }) : s.state === 'canceled' ? icon('minus', 9) : s.state === 'pending' ? icon('history', 9) : null))),
           // narrow: number, branch, duration and age on one line (the cells above are hidden there)
           h('div', { class: 'pc-line' }, h('span', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'pc-line-t' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · '))),
           // who started it
@@ -12722,7 +12750,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
     const target = project || data.project
     if (!preview) Object.assign(onScreen, { pipelineId: null, jobId: null, runBranch: null, runSha: null, project: project || data.project || null })
     append(clear(body), [
-      h('div', { class: 'history-bar' }, h('span', { class: 'dim' }, data.branch ? t('{n} recent on {branch}', { n: data.items.length, branch: data.branch }) : t('{n} recent on all branches', { n: data.items.length })), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser'))),
+      h('div', { class: 'history-bar' }, h('span', { class: 'dim' }, data.sha ? t('{n} runs of commit {sha}', { n: data.items.length, sha: String(data.sha).slice(0, 7) }) : data.branch ? t('{n} recent on {branch}', { n: data.items.length, branch: data.branch }) : t('{n} recent on all branches', { n: data.items.length })), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onClick: () => openLink(data.web) }, icon('open', 12), t('Open in browser'))),
       data.items.length
         ? h(
             'div',
