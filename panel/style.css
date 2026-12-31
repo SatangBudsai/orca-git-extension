@@ -2817,7 +2817,7 @@ html:not(.light) :is(.rk-merge, .rk-pull) { color: color-mix(in srgb, var(--merg
   .history-bar:not(.search-open) > .graph-search-wrap { display: flex !important; }
   .sheet-host.docked .history-bar > .graph-search-wrap, .history-bar > .graph-search-wrap { flex: 1 1 160px; min-width: 160px; }
 }
-@container gmain (min-width: 371px) {
+@container gmain (min-width: 601px) { /* round 9r, item 21: below 600 px HEAD is an icon (its name in the title) */
   .history-bar .head-btn { width: auto !important; padding: 0 8px !important; }
   .history-bar .head-btn .btn-words { display: inline !important; }
 }
@@ -3687,7 +3687,7 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 .cf-file .cf-name { user-select: text; cursor: text; display: flex; align-items: center; }
 /* round 9p, item 2: on touch the row density stays (compact keeps 40 px targets, comfortable is 48 px); the graph bar
    shows its button where there is room, the palette always */
-@media (pointer: coarse) and (max-width: 560px) { .history-bar .density-btn { display: none !important; } }
+/* round 9r, item 21: the row density button stays at every width, as on main */
 @media (pointer: coarse) { .history-bar .density-btn { width: 40px; height: 40px; } }
 /* round 9p, item 3: every field shows the Graph search's ring when it has the focus; a field inside a frame (the MR and
    Pipelines filters) rings the frame */
@@ -3828,3 +3828,7 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 
 /* round 9r, item 14: Split chosen, shown as Unified while the pane is narrow: a dotted mark says it comes back */
 .segmented button.later { text-decoration: underline dotted; text-underline-offset: 3px; }
+
+/* round 9r, item 21: "All branches" says its short word in a narrow graph bar */
+.segmented .seg-short { display: none; }
+@container gmain (max-width: 360px) { .history-bar .segmented .seg-full { display: none; } .history-bar .segmented .seg-short { display: inline; } }

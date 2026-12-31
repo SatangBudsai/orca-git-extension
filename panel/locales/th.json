@@ -1501,8 +1501,10 @@
   "Pipeline {state}": "Pipeline {state}",
   "for {sha}": "สำหรับ {sha}",
   "View pipeline": "ดู Pipeline",
-  "Approved by {names}": "อนุมัติโดย {names}",
-  "{given} of {need} required": "{given} จาก {need} ที่ต้องการ",
+  "{given} of {need} approvals": "อนุมัติ {given} จาก {need}",
+  "{n} approval": "อนุมัติ {n}",
+  "{n} approvals": "อนุมัติ {n}",
+  "also approved by {names}": "{names} อนุมัติด้วย",
   "Requires {n} approvals": "ต้องได้ {n} การอนุมัติ",
   "Requires {n} approval": "ต้องได้ {n} การอนุมัติ",
   "Approval is optional": "การอนุมัติไม่บังคับ",
@@ -2088,5 +2090,7 @@
   "rebase in progress": "กำลัง Rebase",
   "cherry-pick in progress": "กำลัง Cherry-pick",
   "revert in progress": "กำลัง Revert",
-  "merge in progress": "กำลัง Merge"
+  "merge in progress": "กำลัง Merge",
+  "Fetch every repository": "Fetch ทุก Repository",
+  "All|branches": "ทั้งหมด"
 }

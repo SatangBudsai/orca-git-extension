@@ -472,6 +472,7 @@ jobs:
               # round 9r: one notice in MR / PR and Pipelines per state; whole words or icons for the parts of names, the
               # branch first (six languages, 320 to 1024, unpublished); one field in the MR dialog; the twins words check
               run r9r-words node r9r-words.mjs ..
+              run r9r-unborn node r9r-unborn.mjs ..
               for st in offline timeout signedout http; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz R9R=notice ONLY=r9r run "ui-r9r-notice-$st-$sz" node ui-shots.mjs .. "$shots/ui-r9r-notice-$st-$sz"; done; done
               for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 1024x700; do LOCALE=$lc NOPUB=1 SIZE=$sz R9R=parts ONLY=r9r run "ui-r9r-parts-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-$lc-$sz"; done; done
               for sz in 390x844 1500x900; do SIZE=$sz MOUSE=1 R9R=parts ONLY=r9r run "ui-r9r-parts-normal-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-normal-$sz"; done
@@ -480,6 +481,11 @@ jobs:
               for sz in 1024x700 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=split ONLY=r9r run "ui-r9r-split-$sz" node ui-shots.mjs .. "$shots/ui-r9r-split-$sz"; done
               for sz in 390x844 320x700; do SIZE=$sz R9R=opened ONLY=r9r run "ui-r9r-opened-$sz" node ui-shots.mjs .. "$shots/ui-r9r-opened-$sz"; done
               for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=pipeopen ONLY=r9r run "ui-r9r-pipeopen-$lc" node ui-shots.mjs .. "$shots/ui-r9r-pipeopen-$lc"; done
+              for tf in "" 1; do TWO_FAILED=$tf SIZE=1500x900 R9R=retry ONLY=r9r run "ui-r9r-retry-$tf" node ui-shots.mjs .. "$shots/ui-r9r-retry-$tf"; done
+              for sz in 1500x900 390x844; do SIZE=$sz R9R=approvals ONLY=r9r run "ui-r9r-approvals-$sz" node ui-shots.mjs .. "$shots/ui-r9r-approvals-$sz"; done
+              for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 500x800; do LOCALE=$lc SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-$lc-$sz"; done; done
+              for sz in 320x700 420x800 1500x900; do SIDE=1 SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-side-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-side-$sz"; done
+              for sz in 1500x900 390x844; do ROV_MR=1 SIZE=$sz R9R=rovmr ONLY=r9r run "ui-r9r-rovmr-$sz" node ui-shots.mjs .. "$shots/ui-r9r-rovmr-$sz"; done
               for sz in 390x844 1500x900; do STATE=empty SIZE=$sz R9R=fields ONLY=r9r run "ui-r9r-fields-$sz" node ui-shots.mjs .. "$shots/ui-r9r-fields-$sz"; done
               ;;
             ui-r9q-sweep)

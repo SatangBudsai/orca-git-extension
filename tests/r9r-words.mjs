@@ -68,5 +68,7 @@ has('th', 'merged', 'Merge แล้ว', 'R9r-12 case'); not('th', 'Clear the f
 ;/rovScore\(r\) >= 3\)\.length/.test(app) && /t\('\{n\} need attention'/.test(app) && !/t\('\{n\} need you'/.test(app) ? ok('R9r-13: a group counts what the top counts, in its words') : fail('R9r-13: the group says "need you" over a different count')
 // 17 (third part): the header's word for a branch with no remote branch, on Repo Overview too
 !/t\('no upstream'\)/.test(app) && /r\.upstream \? t\('up to date'\) : t\('not published'\)/.test(app) ? ok('R9r-17: "not published" in the header and on Repo Overview') : fail('R9r-17: the header says "not published", Repo Overview "no upstream"')
+// 22 (fourth part): Repo Overview's button says what it fetches, not the toolbar's "Fetch all (prune)"
+;/cmd\('fetch', t\('Fetch every repository'\)/.test(app) && /rov-fetch-all-ph[^\n]*t\('Fetch every repository'\)/.test(app) && Object.values(L).every((d) => d['Fetch every repository'] && d['Fetch every repository'] !== d['Fetch all']) ? ok('R9r-22: "Fetch every repository" on Repo Overview, in six languages') : fail('R9r-22: Repo Overview\'s "Fetch all" shares its name with the toolbar\'s')
 console.log(bad ? `R9r words: ${bad} failed` : 'R9r words: all passed')
 process.exit(bad ? 1 : 0)

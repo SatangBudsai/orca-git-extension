@@ -1111,7 +1111,17 @@ async function status(repo, { untracked = 'all' } = {}) {
   const state = stateOf(marks)
   const bisect = marks.has('BISECT_LOG')
   const sides = state ? await stateSides(repo, d, state, st.branch).catch(() => null) : null
-  return { ...st, state, stashCount, toplevel: toLocator(toplevel), bisect, refsSig, sides }
+  // round 9r, item 18: a branch without commits: does the repository have commits elsewhere (an orphan branch), and
+  // does the upstream have commits to pull (a repository cloned while empty and pushed to since)
+  let unborn = null
+  if (!st.oid && st.branch) {
+    const [any, up] = await Promise.all([
+      git(repo, ['for-each-ref', '--count=1', '--format=%(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags']).then((o) => !!o.trim()).catch(() => false),
+      st.upstream ? git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/${st.upstream}`], { okCodes: [0, 1] }).then((o) => !!o.trim()).catch(() => false) : false
+    ])
+    unborn = { repoCommits: any, upstreamCommits: up }
+  }
+  return { ...st, state, stashCount, toplevel: toLocator(toplevel), bisect, refsSig, sides, unborn }
 }
 
 async function diff(repo, { file, staged, untracked, context = 3 }) {

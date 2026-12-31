@@ -2525,7 +2525,7 @@ async function viewRepos() {
             cmd('plus', t('New branch…'), t('Create the same branch in the selected'), () => newBranchMany(), 'rov-new-branch'),
             h('button', { class: 'btn sm ghost', title: t('Clear the selection'), onClick: () => (rovState.sel.clear(), redrawPage()) }, t('Clear'))
           ]
-        : [h('span', { class: 'rov-sel-hint', title: t('Tick repositories to fetch, pull, push, tag or switch them together'), onClick: () => pick.click() }, t('Select all')), h('span', { class: 'grow' }), cmd('fetch', t('Fetch all'), t('Fetch every repository shown (4 at a time)'), () => fetchAll(), 'rov-fetch-all'),
+        : [h('span', { class: 'rov-sel-hint', title: t('Tick repositories to fetch, pull, push, tag or switch them together'), onClick: () => pick.click() }, t('Select all')), h('span', { class: 'grow' }), cmd('fetch', t('Fetch every repository'), t('Fetch every repository shown (4 at a time)'), () => fetchAll(), 'rov-fetch-all'),
           ],
       failed ? h('button', { class: `btn sm rov-failed ${filter === 'failed' ? 'on' : ''}`, title: t('Show only the repositories whose last command failed'), onClick: () => ((filter = rovState.filter = filter === 'failed' ? '' : 'failed'), draw()) }, icon('alert', 12), t('{n} failed', { n: failed })) : null
     ].flat().filter(Boolean))
@@ -2554,7 +2554,7 @@ async function viewRepos() {
       // round 9, item 1: the toolbar's Refresh reads every repository again; the view has no Refresh of its own
       // round 7, item 8: on the phone Fetch all ends the row of counts (the filter row then holds Select all and the search)
       h('span', { class: 'rov-phone-acts' },
-        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch all')))
+        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch every repository'))) /* round 9r, item 22: not the toolbar's "Fetch all (prune)" */
     )
     const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)
@@ -7592,8 +7592,10 @@ async function viewHistory() {
   const seg = h(
     'div',
     { class: 'segmented' },
-    h('button', { class: H.all ? '' : 'on', title: t('Only the history of the branch you are on'), onClick: () => setAll(false) }, t('This branch')),
-    h('button', { class: H.all ? 'on' : '', title: t('Every branch, tag and remote'), onClick: () => setAll(true) }, t('All branches'))
+    // round 9r, item 21: in a narrow bar "All branches" says its short word (the full one in the title), so the
+    // density button keeps its place beside it
+    h('button', { class: H.all ? '' : 'on', title: `${t('This branch')}: ${t('Only the history of the branch you are on')}`, onClick: () => setAll(false) }, t('This branch')),
+    h('button', { class: H.all ? 'on' : '', title: `${t('All branches')}: ${t('Every branch, tag and remote')}`, onClick: () => setAll(true) }, h('span', { class: 'seg-full' }, t('All branches')), h('span', { class: 'seg-short' }, t('All|branches')))
   )
   function setAll(v) {
     H.all = v
@@ -7601,7 +7603,7 @@ async function viewHistory() {
     resetHistory()
     renderView()
   }
-  const headBtn = h('button', { class: 'btn sm head-btn', title: t('Scroll to the checked-out commit'), 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
+  const headBtn = h('button', { class: 'btn sm head-btn', title: `${t('HEAD')}: ${t('Scroll to the checked-out commit')}`, 'aria-label': t('Scroll to the checked-out commit'), onClick: () => goToHead() }, icon('current', 12), h('span', { class: 'btn-words' }, t('HEAD')))
   const dense = iconBtn('rows', ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable'), { class: `icon-btn density-btn ${ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'on' : ''}` })
   // an × inside the box clears the search (Esc does too)
   const searchWrap = h('div', { class: 'graph-search-wrap rv-search-wrap' }, icon('search', 12), liveSlot(search), H.search && iconBtn('x', t('Clear search'), () => ((search.value = ''), runSearch('')), { class: 'icon-btn search-clear' }))
@@ -12532,7 +12534,10 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
     const apText = approvedBy.length
-      ? [h('b', null, t('Approved by {names}', { names: approvedBy.join(', ') })), need ? h('span', { class: 'dim' }, ' · ' + t('{given} of {need} required', { given: d.approvals.given, need })) : null]
+      // round 9r, item 20: the box gives the count; the reviewers' list beside it already ticks who approved, so the box names
+      // only those who approved and are not in that list ("you approved" stays, below)
+      ? [h('b', null, need ? t('{given} of {need} approvals', { given: d.approvals.given, need }) : approvedBy.length === 1 ? t('{n} approval', { n: 1 }) : t('{n} approvals', { n: approvedBy.length })),
+          ...(() => { const others = approvedBy.filter((n) => !d.reviewers.some((r) => r.name === n || r.username === n)); return others.length ? [h('span', { class: 'dim' }, ' · ' + t('also approved by {names}', { names: others.join(', ') }))] : [] })()]
       : need
         ? [h('b', null, need > 1 ? t('Requires {n} approvals', { n: need }) : t('Requires {n} approval', { n: need })), h('span', { class: 'dim' }, ' · ' + t('none yet'))]
         : [h('b', null, t('Approval is optional'))]
@@ -13158,7 +13163,8 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                   h('span', { class: `ci ci-${j.state} pipe-dot`, title: ciLabel(j.state) }, ciIcon(j.state)),
                   h('span', { class: 'pipe-job-name' }, j.name, j.allowFailure && h('span', { class: 'dim' }, ' ' + t('(allowed to fail)'))),
                   h('span', { class: 'dim mono' }, dur(j.duration)),
-                  j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'icon-btn', title: t('Retry this job'), onClick: (e) => (e.stopPropagation(), act('retryJob', t('Retrying {name}', { name: j.name }), { job: j.id }, e.currentTarget)) }, icon('refresh', 12))
+                  /* round 9r, item 19: with one failed job "Retry failed" above sends the same thing: only that stays */
+                  j.state === 'failed' && data.caps?.retryJob !== false && !(failed.length === 1 && data.caps?.retryFailed !== false) && h('button', { class: 'icon-btn', title: t('Retry this job'), onClick: (e) => (e.stopPropagation(), act('retryJob', t('Retrying {name}', { name: j.name }), { job: j.id }, e.currentTarget)) }, icon('refresh', 12))
                 )
               )
           )

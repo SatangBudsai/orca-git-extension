@@ -1294,7 +1294,7 @@ await step('Inbox (GitLab, saved Git login): to review, assigned, opened by me, 
   await clickText('.mrd-tab', 'Overview')
   await until(() => exists('.mr-detail .mrw'), 'merge widget')
   const mw = await page.$eval('.mr-detail .mrw', (x) => x.textContent)
-  if (!/Pipeline passed/.test(mw) || !/Approved by dev1/.test(mw) || !/Merge blocked/.test(mw) || !/Needs approval/.test(mw)) throw new Error('widget: ' + mw)
+  if (!/Pipeline passed/.test(mw) || !/\b1 (of \d+ approvals|approval)\b/.test(mw) /* round 9r, item 20: the count; names only of approvers not among the reviewers */ || !/Merge blocked/.test(mw) || !/Needs approval/.test(mw)) throw new Error('widget: ' + mw)
   if (await page.$$eval('.mrd-bar .btn', (b) => b.some((x) => x.textContent.trim() === 'Approve'))) throw new Error('Approve is still in the bottom bar')
   await shot('11c-merge-widget')
   api.calls = []

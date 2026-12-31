@@ -1501,8 +1501,10 @@
   "Pipeline {state}": "파이프라인 {state}",
   "for {sha}": "{sha} 대상",
   "View pipeline": "파이프라인 보기",
-  "Approved by {names}": "{names}이(가) 승인함",
-  "{given} of {need} required": "필요한 {need}개 중 {given}개",
+  "{given} of {need} approvals": "승인 {given}/{need}",
+  "{n} approval": "승인 {n}개",
+  "{n} approvals": "승인 {n}개",
+  "also approved by {names}": "{names}도 승인함",
   "Requires {n} approvals": "승인 {n}개 필요",
   "Requires {n} approval": "승인 {n}개 필요",
   "Approval is optional": "승인은 선택 사항입니다",
@@ -2088,5 +2090,7 @@
   "rebase in progress": "리베이스 진행 중",
   "cherry-pick in progress": "체리픽 진행 중",
   "revert in progress": "되돌리기 진행 중",
-  "merge in progress": "병합 진행 중"
+  "merge in progress": "병합 진행 중",
+  "Fetch every repository": "모든 저장소 페치",
+  "All|branches": "전체"
 }

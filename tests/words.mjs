@@ -27,7 +27,7 @@ const es = loc('es')
 const ai = Object.entries(es).filter(([, v]) => /\bAI\b/.test(v))
 check(ai.length === 0, `Spanish says IA, not AI (${ai.length} left${ai.length ? ': ' + ai[0][1] : ''})`)
 check(es['Commit all'] === 'Hacer commit de todo', 'Spanish "Commit all" is "Hacer commit de todo"')
-check(es['{given} of {need} required'] === '{given} de {need} aprobaciones', 'Spanish "1 de 2 aprobaciones"')
+check(es['{given} of {need} approvals'] === '{given} de {need} aprobaciones', 'Spanish "1 de 2 aprobaciones"')
 check(es['Open|one'] === 'Abierta' && /t\('Open\|one'\)/.test(src), 'one request reads "Abierta"')
 for (const k of ['{n} selected', '{n} open', '{n} failed', '{n} changed']) check(!!es[k + '|one'] && es[k + '|one'] !== es[k], `Spanish singular for ${k}`)
 

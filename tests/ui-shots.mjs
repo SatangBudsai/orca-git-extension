@@ -157,7 +157,7 @@ try {
   ]
   if (STATE === 'bulk' || process.env.LONG_MR_BRANCH) mrs[1].source = ('fix/PROJ-4321-' + 'round-the-cart-total-to-two-decimals-in-every-currency-and-show-the-rounding-line-'.repeat(2)).slice(0, 120) // round 9p, item 16
   if (STATE === 'bulk') mrs[0].title = 'feat(search): ' + 'price, brand, stock, colour, size and rating filters that remember the last choice; '.repeat(2)
-  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` }, detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved' }) // round 9n: the list says what the page says
+  const mrJson = (m) => ({ iid: m.iid, project_id: 7, web_url: `https://gitlab.example.test/acme/web/-/merge_requests/${m.iid}`, title: m.title, author: { username: m.author }, source_branch: m.source, target_branch: 'main', updated_at: iso(m.ago), references: { full: `acme/web!${m.iid}` }, detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved', ...(process.env.ROV_MR && m.iid === 41 ? { has_conflicts: true } : {}) }) // round 9r, item 23: ROV_MR=1, my !41 has conflicts // round 9n: the list says what the page says
   // the project's recent pipelines: one branch's, or every branch's for the Pipelines tab
   const PIPES = [
     // round 9g, item 4 (R9G_NEWER=1): a newer run on the checked-out commit in another state than the chip's (the chip
@@ -215,7 +215,7 @@ try {
             changes_count: '6',
             // round 9q, item 8: !42 is the checked-out branch's request: its head pipeline is that commit's newest one (#318,
             // failed), as the header and the Pipelines tab say; the others' pipelines passed
-            head_pipeline: m.iid === 42 ? { id: 318, status: 'failed', web_url: 'https://gitlab.example.test/acme/web/-/pipelines/318' } : { status: 'success' },
+            head_pipeline: m.iid === 42 ? { id: 318, status: 'failed', web_url: 'https://gitlab.example.test/acme/web/-/pipelines/318' } : process.env.ROV_MR && m.iid === 39 ? { id: 324, status: 'running' } : { status: 'success' }, // ROV_MR=1: !39's pipeline still runs
             detailed_merge_status: globalThis.__approved ? 'mergeable' : 'not_approved',
             squash: true,
             force_remove_source_branch: true,
@@ -223,6 +223,7 @@ try {
           })
         if (sub === '/approve' && req.method === 'POST') return ((globalThis.__approved = true), send({ approvals_left: 0 }))
         if (sub === '/merge' && req.method === 'PUT') return send({ ...mrJson(m), state: 'merged' })
+        if (sub === '/approvals' && process.env.ROV_MR && m.iid === 42 && !globalThis.__approved) return send({ approvals_required: 2, approvals_left: 1, approved_by: [{ user: { username: 'kit' } }], user_has_approved: true, user_can_approve: false }) // ROV_MR=1: I approved !42, not merged
         if (sub === '/approvals') return globalThis.__approved ? send({ approvals_required: 2, approvals_left: 0, approved_by: [{ user: { username: 'niran' } }, { user: { username: 'kit' } }], user_has_approved: true, user_can_approve: false }) : send({ approvals_required: 2, approvals_left: 1, approved_by: [{ user: { username: 'niran' } }], user_has_approved: false, user_can_approve: true })
         // round 9h (0.29.3): MANY_NOTES=n gives the request n comments, a page of 100 at a time with a Link header
         if (sub === '/notes' && process.env.MANY_NOTES) {
@@ -273,7 +274,7 @@ try {
           { id: 9001, name: 'install', stage: 'build', status: 'success', duration: 41, web_url: 'https://x/j/9001' },
           { id: 9003, name: 'build', stage: 'build', status: 'success', duration: 96, web_url: 'https://x/j/9003' },
           { id: 9002, name: process.env.LONG_JOB ? 'unit tests on node 22 with coverage for every package in the workspace' : 'unit tests', stage: 'test', status: 'failed', duration: 128, web_url: 'https://x/j/9002' },
-          { id: 9004, name: 'lint', stage: 'test', status: 'success', duration: 37, web_url: 'https://x/j/9004' },
+          { id: 9004, name: 'lint', stage: 'test', status: process.env.TWO_FAILED ? 'failed' : 'success', duration: 37, web_url: 'https://x/j/9004' }, // round 9r, item 19: TWO_FAILED gives two failed jobs
           { id: 9005, name: 'deploy preview', stage: 'deploy', status: 'skipped', duration: null, web_url: 'https://x/j/9005' }
         ])
       if (/\/jobs\/9002\/trace$/.test(p))
@@ -3964,6 +3965,68 @@ try {
         await esc(); await clickTab('Pipelines'); await sleep(800)
       }
       ok(`R9r-16 ${tg}: "Open in browser" beside the others or with its word`)
+    })
+    // round 9r, item 19: one failed job: only "Retry failed"; two or more: each failed job has its own retry icon as well
+    if (doing('retry') && !process.env.SIDE) await step('retry', async () => {
+      await esc(); await clickTab('Pipelines'); await until(() => page.$$eval('#main .pipe-row', (r) => r.length >= 1), 'pipelines', 8000)
+      await page.evaluate(() => [...document.querySelectorAll('#main .pipe-row')].find((r) => /#318/.test(r.textContent) || /^Failed/.test(r.textContent.trim()))?.click())
+      await until(() => page.$('.pd-bar'), 'pipeline open', 8000)
+      await sleep(1200)
+      const r = await page.evaluate(() => ({
+        all: [...document.querySelectorAll('.pd-acts .btn')].map((b) => b.textContent.trim()),
+        icons: [...document.querySelectorAll('button.icon-btn')].filter((b) => b.getClientRects().length && /Retry this job/.test(b.title)).length,
+        failed: [...document.querySelectorAll('.job-row, [data-job], .pj-row')].filter((e) => /failed/.test(e.className + e.innerHTML)).length
+      }))
+      const want = process.env.TWO_FAILED ? 2 : 0
+      const retry = r.all.some((x) => /Retry failed/.test(x))
+      retry && r.icons === want ? ok(`R9r-19 ${tg}: ${want ? 'two failed jobs, each with its own retry and "Retry failed" above' : 'one failed job: only "Retry failed"'}`) : say(`R9r-19 ${tg}: "Retry failed" ${retry ? 'shown' : 'missing'}, ${r.icons} job retry icons (want ${want})`)
+    })
+    // round 9r, item 20: the merge box gives the count ("1 of 2 approvals") and names only approvers who are not in the
+    // reviewers' list beside it (niran is ticked there)
+    if (doing('approvals') && !process.env.SIDE) await step('approvals', async () => {
+      await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 1), 'mr list', 8000)
+      await page.evaluate(() => [...document.querySelectorAll('.review-row')].find((x) => x.textContent.includes('price, brand and stock'))?.click())
+      await until(() => page.$('.mrw'), 'merge box', 10000)
+      await sleep(800)
+      const r = await page.evaluate(() => ({ box: [...document.querySelectorAll('.mrw-row')].map((e) => e.textContent).find((x) => /approv/i.test(x)) || '', people: document.body.textContent.includes('niran') }))
+      !/niran|kit/.test(r.box) && /1 of 2 approvals/.test(r.box) ? ok(`R9r-20 ${tg}: the box counts (${r.box.trim().slice(0, 60)})`) : say(`R9r-20 ${tg}: the box says "${r.box.trim().slice(0, 80)}"`)
+    })
+    // round 9r, item 21: the row density button is in the Graph bar at every width and in the side panel; all targets
+    // 40x40 on touch, nothing wraps, nothing passes the edge
+    if (doing('gbar')) await step('gbar', async () => {
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(1000)
+      const r = await page.evaluate(() => {
+        const bar = [...document.querySelectorAll('.history-bar')].find((b) => b.getClientRects().length && b.querySelector('.density-btn, .segmented'))
+        if (!bar) return { none: true }
+        const kids = [...bar.children].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+        const d = bar.querySelector('.density-btn')
+        const touch = matchMedia('(pointer: coarse)').matches
+        const small = [...bar.querySelectorAll('button')].filter((b) => b.getClientRects().length).map((b) => [b, b.closest('.segmented')?.getBoundingClientRect() || b.getBoundingClientRect()]).filter(([, r]) => touch && (r.width < 39.5 || r.height < 39.5)).map(([b, r]) => `${(b.textContent.trim() || b.title || b.className).slice(0, 20)} ${Math.round(r.width)}x${Math.round(r.height)}`)
+        const minBottom = Math.min(...kids.map((e) => e.getBoundingClientRect().bottom))
+        const tops = { size: kids.some((e) => e.getBoundingClientRect().top >= minBottom - 1) ? 2 : 1 }
+        const br = bar.getBoundingClientRect()
+        const past = kids.filter((e) => e.getBoundingClientRect().right > br.right + 1 || e.getBoundingClientRect().left < br.left - 1).map((e) => e.className)
+        const cut = [...bar.querySelectorAll('.segmented button')].filter((b) => b.getClientRects().length && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent)
+        return { density: !!d && !!d.getClientRects().length && getComputedStyle(d).display !== 'none', small, rows: tops.size, past, cut, words: [...bar.querySelectorAll('.segmented button')].map((b) => b.innerText.trim()).join(' | '), kids: kids.map((e) => `${e.className.split(' ')[0]}@${Math.round(e.getBoundingClientRect().top)}/${Math.round(e.getBoundingClientRect().width)}`).join(' ') + ' w' + Math.round(br.width) }
+      })
+      if (r.none) { say(`R9r-21 ${tg}: no graph bar`); return }
+      const f = []
+      if (!r.density) f.push('no density button')
+      if (r.small.length) f.push(`under 40x40: ${r.small.join(', ')}`)
+      if (r.rows > 1) f.push(`the bar wraps onto ${r.rows} lines (${r.kids})`)
+      if (r.past.length) f.push(`past the edge: ${r.past.join(', ')}`)
+      if (r.cut.length) f.push(`cut: ${r.cut.join(', ')}`)
+      f.length ? say(`R9r-21 ${tg}: ${f.join('; ')}`) : ok(`R9r-21 ${tg}: density button in a one-line bar (${r.words})`)
+    })
+    // round 9r, item 23 (ROV_MR=1): Repo Overview's merge request row says what main's tile said: approved and waiting
+    // to be merged, pipeline still running, conflicts
+    if (doing('rovmr') && !process.env.SIDE) await step('rovmr', async () => {
+      await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-mr-i', (r) => r.length >= 3), 'mr counts', 15000).catch(() => {})
+      await sleep(1500)
+      const txt = await page.evaluate(() => [...document.querySelectorAll('.rov-mr-i')].filter((e) => e.getClientRects().length).map((e) => e.textContent.replace(/\s+/g, ' ').trim()))
+      const want = [/approved, not merged/, /pipeline running/, /with conflicts/]
+      const miss = want.filter((w) => !txt.some((x) => w.test(x)))
+      miss.length ? say(`R9r-23 ${tg}: missing ${miss.map(String).join(', ')} (shown: ${txt.join(' | ')})`) : ok(`R9r-23 ${tg}: ${txt.join(' | ')}`)
     })
     if (doing('fields') && !process.env.SIDE) await step('fields', async () => {
       await esc()

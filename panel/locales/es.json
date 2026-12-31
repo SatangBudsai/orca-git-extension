@@ -1501,8 +1501,10 @@
   "Pipeline {state}": "Pipeline {state}",
   "for {sha}": "para {sha}",
   "View pipeline": "Ver pipeline",
-  "Approved by {names}": "Aprobada por {names}",
-  "{given} of {need} required": "{given} de {need} aprobaciones",
+  "{given} of {need} approvals": "{given} de {need} aprobaciones",
+  "{n} approval": "{n} aprobación",
+  "{n} approvals": "{n} aprobaciones",
+  "also approved by {names}": "también aprobada por {names}",
   "Requires {n} approvals": "Requiere {n} aprobaciones",
   "Requires {n} approval": "Requiere {n} aprobación",
   "Approval is optional": "La aprobación es opcional",
@@ -2088,5 +2090,7 @@
   "rebase in progress": "rebase en curso",
   "cherry-pick in progress": "cherry-pick en curso",
   "revert in progress": "revert en curso",
-  "merge in progress": "fusión en curso"
+  "merge in progress": "fusión en curso",
+  "Fetch every repository": "Fetch de cada repositorio",
+  "All|branches": "Todas"
 }
