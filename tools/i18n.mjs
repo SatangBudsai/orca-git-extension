@@ -98,11 +98,15 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
     const tail = (x) => x.replace(/[…:：]+$/, '').replace(/\.\.\.$/, '').trim()
     const same = (x) => tail(x).toLocaleLowerCase(lang)
     const groups = new Map()
-    for (const k of keys) if (dict[k] && !k.includes('|')) { const g = same(k); (groups.get(g) || groups.set(g, []).get(g)).push(k) }
+    // round 9r, item 4: "key" and "key|variant" are twins too (Merge blocked / Merge blocked|short); a plural form
+    // (|one, |few, |many, |two, |zero) may differ by its number, any other variant that differs is listed with its reason
+    const PLURAL = /\|(one|two|few|many|zero|other)$/
+    for (const k of keys) if (dict[k] && !PLURAL.test(k)) { const g = same(k.split('|')[0]); (groups.get(g) || groups.set(g, []).get(g)).push(k) }
     const twinOk = new Set(TERMS.twins_ok || [])
+    const okTwin = (k) => twinOk.has(same(k)) || twinOk.has(same(k.split('|')[0])) || twinOk.has(k)
     for (const ks of groups.values()) if (ks.length > 1) {
       const v0 = same(dict[ks[0]])
-      for (const k of ks.slice(1)) if (same(dict[k]) !== v0 && !twinOk.has(same(k))) termBad.push(`twins say two things: ${JSON.stringify(ks[0])} → ${JSON.stringify(dict[ks[0]])}, ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
+      for (const k of ks.slice(1)) if (same(dict[k]) !== v0 && !okTwin(k) && !okTwin(ks[0])) termBad.push(`twins say two things: ${JSON.stringify(ks[0])} → ${JSON.stringify(dict[ks[0]])}, ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
     }
     console.log(`  terms: ${termBad.length} against tools/terms.json`)
     for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)

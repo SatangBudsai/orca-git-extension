@@ -658,7 +658,7 @@
   "Changes requested": "ขอให้แก้ไข",
   "Needs a Jira issue": "ต้องลิงก์ Jira issue",
   "Still checking": "กำลังตรวจสอบ",
-  "Merge blocked": "Merge ถูกบล็อก",
+  "Merge blocked": "Merge ไม่ได้",
   "Author": "ผู้เขียน",
   "Date": "วันที่",
   "In sync with {remotes}": "ตรงกับ {remotes}",

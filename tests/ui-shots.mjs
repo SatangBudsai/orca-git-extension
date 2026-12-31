@@ -626,7 +626,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p', 'r9q'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p', 'r9q', 'r9r'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -3802,6 +3802,103 @@ try {
       await sleep(3500)
       if (g('rev-parse', 'HEAD') !== head0) { g('reset', '-q', '--soft', head0); g('reset', '-q') }
       busy.btn ? ok(`R9q-20 ${tg}: Commit all is busy from the confirm on${busy.bar ? ', with the loading bar' : ''}`) : say(`R9q-20 ${tg}: after "Commit all" is confirmed nothing shows it is working`)
+    })
+    checkFails.push(...bad)
+  }
+  if (want('r9r')) {
+    // Round 9r: the page checks of points 1, 2, 3 and 5. Every check here fails on e0a3ceb.
+    const bad = []
+    const say = (m) => (bad.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const TOUCH = !process.env.MOUSE && VW <= 820
+    const tg = `${VW}x${VH}${TOUCH ? ' touch' : ' mouse'}${process.env.SIDE ? ' side' : ''}${process.env.LOCALE ? ' ' + process.env.LOCALE : ''}${STATE ? ' ' + STATE : ''} ${THEME}`
+    const step = async (name, fn) => { try { await fn() } catch (e) { say(`R9r ${name} ${tg}: the check stopped: ${String(e.message).split('\n')[0]}`) } }
+    const esc = async (n = 3) => { for (let i = 0; i < n && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+    const only = (process.env.R9R || '').split(',').filter(Boolean)
+    const doing = (k) => !only.length || only.includes(k)
+    // 2, 3: a remote part and "not published" show their whole word or only their icon; the branch keeps ~12 letters first
+    if (doing('parts')) await step('parts', async () => {
+      const out = []
+      // first right after a fresh load (the fonts and the panes settle with no DOM change), then in each view
+      await page.reload(); await until(() => page.$('.commit-row[data-hash]'), 'graph after reload', 15000).catch(() => {}); await sleep(2500)
+      for (const v of process.env.SIDE ? ['Graph'] : ['(after load)', 'Graph', 'Graph, a commit open', 'Graph, the merge open', 'Graph, after a resize', 'Repo Overview', 'Commit']) {
+        if (v === 'Graph, a commit open') { await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][7]?.click()); await sleep(1500) }
+        else if (v === 'Graph, after a resize') { await esc(); const vp = page.viewport(); await page.setViewport({ ...vp, width: vp.width + 600 }); await sleep(800); await page.setViewport(vp); await sleep(1200) }
+        else if (v === 'Graph, the merge open') { await esc(); await clickTab('Graph').catch(() => {}); await sleep(800); await clickText('.commit-row', 'Merge branch').catch(() => {}); await sleep(1500) }
+        else if (v !== '(after load)') { await esc(); await clickTab(v).catch(() => {}); await sleep(1200) }
+        const r = await page.evaluate(() => {
+          const res = []
+          const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+          for (const t of document.querySelectorAll('.ref-remote, .sync-unpub, .fit-part')) {
+            if (!vis(t) || t.classList.contains('fit-icon')) continue
+            const w = t.querySelector(':scope > .fit-t') || t
+            const box = t.parentElement?.closest('.ref, .chip, .sync, .rov-branch') || t.parentElement
+            let clip = false; for (let p = t.parentElement; p && !p.matches('.commit-row, body'); p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible' && t.getBoundingClientRect().right > p.getBoundingClientRect().right + 1) { clip = true; break }
+            const tw = document.createRange(); tw.selectNodeContents(w); const textR = tw.getBoundingClientRect().right
+            for (let p = w; p && !p.matches('.commit-row, body'); p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible' && textR > p.getBoundingClientRect().right + 1) { clip = true; break }
+            const natural = (() => { const c = document.createElement('span'); const cs = getComputedStyle(w); c.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing}`; c.textContent = w.textContent; document.body.append(c); const x = c.getBoundingClientRect().width; c.remove(); return x })()
+            const room = w.getBoundingClientRect().width - (parseFloat(getComputedStyle(w).paddingLeft) || 0) - (parseFloat(getComputedStyle(w).paddingRight) || 0)
+            if (w !== t && natural > room + 0.25) clip = true
+            const cut = clip || w.scrollWidth > w.clientWidth + 1 || (w.getBoundingClientRect().right > t.getBoundingClientRect().right + 1) || (box && getComputedStyle(box).overflowX !== 'visible' && t.getBoundingClientRect().right > box.getBoundingClientRect().right + 1)
+            if (cut) res.push(`"${w.textContent.trim()}" is cut (${Math.round(w.clientWidth)} of ${w.scrollWidth} px)`)
+          }
+          const unpub = [...document.querySelectorAll('.sync-unpub')].find(vis)
+          const name = [...document.querySelectorAll('#branchLine .branch-chip .ellipsis, header .branch-chip .ellipsis')].find(vis)
+          if (unpub && !unpub.classList.contains('fit-icon') && name && name.scrollWidth > name.clientWidth + 1) {
+            const fs = parseFloat(getComputedStyle(name).fontSize) || 12
+            const kept = Math.floor(name.clientWidth / (fs * 0.58))
+            if (kept < 12) res.push(`"not published" keeps its word while the branch keeps about ${kept} letters`)
+          }
+          return [...new Set(res)]
+        })
+        for (const x of r) out.push(`${v}: ${x}`)
+      }
+      const u = [...new Set(out)]
+      u.length ? say(`R9r-2 ${tg}: ${u.slice(0, 6).join('; ')}`) : ok(`R9r-2 ${tg}: whole words or icons; the branch name first`)
+    })
+    // 1: offline, timed out, signed out, http: MR / PR and Pipelines show the same notice parts, in the same order and place
+    if (doing('notice') && STATE && !['bulk', 'loading', 'empty', 'gitfail'].includes(STATE) && !process.env.SIDE) await step('notice', async () => {
+      const sig = async (v) => {
+        await esc(); await clickTab(v).catch(() => {}); await sleep(2500)
+        return page.evaluate(() => {
+          const out = []
+          const kids = [...document.querySelectorAll('#main .banner, #main .setup-card, #main .pipes-problem, #main .srv-problems, #main .http-notice')].filter((e) => e.getClientRects().length && !e.parentElement.closest('.banner, .setup-card, .pipes-problem, .srv-problems'))
+          for (const e of kids) {
+            const nested = !!e.querySelector('.setup-card, .banner')
+            const btns = [...e.querySelectorAll('button, a')].filter((b) => b.getClientRects().length).map((b) => `${b.tagName}.${[...b.classList].filter((c) => /^(btn|sm|primary|linkish|link)$/.test(c)).sort().join('.')}`)
+            const r = e.getBoundingClientRect()
+            out.push(`${e.className.split(' ')[0]}${nested ? '[nested]' : ''}(${btns.join(',')})@${Math.round(r.left)}`)
+          }
+          return out.join(' ')
+        })
+      }
+      const mr = await sig('MR / PR'), pp = await sig('Pipelines')
+      mr === pp && mr && !/nested/.test(mr) ? ok(`R9r-1 ${tg}: one notice in both tabs: ${mr}`) : say(`R9r-1 ${tg}: MR / PR shows "${mr}", Pipelines "${pp}"`)
+    })
+    // 5: every text field of a dialog is one field: border, corner, text size and height (the people picker's too)
+    if (doing('fields') && !process.env.SIDE) await step('fields', async () => {
+      await esc()
+      const opened = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getClientRects().length && /^(Create MR|New merge request)/.test(x.textContent.trim())); b?.click(); return !!b })
+      if (!opened) {
+        await page.evaluate(() => [...document.querySelectorAll('#side .item')].find((x) => x.textContent.trim().startsWith('main'))?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 140, clientY: 200 })))
+        await sleep(400)
+        await page.evaluate(() => { const m = [...document.querySelectorAll('.menu button')].find((b) => /Merge request|merge request|MR/.test(b.textContent)); m?.click() }); await sleep(400)
+        await page.evaluate(() => { const m = [...document.querySelectorAll('.menu button')].find((b) => /→/.test(b.textContent)); m?.click() })
+      }
+      await until(() => page.$('.mr-dialog'), 'MR dialog', 8000)
+      await sleep(1500)
+      const F = await page.evaluate(() => {
+        const d = document.querySelector('.mr-dialog')
+        const frames = [...d.querySelectorAll('input[type=text]:not(.pp-input), input:not([type]), select, textarea, .pp-box')]
+        return frames.filter((e) => e.getClientRects().length).map((e) => {
+          const cs = getComputedStyle(e), inner = e.matches('.pp-box') ? e.querySelector('input') : e
+          return { name: (e.getAttribute('aria-label') || inner?.placeholder || e.className).slice(0, 24), tag: e.tagName, b: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, r: cs.borderTopLeftRadius, fs: getComputedStyle(inner || e).fontSize, h: e.tagName === 'TEXTAREA' ? null : Math.round(e.getBoundingClientRect().height) }
+        })
+      })
+      await esc()
+      const diff = []
+      for (const k of ['b', 'r', 'fs', 'h']) { const vals = new Map(); for (const f of F) if (f[k] != null) (vals.get(f[k]) || vals.set(f[k], []).get(f[k])).push(f.name); if (vals.size > 1) diff.push(`${k}: ${[...vals].map(([v, n]) => `${v} (${n.join(', ')})`).join(' / ')}`) }
+      !F.length ? say(`R9r-5 ${tg}: no fields found in the MR dialog`) : diff.length ? say(`R9r-5 ${tg}: the MR dialog's fields differ: ${diff.join('; ')}`) : ok(`R9r-5 ${tg}: ${F.length} fields, one look`)
     })
     checkFails.push(...bad)
   }

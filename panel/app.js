@@ -315,15 +315,37 @@ document.addEventListener('focusin', (e) => requestAnimationFrame(() => uncoverF
 // Round 9q, items 9 and 10: a part of a name (a branch chip's remote, "not published") that would show fewer than about
 // four letters shows its icon only; its whole name stays in the title and for screen readers. Measured, not guessed:
 // the part's words are shown again first, then hidden where they would be cut that short.
+let fitMeasure
+function fitTextWidth(w, cs) {
+  if (!fitMeasure) { fitMeasure = document.createElement('span'); fitMeasure.setAttribute('aria-hidden', 'true'); fitMeasure.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap' }
+  if (!fitMeasure.isConnected) document.body.append(fitMeasure)
+  fitMeasure.style.font = cs.font; fitMeasure.style.letterSpacing = cs.letterSpacing
+  fitMeasure.textContent = w.textContent
+  return fitMeasure.getBoundingClientRect().width
+}
 function fitParts(root = document) {
   for (const part of root.querySelectorAll('.fit-part')) {
     const w = part.querySelector(':scope > .fit-t')
     if (!w) continue
     part.classList.remove('fit-icon')
+    if (fitPartsRo && !part.__ro && part.parentElement) { fitPartsRo.observe(part.parentElement); part.__ro = true }
     if (!part.getClientRects().length) continue
     const fs = parseFloat(getComputedStyle(w).fontSize) || 12
-    const cut = w.scrollWidth > w.clientWidth + 1
-    if (cut && w.clientWidth < fs * 3.4) part.classList.add('fit-icon')
+    // round 9r, items 2 and 3: a part shows its whole word or only its icon, never a cut word ("ori…", "not publish…")
+    // scrollWidth rounds, so a word 0.6 px too wide ("origin", 29.6 in 29) reads as whole while the eye sees "ori…":
+    // measure the text itself, unrounded
+    const cs = getComputedStyle(w), room = w.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    const cut = w.scrollWidth > w.clientWidth + 1 || fitTextWidth(w, cs) > room + 0.25
+    let icon = cut
+    // and "not published" gives way to the branch name: an icon wherever the branch would keep fewer than about 12 letters
+    if (!icon && part.classList.contains('sync-unpub')) {
+      const name = [...document.querySelectorAll('#branchLine .branch-chip .ellipsis, header .branch-chip .ellipsis')].find((e) => e.getClientRects().length)
+      if (name && name.scrollWidth > name.clientWidth + 1) {
+        const nfs = parseFloat(getComputedStyle(name).fontSize) || 12
+        if (name.clientWidth / (nfs * 0.58) < 12) icon = true
+      }
+    }
+    if (icon) part.classList.add('fit-icon')
   }
   // round 9q, item 12: a file's folder gives way first; where it would keep fewer than about four letters it is not
   // shown at all (the full path stays in the row's title), so no "…" stands alone beside the name
@@ -352,6 +374,10 @@ let fitPartsTick = 0
 const fitPartsSoon = () => fitPartsTick || (fitPartsTick = requestAnimationFrame(() => ((fitPartsTick = 0), fitParts())))
 new MutationObserver(fitPartsSoon).observe(document.documentElement, { childList: true, subtree: true })
 addEventListener('resize', fitPartsSoon)
+// round 9r, item 3: a chip can change width with no DOM change and no window resize (fonts arriving, a pane opening):
+// each part's box is watched, and the fonts once they are ready
+const fitPartsRo = typeof ResizeObserver === 'function' ? new ResizeObserver(fitPartsSoon) : null
+document.fonts?.ready?.then(fitPartsSoon)
 const fullTabStarts = []
 /** Boot work of the full tab and the sidebar (timers, listeners, requests): started once the page is known not to be a detached tab. */
 const fullTab = (fn) => fullTabStarts.push(fn)
@@ -1399,6 +1425,18 @@ function providerOf(host) {
 // then how to sign in again (once, when a login was refused) and one Try again
 // the server an error is about: the first word that looks like a host name (with a dot, maybe a port)
 const hostOfError = (msg) => (String(msg).match(/\b((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d+)?)\b/i) || [])[1] || ''
+// Round 9r, item 1: one notice for a list that could not be read, the same in MR / PR and Pipelines: a bar with the
+// alert edge, what is wrong on the left, a quiet Try again on the right (and the login help where it applies)
+function noticeBar(text, retry, raw = text) {
+  return h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, text), retry && h('button', { class: 'btn sm', onClick: retry }, t('Try again')), loginHelp(raw)))
+}
+/** The notices for these errors: a refused login is the sign-in box itself (no box around it), the rest notice bars. */
+function problemNotices(errors, retry, ownHost) {
+  const box = serverProblems(errors, ownHost, retry)
+  const cards = [...box.children].filter((c) => !c.matches('.srv-list, button'))
+  const lines = [...box.querySelectorAll('.srv-what')].map((e) => e.textContent)
+  return [...lines.map((x) => noticeBar(x, retry)), ...cards]
+}
 function serverProblems(errors, ownHost, retry) {
   const own = String(ownHost || '').toLowerCase()
   // round 9o, item 11: a refused login (HTTP 401) is said as the MR tab says it
@@ -11046,7 +11084,7 @@ async function viewReviews() {
   // round 9, item 1: every host failed: one message and one Try again (the card below); only some: one banner per host that failed
   const signedHosts = (data.providers || []).filter((p) => p.signedIn).map((p) => p.host)
   const allFailed = (data.errors || []).length > 0 && signedHosts.length > 0 && signedHosts.every((host) => data.errors.some((e) => e.includes(host)))
-  if (!allFailed) for (const e of data.errors || []) root.append(h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, runtimeWords(wt(e))), h('button', { class: 'btn sm', onClick: retryReviews }, t('Try again')), loginHelp(e))))
+  if (!allFailed) for (const e of data.errors || []) root.append(noticeBar(runtimeWords(wt(e)), retryReviews, e))
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
@@ -12717,7 +12755,8 @@ async function viewPipelinesTab() {
       const again = () => (pipesCache.delete(repo), renderView({ force: true }))
       // round 9, item 1: one message and one Try again
       // round 9q, item 7: the MR tab's order: what is wrong (or the sign-in box) first, then what could not be loaded
-      root.append(h('div', { class: 'pipes-problem', role: 'alert' }, c.http ? httpNotice(c.http, again) : serverProblems([c.error], null, again)))
+      if (c.http) root.append(h('div', { class: 'pipes-problem', role: 'alert' }, httpNotice(c.http, again)))
+      else root.append(...problemNotices([c.error], again)) // round 9r, item 1: the MR tab's notice bar, or its sign-in box as it stands there
       root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
       return root
     }

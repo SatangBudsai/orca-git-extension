@@ -3813,3 +3813,10 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 @media (pointer: fine) { .rv-search-wrap { height: 30px !important; min-height: 0 !important; } }
 @media (pointer: coarse) { .rv-search-wrap { min-height: 40px; } }
 :is(.item, .cmp-file-main, .cmp-file) > :is(.file-dir, .cmp-dir).fit-keep { min-width: 7ch !important; flex: 0 1 auto !important; max-width: 40% !important; }
+/* round 9r, item 5: the people picker is the dialogs' one text field: the same edge, corner, height and text size */
+.pp-box, .mr-people .pp-box { box-sizing: border-box; min-height: 30px; padding: 0 8px; border: 1px solid var(--field-edge) !important; border-radius: var(--radius-sm) !important; }
+.pp-box .pp-input { font: inherit; font-size: var(--text-md); min-height: 0; height: 26px; padding: 0; border: 0 !important; background: transparent; box-shadow: none !important; }
+@media (max-width: 820px), (pointer: coarse) { .pp-box, .mr-people .pp-box { min-height: 40px; } .pp-box .pp-input { height: 36px; } }
+@media (pointer: fine) { .pp-box, .mr-people .pp-box { min-height: 30px; } .pp-box .pp-input { height: 26px; } }
+.pp-box .pp-input { min-height: 0 !important; height: 24px !important; line-height: 24px; }
+.pp-box { font-size: var(--text-md); }

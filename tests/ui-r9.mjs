@@ -56,7 +56,7 @@ export function r9Sizes() {
   const kinds = {
     btn: '.btn:not(.sm):not(.icon-btn):not(.link)',
     'btn.sm': '.btn.sm:not(.icon-btn)',
-    input: 'input[type=text]:not(.pal-input), input[type=search], input:not([type]), select',
+    input: 'input[type=text]:not(.pal-input):not(.pp-input), input[type=search], input:not([type]), select, .pp-box', // round 9r, item 5: the people picker by its frame
     badge: '.count, .rv-group-n, .rov-group-n, .side-n:not(.side-chip .side-n), .rv-n, .tab .count', // round 9j: a conflict chip's .side-n is a branch name, not a count
     merge: '.review-row .rv-merge', // Merge now in the list: the same in every row (size and fill)
     label: '.field > label, .field-label, label.field-l',

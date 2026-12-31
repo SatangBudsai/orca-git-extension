@@ -658,7 +658,7 @@
   "Changes requested": "変更を要求済み",
   "Needs a Jira issue": "Jira 課題が必要",
   "Still checking": "確認中",
-  "Merge blocked": "マージがブロックされています",
+  "Merge blocked": "マージ不可",
   "Author": "作成者",
   "Date": "日付",
   "In sync with {remotes}": "{remotes} と同期済み",

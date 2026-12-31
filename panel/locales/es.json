@@ -1425,7 +1425,7 @@
   "{n} new comment": "{n} comentario nuevo",
   "merged {ago}": "fusionada {ago}",
   "Approve {ref}": "Aprobar {ref}",
-  "Merge blocked|short": "Bloqueada",
+  "Merge blocked|short": "Fusión bloqueada",
   "GitLab merges {ref} as soon as its pipeline passes": "GitLab fusiona {ref} en cuanto pase su pipeline",
   "Merges in the background as soon as the pipeline passes (and whatever else it waits for)": "Se fusiona en segundo plano en cuanto pase el pipeline (y lo demás que espere)",
   "Merge {ref} now (if it can be merged)": "Fusionar {ref} ahora (si se puede)",

@@ -658,7 +658,7 @@
   "Changes requested": "변경 요청됨",
   "Needs a Jira issue": "Jira 이슈 필요",
   "Still checking": "확인 중",
-  "Merge blocked": "병합 막힘",
+  "Merge blocked": "병합 불가",
   "Author": "작성자",
   "Date": "날짜",
   "In sync with {remotes}": "{remotes}과(와) 동기화됨",
