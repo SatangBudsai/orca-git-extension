@@ -9,7 +9,8 @@
 # quietly (no continue-on-error), and none shows green without having run.
 #
 # One job per browser suite, so no two browser suites ever share a machine; the quick logic
-# suites together in one job; the build check and the translation check in one job.
+# suites together in one job (on Windows, the slowest machine, in three parts of about two and a half
+# minutes each, every suite in exactly one of them: see QUICK_PARTS); the build check and the translation check in one job.
 # Every suite reports through its exit code; there are no automatic retries, so a flaky
 # failure stays visible.
 #
@@ -103,7 +104,8 @@ jobs:
             for m in windows $(for p in $OTHER_OS; do [ "${p%%:*}" = "$name" ] && echo "${p##*:}"; done); do
               [[ "$machines" == *" $m "* ]] || continue
               case "$m" in windows) os=windows-latest ;; linux) os=ubuntu-latest ;; macos) os=macos-latest ;; esac
-              for i in $(seq 1 "$count"); do items="$items{\"suite\":\"$name\",\"os\":\"$os\",\"copy\":$i},"; done
+              parts=0; [ "$name:$m" = quick:windows ] && parts="1 2 3"
+              for i in $(seq 1 "$count"); do for part in $parts; do items="$items{\"suite\":\"$name\",\"os\":\"$os\",\"copy\":$i,\"part\":$part},"; done; done
             done
           done
           if [ -z "$items" ]; then echo "::error::nothing to run: no chosen suite runs on the chosen machines"; exit 1; fi
@@ -239,7 +241,7 @@ jobs:
 
   suite:
     needs: plan
-    name: ${{ matrix.suite }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
+    name: ${{ matrix.suite }}${{ matrix.part != 0 && format(' {0}/3', matrix.part) || '' }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -274,6 +276,7 @@ jobs:
         working-directory: tests
         env:
           SUITE: ${{ matrix.suite }}
+          PART: ${{ matrix.part }}
           # The runner's default TEMP is the 8.3 short form (C:\Users\RUNNER~1\...), while git reports
           # long paths, so path comparisons in the tests would fail for a reason that is not the code.
           TEMP: ${{ runner.temp }}
@@ -283,8 +286,21 @@ jobs:
           set +e -uo pipefail
           mkdir -p ../.orca/ci/logs ../.orca/ci/shots
           failed=""
+          # QUICK_PARTS: on Windows the quick suites run as three jobs (PART 1, 2, 3) of about 140 s each (times of
+          # late December 2026): parts 1 and 2 are named here, part 3 is every other one. PART 0 (elsewhere): all.
+          QUICK_PART_1=" worker-ops background-load "
+          QUICK_PART_2=" remote-ops ssh-shells ssh-real windows-paths posix-colon program-paths small-path proc-stop "
+          inpart() {
+            case "$PART" in
+              0) ;;
+              1) [[ "$QUICK_PART_1" == *" $1 "* ]] ;;
+              2) [[ "$QUICK_PART_2" == *" $1 "* ]] ;;
+              3) [[ "$QUICK_PART_1$QUICK_PART_2" != *" $1 "* ]] ;;
+            esac
+          }
           run() { # run <log name> <command...>: prints and logs, remembers a failure, goes on
             local name="$1"; shift
+            inpart "$name" || return 0
             echo "::group::$name"
             echo "> $*"
             local start=$SECONDS
