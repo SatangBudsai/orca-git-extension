@@ -289,7 +289,7 @@ jobs:
           # QUICK_PARTS: on Windows the quick suites run as three jobs (PART 1, 2, 3) of about 140 s each (times of
           # late December 2026): parts 1 and 2 are named here, part 3 is every other one. PART 0 (elsewhere): all.
           QUICK_PART_1=" worker-ops background-load "
-          QUICK_PART_2=" remote-ops ssh-shells ssh-real windows-paths posix-colon program-paths small-path proc-stop "
+          QUICK_PART_2=" remote-ops ssh-shells launch-shells ssh-real windows-paths posix-colon program-paths small-path proc-stop "
           inpart() {
             case "$PART" in
               0) ;;
@@ -321,6 +321,7 @@ jobs:
               run worker-ops node worker-ops.mjs
               run remote-ops node remote-ops.mjs
               run ssh-shells node ssh-shells.mjs
+              run launch-shells node launch-shells.mjs
               run ssh-real node ssh-real.mjs
               run windows-paths node windows-paths.mjs
               run posix-colon node posix-colon.mjs
