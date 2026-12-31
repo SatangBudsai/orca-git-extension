@@ -39,9 +39,23 @@ export function parseLocator(s) {
   } catch {
     throw new HostError(`Not a valid remote repository: ${s}`)
   }
-  return { host, path: m[2].replace(/\/+$/, '') || '/' }
+  // a server known not to be Windows keeps its path as it is: there /a:/b is a folder "a:" under /
+  return { host, path: posixHost(host) ? m[2].replace(/\/+$/, '') || '/' : serverPathOf(m[2]) }
 }
-export const locator = (host, p) => `${PREFIX}${encodeURIComponent(host)}${p.startsWith('/') ? '' : '/'}${p}`
+// A Windows server's path is "D:/…": in a locator it follows the host's "/" ("ssh://h/D:/…"), and that "/" is not
+// part of it. Only a drive letter is taken this way; any other path stays as it is, byte for byte.
+const DRIVE = /^[A-Za-z]:(?:[\\/]|$)/
+const serverPathOf = (p) => {
+  const q = /^\/[A-Za-z]:(?:\/|$)/.test(p) ? p.slice(1) : p
+  const t = q.replace(/\/+$/, '')
+  return /^[A-Za-z]:$/.test(t) ? t + '/' : t || '/'
+}
+/** A Windows path ("D:\\x", "D:/x") with forward slashes; any other path as it is. */
+export const driveSlashes = (p) => (typeof p === 'string' && DRIVE.test(p) ? p.replace(/\\/g, '/') : p)
+export const locator = (host, p) => {
+  const q = driveSlashes(p)
+  return `${PREFIX}${encodeURIComponent(host)}${q.startsWith('/') ? '' : '/'}${q}`
+}
 
 /** The host the current request runs on (null: this machine). */
 export const currentHost = () => CTX.getStore()?.host ?? null
@@ -49,13 +63,13 @@ export const currentHost = () => CTX.getStore()?.host ?? null
 export const onHost = (host, fn) => CTX.run({ host: host || null }, fn)
 /** Run `fn(path)` where the locator (or local path) `repo` lives. */
 export function inRepo(repo, fn) {
-  const { host, path: p } = parseLocator(repo)
-  return onHost(host, () => fn(p))
+  const { host } = parseLocator(repo)
+  return onHost(host, () => fn(parseLocator(repo).path))
 }
 /** An absolute path on the current host, as the panel names it. */
 export function toLocator(p) {
   const h = currentHost()
-  return h && typeof p === 'string' && p.startsWith('/') ? locator(h, p) : p
+  return h && typeof p === 'string' && (p.startsWith('/') || (DRIVE.test(p) && !posixHost(h))) ? locator(h, p) : p
 }
 /** A cache key that cannot mix up the same path on two machines. */
 export const hostKey = (k) => {
@@ -63,7 +77,44 @@ export const hostKey = (k) => {
   return h ? `${PREFIX}${h}|${k}` : k
 }
 /** Path functions for the current host: remote hosts are POSIX whatever this machine is. */
-export const hpath = () => (currentHost() ? path.posix : path)
+export const hpath = () => (currentHost() ? hostPath : path)
+// Linux and macOS: path.posix exactly as before ("a:/b" is a relative name there); Windows, or not asked yet:
+// serverPath. Chosen at each call, not when hpath() was called: a request takes hpath() before its first command
+// tells what the server is (workPath resolves the file after git answered)
+const pick = () => (posixHost(currentHost()) ? path.posix : serverPath)
+const hostPath = Object.fromEntries(Object.entries(path.posix).map(([k, v]) => [k, typeof v === 'function' ? (...a) => pick()[k](...a) : v]))
+hostPath.posix = path.posix
+const hostKinds = new Map() // host (as onHost names it) -> serverKind, once a command went there
+/** The host is known not to be Windows. */
+const posixHost = (h) => hostKinds.get(h)?.windows === false
+
+/**
+ * POSIX path functions that also take a Windows server's "D:/…" as absolute. A path without a drive letter goes to
+ * path.posix as it is, so Linux and macOS paths come out exactly as before.
+ */
+const driveOf = (p) => (typeof p === 'string' && DRIVE.test(p) ? p.slice(0, 2) : null)
+const afterDrive = (p) => p.slice(2).replace(/\\/g, '/') || '/'
+export const serverPath = {
+  ...path.posix,
+  posix: path.posix,
+  isAbsolute: (p) => !!driveOf(p) || path.posix.isAbsolute(p),
+  normalize: (p) => (driveOf(p) ? driveOf(p) + path.posix.normalize(afterDrive(p)) : path.posix.normalize(p)),
+  resolve(...ps) {
+    let k = ps.length - 1
+    while (k > 0 && !(driveOf(ps[k]) || String(ps[k]).startsWith('/'))) k--
+    const d = driveOf(ps[k])
+    if (!d) return path.posix.resolve(...ps)
+    return d + path.posix.resolve('/', afterDrive(ps[k]), ...ps.slice(k + 1).map((x) => String(x).replace(/\\/g, '/')))
+  },
+  relative(a, b) {
+    const [da, db] = [driveOf(a), driveOf(b)]
+    if (!da && !db) return path.posix.relative(a, b)
+    if (!da || !db || da.toLowerCase() !== db.toLowerCase()) return serverPath.resolve(b)
+    return path.posix.relative(path.posix.resolve('/', afterDrive(a)), path.posix.resolve('/', afterDrive(b)))
+  },
+  dirname: (p) => (driveOf(p) ? driveOf(p) + path.posix.dirname(afterDrive(p)) : path.posix.dirname(p)),
+  join: (...ps) => (driveOf(ps[0]) ? driveOf(ps[0]) + path.posix.join(afterDrive(ps[0]), ...ps.slice(1)) : path.posix.join(...ps))
+}
 
 // ---------- processes ----------
 
@@ -602,15 +653,107 @@ function dropped(dest, why, write) {
   )
 }
 
+// ---------- what kind of server ----------
+// The commands are POSIX sh. A Windows server's OpenSSH starts them with cmd or PowerShell instead (its DefaultShell),
+// and only Git Bash as DefaultShell runs them as they are. So the first contact, which was `exit 0`, asks one harmless
+// line that each shell answers in its own way:
+//   cmd                  gc-Windows_NT-$PSVersionTable-$OS-$IsWindows-gc   (%OS% expanded, $ is nothing to cmd)
+//   PowerShell 5.1       gc-%OS%-System.Collections.Hashtable---gc        (7 on Windows: …--True-gc)
+//   PowerShell 7, Linux  gc-%OS%-System.Collections.Hashtable--False-gc   (a POSIX server, as before)
+//   sh on Windows        gc-%OS%--Windows_NT--gc                 (Git Bash, MSYS2, Cygwin: OS comes from Windows)
+//   sh on Linux, macOS   gc-%OS%----gc
+// No extra round trip: it is the line that opened the connection before. A shell that answers none of these (fish
+// drops the word, csh refuses an unset variable) is taken for a POSIX server as before; csh, which fails the line, is
+// asked `exit 0` once more, as before (one round trip more, on that server only).
+export const PROBE = 'echo gc-%OS%-$PSVersionTable-$OS-$IsWindows-gc'
+/** { windows, launch } from the probe's answer, null for none: launch = the commands need launchLine (cmd, PowerShell). */
+export function serverKind(out) {
+  const m = String(out || '').match(/gc-(.*?)-(.*?)-(.*?)-(.*?)-gc/)
+  if (!m) return null
+  if (m[1] === 'Windows_NT') return { windows: true, launch: true, shell: 'cmd' }
+  // PowerShell 7 on Linux or macOS says $IsWindows is False: a POSIX server, its commands sent as before
+  if (m[1] === '%OS%' && /Hashtable/.test(m[2])) return m[4] === 'False' ? { windows: false, launch: false, shell: 'pwsh' } : { windows: true, launch: true, shell: 'powershell' }
+  return { windows: m[3] === 'Windows_NT', launch: false, shell: 'sh' }
+}
+const POSIX = { windows: false, launch: false, shell: 'sh' }
+const kinds = new Map() // dest -> serverKind, from the last time a connection was opened
+/** What is known of a server (for tests and messages): its kind once a command went there. */
+export const serverKindOf = (dest) => kinds.get(dest) || null
+/** For tests: what is known of a server, as the worker names it. */
+export const hostKindOf = (host) => hostKinds.get(host) || null
+
+// On cmd and PowerShell the command line itself is a fixed one, the same for every command, that each of cmd,
+// PowerShell 5.1, PowerShell 7 and Git Bash runs as it is: `powershell … -EncodedCommand <base64>` (base64 has no
+// character any of them reads). The POSIX command comes first on stdin (8 hex digits for its length in bytes, then
+// it in UTF-8), the command's own input right after; so no host name, path, branch or file name is ever in a command
+// line there, and there is no limit of cmd's 8191 characters. PowerShell finds Git for Windows' sh.exe (on PATH or
+// not), gives it its own stdin (sh reads the command from there first), stdout, stdout and stderr (so the bytes never go
+// through PowerShell's text pipeline), and exits with sh's exit code. No Git for Windows: exit 96 and a mark on stderr.
+const NO_GIT_WINDOWS = 96
+const LAUNCHER = [
+  "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'",
+  'try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}',
+  '$e=[Console]::OpenStandardError()',
+  '$s=$null',
+  // git.exe on PATH: <git>\cmd, <git>\bin or <git>\mingw64\bin
+  "$g=(Get-Command git.exe -ErrorAction SilentlyContinue|Select-Object -First 1).Source",
+  "if($g){$d=Split-Path $g;foreach($r in @((Split-Path $d),(Split-Path (Split-Path $d)))){$t=Join-Path $r 'bin\\sh.exe';if(Test-Path -LiteralPath $t){$s=$t;break}}}",
+  // the usual places, for everyone, for one user, with scoop; then what the installer wrote down
+  "if(!$s){foreach($r in @(\"$env:ProgramFiles\\Git\",\"$env:ProgramW6432\\Git\",\"${env:ProgramFiles(x86)}\\Git\",\"$env:LOCALAPPDATA\\Programs\\Git\",\"$env:USERPROFILE\\scoop\\apps\\git\\current\")){$t=\"$r\\bin\\sh.exe\";if(Test-Path -LiteralPath $t){$s=$t;break}}}",
+  "if(!$s){foreach($k in @('HKLM:\\SOFTWARE\\GitForWindows','HKCU:\\SOFTWARE\\GitForWindows')){$p=(Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).InstallPath;if($p -and (Test-Path -LiteralPath \"$p\\bin\\sh.exe\")){$s=\"$p\\bin\\sh.exe\";break}}}",
+  "if(!$s){$s=(Get-Command sh.exe -ErrorAction SilentlyContinue|Select-Object -First 1).Source}",
+  "if(!$s){$m=[Text.Encoding]::ASCII.GetBytes(\"gc-no-git-for-windows`ngc-exit:96\");$e.Write($m,0,$m.Length);exit 96}",
+  '$p=New-Object Diagnostics.ProcessStartInfo $s',
+  // a fixed argument: sh reads the command from stdin by its length (head -c reads no byte past it, so the command's
+  // input stays for it), with no limit an environment variable or a command line would set. /usr/bin first, so
+  // head, find and sort are Git\'s, not Windows\' own
+  "$p.Arguments='-c \"PATH=/mingw64/bin:/usr/bin:$PATH; gc_n=$(head -c 8); gc_c=$(head -c $((16#$gc_n))); eval \\\"$gc_c\\\"\"'",
+  // sh.exe gets this process's stdin, stdout and stderr themselves (no redirection: a console program started without
+  // a new window inherits them). PowerShell reads nothing more after the command: on sshd's pipes a read that waits
+  // would hold up its own writes, and sh (MSYS) reads and writes them as it did when it was the login shell.
+  '$p.UseShellExecute=$false',
+  "$p.EnvironmentVariables['GC_WINDOWS']='1'",
+  '$x=[Diagnostics.Process]::Start($p);$x.WaitForExit()',
+  // the exit code also last on stderr: PowerShell as the login shell turns any failing program's into 1
+  "$m=[Text.Encoding]::ASCII.GetBytes(\"gc-exit:$($x.ExitCode)\");$e.Write($m,0,$m.Length);$e.Flush();exit $x.ExitCode"
+].join('\n')
+export const LAUNCH_LINE = `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(LAUNCHER, 'utf16le').toString('base64')}`
+/** What goes on stdin before a command's own input, for LAUNCH_LINE. */
+export function launchInput(cmd, input) {
+  const c = Buffer.from(cmd, 'utf8')
+  const head = Buffer.from(c.length.toString(16).padStart(8, '0'), 'ascii')
+  return Buffer.concat([head, c, input == null ? Buffer.alloc(0) : Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8')])
+}
+const noGitWindows = (dest) =>
+  new HostError(`${dest} is a Windows server without Git for Windows, which Git Control needs there (its sh.exe runs the commands). Install Git for Windows on ${dest} (https://gitforwindows.org), then try again.`)
+/** The answer of a command sent through LAUNCH_LINE, in words a person can read. */
+export function launched(dest, r) {
+  let err = String(r.err || '')
+  // the exit code PowerShell wrote last: the one ssh gives can be PowerShell's own. Without it the command did not end
+  // by itself there (stopped, or the line dropped), and ssh's code stands
+  const end = err.match(/gc-exit:(-?\d+)\s*$/)
+  const code = end ? +end[1] : r.code
+  if (end) err = err.slice(0, end.index)
+  if (/gc-no-git-for-windows/.test(err) && code === NO_GIT_WINDOWS) throw noGitWindows(dest)
+  err = err.replace(/#< CLIXML[\s\S]*?(<\/Objs>|$)\s*/g, '')
+  // what cmd or Windows says before PowerShell runs comes in the server's code page, not UTF-8: not shown garbled
+  if (!end && err.includes('\uFFFD')) err = `${dest} is a Windows server, and Git Control could not start PowerShell there to run Git for Windows' sh.exe (exit ${r.code}). PowerShell 5.1 comes with Windows: check that it is on PATH for this account.`
+  return { ...r, code: r.code === 255 && !end ? 255 : code, err: err.trim() }
+}
+
 // The first command to a host opens the shared connection; the rest wait for it instead of racing
-// to open one each.
+// to open one each. It also says what kind of server it is (see PROBE).
 const connecting = new Map()
 function connect(dest) {
   let p = connecting.get(dest)
   if (!p) {
-    p = ssh([...sshBaseArgs(), dest, 'exit 0'], { timeout: 30_000, what: 'ssh' }).then((r) => {
+    p = ssh([...sshBaseArgs(), dest, PROBE], { timeout: 30_000, what: 'ssh' }).then(async (r) => {
       if (r.spawnError) throw new HostError(r.spawnError.code === 'ENOENT' ? 'ssh was not found on PATH: Git Control needs OpenSSH to work on remote hosts' : r.spawnError.message)
+      let kind = serverKind(r.out.toString('utf8'))
+      if (!kind && r.code !== 0 && r.code !== 255 && !r.killedFor) r = await ssh([...sshBaseArgs(), dest, 'exit 0'], { timeout: 30_000, what: 'ssh' })
       if (r.code !== 0) throw unreachable(dest, r.killedFor || r.err)
+      kinds.set(dest, (kind ||= POSIX))
+      return kind
     })
     connecting.set(dest, p)
     // a host that cannot be reached fails fast for a little while instead of making every request wait
@@ -628,6 +771,7 @@ function connect(dest) {
 // that takes no -l -i, a profile that hangs) is kept 5 minutes, so it is not asked before every command.
 const loginPaths = new Map() // dest -> { at, p, ms }
 function loginPath(dest) {
+  if (kinds.get(dest)?.launch) return '' // cmd or PowerShell: no $SHELL to ask; sh.exe gets Git's own folders first (LAUNCHER)
   const hit = loginPaths.get(dest)
   if (hit && Date.now() - hit.at < hit.ms) return hit.p
   const ask = `"$SHELL" -l -i -c ${shq('printf "\\n<gc-path>%s</gc-path>\\n" "$PATH"')} </dev/null 2>/dev/null`
@@ -691,8 +835,9 @@ function dropShells(dest) {
 const holdShell = (s, on) => [s.child, s.child.stdin, s.child.stdout, s.child.stderr].forEach((h) => (on ? h.ref?.() : h.unref?.()))
 
 function openShell(dest) {
+  const launch = kinds.get(dest)?.launch // cmd or PowerShell: sh.exe through LAUNCH_LINE, told to read its stdin
   // a group of its own (Linux, macOS): stopped with the worker on SIGTERM, SIGINT and SIGHUP too (spawnProgram)
-  const child = spawnProgram(SSH_BIN, [...sshBaseArgs(), dest, 'sh'], { windowsHide: true, env: baseEnv(), group: true })
+  const child = spawnProgram(SSH_BIN, [...sshBaseArgs(), dest, launch ? LAUNCH_LINE : 'sh'], { windowsHide: true, env: baseEnv(), group: true })
   const s = { dest, child, id: randomBytes(16).toString('hex'), count: 0, run: null, answered: false }
   endShellsWithWorker()
   allShells.add(s)
@@ -706,6 +851,7 @@ function openShell(dest) {
     closeShell(s)
     s.run?.gone(null, code)
   })
+  if (launch) child.stdin.write(launchInput('exec sh'))
   child.stdin.write('exec 5>&1 6>&2\n') // the shell's own output, for the commands' (see inShell)
   return s
 }
@@ -849,7 +995,8 @@ export async function remote(host, cmd, opts = {}) {
   const dest = sshDestination(await unless(resolveDestination(host), signal))
   for (let tries = again ? 2 : 1; ; ) {
     const line = connect(dest)
-    await unless(line, signal)
+    const kind = await unless(line, signal)
+    hostKinds.set(host, kind)
     const lp = await unless(loginPath(dest), signal)
     const release = await slot(dest, signal)
     try {
@@ -857,7 +1004,7 @@ export async function remote(host, cmd, opts = {}) {
       const there = lp ? `env PATH=${shq(lp)} sh -c ${shq(cmd)}` : cmd
       const shell = again && rest.input == null && keepsShells() && !(noShells.get(dest) > Date.now())
       let r = shell ? await inShell(dest, there, { ...rest, signal }) : null
-      if (!r || r.fallback) r = await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
+      if (!r || r.fallback) r = kind.launch ? launched(dest, await ssh([...sshBaseArgs(), dest, LAUNCH_LINE], { ...rest, input: launchInput(there, rest.input), signal })) : await ssh([...sshBaseArgs(), dest, there], { ...rest, signal })
       if (r.code === 255 && !r.killedFor && !r.capped) {
         // the connection this command used dropped: opened again next time. Only that one: another command may
         // have opened a new one already, and a host that refused keeps its pause
@@ -1016,6 +1163,8 @@ export const fsx = {
       'r=$(readlink -f -- "$p" 2>/dev/null || realpath -- "$p" 2>/dev/null) || r=',
       '[ -n "$r" ] || { [ -d "$p" ] && r=$(cd -P -- "$p" && pwd -P); }',
       '[ -n "$r" ] || r=$p',
+      // a Windows server's "D:/…" comes back as Git's sh writes it ("/d/…"): in the form it was asked in
+      'case $1 in [A-Za-z]:/*) r=$(cygpath -m -- "$r" 2>/dev/null || printf %s "$r") ;; esac',
       'printf "%s%s" "${r%/}" "$rest"'
     ].join('\n')
     const out = (await remoteOk(sh(script, p), { again: true })).toString('utf8')
@@ -1151,7 +1300,9 @@ export async function findRepos(roots, depth = 4) {
   const script = [
     'd=$1; shift',
     'for root in "$@"; do',
-    '  case $root in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac',
+    // through LAUNCH_LINE on Windows, the home folder as Git for Windows writes paths ("C:/Users/…"), not sh ("/c/…")
+    'h=$HOME; [ -n "$GC_WINDOWS" ] && h=$(cygpath -m -- "$HOME" 2>/dev/null || printf %s "$HOME")',
+    '  case $root in "~") root=$h ;; "~/"*) root=$h/${root#"~/"} ;; esac',
     '  [ -d "$root" ] || continue',
     '  find -H "$root" -maxdepth "$d" \\( ! -path "$root" \\( ' + prune + " -o \\( -name '.*' ! -name .git \\) \\) \\) -prune -o -name .git -print -prune 2>/dev/null",
     'done | head -n 2000',
