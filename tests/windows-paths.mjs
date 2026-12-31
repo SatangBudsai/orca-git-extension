@@ -7,6 +7,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 
+// an ssh that answers as a Linux server: the probe's POSIX answer, and nothing else
+const STUB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gitx-linuxssh-')), 'ssh.mjs')
+fs.writeFileSync(STUB, "const c = process.argv.slice(2).pop(); if (c.startsWith('echo gc-')) process.stdout.write('gc-%OS%----gc\\n'); process.exit(0)\n")
+process.env.GIT_CONTROL_SSH = STUB
+process.env.GIT_CONTROL_SSH_NO_MUX = '1'
 const H = await import(new URL('../worker/hosts.mjs', import.meta.url).href)
 const { parseLocator, locator, toLocator, onHost, hpath, serverKind, PROBE, LAUNCH_LINE, launchInput, launched, shq } = H
 
@@ -49,14 +54,30 @@ onHost('win', () => {
   ok(P.sep === '/' && P.posix === path.posix, 'separator and posix as before')
 })
 
+// ---------- a server known to be Linux: exactly as before ----------
+await H.remote('linux-box', 'true')
+eq(H.hostKindOf?.('linux-box')?.windows, false, 'the stand-in Linux server is known as POSIX after its first command')
+onHost('linux-box', () => {
+  const P = hpath()
+  ok(P === path.posix, 'its path functions are path.posix itself')
+  eq(P.resolve('/repo', 'a:/b'), '/repo/a:/b', 'a folder "a:" is a relative name there')
+  eq(P.resolve('/repo', 'a:\\x'), '/repo/a:\\x', 'and so is a name "a:\\x"')
+  eq(P.relative('/repo', P.resolve('/repo', 'a:/b')), 'a:/b', 'inside the repository')
+  eq(toLocator('a:/b'), 'a:/b', 'toLocator takes only / there')
+})
+eq(parseLocator('ssh://linux-box/a:/b').path, '/a:/b', 'a locator keeps /a:/b, a folder "a:" under /')
+fs.rmSync(path.dirname(STUB), { recursive: true, force: true })
+
 // ---------- what kind of server ----------
-eq(serverKind('gc-Windows_NT-$PSVersionTable-$OS-gc\r\n'), { windows: true, launch: true, shell: 'cmd' }, 'cmd answers with %OS% expanded')
-eq(serverKind('gc-%OS%-System.Collections.Hashtable--gc\r\n'), { windows: true, launch: true, shell: 'powershell' }, 'PowerShell answers with its hashtable')
-eq(serverKind('gc-%OS%--Windows_NT-gc\n'), { windows: true, launch: false, shell: 'sh' }, 'Git Bash as DefaultShell: sh on Windows, commands run as they are')
-eq(serverKind('Welcome!\ngc-%OS%---gc\n'), { windows: false, launch: false, shell: 'sh' }, 'Linux and macOS: POSIX, a greeting before it does not matter')
+eq(serverKind('gc-Windows_NT-$PSVersionTable-$OS-$IsWindows-gc\r\n'), { windows: true, launch: true, shell: 'cmd' }, 'cmd answers with %OS% expanded')
+eq(serverKind('gc-%OS%-System.Collections.Hashtable---gc\r\n'), { windows: true, launch: true, shell: 'powershell' }, 'PowerShell 5.1 answers with its hashtable')
+eq(serverKind('gc-%OS%-System.Collections.Hashtable--True-gc\r\n'), { windows: true, launch: true, shell: 'powershell' }, 'PowerShell 7 on Windows too')
+eq(serverKind('gc-%OS%-System.Collections.Hashtable--False-gc\n'), { windows: false, launch: false, shell: 'pwsh' }, 'PowerShell 7 as the login shell of a Linux server: POSIX, its commands sent as before')
+eq(serverKind('gc-%OS%--Windows_NT--gc\n'), { windows: true, launch: false, shell: 'sh' }, 'Git Bash as DefaultShell: sh on Windows, commands run as they are')
+eq(serverKind('Welcome!\ngc-%OS%----gc\n'), { windows: false, launch: false, shell: 'sh' }, 'Linux and macOS: POSIX, a greeting before it does not matter')
 eq(serverKind(''), null, 'fish (the word is dropped) or csh (refused): no answer, taken for POSIX by connect')
 // a server's own output cannot make the worker take it for another kind than its shell says: only the first mark counts
-eq(serverKind('gc-%OS%---gc gc-Windows_NT-x-y-gc'), { windows: false, launch: false, shell: 'sh' }, 'the first answer counts')
+eq(serverKind('gc-%OS%----gc gc-Windows_NT-x-y-z-gc'), { windows: false, launch: false, shell: 'sh' }, 'the first answer counts')
 ok(/^[ -~]+$/.test(PROBE) && !/[;&|<>`'"\\()]/.test(PROBE), 'the probe is one plain echo: nothing in it that cmd, PowerShell or sh runs as a second command')
 
 // ---------- the command line on cmd and PowerShell ----------
@@ -115,6 +136,9 @@ if (process.platform === 'win32') {
       ok(!fs.readdirSync(W).some((f) => f === 'pwned') && !fs.existsSync('pwned'), `${name}: nothing in a name ran as a command`)
       fs.rmSync(W, { recursive: true, force: true })
       fs.mkdirSync(W)
+      const long = 'x'.repeat(50_000) + 'ใหม่中文'.repeat(4000) + '$%&' // about 100 KB as UTF-8
+      const big = await run(bin, args(LAUNCH_LINE), launchInput(`printf %s ${shq(long)} | wc -c; cat | wc -c`, Buffer.alloc(3000, 7)))
+      ok(big.out.toString().split(/\s+/).filter(Boolean).join(' ') === `${Buffer.byteLength(long)} 3000` && Buffer.byteLength(long) > 100_000, `${name}: a command of ${Buffer.byteLength(long)} bytes arrives whole, its input after it`, big.out.toString() + big.err)
       const t = await run(bin, args(LAUNCH_LINE), launchInput('command -v find sort head git; printf %s "$GC_WINDOWS"'))
       ok(/\/usr\/bin\/find\n\/usr\/bin\/sort\n\/usr\/bin\/head\n.*git\n1/.test(t.out.toString()), `${name}: Git's find, sort and head, not Windows' own; git found`, t.out.toString())
     }

@@ -307,6 +307,7 @@ jobs:
               run ssh-shells node ssh-shells.mjs
               run ssh-real node ssh-real.mjs
               run windows-paths node windows-paths.mjs
+              run posix-colon node posix-colon.mjs
               run bitbucket-login node bitbucket-login.mjs
               run merge-queue node merge-queue.mjs
               run statusbar node statusbar.mjs

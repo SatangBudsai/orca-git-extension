@@ -196,6 +196,15 @@ try {
   const raw = await hosts.remote('box', `printf '${[...all].map((x) => '\\' + x.toString(8).padStart(3, '0')).join('')}'`, { again: true })
   ok(raw.out.equals(all), 'bytes 0 to 255 through a kept shell', raw.out.toString('hex'))
 
+  // a command of more than 100 KB, through a login of its own and through a kept shell (cmd and PowerShell: on stdin.
+  // Git Bash as DefaultShell gets it on ssh's command line, as a Linux server does: Windows' 32 KB limit, as before)
+  if (SHELL !== 'bash') for (const kept of ['0', '1']) {
+    const long = 'x'.repeat(50_000) + 'ใหม่中文'.repeat(4000)
+    process.env.GIT_CONTROL_SSH_SHELLS = kept
+    const r = await hosts.remote('box', `printf %s ${hosts.shq(long)} | wc -c`, { again: true, timeout: 60_000 })
+    ok(r.out.toString().trim() === String(Buffer.byteLength(long)), `a command of ${Buffer.byteLength(long)} bytes arrives whole (${kept === '1' ? 'kept shell' : 'login of its own'})`, r.out.toString() + r.err + (r.killedFor || ''))
+  }
+
   const pwned = [W, repo, process.env.HOME, process.cwd()].filter((d) => fs.existsSync(path.join(d, 'pwned')))
   ok(!pwned.length, 'nothing in a name, branch or message ran as a command', pwned.join(', '))
 } catch (e) {

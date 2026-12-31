@@ -370,6 +370,7 @@ node notify.mjs                                   # notifications: review asked,
 node remote-ops.mjs                               # a repository on an SSH host, through a stand-in ssh
 node ssh-shells.mjs                               # reads through shells kept open on the server (Windows)
 node windows-paths.mjs                            # Windows servers: D:/ paths, which shell answers, the command line there
+node posix-colon.mjs                              # a Linux server: a folder named "a:" is no drive
 node windows-server.mjs <cmd|powershell|bash>     # Windows only: a Windows server with that DefaultShell, through a stand-in ssh
 node --test wsl-focus.test.mjs                    # WSL focus, host isolation and folder discovery
 node servers-ui.mjs <plugin folder> [shots folder] # servers in the panel: menu, Servers page, header badge, overview
