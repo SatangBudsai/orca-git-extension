@@ -64,8 +64,7 @@ export const onHost = (host, fn) => CTX.run({ host: host || null }, fn)
 /** Run `fn(path)` where the locator (or local path) `repo` lives. */
 export function inRepo(repo, fn) {
   const { host } = parseLocator(repo)
-  // the server's kind first (see knowHost): it decides how the path reads
-  return onHost(host, () => (needsKnowing(host) ? knowHost(host).then(() => fn(parseLocator(repo).path)) : fn(parseLocator(repo).path)))
+  return onHost(host, () => fn(parseLocator(repo).path))
 }
 /** An absolute path on the current host, as the panel names it. */
 export function toLocator(p) {
@@ -78,11 +77,13 @@ export const hostKey = (k) => {
   return h ? `${PREFIX}${h}|${k}` : k
 }
 /** Path functions for the current host: remote hosts are POSIX whatever this machine is. */
-export const hpath = () => {
-  const h = currentHost()
-  // Linux and macOS: path.posix exactly as before ("a:/b" is a relative name there); Windows, or not asked yet: serverPath
-  return h ? (posixHost(h) ? path.posix : serverPath) : path
-}
+export const hpath = () => (currentHost() ? hostPath : path)
+// Linux and macOS: path.posix exactly as before ("a:/b" is a relative name there); Windows, or not asked yet:
+// serverPath. Chosen at each call, not when hpath() was called: a request takes hpath() before its first command
+// tells what the server is (workPath resolves the file after git answered)
+const pick = () => (posixHost(currentHost()) ? path.posix : serverPath)
+const hostPath = Object.fromEntries(Object.entries(path.posix).map(([k, v]) => [k, typeof v === 'function' ? (...a) => pick()[k](...a) : v]))
+hostPath.posix = path.posix
 const hostKinds = new Map() // host (as onHost names it) -> serverKind, once a command went there
 /** The host is known not to be Windows. */
 const posixHost = (h) => hostKinds.get(h)?.windows === false
@@ -678,19 +679,6 @@ const POSIX = { windows: false, launch: false, shell: 'sh' }
 const kinds = new Map() // dest -> serverKind, from the last time a connection was opened
 /** What is known of a server (for tests and messages): its kind once a command went there. */
 export const serverKindOf = (dest) => kinds.get(dest) || null
-/**
- * Learn what kind of server `host` is before anything reads a path there (hpath, toLocator, parseLocator): its first
- * contact, which every command waits for anyway (no extra round trip). A server that cannot be reached is left
- * unknown here; the command that follows says why.
- */
-/** The kind of `host` is not known yet (knowHost would ask): a request there waits for it, any other runs at once. */
-export const needsKnowing = (host) => !!host && !hostKinds.has(host)
-export async function knowHost(host) {
-  if (!host || hostKinds.has(host)) return
-  try {
-    hostKinds.set(host, await connect(sshDestination(await resolveDestination(host))))
-  } catch {}
-}
 /** For tests: what is known of a server, as the worker names it. */
 export const hostKindOf = (host) => hostKinds.get(host) || null
 

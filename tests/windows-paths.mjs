@@ -55,11 +55,15 @@ onHost('win', () => {
 })
 
 // ---------- a server known to be Linux: exactly as before ----------
+// hpath() taken before the first command there, used after it (as workPath does): the answer counts
+const early = onHost('linux-box', () => hpath())
 await H.remote('linux-box', 'true')
+eq(onHost('linux-box', () => early.resolve('/repo', 'a:/b')), '/repo/a:/b', 'path functions taken before the first command answer as POSIX after it')
 eq(H.hostKindOf?.('linux-box')?.windows, false, 'the stand-in Linux server is known as POSIX after its first command')
 onHost('linux-box', () => {
   const P = hpath()
-  ok(P === path.posix, 'its path functions are path.posix itself')
+  const cases = [['resolve', ['/repo', 'a:/b']], ['isAbsolute', ['a:/b']], ['isAbsolute', ['a:\\x']], ['relative', ['/repo', 'a:/b']], ['normalize', ['a:/b/../c']], ['dirname', ['a:/b']], ['join', ['a:', 'b']]]
+  ok(cases.every(([f, a]) => P[f](...a) === path.posix[f](...a)), 'its path functions answer as path.posix')
   eq(P.resolve('/repo', 'a:/b'), '/repo/a:/b', 'a folder "a:" is a relative name there')
   eq(P.resolve('/repo', 'a:\\x'), '/repo/a:\\x', 'and so is a name "a:\\x"')
   eq(P.relative('/repo', P.resolve('/repo', 'a:/b')), 'a:/b', 'inside the repository')
