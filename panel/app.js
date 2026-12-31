@@ -3937,7 +3937,9 @@ function liftOpened(el) {
     let sc = el.parentElement
     while (sc && sc !== document.body && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement
     if (el.matches('.diff-pane') && sc && sc !== document.body) el.style.minHeight = `${sc.clientHeight}px`
-    el.scrollIntoView({ block: 'start' })
+    // only up and down, in its own scroller: scrollIntoView would also scroll the bars beside it sideways
+    if (sc && sc !== document.body) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top
+    else scrollBy(0, el.getBoundingClientRect().top)
     const b = el.querySelector('.sheet-body')
     if (b && !el.contains(document.activeElement)) { if (!b.hasAttribute('tabindex')) b.setAttribute('tabindex', '-1'); b.focus({ preventScroll: true }) }
   }
