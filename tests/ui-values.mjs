@@ -60,7 +60,7 @@ export function scanScale(S) {
     if (svg.closest('.empty') && !svg.closest('button')) { if (!S.icon.empty.includes(w)) add(`empty-state icon ${w}`, svg); continue }
     const isChevron = /^(down|up|left|right)$/.test(svg.parentElement?.dataset?.i || '')
     if (isChevron) { if (!S.icon.chevron.includes(w)) add(`chevron ${w}`, svg); continue }
-    const inner = svg.closest(INNER) && !svg.closest('.icon-btn, .tab, header button, #toolbar button, .btn')
+    const inner = !!svg.closest('.ci') || (svg.closest(INNER) && !svg.closest('.icon-btn, .tab, header button, #toolbar button, .btn')) // round 9p, item 8: a CI badge is a badge (12) wherever it sits
     const want = inner ? S.icon.inner : S.icon.control
     if (!want.includes(w)) add(`${inner ? 'inner' : 'control'} icon ${w} ${nm(svg.parentElement.parentElement || svg)}`, svg.parentElement.parentElement || svg)
   }

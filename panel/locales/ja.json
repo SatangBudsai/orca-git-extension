@@ -506,6 +506,7 @@
   "{n} files": "{n} 個のファイル",
   "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "この差分は大きすぎて全体を表示できません。末尾は省略されています。すべて見るにはファイルを開いてください。",
   "Click to comment on this line": "クリックしてこの行にコメント",
+  "Comment on line {n}": "{n} 行目にコメント",
   "new": "新規",
   "deleted": "削除",
   "renamed": "名前変更",

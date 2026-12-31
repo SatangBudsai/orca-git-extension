@@ -506,6 +506,7 @@
   "{n} files": "{n} archivos",
   "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "Este diff es demasiado grande para mostrarlo entero: el final está cortado. Abre el archivo para verlo todo.",
   "Click to comment on this line": "Haz clic para comentar esta línea",
+  "Comment on line {n}": "Comentar la línea {n}",
   "new": "nuevo",
   "deleted": "eliminado",
   "renamed": "renombrado",

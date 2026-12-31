@@ -493,7 +493,9 @@ export function r9kLook() {
     kids.forEach((e, i) => { if (!e.matches('.tb-sep') || getComputedStyle(e).visibility === 'hidden') return; const prev = kids[i - 1], next = kids[i + 1]; if (!prev || !next || getComputedStyle(prev).visibility === 'hidden' || getComputedStyle(next).visibility === 'hidden' || next.matches('.tb-sep')) out.push('R9k-6 a lone divider stands in the toolbar') })
     // 13: Fetch, Pull, Push and Stash keep their words, inside the screen, and the toolbar does not run past it
     const IN_TAB_WIDE = !!document.querySelector('header.fit-tb-stash')
-    for (const b of [...tb.querySelectorAll('[data-op=fetch], [data-op=pull], [data-op=push], [data-op=stash]')]) {
+    // round 9p: the side panel's page (index.html) is sized as a side panel even in a wide test window; its toolbar is checked by sidebar.mjs
+    const SIDE_PAGE = /\/index\.html$/.test(location.pathname) && innerWidth > 820
+    if (!SIDE_PAGE) for (const b of [...tb.querySelectorAll('[data-op=fetch], [data-op=pull], [data-op=push], [data-op=stash]')]) {
       if (getComputedStyle(b).visibility === 'hidden' || !b.getClientRects().length) continue
       const l = b.querySelector('.tb-label')
       // round 9m: the wide header may drop words, one button at a time in one order (Stash, Fetch, Pull, Push last)

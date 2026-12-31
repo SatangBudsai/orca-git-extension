@@ -506,6 +506,7 @@
   "{n} files": "{n} 个文件",
   "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "此差异太大，无法完整显示：末尾已截断。打开文件查看全部内容。",
   "Click to comment on this line": "点击以评论此行",
+  "Comment on line {n}": "评论第 {n} 行",
   "new": "新增",
   "deleted": "已删除",
   "renamed": "已重命名",

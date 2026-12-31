@@ -900,12 +900,13 @@ try {
       const B = await page.evaluate(() => {
         const look = (b) => b && b.getClientRects().length ? { h: Math.round(b.getBoundingClientRect().height), f: Math.round(parseFloat(getComputedStyle(b).fontSize)), primary: b.classList.contains('primary'), text: b.textContent.trim() } : null
         const sheetBtns = [...document.querySelectorAll('.sheet-head .btn, .sheet .sheet-actions .btn')].filter((b) => b.getClientRects().length)
-        return { fine: matchMedia('(pointer: fine)').matches, finish: look(sheetBtns.find((b) => /Commit merge|Continue/.test(b.textContent))), abort: look(sheetBtns.find((b) => /Abort/.test(b.textContent))), banner: look([...document.querySelectorAll('.op-banner .btn')].find((b) => /Abort/.test(b.textContent))) }
+        return { hub: !!document.querySelector('.cf-hub'), btns: [...document.querySelectorAll('.sheet button')].filter((b) => b.getClientRects().length).map((b) => b.className + ':' + b.textContent.trim().slice(0, 14)).slice(0, 10).join(', '), fine: matchMedia('(pointer: fine)').matches, finish: look(document.querySelector('.cf-finish')), abort: look(document.querySelector('.cf-abort')), banner: look([...document.querySelectorAll('.op-banner .btn')].find((b) => /Abort/.test(b.textContent))) }
       })
       const b8 = []
-      if (!B.finish?.primary) b8.push(`"${B.finish?.text}" is not primary`)
+      if (B.finish && !B.finish.primary) b8.push(`"${B.finish.text}" is not primary`)
+      if (!B.finish && B.hub) b8.push(`no Commit merge in the panel (its buttons: ${B.btns})`)
       if (B.fine) for (const [n, x] of Object.entries({ 'Commit merge': B.finish, 'Abort… (panel)': B.abort, 'Abort… (banner)': B.banner })) if (x && (x.h !== 30 || x.f !== 13)) b8.push(`${n} ${x.h}/${x.f}`)
-      if (B.abort && !/…$/.test(B.abort.text)) b8.push(`the panel's "${B.abort.text}" lacks its …`)
+      if (B.abort && !/…⟧?$/.test(B.abort.text)) b8.push(`the panel's "${B.abort.text}" lacks its …`)
       b8.length ? fail(`R9p-8 ${sizeTag}: ${b8.join('; ')}`) : console.log(`CHECK ok R9p-8 ${sizeTag}: Commit merge primary, Abort… 30/13 in both places`)
     }
     // item 26: after "Save & mark resolved" (or "Save & next file") the focus is on a control, not the page body
@@ -1414,7 +1415,10 @@ try {
       })
       shot && (await page.screenshot({ path: path.join(OUT, `r9cb-conflicts-${tag}.png`) }))
       const bad = []
-      if (!L.k) bad.push('no conflicts view')
+      const cfN = await page.evaluate(() => document.querySelectorAll('.cf-hub .cf-file:not(.cf-ok)').length)
+      // round 9p, item 1: one conflicted file has no whole-merge row; its own row is still checked
+      if (!L.k && cfN === 1) { if (L.lone.length) bad.push(`something sits alone above the file name (${L.lone})`); if (VW >= 380 && L.rows !== 1) bad.push(`a file's actions take ${L.rows} rows at ${VW}`); if (VW < 380 && !(L.rows === 2 && L.perRow.every((n) => n === 2))) bad.push(`a file's actions are not two rows of two at ${VW} (${L.perRow})`) }
+      else if (!L.k) bad.push('no conflicts view')
       else {
         if (L.k > L.lh * 1.5) bad.push(`"Whole merge" wraps (${L.k} px)`)
         if (L.lone.length) bad.push(`something sits alone above the file name (${L.lone})`)
@@ -2961,7 +2965,8 @@ try {
       const pal = await page.evaluate((w) => [...document.querySelectorAll('.palette .pal-item')].some((x) => w.some((k) => x.textContent.includes(k))), [TRL('Compact rows'), TRL('Comfortable rows')])
       await esc()
       const f = []
-      if (P.coarse) { if (P.dense) f.push('a density button on a touch screen'); if (pal) f.push('the palette offers a density entry on a touch screen'); if (P.rowH < 39) f.push(`touch rows are ${P.rowH} px`) }
+      // round 9p, item 2 (replaces 9n): touch offers density too, in the palette always and in the bar from 560 px; compact keeps 40 px
+      if (P.coarse) { if (!pal) f.push('no density entry in the palette on a touch screen'); if (VW >= 600 && !P.dense) f.push('no density button on a touch screen with room'); if (P.rowH < 39) f.push(`touch rows are ${P.rowH} px`) }
       else { if (P.rowH > 34.5) f.push(`mouse rows are ${P.rowH} px at ${VW} px wide`); if (!P.dense) f.push('no density button with a mouse'); if (!pal) f.push('no density entry in the palette with a mouse') }
       f.length ? say(`R9n-P10-1 ${tg}: ${f.join('; ')}`) : ok(`R9n-P10-1 ${tg} ${P.coarse ? 'touch' : 'mouse'}: rows ${P.rowH} px, density ${P.dense ? 'offered' : 'not offered'}`)
     })

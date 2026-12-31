@@ -506,6 +506,7 @@
   "{n} files": "{n} ไฟล์",
   "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "Diff นี้ใหญ่เกินกว่าจะแสดงทั้งหมด: ส่วนท้ายถูกตัดออก เปิดไฟล์เพื่อดูทั้งหมด",
   "Click to comment on this line": "คลิกเพื่อแสดงความคิดเห็นที่บรรทัดนี้",
+  "Comment on line {n}": "แสดงความคิดเห็นที่บรรทัด {n}",
   "new": "ใหม่",
   "deleted": "ลบแล้ว",
   "renamed": "เปลี่ยนชื่อ",

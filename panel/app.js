@@ -12927,7 +12927,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         failed.length > 0 && data.caps?.retryFailed !== false && h('button', { class: 'btn sm', onClick: (e) => act('retryFailed', t('Retrying the failed jobs'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry failed')),
         !running && h('button', { class: 'btn sm', onClick: (e) => act('retry', t('Pipeline restarted'), {}, e.currentTarget) }, icon('refresh', 12), t('Retry all')),
         running && h('button', { class: 'btn sm danger', onClick: async (e) => (await confirmBox(t('Cancel pipeline {name}?', { name: p.name }), t('Running jobs are stopped.'), t('Cancel pipeline'), true)) && act('cancel', t('Pipeline canceled'), {}, e.currentTarget) }, icon('x', 12), t('Cancel…')),
-        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), onClick: () => openLink(p.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))))
+        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(p.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser'))))
       ),
       failed.length > 0 &&
         h(
@@ -13067,7 +13067,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
         j.state === 'failed' && data.caps?.retryJob !== false && h('button', { class: 'btn sm', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; append(clear(b), [h('span', { class: 'spinner' }), t('Sending…')]); try { await call('pipelineAct', { id: p.id, action: 'retryJob', job: j.id, project: project || data.project }); toast(t('Retrying {name}', { name: j.name })); later(() => showPipeline({ ...p, state: 'pending' }, data), 1200) } catch (err) { toast(err.message, 'error'); b.disabled = false; append(clear(b), [icon('refresh', 12), t('Retry job')]) } } }, icon('refresh', 12), t('Retry job')),
         false && h('button', { class: 'btn sm', title: t('Jump to the first error line'), onClick: () => pre.querySelector('.pl.bad')?.scrollIntoView({ block: 'center' }) }, icon('alert', 12), errors > 1 ? t('{n} error lines', { n: errors }) : t('{n} error line', { n: errors })),
         h('button', { class: 'btn sm', onClick: () => copy(r.log).then(() => toast(t('Log copied'))) }, icon('copy', 12), t('Copy log')),
-        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), onClick: () => openLink(j.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))
+        h('button', { class: 'btn sm pd-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(j.url) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))
       ),
       h(
         'div',

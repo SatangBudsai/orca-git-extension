@@ -63,7 +63,7 @@ try {
   const ac = new AbortController()
   setTimeout(() => ac.abort(), 200)
   const cut = await read('sleep 20', { signal: ac.signal, what: 'git log' }).catch((e) => ({ killedFor: e.message }))
-  ok(/cancelled|given up/.test(cut.killedFor), 'a read given up is stopped', cut.killedFor)
+  ok(/canceled|given up/.test(cut.killedFor), 'a read given up is stopped', cut.killedFor)
   const large = await read('head -c 100000 /dev/zero; sleep 20', { maxBytes: 1000, what: 'git diff' })
   ok(large.killedFor === 'git diff output too large', 'too much output is stopped', JSON.stringify(large.killedFor))
   // one byte over the limit is over it, also while the command goes on

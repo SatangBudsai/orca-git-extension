@@ -3320,7 +3320,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
 }
 @media (max-width: 700px) {
   .tm-branch .ellipsis, .tm-at .ellipsis { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
-  .tm-row select, .tm-row input:not([type=checkbox]) { font-size: var(--text-sm) !important; }
+  /* round 9p, item 14: the stray } before this block hid it; the fields keep the dialog's one text size (no 12 px here) */
 }
 /* Round 9j, item 5: on a narrow phone the four actions take one row of four under the Approve row (a label may break onto
    two lines), each a 40 px target, so the description keeps its room */
@@ -3718,3 +3718,10 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
   .history-bar > .btn, .history-bar > * > .btn, .sheet-head .btn, .op-banner .btn, .cf-finish, .cf-abort, .cmp-swap { height: 30px !important; min-height: 30px !important; font-size: 13px !important; }
   .review-row .btn, .item .btn, .pipe-row .btn, .rov-row .btn { height: 24px !important; min-height: 24px !important; font-size: 12px !important; }
 }
+/* round 9p, item 4: Sign in… on Repo Overview is a 40 px target on touch, like Try again beside it */
+@media (pointer: coarse) { .rov-mr-signin, .rov-mr-again { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; } }
+/* round 9p, item 24: on a phone the pipeline's and job's Open in browser is its icon (named), so the log keeps its place */
+@media (max-width: 560px) { .pd-open .btn-words { display: none; } }
+/* round 9p, item 1: a lone file's AI slot takes no cell while empty, the whole row when it shows something */
+.cf-file > .cf-auto-slot:empty { display: none; }
+.cf-hub .cf-file:not(.cf-ok) > .cf-auto-slot { grid-column: 1 / -1; }

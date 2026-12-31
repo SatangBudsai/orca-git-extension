@@ -506,6 +506,7 @@
   "{n} files": "파일 {n}개",
   "This diff is too large to show whole: the end is cut. Open the file to see all of it.": "이 diff는 너무 커서 전부 표시할 수 없습니다. 끝부분이 잘렸습니다. 전체를 보려면 파일을 여세요.",
   "Click to comment on this line": "클릭해서 이 줄에 댓글 달기",
+  "Comment on line {n}": "{n}번째 줄에 댓글",
   "new": "새 파일",
   "deleted": "삭제됨",
   "renamed": "이름 바뀜",
