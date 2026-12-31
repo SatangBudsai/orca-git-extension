@@ -673,13 +673,13 @@ export const serverKindOf = (dest) => kinds.get(dest) || null
 // character any of them reads). The POSIX command comes first on stdin (8 hex digits for its length in bytes, then
 // it in UTF-8), the command's own input right after; so no host name, path, branch or file name is ever in a command
 // line there, and there is no limit of cmd's 8191 characters. PowerShell finds Git for Windows' sh.exe (on PATH or
-// not), gives it the command in an environment variable and passes the bytes both ways untouched (raw streams, not
-// PowerShell's text pipeline), and exits with sh's exit code. No Git for Windows: exit 96 and a mark on stderr.
+// not), gives it the command in an environment variable and its own stdin, stdout and stderr (so the bytes never go
+// through PowerShell's text pipeline), and exits with sh's exit code. No Git for Windows: exit 96 and a mark on stderr.
 const NO_GIT_WINDOWS = 96
 const LAUNCHER = [
   "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'",
   'try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}',
-  '$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();$e=[Console]::OpenStandardError()',
+  '$i=[Console]::OpenStandardInput();$e=[Console]::OpenStandardError()',
   'function Read-Exact($n){$b=New-Object byte[] $n;$k=0;while($k -lt $n){$r=$i.Read($b,$k,$n-$k);if($r -le 0){exit 98};$k+=$r};,$b}',
   '$n=[Convert]::ToInt32([Text.Encoding]::ASCII.GetString((Read-Exact 8)),16);$c=[Text.Encoding]::UTF8.GetString((Read-Exact $n))',
   '$s=$null',
@@ -694,14 +694,14 @@ const LAUNCHER = [
   '$p=New-Object Diagnostics.ProcessStartInfo $s',
   // a fixed argument: the command is in GC_CMD. /usr/bin first, so find, sort and head are Git\'s, not Windows\' own
   "$p.Arguments='-c \"PATH=/mingw64/bin:/usr/bin:$PATH; eval \\\"$GC_CMD\\\"\"'",
-  '$p.UseShellExecute=$false;$p.CreateNoWindow=$true;$p.RedirectStandardInput=$true;$p.RedirectStandardOutput=$true;$p.RedirectStandardError=$true',
+  // sh.exe gets this process's stdin, stdout and stderr themselves (no redirection: a console program started without
+  // a new window inherits them). PowerShell reads nothing more after the command: on sshd's pipes a read that waits
+  // would hold up its own writes, and sh (MSYS) reads and writes them as it did when it was the login shell.
+  '$p.UseShellExecute=$false',
   "$p.EnvironmentVariables['GC_CMD']=$c;$p.EnvironmentVariables['GC_WINDOWS']='1'",
-  '$x=[Diagnostics.Process]::Start($p)',
-  '$a=$x.StandardOutput.BaseStream.CopyToAsync($o);$b=$x.StandardError.BaseStream.CopyToAsync($e)',
-  // stdin by hand, flushed after each read: a kept shell (inShell) gets each command as it comes, not in 4 KB blocks
-  '$f=New-Object byte[] 65536;$w=$x.StandardInput.BaseStream;try{while(($k=$i.Read($f,0,65536)) -gt 0){$w.Write($f,0,$k);$w.Flush()}}catch{};try{$w.Close()}catch{}',
+  '$x=[Diagnostics.Process]::Start($p);$x.WaitForExit()',
   // the exit code also last on stderr: PowerShell as the login shell turns any failing program's into 1
-  "$x.WaitForExit();try{$a.Wait();$b.Wait()}catch{};$o.Flush();$m=[Text.Encoding]::ASCII.GetBytes(\"gc-exit:$($x.ExitCode)\");$e.Write($m,0,$m.Length);$e.Flush();exit $x.ExitCode"
+  "$m=[Text.Encoding]::ASCII.GetBytes(\"gc-exit:$($x.ExitCode)\");$e.Write($m,0,$m.Length);$e.Flush();exit $x.ExitCode"
 ].join('\n')
 export const LAUNCH_LINE = `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(LAUNCHER, 'utf16le').toString('base64')}`
 /** What goes on stdin before a command's own input, for LAUNCH_LINE. */

@@ -87,8 +87,8 @@ fs.mkdirSync(process.env.HOME)
 // PowerShell finds its module cache from the profile folder, which this made-up USERPROFILE is not: kept in W, not in
 // the current folder
 process.env.PSModuleAnalysisCachePath = path.join(W, 'ps-module-cache')
-// with the real sshd the shells are kept open as on any Windows desktop; with the stand-in, half of the reads go
-// through kept shells and half log in each, by turns below
+// half of the reads go through shells kept open on the server (as on any Windows desktop) and half log in each, by
+// turns below
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
 
 // ---------- the repository, on the "server" ----------
@@ -135,7 +135,7 @@ frozenActivate(worker)(orca)
 const R = `ssh://box/${fwd(repo)}`
 let turn = 0
 const op = (o, args = {}) => {
-  if (!REAL) process.env.GIT_CONTROL_SSH_SHELLS = turn++ % 2 ? '1' : '0'
+  process.env.GIT_CONTROL_SSH_SHELLS = turn++ % 2 ? '1' : '0'
   return handlers.git({ op: o, repo: R, args })
 }
 const tryOp = (o, args) => op(o, args).then((x) => x, (e) => ({ ERR: e.message }))
@@ -186,6 +186,15 @@ try {
   const listed = await handlers['servers.repos']({})
   const paths = (listed.repos || []).map((r) => r.path)
   ok(found.repoCount === 1 && paths.some((p) => hosts.parseLocator(p).path.toLowerCase().endsWith(fwd(repo).slice(2).toLowerCase())), 'the repository search finds it', found.ERR || JSON.stringify(paths))
+
+  // shells kept open there, many reads at once: each gets its own answer (sshd's pipes, read and written at once)
+  process.env.GIT_CONTROL_SSH_SHELLS = '1'
+  const many = await Promise.all(Array.from({ length: 30 }, (_, i) => hosts.remote('box', `printf 'n${i}'; printf 'e${i}' >&2; exit ${i % 5}`, { again: true, timeout: 60_000 })))
+  const bad = many.filter((r, i) => !(r.out.toString() === `n${i}` && r.err === `e${i}` && r.code === i % 5))
+  ok(!bad.length, '30 reads at once through kept shells: each its own output, errors and exit code', JSON.stringify(bad.slice(0, 3).map((r) => [r.code, r.out.toString(), r.err, r.killedFor])))
+  const all = Buffer.from(Array.from({ length: 256 }, (_, i) => i))
+  const raw = await hosts.remote('box', `printf '${[...all].map((x) => '\\' + x.toString(8).padStart(3, '0')).join('')}'`, { again: true })
+  ok(raw.out.equals(all), 'bytes 0 to 255 through a kept shell', raw.out.toString('hex'))
 
   const pwned = [W, repo, process.env.HOME, process.cwd()].filter((d) => fs.existsSync(path.join(d, 'pwned')))
   ok(!pwned.length, 'nothing in a name, branch or message ran as a command', pwned.join(', '))
