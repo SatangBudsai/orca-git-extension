@@ -3092,7 +3092,11 @@ function renderHeader() {
   // An empty repository (no commit yet): only what can work is offered; Pull, Push, Stash and Undo need a commit.
   const unborn = !!st && !st.oid && !!st.branch
   const whyDis = !state.repo ? t('Open a repository first') : !st ? t('The repository is still being read') : null
-  const whyUnborn = whyDis || (unborn ? t('The repository has no commits yet') : null)
+  // round 9r, item 18: said only when true; an orphan branch of a repository with commits has no commits of its own
+  const whyUnborn = whyDis || (unborn ? (st.unborn?.repoCommits ? t('This branch has no commits yet') : t('The repository has no commits yet')) : null)
+  // Pull needs something to pull from, not a commit: a repository cloned while empty pulls a colleague's first commit
+  const pullDis = dis || (unborn && !st.upstream)
+  const whyPull = whyDis || (pullDis ? t('This branch has no upstream to pull from') : null)
   document.body.classList.toggle('unborn', unborn)
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
   const phoneLbl = (b, text) => (b.append(h('span', { class: 'tb-label tb-phone' }, text)), b) // only phones show it
@@ -3112,7 +3116,7 @@ function renderHeader() {
   const sep = () => IN_TAB && h('span', { class: 'tb-sep' })
   append(tb, [
     lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis, why: whyDis }), t('Fetch')),
-    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: pullDis, why: whyPull }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
     counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
     lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length, why: whyUnborn || t('No changes to stash') }), t('Stash')),
