@@ -1510,6 +1510,34 @@ function gitNextStep(msg) {
     h('div', null, next),
     h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, foldSummary(t("Git's message")), h('pre', null, raw)))
 }
+/** Round 9u, part 5, B: what a refused login means, in one sentence: what it cannot read here (pipelines or pull requests). */
+function loginSentence(p, pipes = state.tab === 'pipelines') {
+  if (p.provider === 'bitbucket') return pipes ? t('The saved Git login for {host} cannot read pipelines.', { host: p.host }) : t('The saved Git login for {host} cannot read pull requests.', { host: p.host })
+  return String(p.problem === true ? '' : p.problem || '').replace(/\s*\(HTTP [^)]*\)/, '') || t('Not signed in to {host}', { host: p.host })
+}
+/** The server's own answer (HTTP 401: Unauthorized), folded as Git's message is. */
+function loginAnswer(p) {
+  const raw = p.raw || (String(p.problem || '').match(/HTTP \d{3}(?:: [^)]*)?/) || [])[0]
+  if (!raw) return null
+  const pre = h('pre', { hidden: true }, maskLogin(String(raw))) // hidden while folded: nothing of it is measured or read out
+  return h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation(), onToggle: (e) => (pre.hidden = !e.currentTarget.open) }, foldSummary(t("The server's answer")), pre)
+}
+/** Replace the saved Bitbucket login: the Atlassian email the API needs beside the token is asked here and stored where
+ *  the command stored it (git config --global gitcontrol.bitbucketEmail); then Git asks for the user name and token. */
+async function replaceBbLogin(p, run) {
+  let now = ''
+  try { const l = await call('configList', { scope: 'global' }); now = (Array.isArray(l) ? l : l?.entries || []).find((x) => /^gitcontrol\.bitbucketemail$/i.test(x.key || x.name || ''))?.value || '' } catch {}
+  const r = await dialog({
+    title: t('Replace the saved login for {host}?', { host: p.host }),
+    message: t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }),
+    fields: [{ key: 'email', label: t('Atlassian email (the API uses it with the token)'), value: now, placeholder: 'you@example.com', type: 'email' }],
+    ok: t('Replace')
+  })
+  if (!r) return
+  const email = String(r.email || '').trim()
+  if (email && email !== now) await call('configSet', { scope: 'global', key: 'gitcontrol.bitbucketEmail', value: email }).catch((e) => toast(e.message, 'error'))
+  run()
+}
 /** Round 9p, item 5: the one way to sign in to a host, the same box in the MR tab, Pipelines and wherever a login is
  *  missing or refused: it names only that host's tool (glab for GitLab, gh for GitHub, an API token for Bitbucket). */
 function signInCard(p, { onCheck, onHttp } = {}) {
@@ -1525,15 +1553,18 @@ function signInCard(p, { onCheck, onHttp } = {}) {
         'div',
         { class: 'card setup-card' },
         h('div', { class: 'row' }, icon('globe', 14), h('strong', { class: 'grow' }, t('Connect {host}', { host: p.host })), h('a', { href: `https://${p.host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${p.host}/`)) }, t('Open {host}', { host: p.host }))),
-        p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, p.problem)),
+        // round 9u, part 5, B: one short sentence for a refused login (pipelines or pull requests, as the tab is), the
+        // server's own answer folded under it, as Git's message is; never a shell command or "HTTP 401" in the sentence
+        p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, loginSentence(p, pipes))),
+        p.problem && loginAnswer(p),
         p.http && onHttp && httpNotice(p.http, onHttp),
-        h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (p.problem ? t('Git keeps a login for {host} that cannot read pull requests (often Git Credential Manager\'s Bitbucket sign-in). Create a Bitbucket API token (repositories and pull requests), then replace the saved login with your Bitbucket user name and the token.', { host: p.host }) : (pipes ? t('See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host }))) : p.provider === 'github' ? (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli })) : (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli }))),
+        !p.problem && h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (false ? '' : (pipes ? t('See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host }))) : p.provider === 'github' ? (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli })) : (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli }))),
         h(
           'div',
           { class: 'actions-wrap' },
           p.provider === 'bitbucket' && h('button', { class: 'btn', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
           p.provider === 'bitbucket' && !p.problem && h('button', { class: 'btn', onClick: step('bb-login') }, icon('user', 12), t('Save it in Git')),
-          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn primary', onClick: async () => (await confirmBox(t('Replace the saved login for {host}?', { host: p.host }), t('Git forgets the login it keeps for {host}, then asks for your Bitbucket user name and the API token and saves them. With Git Credential Manager, it is set to ask for them instead of signing in with the browser. Pushing and pulling over HTTPS use the new login too.', { host: p.host }), t('Replace'))) && step('bb-relogin')() }, icon('user', 12), t('Replace the saved login')),
+          p.provider === 'bitbucket' && p.problem && h('button', { class: 'btn primary', onClick: () => replaceBbLogin(p, step('bb-relogin')) }, icon('user', 12), t('Replace the saved login')),
           p.provider !== 'bitbucket' && !p.installed && p.canInstall && h('button', { class: 'btn', onClick: step(`${p.cli}-install`) }, icon('download', 12), t('1. Install {cli}', { cli: p.cli })),
           p.provider !== 'bitbucket' && h('button', { class: 'btn', disabled: !p.installed, onClick: step(`${p.cli}-login`) }, icon('user', 12), p.installed ? t('Sign in') : t('2. Sign in')),
           onCheck && h('button', { class: 'btn', onClick: onCheck }, icon('refresh', 12), t('Check again'))
@@ -1590,8 +1621,12 @@ function serverProblems(errors, ownHost, retry) {
   }
   const list = [...new Set((errors || []).map((e) => runtimeWords(wt(signedOut(String(e))))))].sort((a, b) => (hostOfError(b).toLowerCase() === own) - (hostOfError(a).toLowerCase() === own))
   // round 9o: Pipelines' "not signed in" is the MR tab's, in the same words and with the same way in
-  const outOf = (e) => /refused the saved Git login|no saved Git login/.test(e) || (!!hostOfError(e) && e === t('{host} is not signed in, or the login expired', { host: hostOfError(e) }))
+  // round 9u, part 5, B: a refused login is known by the worker's own (English) words, whatever the panel's language
+  const rawOut = (errors || []).map(String).filter((e) => /refused the saved Git login|no saved Git login|was refused \(HTTP 401/.test(e))
+  const outHosts = new Set(rawOut.map(hostOfError).filter(Boolean).map((x) => x.toLowerCase()))
+  const outOf = (e) => /refused the saved Git login|no saved Git login/.test(e) || (!!hostOfError(e) && (outHosts.has(hostOfError(e).toLowerCase()) || e === t('{host} is not signed in, or the login expired', { host: hostOfError(e) })))
   const refused = list.some(outOf)
+  const cardFor = (host) => { const p = providerOf(host); const raw = rawOut.find((e) => hostOfError(e).toLowerCase() === host.toLowerCase()); return p.provider === 'bitbucket' && raw && /refused the saved Git login/.test(raw) ? { ...p, problem: true, raw: (raw.match(/\(HTTP ([^)]*)\)/) || [])[1] ? 'HTTP ' + raw.match(/\(HTTP ([^)]*)\)/)[1] : '' } : p }
   return h('div', { class: 'srv-problems' },
     h('ul', { class: 'srv-list' }, list.filter((e) => !outOf(e)).map((e) => {
       const host = hostOfError(e)
@@ -1602,7 +1637,7 @@ function serverProblems(errors, ownHost, retry) {
         host && h('a', { href: `https://${host}/`, class: 'linkish srv-open', onClick: (ev) => (ev.preventDefault(), openLink(`https://${host}/`)) }, t('Open {host}', { host })))
     })),
     // round 9p, item 5: a refused login gets the MR tab's box for that host (its tool only), not a second way
-    refused && [...new Set(list.filter(outOf).map(hostOfError).filter(Boolean))].map((host) => signInCard(providerOf(host), { onCheck: retry })),
+    refused && [...new Set(list.filter(outOf).map(hostOfError).filter(Boolean))].map((host) => signInCard(cardFor(host), { onCheck: retry })),
     retry && !list.every(outOf) && h('button', { class: 'btn primary', onClick: retry }, icon('refresh', 14), t('Try again')))
 }
 // Round 9h, item 5: the Pipelines table gives the title the free width; Branch, Stages and Started by take what their
@@ -2631,7 +2666,8 @@ async function viewRepos() {
     const out = !(d.items || []).length && (d.providers || []).find((p) => p.signedIn === false && !p.implied)
     // round 9q, item 7: an http address not yet allowed says that (the real reason), as the MR and Pipelines tabs do
     if (out?.http) return [tagged('rov-mr-http', httpBar(typeof out.http === 'object' ? out.http : { host: out.host }, () => loadReviews(true).then(again, again)))]
-    if (out) return [h('div', { class: 'banner rov-mr-out', role: 'alert' }, h('div', { class: 'row' }, icon('user'), h('span', { class: 'grow' }, t('Not signed in to {host}', { host: out.host })), h('button', { class: 'btn sm rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))))]
+    // round 9u, part 5, B: the MR tab's own box, in the same words and with the same ways out (no second wording)
+    if (out) return [tagged('rov-mr-out', signInCard(out, { onCheck: () => loadReviews(true).then(again, again) }))]
     if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(wt(d.errors[0]))) // round 9q, item 7: the MR tab's words
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
@@ -13006,7 +13042,7 @@ function refreshPipes(repo) {
       }
     } catch (e) {
       // no list yet: the tab says why; a list already shown stays, with a toast
-      if (!pipesCache.get(repo)?.data) pipesCache.set(repo, { at: Date.now(), error: e.message, http: e?.data?.kind === 'http-login' ? e.data : null })
+      if (!pipesCache.get(repo)?.data) pipesCache.set(repo, { at: Date.now(), error: e.message, english: e.english, http: e?.data?.kind === 'http-login' ? e.data : null })
       else {
         pipesCache.set(repo, { ...pipesCache.get(repo), at: Date.now(), tried: Date.now() }) // not asked again at once
         if (state.tab === 'pipelines' && state.repo === repo) toast(e.message, 'error') // not for a repo left behind
@@ -13033,7 +13069,7 @@ async function viewPipelinesTab() {
       // round 9, item 1: one message and one Try again
       // round 9q, item 7: the MR tab's order: what is wrong (or the sign-in box) first, then what could not be loaded
       if (c.http) root.append(httpBar(c.http, again))
-      else root.append(...problemNotices([c.error], again)) // round 9r, item 1: the MR tab's notice bar, or its sign-in box as it stands there
+      else root.append(...problemNotices([c.english && /refused the saved Git login/.test(c.english) ? c.english : c.error], again)) // round 9u, part 5, B: a refused login known by its English words; round 9r, item 1: the MR tab's notice bar, or its sign-in box as it stands there
       // round 9s, item 15: the notice above says it; no second message below it
       return root
     }

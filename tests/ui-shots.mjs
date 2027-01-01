@@ -1039,8 +1039,9 @@ try {
         const st = await page.evaluate((W_TRY) => ({ text: document.querySelector('#main')?.innerText || '', retry: [...document.querySelectorAll('#main button')].some((b) => b.textContent.includes(W_TRY)), create: !!document.querySelector('.mr-create-btn'), link: !!document.querySelector('#main a[href^="https://"]') }), W_TRY)
         const bad = []
         if (st.text.includes(W_NOOPEN)) bad.push('says "No open merge requests"')
-        if (!/gitlab\.example\.test/.test(st.text)) bad.push('does not name the server')
-        const card = tag === 'signedout' && await page.evaluate((C) => [...document.querySelectorAll('#main .setup-card')].some((c) => c.getClientRects().length && /gitlab\.example\.test/.test(c.textContent) && [...c.querySelectorAll('button')].some((b) => b.textContent.includes(C))), TRL('Check again'))
+        const FH = `${process.env.FORGE || 'gitlab'}.example.test` // round 9u, part 5, B: the forge's own host (FORGE=bitbucket, github)
+        if (!st.text.includes(FH)) bad.push('does not name the server')
+        const card = tag === 'signedout' && await page.evaluate((C, FH) => [...document.querySelectorAll('#main .setup-card')].some((c) => c.getClientRects().length && c.textContent.includes(FH) && [...c.querySelectorAll('button')].some((b) => b.textContent.includes(C))), TRL('Check again'), FH)
         // main 66: a 401 is a login that expired: the page offers Sign in on the server's card (with Check again), not Try again
         if (!st.retry && !card) bad.push('no Try again')
         if (st.create) bad.push('offers Create MR')
@@ -3520,9 +3521,10 @@ try {
     // 4: signed out, Repo Overview says it is not signed in, with a way to sign in
     if (STATE === 'signedout' && !process.env.SIDE) await step('overview', async () => {
       await esc(); await clickTab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 1), 'overview', 10000).catch(() => {}); await sleep(4000)
-      const O = await page.evaluate(() => !!document.querySelector('.rov-mr-out') && [...document.querySelectorAll('.rov-mr-signin')].some((b) => b.getClientRects().length))
+      // round 9u, part 5, B: the MR tab's own sign-in box, with its buttons
+      const O = await page.evaluate(() => !!document.querySelector('.rov-mr-out') && [...document.querySelectorAll('.rov-mr-out button, .rov-mr-out a')].some((b) => b.getClientRects().length))
       await page.screenshot({ path: path.join(OUT, `r9p-overview-${STATE}.png`) })
-      O ? ok(`R9p-4 ${tg}: the overview says it is not signed in, with Sign in…`) : say(`R9p-4 ${tg}: signed out, the overview says nothing about the merge request counts`)
+      O ? ok(`R9p-4 ${tg}: the overview says it is not signed in, with the MR tab's ways in`) : say(`R9p-4 ${tg}: signed out, the overview says nothing about the merge request counts`)
     })
     checkFails.push(...bad)
   }
@@ -5141,6 +5143,40 @@ try {
       }
       console.log('COUNTS ' + JSON.stringify({ want, got }))
       f.length ? say(`R9u-P5-F ${tg}: ${f.join(' | ')}`) : ok(`R9u-P5-F ${tg}: ${want} changed files in every place (${Object.keys(got).join(', ')})`)
+    })
+    // round 9u, part 5, B: in a failure state (STATE=signedout, offline, timeout, http, empty; FORGE=gitlab, github,
+    // bitbucket), every failure notice of MR / PR, Pipelines, Repo Overview, Settings and the merge request page says what
+    // happened in one sentence (and at most one more for what to do), holds no shell command and no "HTTP 401" outside a
+    // fold, and offers at least one thing to press
+    if (doing('failnotes')) await step('failnotes', async () => {
+      const f = [], seen = []
+      const scan = (where) => page.evaluate((where) => {
+        const out = []
+        const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+        const notes = [...document.querySelectorAll('#main .banner[role=alert], #main .setup-card, #main .rov-mr-err, #main .rv-error, #main .empty, #main .srv-problems, .sheet .banner[role=alert], .sheet .empty')].filter(vis).filter((n) => !n.parentElement.closest('.banner[role=alert], .setup-card, .srv-problems'))
+        for (const n of notes) {
+          // the words a person reads: without folds, buttons and links
+          const copy = n.cloneNode(true); for (const x of copy.querySelectorAll('details, button, a, .sr-only, [hidden], svg')) x.remove()
+          const said = copy.textContent.replace(/\s+/g, ' ').trim()
+          const isFailure = n.matches('[role=alert], .setup-card, .rov-mr-err, .rv-error, .srv-problems') || /\b(could not|cannot|can't|refused|failed|not signed in|did not answer)\b/i.test(said)
+          if (!isFailure || !said) continue
+          const sentences = said.split(/(?<=[.!?。])\s+/).filter((s) => /\p{L}{2}/u.test(s))
+          if (sentences.length > 2) out.push(`${where}: ${sentences.length} sentences: "${said.slice(0, 80)}…"`)
+          if (/\bgit (config|credential)\b|--global|\$ |\brun: /i.test(said)) out.push(`${where}: a shell command in the notice: "${said.slice(0, 80)}"`)
+          if (/HTTP \d{3}: \d{3}|\(HTTP \d{3}[^)]*\)/.test(said) && n.matches('.setup-card')) out.push(`${where}: the server's answer in the sentence: "${said.slice(0, 80)}"`)
+          const acts = [...n.querySelectorAll('button:not(:disabled), a[href]')].filter(vis).length + (n.nextElementSibling && vis(n.nextElementSibling) && n.nextElementSibling.matches('button:not(:disabled)') ? 1 : 0)
+          if (!acts) out.push(`${where}: nothing to press beside "${said.slice(0, 60)}"`)
+        }
+        return out
+      }, where)
+      for (const tab of ['MR / PR', 'Pipelines', 'Repo Overview', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(tab === 'Repo Overview' ? 5000 : 3000); seen.push(tab); f.push(...await scan(tab)) }
+      // the merge request page, where one is listed
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1500)
+      if (await page.evaluate(() => { const r = document.querySelector('#main .review-row'); r?.click(); return !!r })) { await sleep(2500); seen.push('merge request'); f.push(...await scan('merge request')) }
+      await esc()
+      const u = [...new Set(f)]
+      const tag2 = `${process.env.FORGE || 'gitlab'} ${process.env.STATE || 'normal'}`
+      u.length ? say(`R9u-P5-B ${tg} ${tag2}: ${u.join(' | ')}`) : ok(`R9u-P5-B ${tg} ${tag2}: every failure in ${seen.join(', ')} says what happened in one sentence and offers something to press`)
     })
     // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
     // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls

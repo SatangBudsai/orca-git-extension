@@ -3093,8 +3093,12 @@ function forgeError(where, res, text) {
         { data: { kind: 'git-login-denied', status: 401 }, status: 401 }
       )
     }
-    // Bitbucket: an Atlassian API token works for the API only with the account's email as the user name
-    const hint = where.kind === 'bitbucket' ? ' ' + say('An Atlassian API token works with the API only together with your Atlassian email; if that is not your Git user.email, run: git config --global gitcontrol.bitbucketEmail you@example.com') : ''
+    // round 9u, part 5, B: Bitbucket refused the saved login: said in one sentence (the panel shows its sign-in box with
+    // Create an API token, Replace the saved login, which asks for the Atlassian email the API needs, Open and Check
+    // again); the server's answer rides along in brackets for the fold, no shell command
+    if (where.kind === 'bitbucket')
+      return Object.assign(new GitError(say('{host} refused the saved Git login (HTTP {status}).', { host: where.host, status: detail ? `${res.status}: ${detail}` : res.status })), { data: { kind: 'git-login-denied', status: res.status, provider: 'bitbucket', host: where.host }, status: res.status })
+    const hint = ''
     return Object.assign(
       new GitError((say('The saved Git login for {host} is not allowed to do this (HTTP {status}). It may lack the API scope; use the web page instead.', { host: where.host, status: detail ? `${res.status}: ${detail}` : res.status })) + hint), // main 66: Bitbucket's 401 keeps this text
       { data: { kind: 'git-login-denied', status: res.status }, status: res.status }
