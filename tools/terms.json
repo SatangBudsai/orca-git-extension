@@ -993,6 +993,10 @@
     ],
     "Opened MR / PR": [
       "MR / PR"
+    ],
+    "Git does not know your name and email yet. Set them in Settings, Identity, then try again.": [
+      "Settings",
+      "Identity"
     ]
   },
   "_families_about": "round 9r, item 10: i18n --check: a button, its dialog title, its progress line and its result say the action with one word. Each family is the button's key and the keys of what follows it; a value holds the button's word (es: its first four letters; ko: its first syllable; family_stems gives the shared part where a language bends the word, as ja 元に戻す / 元に戻しました)",

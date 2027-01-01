@@ -97,6 +97,40 @@ for (const f of ['tab.html', 'index.html']) {
   for (const n of ['conflict marker', 'identity', 'agent', 'instructions', 'global', 'profile', 'commands', 'proxy']) if (!T[n] || ['es', 'ja', 'ko', 'th', 'zh-CN'].some((lc) => !(T[n][lc] || []).length)) bad.push(`terms.json: no concept "${n}" in every language`)
 }
 
+// part 5, E: Git's failures in plain words, one function for the family (gitNextStep, the fetch errors' own)
+{
+  const a = app.indexOf('function gitUnwrap(msg)'), b = app.indexOf('\n}\n', app.indexOf('function gitNextStep(msg)'))
+  if (a < 0) bad.push('E: no gitUnwrap(): Git\'s text keeps its hard line breaks')
+  else {
+    const h = (tag, attrs, ...kids) => ({ tag, kids: kids.flat(9).filter((k) => k != null && k !== false) })
+    const text = (n) => (typeof n === 'string' ? n : n.kids.map(text).join(''))
+    const fn = new Function('t', 'h', 'maskLogin', 'foldSummary', app.slice(a, b + 2) + '\nreturn gitNextStep')((k, v) => k.replace(/\{(\w+)\}/g, (m, x) => v?.[x] ?? m), h, (x) => x, (...k) => h('summary', null, ...k))
+    const cases = {
+      'locked index': ["fatal: Unable to create '/w/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again.", /Another Git process is using this repository/],
+      'rejected push': [" ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'origin'", /Pull first/],
+      'local changes': ['error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.', /Commit or stash them/],
+      'no name or email': ['Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email "you@example.com"', /name and email/],
+      'hook fails': ['husky - pre-commit hook exited with code 1 (error)', /A hook of this repository/],
+      'nothing to commit': ['On branch main\nnothing to commit, working tree clean', /nothing to commit/i],
+      'branch exists': ["fatal: a branch named 'x' already exists", /A branch with this name exists/],
+      'tag exists': ["fatal: tag 'v1' already exists", /A tag with this name exists/],
+      'not fully merged': ["error: the branch 'x' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D x'.", /on no other branch/],
+      'login refused': ["remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://git.example.test/a.git/'", /refused your Git login/],
+      'no network': ["fatal: unable to access 'https://git.example.test/a.git/': Could not resolve host: git.example.test", /could not reach/],
+    }
+    const locs = ['es', 'ja', 'ko', 'th', 'zh-CN'].map((lc) => [lc, L(lc)])
+    for (const [name, [msg, want]] of Object.entries(cases)) {
+      const r = fn(msg)
+      if (!r || typeof r !== 'object' || !want.test(text(r.kids[0])) || !JSON.stringify(r).includes('"details"')) { bad.push(`E ${name}: not said in plain words with Git's text folded (${typeof r === 'string' ? r.slice(0, 60) : JSON.stringify(r).slice(0, 80)})`); continue }
+      const key = [...app.matchAll(/t\((['"])((?:(?!\1).)+)\1/g)].map((m) => m[2]).find((k) => want.test(k))
+      for (const [lc, d] of locs) if (key && !d[key]) bad.push(`E ${name}: not translated in ${lc}`)
+    }
+    const odd = fn("error: something Git says that nobody knows about, wrapped at\nseventy-two columns in the middle of its sentence.\nhint: and a hint that also runs\nhint: on over two lines.")
+    if (typeof odd !== 'string' || /at\nseventy/.test(odd) || /runs\non/.test(odd)) bad.push(`E: an unknown error keeps Git's hard line breaks: ${JSON.stringify(odd).slice(0, 120)}`)
+  }
+  if (!/kind === 'error' && typeof msg === 'string' && GIT_SAID\.test\(msg\)\) msg = gitNextStep\(msg\)/.test(app)) bad.push('E: an error toast from another door than run() is not explained')
+}
+
 for (const b of bad.slice(0, 40)) console.log('CHECK FAIL R9u-words ' + b)
 console.log(bad.length ? `R9u words: ${bad.length} failed` : 'R9u words: all passed')
 process.exit(bad.length ? 1 : 0)

@@ -5122,6 +5122,26 @@ try {
       if (!r) return say(`R9u-P5-G ${tg}: the repository menu did not open`)
       r.bad.length ? say(`R9u-P5-G ${tg}: a heading over its only item of the same name: ${r.bad.join(', ')}`) : ok(`R9u-P5-G ${tg}: no heading repeats its only item (headings: ${r.heads.join(', ')})`)
     })
+    // round 9u, part 5, F: one number of changed files everywhere (Repo Overview, the tab's count, the Commit heading, the
+    // side panel's), and it is git status --porcelain -uall's
+    if (doing('counts')) await step('counts', async () => {
+      const want = execFileSync('git', ['-C', repo, 'status', '--porcelain', '-uall'], { encoding: 'utf8' }).split('\n').filter(Boolean).length
+      const got = {}
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 20000).catch(() => {}); await sleep(1500)
+      got['Repo Overview'] = await page.evaluate((name) => { const r = [...document.querySelectorAll('.rov-row')].find((x) => x.querySelector('.rov-title')?.textContent.includes(name)); const t = r?.querySelector('.rov-changes')?.textContent || ''; const m = t.replace(/[,.\s]/g, '').match(/\d+/); return m ? +m[0] : null }, path.basename(repo))
+      got['the tab count'] = await page.evaluate(() => { const t = document.querySelector('#tabs .tab[data-tab="changes"]'); const c = t?.querySelector('.count, .tab-count, .badge')?.textContent || ''; return /\+/.test(c) ? c : c ? +c.replace(/\D/g, '') : null })
+      await clickTab('Commit').catch(() => {}); await sleep(1500)
+      // the Commit tab's headings: Conflicts, Staged and Changes, each with its count (a file staged and changed again is in both)
+      got['the Commit headings'] = await page.evaluate(() => { const cs = [...document.querySelectorAll('#main .fold-head .count, #main .section-head .count, #main .fold-btn .count')].filter((e) => e.getClientRects().length); return cs.length ? cs.reduce((s, e) => s + (+e.textContent.replace(/\D/g, '') || 0), 0) : null })
+      const f = []
+      for (const [k, v] of Object.entries(got)) {
+        if (v == null) { f.push(`${k}: no count found`); continue }
+        if (typeof v === 'string') { if (want <= 99) f.push(`${k} says ${v}, git says ${want}`); continue } // "99+" stands for more than 99
+        if (v !== want) f.push(`${k} says ${v}, git status -uall says ${want}`)
+      }
+      console.log('COUNTS ' + JSON.stringify({ want, got }))
+      f.length ? say(`R9u-P5-F ${tg}: ${f.join(' | ')}`) : ok(`R9u-P5-F ${tg}: ${want} changed files in every place (${Object.keys(got).join(', ')})`)
+    })
     // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
     // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls
     // included), is held against the English texts this language translates. Allowed: what the language keeps in

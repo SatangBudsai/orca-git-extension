@@ -876,6 +876,8 @@ if (typeof document !== 'undefined' && typeof MutationObserver === 'function') {
 if (typeof window !== 'undefined') window.__toast = (m, k, ms) => toast(m, k, ms) // the tests show a toast as Git's error would
 function toast(msg, kind = 'ok', ms, action) {
   if (typeof msg === 'string') msg = maskLogin(msg)
+  // round 9u, part 5, E: whichever door a Git failure comes through, it is said in plain words with Git's text folded
+  if (kind === 'error' && typeof msg === 'string' && GIT_SAID.test(msg)) msg = gitNextStep(msg)
   const body = h('div', { class: 'grow toast-body' }, msg)
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), body, action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
@@ -1457,23 +1459,53 @@ async function openLink(url) {
   }
 }
 /** Run an op with a spinner and error toast, then refresh. Returns the result, or undefined on failure. */
-/** Git's error text, with what to do next for the failures people meet most (round 6, item 23). */
+/** Git's error text, with what to do next for the failures people meet most (round 6, item 23). Round 9u, part 5, E:
+ *  the one function for the whole family (commit, push, pull, switch branch, merge, rebase, stash pop, cherry-pick, tag
+ *  and fetch): one plain sentence that says what to do, Git's own text folded under it; a failure it does not know
+ *  shows Git's text with its hard line breaks taken out of the middle of its sentences. */
+function gitUnwrap(msg) {
+  // Git wraps its hints at 72 columns: a line that does not end a sentence runs on into the next one
+  const lines = String(msg).replace(/\r/g, '').split('\n')
+  const out = []
+  for (const raw of lines) {
+    const hint = /^hint: ?/.test(raw)
+    const line = raw.replace(/^hint: ?/, '')
+    const prev = out[out.length - 1]
+    const start = /^(fatal|error|warning|remote|To |From |\s*[-*!+]|\s*\d+\.|\s{2,}|CONFLICT|Auto-merging)/.test(raw)
+    if (prev != null && line.trim() && prev.text.trim() && !start && prev.hint === hint && !/[.:!?)]$/.test(prev.text.trim())) prev.text += ' ' + line.trim()
+    else out.push({ text: line, hint })
+  }
+  return out.map((x) => x.text).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+const GIT_SAID = /^(fatal|error|hint|warning):|\n(fatal|error|hint):|! \[rejected\]|CONFLICT \(|Please tell me who you are|nothing to commit|nothing added to commit|index\.lock/m
 function gitNextStep(msg) {
   const host = (msg.match(/(?:resolve host|unable to access 'https?:\/\/)([^/':]+)/) || [])[1]
-  const next = /Could not resolve host|unable to access|Connection (?:refused|timed out)|Failed to connect|Network is unreachable/i.test(msg)
-    ? t("Git could not reach {host}. Check the network or VPN, and the remote's address in Settings, Remotes; then try again.", { host: host || t('the server') })
-    : /Authentication failed|could not read Username|terminal prompts disabled|HTTP Basic: Access denied|403/i.test(msg)
-      ? t('The server refused your Git login. Sign in again (Settings, Servers), then try again.')
-      : /\[rejected\]|non-fast-forward|fetch first/i.test(msg)
-        ? t('The remote has commits you do not have. Pull first, then push again.')
-        : /Your local changes .* would be overwritten|commit your changes or stash them/i.test(msg)
-          ? t('Your uncommitted changes are in the way. Commit or stash them, then try again.')
-          : /Unable to create '[^']*\.lock': File exists|index\.lock': File exists/i.test(msg) // round 9o, item 26
-            ? t('Another Git command is working in this repository, or one was cut off and left its lock behind. Wait a moment and try again; if it keeps happening, close the other Git program.')
-            : ''
-  if (!next) return msg
+  const next = /Unable to create '[^']*\.lock': File exists|index\.lock': File exists|Another git process seems to be running/i.test(msg) // round 9o, item 26; round 9u
+    ? t('Another Git process is using this repository. Wait for it to finish, then try again. If nothing is running, delete .git/index.lock.')
+    : /Could not resolve host|unable to access|Connection (?:refused|timed out)|Failed to connect|Network is unreachable|Could not read from remote repository/i.test(msg)
+      ? t("Git could not reach {host}. Check the network or VPN, and the remote's address in Settings, Remotes; then try again.", { host: host || t('the server') })
+      : /Authentication failed|could not read Username|terminal prompts disabled|HTTP Basic: Access denied|403|Permission denied \(publickey/i.test(msg)
+        ? t('The server refused your Git login. Sign in again (Settings, Servers), then try again.')
+        : /\[rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(msg)
+          ? t('The remote has commits you do not have. Pull first, then push again.')
+          : /Your local changes .* would be overwritten|commit your changes or stash them|untracked working tree files would be overwritten/i.test(msg)
+            ? t('Your uncommitted changes are in the way. Commit or stash them, then try again.')
+            : /Please tell me who you are|Author identity unknown|empty ident name|unable to auto-detect email address/i.test(msg)
+              ? t('Git does not know your name and email yet. Set them in Settings, Identity, then try again.')
+              : /hook declined|hook exited|pre-commit hook|commit-msg hook|pre-push hook|husky .*(failed|exit)|hook .*failed/i.test(msg)
+                ? t("A hook of this repository stopped it. Read its message below, fix what it names, then try again.")
+                : /nothing to commit|nothing added to commit|no changes added to commit/i.test(msg)
+                  ? t('There is nothing to commit. Stage the changes you want first.')
+                  : /a branch named '[^']+' already exists|branch '[^']+' already exists/i.test(msg)
+                    ? t('A branch with this name exists already. Choose another name, or switch to that branch.')
+                    : /tag '[^']+' already exists/i.test(msg)
+                      ? t('A tag with this name exists already. Choose another name.')
+                      : /is not fully merged/i.test(msg)
+                        ? t('This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.')
+                        : ''
+  if (!next) return GIT_SAID.test(msg) ? gitUnwrap(maskLogin(msg)) : msg
   // round 9h, item 8: our words, once; Git's own text only on request (it says the same thing in Git's words)
-  const raw = maskLogin(msg.trim().split('\n').slice(-2).join('\n'))
+  const raw = gitUnwrap(maskLogin(msg.trim()))
   return h('div', { class: 'git-next' },
     h('div', null, next),
     h('details', { class: 'git-raw', onClick: (e) => e.stopPropagation() }, foldSummary(t("Git's message")), h('pre', null, raw)))
@@ -3547,7 +3579,7 @@ function renderTabs() {
   const fresh = document.createElement('div')
   const st = state.status
   for (const [id, label, ic] of TABS) {
-    const count = id === 'changes' ? st?.files.length : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
+    const count = id === 'changes' ? (st?.filesTotal ?? st?.files.length) : id === 'stash' ? st?.stashCount : id === 'reviews' ? reviewCount() : 0
     fresh.append(
       h('button', { class: `tab ${state.tab === id ? 'active' : ''}`, 'data-tab': id, onClick: () => setTab(id) }, icon(ic, 13), label, count ? h('span', { class: `badge tb-${id} ${id === 'reviews' && reviewForMe() ? 'hot' : ''}`, title: id === 'reviews' ? (reviewForMe() ? t('{n} open, {waiting} waiting for you', { n: count, waiting: reviewForMe() }) : t('{n} open', { n: count })) : null, 'aria-label': count > 99 ? String(count) : null }, count > 99 ? '99+' : count) : null)
     )

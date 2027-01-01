@@ -1099,11 +1099,14 @@ async function status(repo, { untracked = 'all' } = {}) {
   // line, the way `git status` does, and never send more than STATUS_MAX files (Orca's 1 MiB limit).
   let raw = first
   let st = raw != null ? parseStatus(raw) : null
+  // round 9u, part 5, F: the count is of files (git status -uall), the same number in every place, even when the list
+  // itself falls back to a new folder as one line
+  const filesAll = st && untracked !== 'normal' ? st.files.length : null
   if (!st || (st.files.length > STATUS_MAX && untracked !== 'normal')) {
     raw = await run('normal')
     st = parseStatus(raw)
   }
-  const total = st.files.length
+  const total = filesAll ?? st.files.length
   if (total > STATUS_MAX) {
     st.files.sort((a, b) => (a.conflict ? -2 : a.untracked ? 1 : 0) - (b.conflict ? -2 : b.untracked ? 1 : 0))
     st.files = st.files.slice(0, STATUS_MAX)
@@ -5217,7 +5220,7 @@ async function reposOverview(workspaces, scan, { servers = true, tags = true } =
   // each row's git runs where the repo is: this computer or its server (the server's shared ssh connection)
   await pool(list, 4, (r) => inRepo(r.path, async (rp) => {
     try {
-      const st = await status(rp, { untracked: 'normal' })
+      const st = await status(rp) // round 9u, part 5, F: files, as the Commit tab counts them (20,000 new files: about 0.05 s more)
       Object.assign(r, {
         toplevel: st.toplevel,
         branch: st.branch,
@@ -7490,7 +7493,7 @@ export default function activate(orca) {
     } catch {}
     if (focused) {
       try {
-        const st = await inRepo(focused, (p) => status(p, { untracked: 'normal' })) // a count is enough: no walk into new folders
+        const st = await inRepo(focused, (p) => status(p)) // round 9u, part 5, F: files, the Commit tab's number
         const parts = [st.branch || tr('detached {sha}', { sha: (st.oid || '').slice(0, 7) })]
         if (st.ahead) parts.push(`↑${st.ahead}`)
         if (st.behind) parts.push(`↓${st.behind}`)
