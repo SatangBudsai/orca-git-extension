@@ -4055,3 +4055,5 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 .rv-updated, .pipes-src, .fold-sum, .pal-foot, .kbd-hint, .file-dir, .menu .dim { font-size: var(--text-sm) !important; }
 /* the MR page's tabs are as high as the main tabs */
 @media (min-width: 821px) { .mrd-tab { height: 35px !important; } }
+/* round 9u, part 5, H: "not published" and "up to date" in a Repo Overview row keep their words on one line */
+.rov-sync-w { white-space: nowrap; }

@@ -2192,8 +2192,10 @@ repoMenu.draw = (anchor, rows) => {
     },
     '-',
     // grouped by repository (its worktrees under it), so many "dev" or "main" can be told apart
+    // round 9u, part 5, G: a heading with the same name as its only item is left out ("acme-admin" over "acme-admin"); it
+    // stays where a repository has more than one folder or the names differ
     ...repoGroups(ws).flatMap(([repoName, list]) => [
-      { header: repoName },
+      !(list.length === 1 && (list[0].branch || list[0].name) === repoName) && { header: repoName },
       ...list.map((w) => ({
         id: `${w.path}\n${w.id || ''}`, // two workspaces can share a folder
         label: w.branch || w.name,
@@ -2809,7 +2811,7 @@ async function viewRepos() {
               { class: 'rov-sync', title: r.upstream ? t('Compared with {upstream}', { upstream: r.upstream }) : t('This branch has no upstream') },
               r.ahead ? h('span', { class: 'up' }, `↑${r.ahead}`) : null,
               r.behind ? h('span', { class: 'down' }, `↓${r.behind}`) : null,
-              !r.ahead && !r.behind ? h('span', { class: 'dim' }, r.upstream ? t('up to date') : t('not published')) : null
+              !r.ahead && !r.behind ? h('span', { class: 'dim rov-sync-w' }, r.upstream ? t('up to date') : t('not published')) : null
             ),
             h(
               'span',

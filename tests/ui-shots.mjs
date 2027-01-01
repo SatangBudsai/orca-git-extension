@@ -4582,8 +4582,16 @@ try {
       await until(() => page.$('.overlay .dialog, .overlay [role=dialog]'), 'review dialog', 8000).catch(() => {}); await sleep(900)
       const bad = (await page.evaluate(r9cDialog, { touch: VW <= 820, cancelWords: ['Cancel', 'Close'] })).filter((x) => /R9u-5/.test(x))
       const names = await page.evaluate(() => [...document.querySelectorAll('.overlay button')].filter((b) => b.getClientRects().length).map((b) => b.textContent.trim()).filter(Boolean).join(', '))
+      await esc(); await esc()
+      // round 9u, part 5, H: the New merge request dialog too (its "Review with AI first" broke at 320)
+      await clickTab('Graph').catch(() => {}); await sleep(900)
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row')].find((x) => /fix\/cart-rounding/.test(x.textContent)) || document.querySelector('#main .commit-row'); if (!r) return; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 60, clientY: b.top + 6 })) }); await sleep(700)
+      await page.evaluate(() => [...document.querySelectorAll('.menu .mr-item')].find((x) => x.getClientRects().length)?.click()); await sleep(700)
+      if (!(await page.$('.overlay .mr-dialog'))) await page.evaluate(() => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); [...(ms.at(-1)?.querySelectorAll('.mr-item, button') || [])].find((x) => x.getClientRects().length)?.click() })
+      await until(() => page.$('.overlay .mr-dialog'), 'new merge request dialog', 8000).catch(() => {}); await sleep(900)
+      if (await page.$('.overlay .mr-dialog')) { const b2 = (await page.evaluate(r9cDialog, { touch: VW <= 820, cancelWords: ['Cancel', 'Close'] })).filter((x) => /R9u-5/.test(x)); bad.push(...b2.map((x) => 'New merge request: ' + x)) } else bad.push('the New merge request dialog did not open')
       await esc()
-      bad.length ? say(`R9u-5 ${tg}: ${bad.join(' | ')}`) : ok(`R9u-5 ${tg}: the review dialog's buttons on one line each (${names.slice(0, 80)})`)
+      bad.length ? say(`R9u-5 ${tg}: ${bad.join(' | ')}`) : ok(`R9u-5 ${tg}: the review and New merge request dialogs' buttons on one line each (${names.slice(0, 80)})`)
     })
     if (doing('dumpbtns')) await step('dumpbtns', async () => { await esc(); await clickTab(process.env.TAB || 'Commit').catch(() => {}); await sleep(1800); console.log('DUMP', await page.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 3).map((e) => e.className + ' {' + [...e.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).trim().slice(0, 30) + (b.getClientRects().length ? '' : '(hid)')).join(' | ') + '}').join(' ;; '), process.env.SEL || '#main')) })
     // round 9u, part 4: exactly one READABLE Approve and one readable Merge at every scroll position: the words of a button
@@ -5050,6 +5058,15 @@ try {
             const mono = /mono|consol|courier|menlo/i.test(cs.fontFamily)
             if (mono) continue
             const cls = (e.className || e.tagName).toString().split(' ').filter(Boolean).slice(0, 2).join('.') || e.tagName
+            // round 9u, part 5, H: a button, a badge, a chip or a pill never breaks its words onto two lines
+            // (and a short status of at most three words standing as an item of a row: "not published", "up to date")
+            const pd = e.parentElement && getComputedStyle(e.parentElement).display
+            const shortItem = /flex|grid/.test(pd || '') && e.textContent.trim().split(/\s+/).length <= 3 && e.textContent.trim().length <= 24
+            if ((shortItem || e.closest('button, .btn, .pill, .chip, .ref, .ci, .rov-tag, .badge, .tag')) && !e.closest('.menu, .review-title, .commit-text, .mrd-title, .sheet-title, .note, .md, .empty, p')) {
+              const rs = [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).flatMap((n) => { const rg = document.createRange(); rg.selectNodeContents(n); return [...rg.getClientRects()].filter((q) => q.width > 1) })
+              const tops = rs.map((q) => q.top)
+              if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > fs * 0.8) out.push(`"${e.textContent.trim().slice(0, 24)}" (${cls}) breaks onto two lines`)
+            }
             // the kinds of text: 11 px (chips, tags, counts, pills, a menu's group label), 12 px (hints, secondary lines,
             // row buttons, group headings), 13 px (body, buttons, headers, fields), 16 px (a text field on touch),
             // 15 px for the one title of a sheet or dialog; weights 400 / 500 / 600
@@ -5084,6 +5101,26 @@ try {
       const u = [...f].map(([s, w]) => `${w}: ${s}`)
       console.log('TEXTKINDS ' + JSON.stringify(u))
       u.length ? say(`R9u-P5-D ${tg}: ${u.slice(0, 16).join(' | ')}${u.length > 16 ? ` (+${u.length - 16})` : ''}`) : ok(`R9u-P5-D ${tg}: every text element on the tour is of one kind of the table, every badge the pill`)
+    })
+    // round 9u, part 5, G: the repository menu leaves out a heading with the same name as its only item
+    if (doing('repomenu')) await step('repomenu', async () => {
+      await esc(); await page.click('#repoBtn').catch(() => {}); await sleep(900)
+      const r = await page.evaluate(() => {
+        const m = [...document.querySelectorAll('.menu')].at(-1); if (!m) return null
+        const kids = [...m.children].filter((e) => e.getClientRects().length)
+        const bad = [], heads = []
+        kids.forEach((e, i) => {
+          if (!e.matches('.label')) return
+          heads.push(e.textContent.trim())
+          const items = []; for (let j = i + 1; j < kids.length && !kids[j].matches('.label, hr'); j++) items.push(kids[j])
+          const name = (b) => (b.querySelector('.grow, .mi-label, span:not(.dim):not([data-i])')?.textContent || b.textContent).trim()
+          if (items.length === 1 && name(items[0]) === e.textContent.trim()) bad.push(e.textContent.trim())
+        })
+        return { bad, heads }
+      })
+      await esc()
+      if (!r) return say(`R9u-P5-G ${tg}: the repository menu did not open`)
+      r.bad.length ? say(`R9u-P5-G ${tg}: a heading over its only item of the same name: ${r.bad.join(', ')}`) : ok(`R9u-P5-G ${tg}: no heading repeats its only item (headings: ${r.heads.join(', ')})`)
     })
     // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
     // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls
