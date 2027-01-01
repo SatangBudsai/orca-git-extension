@@ -219,7 +219,8 @@ export function r9gTwice() {
     // round 9k, item 1: the details pane's head names what it shows; the Commit row holds the hash
     ['Commit', 'the pane head and the row label of the hash'],
   ])
-  const SKIP = '.mrd-bar-state, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  // round 9s: each Repo Overview group counts its own repositories (two groups may each say "1 needs attention")
+  const SKIP = '.mrd-bar-state, .rov-grp-need, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
   const out = []
   for (const pane of panes) {

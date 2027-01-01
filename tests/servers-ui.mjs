@@ -211,7 +211,7 @@ try {
   const office = rows.find((r) => r.name === 'office-server')
   const gpu = rows.find((r) => r.name === 'gpu-lab')
   ok(office && office.pill === '2 projects' && !office.error && office.buttons === 1, 'office-server: its name, "2 projects", and only a ⋯ button', JSON.stringify(office))
-  ok(gpu && gpu.pill === 'Can’t connect' && /To fix it:/.test(gpu.error) && /1\. In a terminal.*ssh -o BatchMode=yes gpu-lab/.test(gpu.error) && /ssh-copy-id gpu-lab/.test(gpu.error), 'gpu-lab: Can’t connect, with step-by-step instructions', JSON.stringify(gpu))
+  ok(gpu && gpu.pill === 'Can't connect' && /To fix it:/.test(gpu.error) && /1\. In a terminal.*ssh -o BatchMode=yes gpu-lab/.test(gpu.error) && /ssh-copy-id gpu-lab/.test(gpu.error), 'gpu-lab: Can't connect, with step-by-step instructions', JSON.stringify(gpu))
   const intro = await page.$eval('.servers-intro', (e) => e.textContent)
   ok(!/ssh\/config|BatchMode|user@host|ssh-copy-id|password/.test(intro), 'no ssh details up front', intro)
 
