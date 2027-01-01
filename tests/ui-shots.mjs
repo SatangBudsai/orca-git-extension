@@ -5286,7 +5286,8 @@ try {
       const marker = async (sel, where) => {
         const q = await page.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).at(-1); if (!e) return null; const r = e.getBoundingClientRect(); const k = Math.ceil(Math.max(2, parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)) + 1; return { x: Math.max(0, Math.floor(r.left) + k), y: Math.max(0, Math.floor(r.top) + k), width: Math.floor(Math.min(r.width, innerWidth - r.left)) - 2 * k, height: Math.floor(Math.min(r.height, innerHeight - r.top)) - 2 * k, z: getComputedStyle(e).zIndex } }, sel)
         if (!q || q.width < 8 || q.height < 8) return f.push(`${where}: no ${sel} to test`)
-        // the box must stand still: its animations end first, and a picture after the marker is gone must match the one before
+        // the box must stand still: its animations end first, and a picture after the marker is gone must match the one before;
+        // then the box is pictured over a magenta and over a green marker, and no pixel may differ
         let diff = { n: 0, first: null }
         // a blinking text cursor is no see-through box
         await page.evaluate(() => { if (!document.getElementById('__nocaret')) document.head.append(Object.assign(document.createElement('style'), { id: '__nocaret', textContent: '*{caret-color:transparent!important}' })) })
@@ -5297,6 +5298,9 @@ try {
           await page.evaluate((q) => { const m = document.createElement('div'); m.id = '__marker'; Object.assign(m.style, { position: 'fixed', left: q.x + 'px', top: q.y + 'px', width: q.width + 'px', height: q.height + 'px', background: '#ff00ff', zIndex: String(Math.max(0, (parseInt(q.z) || 1) - 1)), pointerEvents: 'none' }); document.body.append(m) }, q)
           await sleep(150)
           const b = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+          // the marker in a second colour: what reacts to a new element is the same in both pictures, only see-through differs
+          await page.evaluate(() => { const m = document.getElementById('__marker'); if (m) m.style.background = '#00ff00' }); await sleep(150)
+          const b2 = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
           await page.evaluate(() => document.getElementById('__marker')?.remove())
           const cmp = (a, b) => page.evaluate(async (a, b) => {
             const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
@@ -5308,7 +5312,7 @@ try {
           }, a, b)
           const c = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
           const still = (await cmp(a, c)).n === 0
-          diff = await cmp(a, b)
+          diff = await cmp(b, b2)
           if (still || attempt === 2) { if (!still && diff.n) diff.first = `${diff.first}, the box never stood still`; break }
         }
         if (diff.n && Array.isArray(diff.first)) console.log('MARKERDBG', where, JSON.stringify(await page.evaluate((x, y) => { const out = []; for (let e = document.elementFromPoint(x, y); e && e !== document.documentElement; e = e.parentElement) { const cs = getComputedStyle(e); out.push(`${e.tagName}.${(e.className || '').toString().slice(0, 40)} bg=${cs.backgroundColor} op=${cs.opacity} z=${cs.zIndex} pos=${cs.position} filt=${cs.backdropFilter || ''}`) } return out.slice(0, 8) }, q.x + diff.first[0], q.y + diff.first[1])))
