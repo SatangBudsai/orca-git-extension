@@ -5287,7 +5287,7 @@ try {
         const q = await page.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).at(-1); if (!e) return null; const r = e.getBoundingClientRect(); const k = Math.ceil(Math.max(2, parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)) + 1; return { x: Math.max(0, Math.floor(r.left) + k), y: Math.max(0, Math.floor(r.top) + k), width: Math.floor(Math.min(r.width, innerWidth - r.left)) - 2 * k, height: Math.floor(Math.min(r.height, innerHeight - r.top)) - 2 * k, z: String(Math.min(...[...document.querySelectorAll('.menu, .ref-more-pop, .toast, .overlay, .palette, .combo-list')].filter((x) => x.getClientRects().length).map((x) => parseInt(getComputedStyle(x).zIndex) || 1))), menus: document.querySelectorAll('.menu').length } }, sel) // under every open box (a submenu may be open too)
         if (!q || q.width < 8 || q.height < 8) return f.push(`${where}: no ${sel} to test`)
         // the box must stand still: its animations end first, and a picture after the marker is gone must match the one before;
-        // then the box is pictured over a magenta and over a green marker, and no pixel may differ
+        // then the box is pictured over a magenta and over a green marker, and no pixel may show either
         let diff = { n: 0, first: null }, lastShots = null
         // a blinking text cursor is no see-through box
         await page.evaluate(() => { if (!document.getElementById('__nocaret')) document.head.append(Object.assign(document.createElement('style'), { id: '__nocaret', textContent: '*{caret-color:transparent!important}' })) })
@@ -5313,7 +5313,20 @@ try {
           }, a, b)
           const c = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
           const still = (await cmp(a, c)).n === 0
-          diff = await cmp(b, b2)
+          // see-through: a pixel that turns toward magenta over the magenta marker and toward green over the green one
+          // (the CI renderer tints text a little with what is under its layer; that moves no pixel both ways)
+          diff = await page.evaluate(async (a, b, b2) => {
+            const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
+            const im = await Promise.all([load(a), load(b), load(b2)])
+            const px = (i) => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data }
+            const [da, dm, dg] = im.map(px); let n = 0, first = null
+            for (let i = 0; i < da.length; i += 4) {
+              const toM = dm[i] - da[i] > 6 && dm[i + 2] - da[i + 2] > 6 && dm[i + 1] - da[i + 1] < 3
+              const toG = dg[i + 1] - da[i + 1] > 6 && dg[i] - da[i] < 3 && dg[i + 2] - da[i + 2] < 3
+              if (toM && toG) { n++; if (!first) first = [(i / 4) % im[0].width, Math.floor(i / 4 / im[0].width)] }
+            }
+            return { n, first }
+          }, a, b, b2)
           if (still || attempt === 2) { if (!still && diff.n) diff.first = `${diff.first}, the box never stood still`; break }
         }
         if (diff.n && lastShots) for (const [k, v] of Object.entries(lastShots)) writeFileSync(path.join(OUT, `marker-${where.replace(/\W+/g, '-')}-${k}.png`), Buffer.from(v, 'base64'))
