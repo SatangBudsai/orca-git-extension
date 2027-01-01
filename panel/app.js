@@ -227,7 +227,7 @@ function agoShort(ts) {
   for (const [n, u] of units) if (s >= n) return u(Math.floor(s / n))
   return ''
 }
-const agoTag = (ts) => h('span', { class: 'dim br-age', style: { fontSize: '11px' }, title: ago(ts), 'aria-label': ago(ts) }, agoShort(ts))
+const agoTag = (ts) => h('span', { class: 'dim br-age', style: { fontSize: 'var(--text-xs)' }, title: ago(ts), 'aria-label': ago(ts) }, agoShort(ts))
 // Round 9t, part 5, D: one date formatter for the whole panel, in its language: "Dec 25, 2026, 7:45 AM", with seconds where
 // they help ("Dec 25, 2026, 7:45:12 AM"); a day, a month or a time alone use the same formatter with fewer parts
 function fmtDate(when, kind = 'min') {
@@ -854,11 +854,33 @@ function replaceLogins(text, as) {
   for (const [s, q, e] of loginSpans(text)) out += text.slice(at, q) + as(text.slice(q, e - 1), text.slice(s, q)) + '@', (at = e)
   return out + text.slice(at)
 }
+// round 9u, part 5, A and E: a box that scrolls (a menu, a list, a toast, a notice) says so: a fade in its own background
+// colour lies over the edge where more follows (CSS .fade-y.more-b / .more-t: a sticky overlay that takes no clicks), and
+// goes away at that end. Never a mask: a mask would let what lies under a floating box show through its last line
+function scrollFade(el) {
+  if (!el || el.__fade) return el
+  el.__fade = true
+  el.classList.add('fade-y')
+  const more = () => { const over = el.scrollHeight > el.clientHeight + 2; el.classList.toggle('more-b', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2); el.classList.toggle('more-t', over && el.scrollTop > 2) }
+  el.addEventListener('scroll', more, { passive: true }); requestAnimationFrame(more)
+  if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(more); ro.observe(el); for (const k of el.children) ro.observe(k) }
+  return el
+}
+// every box of this kind that can scroll, whenever it appears: lists in dialogs, the palette, choosers, Git's folded text
+const FADE_BOXES = '.menu, .menu .scroll, .ref-more-pop, .toast-body, .pal-list, .combo-list, .pp-list, .rebase-list, .rb-list, .cleanup-list, .inline-files, .res-code, .local-review-out, .tm-table, .overlay .dialog, .git-said pre, .err-detail pre, details pre'
+if (typeof document !== 'undefined' && typeof MutationObserver === 'function') {
+  const scan = (n) => { if (n.nodeType !== 1) return; if (n.matches(FADE_BOXES)) scrollFade(n); for (const e of n.querySelectorAll(FADE_BOXES)) scrollFade(e) }
+  const start = () => new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) scan(n) }).observe(document.body, { childList: true, subtree: true })
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start()
+}
+if (typeof window !== 'undefined') window.__toast = (m, k, ms) => toast(m, k, ms) // the tests show a toast as Git's error would
 function toast(msg, kind = 'ok', ms, action) {
   if (typeof msg === 'string') msg = maskLogin(msg)
-  const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
+  const body = h('div', { class: 'grow toast-body' }, msg)
+  const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), body, action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
   $('#toasts').append(el)
+  scrollFade(body) // round 9u, part 5, E: its words scroll inside it, and it shows that they do
   // round 9s: a menu on a phone ends above the toasts as tall as they really are (a toast with Git's message folded under it
   // is taller than the 64 px the menu used to leave)
   { const box = $('#toasts'); if (!box.__ro) { box.__ro = new ResizeObserver(() => document.documentElement.style.setProperty('--toasts-h', `${Math.ceil(box.getBoundingClientRect().height)}px`)); box.__ro.observe(box) } }
@@ -1304,7 +1326,7 @@ function menu(anchor, items, parent = null) {
         it.icon ? icon(it.icon) : h('span', { style: { width: '14px' } }),
         h('span', { class: 'grow ellipsis', title: it.full || it.label }, it.label), // round 9n: an entry that opens a dialog keeps its …
         it.badge && h('span', { class: 'menu-badge' }, it.badge),
-        it.hint && h('span', { class: 'dim', style: { fontSize: '11px' } }, it.hint),
+        it.hint && h('span', { class: 'dim', style: { fontSize: 'var(--text-sm)' } }, it.hint),
         it.items && h('span', { class: 'dim sub-arrow', 'aria-hidden': 'true' }, '›')
       )
       el.append(btn)
@@ -1338,8 +1360,7 @@ function menu(anchor, items, parent = null) {
     if (tb.length && r.bottom > floor && r.top < floor) { el.style.setProperty('max-height', zpx(Math.max(120, floor - r.top)), 'important'); el.style.overflowY = 'auto' }
   }
   // round 9t, part 5, C: a menu that scrolls says so with a fade at the edge where more follows (as Repo Overview's counts)
-  { const more = () => { const over = el.scrollHeight > el.clientHeight + 2; el.classList.toggle('more-b', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2); el.classList.toggle('more-t', over && el.scrollTop > 2) }
-    el.addEventListener('scroll', more, { passive: true }); requestAnimationFrame(more); new ResizeObserver(more).observe(el) }
+  scrollFade(el); for (const s of el.querySelectorAll('.scroll')) scrollFade(s)
   if (!parent) {
     // One outside-click and one key listener for the whole cascade, removed when it closes.
     const off = (e) => {
@@ -3475,7 +3496,7 @@ function renderBanner() {
       h('div', { class: 'row' }, icon('alert'), h('strong', null, t('{op} in progress', { op: labels[st.state] })), st.sides && h('span', { class: 'cf-route sm' }, sideChip('incoming', st.sides.incoming), icon('right', 12), sideChip('current', st.sides.current))),
       h(
         'div',
-        { class: 'dim op-hint', style: { fontSize: '11px' } },
+        { class: 'dim op-hint', style: { fontSize: 'var(--text-sm)' } },
         conflicts ? (st.state === 'merge' ? (conflicts > 1 ? t('{n} conflicted files. Resolve them, then commit the merge.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then commit the merge.', { n: conflicts })) : conflicts > 1 ? t('{n} conflicted files. Resolve them, then continue.', { n: conflicts }) : t('{n} conflicted file. Resolve it, then continue.', { n: conflicts })) : st.state === 'merge' ? t('No conflicts left. Commit the merge to finish.') : t('No conflicts left. Continue to finish.')
       ),
       // panel closed: the next step and Abort (AI and the rest live in the conflicts panel); panel open: no buttons here
@@ -6683,7 +6704,7 @@ async function viewChanges() {
     return view
   }
   if (st.filesTotal > st.files.length)
-    root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: '11px' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
+    root.append(h('div', { class: 'banner' }, h('div', { class: 'row' }, icon('alert'), h('strong', null, t('Showing {shown} of {total} changed files', { shown: st.files.length.toLocaleString(LANG), total: st.filesTotal.toLocaleString(LANG) }))), h('div', { class: 'dim', style: { fontSize: 'var(--text-sm)' } }, t('So many usually means a build or dependency folder is not ignored. Add it to .gitignore and the list gets short again.'))))
 
   // commit box
   // round 9n, F6: a branch name too long for the box gives way to the short words, Ctrl+Enter kept
@@ -7474,7 +7495,7 @@ function refPills(refs, lane, { collapse = false } = {}) {
       // the row drops its paint containment first (content-visibility clips fixed children), then the list is placed
       if (open) { const row = b.closest('.commit-row'); if (row) (row.style.contentVisibility = 'visible'), (row.style.contain = 'none'); const rc = b.getBoundingClientRect(); const x = Math.max(4, Math.min(rc.left, innerWidth - pop.offsetWidth - 4)), y = rc.bottom + 4 + pop.offsetHeight > innerHeight ? Math.max(4, rc.top - 4 - pop.offsetHeight) : rc.bottom + 4; pop.style.left = x + 'px'; pop.style.top = y + 'px'; const pr = pop.getBoundingClientRect(); if (Math.abs(pr.left - x) > 0.5 || Math.abs(pr.top - y) > 0.5) (pop.style.left = 2 * x - pr.left + 'px'), (pop.style.top = 2 * y - pr.top + 'px') /* an ancestor with a transform holds fixed children: correct by what it moved */ }
       // round 9n: a list taller than the box fades out at the bottom while more labels are below
-      if (open) { const upd = () => pop.classList.toggle('more-below', pop.scrollTop + pop.clientHeight < pop.scrollHeight - 1); pop.onscroll = upd; upd() }
+      if (open) scrollFade(pop)
     } }, `+${rest.length}`)
     out.push(h('span', { class: 'ref-more-wrap' }, b, pop))
   }
@@ -9232,7 +9253,7 @@ async function viewSettings() {
     h('div', { class: 'cfg-scope', style: { padding: '4px 8px 2px' } }, seg),
     h(
       'div',
-      { class: 'dim cfg-scope-hint', style: { padding: '4px 8px 0', fontSize: '11px' } },
+      { class: 'dim cfg-scope-hint', style: { padding: '4px 8px 0', fontSize: 'var(--text-sm)' } },
       scope === 'global' ? t('Applies to every repository for your user (~/.gitconfig).') : t('Applies only to this repository (.git/config) and overrides global values.')
     )
   )
@@ -9240,7 +9261,7 @@ async function viewSettings() {
   const profiles = await profilesP
 
   // identity + common options
-  if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '4px 16px 0', fontSize: '11px' } }, t('Empty fields use the global value shown in grey.')))
+  if (scope !== 'global') root.append(h('div', { class: 'dim', style: { padding: '4px 16px 0', fontSize: 'var(--text-sm)' } }, t('Empty fields use the global value shown in grey.')))
   const inputs = {}
   const form = h('div', { class: 'form' })
   for (const f of COMMON) {
@@ -9326,7 +9347,7 @@ async function viewSettings() {
     root.append(h('div', { class: 'section-head' }, t('Remotes'), !remotes.error && h('span', { class: 'count' }, remotes.length), h('div', { class: 'actions' }, iconBtn('plus', t('Add remote'), addRemote))))
     // round 9k, item 9: a list that could not be read is not an empty one
     if (remotes.error) root.append(errorBox(remotes.error, () => renderView({ force: true })))
-    else if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: '11px' } }, t('No remotes yet. Add one with + to fetch, pull and push.')))
+    else if (!remotes.length) root.append(h('div', { class: 'dim', style: { padding: '2px 8px 8px', fontSize: 'var(--text-sm)' } }, t('No remotes yet. Add one with + to fetch, pull and push.')))
     for (const r of remotes)
       root.append(
         h(
@@ -9778,7 +9799,7 @@ async function viewReflog() {
   const root = h('div', { class: 'view' })
   root.append(
     h('div', { class: 'section-head' }, t('Reflog'), h('span', { class: 'count' }, list.length)),
-    h('div', { class: 'dim', style: { padding: '0 16px 8px', fontSize: '11px' } }, t('Everywhere HEAD has been. Use it to recover commits after a reset, rebase or deleted branch.'))
+    h('div', { class: 'dim', style: { padding: '0 16px 8px', fontSize: 'var(--text-sm)' } }, t('Everywhere HEAD has been. Use it to recover commits after a reset, rebase or deleted branch.'))
   )
   for (const e of list)
     root.append(
@@ -9788,7 +9809,7 @@ async function viewReflog() {
         h('span', { class: 'mono dim rf-hash', style: { width: '56px', flex: 'none' } }, e.hash.slice(0, 7)),
         reflogKind(e.subject),
         h('span', { class: 'grow ellipsis rf-msg' }, e.subject.replace(/^[\w -]+?(\(.*?\))?: /, '')),
-        h('span', { class: 'meta-right dim rf-time', style: { fontSize: '11px' } }, ago(e.time)),
+        h('span', { class: 'meta-right dim rf-time', style: { fontSize: 'var(--text-xs)' } }, ago(e.time)),
         h(
           'div',
           { class: 'hover-actions reflog-acts', onClick: (ev) => ev.stopPropagation() },
@@ -9805,7 +9826,7 @@ function bisectBanner(st) {
     'div',
     { class: 'banner info' },
     h('div', { class: 'row' }, icon('search'), h('strong', null, t('Bisecting')), h('span', { class: 'dim mono' }, (st.oid || '').slice(0, 7))),
-    h('div', { class: 'dim', style: { fontSize: '11px' } }, t('Test this commit, then mark it. Git checks out the next one to test.')),
+    h('div', { class: 'dim', style: { fontSize: 'var(--text-sm)' } }, t('Test this commit, then mark it. Git checks out the next one to test.')),
     h(
       'div',
       { class: 'row' },
@@ -11203,7 +11224,7 @@ async function viewReviews() {
         ),
       h('span', { class: 'grow' }),
       // round 9k, item 9: nothing loaded: no time of an update that did not happen, no filters over a list that is not there
-      !noList && h('span', { class: 'dim rv-updated', style: { fontSize: '11px' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
+      !noList && h('span', { class: 'dim rv-updated', style: { fontSize: 'var(--text-sm)' } }, t('Updated {when}', { when: ago(data.at / 1000) })),
       viewReloadSet('reviews', root, async () => { await loadReviews(true, true).catch((err) => toast(err.message, 'error')); renderView({ force: true }) })
     )
   )
@@ -13007,7 +13028,7 @@ async function viewPipelinesTab() {
   )
   const search = h('input', { type: 'text', class: 'rv-search', placeholder: t('Filter pipelines…'), title: t('Filter by branch, title or who started it…'), 'aria-label': t('Filter by branch, title or who started it…'), value: f.text, onInput: (e) => ((f.text = e.target.value), draw()) })
   root.append(
-    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: '11px' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm pipes-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(data.web) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))),
+    h('div', { class: 'history-bar' }, chips, h('span', { class: 'grow' }), h('span', { class: 'dim pipes-src', style: { fontSize: 'var(--text-sm)' } }, `${{ github: 'GitHub Actions', bitbucket: 'Bitbucket Pipelines' }[data.kind] || 'GitLab CI'} · ${data.host}`), h('button', { class: 'btn sm pipes-open', title: t('Open in browser'), 'aria-label': t('Open in browser'), onClick: () => openLink(data.web) }, icon('open', 12), h('span', { class: 'btn-words' }, t('Open in browser')))),
     h('div', { class: 'rv-filters' }, h('div', { class: 'rv-search-wrap' }, icon('search', 12), search))
   )
   const list = h('div', { class: 'pipe-list' })

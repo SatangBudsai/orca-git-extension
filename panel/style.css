@@ -3566,7 +3566,7 @@ body:has(.sheet.cf-sheet) .op-banner .cf-route { display: none; }
 /* round 9n: every label in the "+N" list keeps its full height (none is squeezed or cut); more below fades out */
 .ref-more-pop > * { flex: none; }
 .ref-more-pop { max-height: min(240px, calc(100vh - 16px)); }
-.ref-more-pop.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+
 
 /* round 9n, F3: the edge of a control that shows its state by its shape (an empty checkbox, a radio, the segmented
    control's frame) is at least 3:1 against what is around it, dark and light */
@@ -3963,9 +3963,6 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
   .icon-btn, button:not([role="tab"]):not([role="menuitem"]):not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i]:only-child) { min-width: 40px !important; min-height: 40px !important; }
 }
 .menu { overflow-x: hidden !important; }
-.menu.more-b { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
-.menu.more-t { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); }
-.menu.more-t.more-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 @media (pointer: coarse) { button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .btn-words), button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .tb-label) { min-width: 40px !important; min-height: 40px !important; } } /* round 9t, part 5, C: an icon whose words are hidden is an icon-only button too */
 @media (pointer: coarse) { button:has(> [data-i] + .btn-words) { flex-shrink: 0 !important; } }
 
@@ -4029,3 +4026,32 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
   .overlay > .dialog .buttons > .btn { white-space: nowrap !important; flex: 1 1 auto; max-width: 100%; justify-content: center; }
   .overlay > .dialog .buttons > .local-review-note { flex: 1 1 100%; }
 }
+
+/* round 9u, part 5, A and E: the fade of a box that scrolls is an overlay in the box's own colour, never a mask (a mask let
+   the graph row under a menu show through its last item). Sticky at the edge where more follows; it takes no clicks */
+.fade-y { --fade-bg: var(--surface-3); }
+.ref-more-pop.fade-y { --fade-bg: var(--surface); }
+.pal-list.fade-y { --fade-bg: var(--surface-2); }
+.overlay .dialog.fade-y.more-b::after { margin-top: -40px; } /* the dialog's 12 px gap: the fade takes no room */
+.fade-y.more-b::after, .fade-y.more-t::before { content: ''; display: block; position: sticky; z-index: 3; height: 28px; flex: none; align-self: stretch; pointer-events: none; }
+.fade-y.more-b::after { bottom: 0; margin-top: -28px; background: linear-gradient(to bottom, transparent, var(--fade-bg)); }
+.fade-y.more-t::before { top: 0; margin-bottom: -28px; background: linear-gradient(to top, transparent, var(--fade-bg)); }
+.toast { overflow: visible; }
+.toast .toast-body { max-height: 150px; overflow-y: auto; overscroll-behavior: contain; min-width: 0; }
+.overlay .dialog.fade-y.more-t::before { margin-bottom: -40px; }
+/* round 9u, part 5, C: a hint is 12 px, as every hint */
+.cfg-scope-hint { font-size: var(--text-sm) !important; }
+/* round 9u, part 5, D: the MR page's state is the state pill of everywhere else: 18 px, 11 px / 500, round ends, coloured by state */
+.mrd-state { height: 18px !important; padding: 0 8px !important; border: 0 !important; border-radius: var(--radius-full) !important; font-size: var(--text-xs) !important; font-weight: 500 !important; line-height: 18px; background: var(--surface-4) !important; color: var(--text-muted) !important; }
+.mrd-state.s-open { background: color-mix(in srgb, var(--success) 18%, transparent) !important; color: var(--success) !important; }
+.mrd-state.s-merged { background: color-mix(in srgb, var(--merged) 18%, transparent) !important; color: var(--merged) !important; }
+.mrd-state.s-closed { background: color-mix(in srgb, var(--error) 18%, transparent) !important; color: var(--error) !important; }
+.mrd-state.s-draft { background: var(--surface-4) !important; color: var(--text-muted) !important; }
+/* the approvals badge "1/2" beside the pills: weight 500 and 8 px sides, as they are */
+.rv-appr { font-weight: 500; padding: 0 8px; }
+/* round 9u, part 5, D: the kinds close the list. A hint or a secondary line is 12 px (the fold's summary, the palette's
+   foot, a file's folder, the list's "Updated …", the pipelines' source, a menu item's second words); only a time or age
+   at a row's end, chips, tags, counts and pills are 11 px */
+.rv-updated, .pipes-src, .fold-sum, .pal-foot, .kbd-hint, .file-dir, .menu .dim { font-size: var(--text-sm) !important; }
+/* the MR page's tabs are as high as the main tabs */
+@media (min-width: 821px) { .mrd-tab { height: 35px !important; } }

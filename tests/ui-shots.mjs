@@ -4991,6 +4991,100 @@ try {
       console.log('KINDS ' + JSON.stringify(u))
       u.length ? say(`R9t-P5-D ${tg}: ${u.slice(0, 12).join(' | ')}${u.length > 12 ? ` (+${u.length - 12})` : ''}`) : ok(`R9t-P5-D ${tg}: every control, chip, icon and date in a kind of the sizes table`)
     })
+    // round 9u: one tour of the views, their row menus, the toolbar's dialogs and menus, the palette, Settings' panes, a commit,
+    // a commit row's menu, the merge request page and its tabs, a pipeline, the branches, the repository menu and Servers,
+    // reached by language-neutral selectors; scan(where) runs at each stop
+    const tourAll = async (scan) => {
+      const escAll = async () => { for (let i = 0; i < 4 && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+        const clickAll = async (where, sel, n = 12) => {
+          const count = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length).length, sel)
+          for (let i = 0; i < Math.min(count, n); i++) {
+            const did = await page.evaluate((sel, i) => { const b = [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length)[i]; if (!b || b.disabled) return ''; b.click(); return b.getAttribute('aria-label') || b.title || b.textContent.trim().slice(0, 20) }, sel, i)
+            if (!did) continue
+            await sleep(700)
+            if (await page.$('.overlay, .menu')) await scan(`${where} › ${did}`)
+            await escAll()
+          }
+        }
+        for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+          await escAll(); await clickTab(tab).catch(() => {}); await sleep(1300)
+          await scan(tab)
+          // its row menus (More) and the toolbar's buttons that open a dialog, a menu or the palette
+          await clickAll(`${tab} more`, '#main button.icon-btn:has([data-i="more"]), #main .more-btn', 4)
+          if (tab === 'Graph' || tab === 'Settings') await clickAll(`${tab} toolbar`, '#toolbar button:not([data-op="fetch"]):not([data-op="pull"]):not([data-op="push"]):not([data-op="refresh"]):not([data-op="undo"]), header button:not(#sideToggle)', 24)
+          if (tab === 'Settings') await clickAll('Settings', '#main .segmented button', 6).then(() => scan('Settings pane'))
+        }
+        await escAll(); await clickTab('Graph').catch(() => {}); await sleep(800)
+        await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500); await scan('commit details')
+        await escAll(); await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row[data-hash]')][1]; const q = r?.getBoundingClientRect(); q && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: q.left + 40, clientY: q.top + 6 })) }); await sleep(700); await scan('commit row menu')
+        await escAll(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .review-row')?.click()); await sleep(1800); await scan('merge request')
+        for (const sub of [1, 2, 3]) { await page.evaluate((i) => [...document.querySelectorAll('.mr-detail [role=tab], .mrd-tabs button')][i]?.click(), sub); await sleep(900); await scan(`merge request tab ${sub + 1}`) }
+        await escAll(); await clickTab('Pipelines').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .pipe-row')?.click()); await sleep(1500); await scan('pipeline')
+        await escAll(); await page.evaluate(() => document.getElementById('sideToggle')?.getClientRects().length && document.getElementById('sideToggle').click()); await sleep(500); await scan('branches')
+        await escAll(); await page.evaluate(() => document.querySelector('#repoBtn')?.click()); await sleep(700); await scan('repository menu')
+        await page.evaluate(() => document.querySelector('.menu [data-i="server"]')?.closest('button, [role=menuitem]')?.click()); await sleep(900); await scan('servers')
+        await escAll()
+    }
+    // round 9u, part 5, C and D: the kinds check closes the list. Every visible text element of every view, dialog and menu on
+    // the tour belongs to one kind of the table in docs/ui-rules.md (Text kinds) and has that kind's size, weight, height and
+    // corners; what belongs to no kind fails. A badge (a short text on its own filled or framed shape, not a control) is a pill:
+    // 18 px high, 11 px / 500, round ends
+    if (doing('textkinds')) await step('textkinds', async () => {
+      const f = new Map()
+      const scan = async (where) => {
+        const got = await page.evaluate(() => {
+          const out = []
+          const touch = matchMedia('(pointer: coarse)').matches || innerWidth <= 820
+          const vis = (e) => { if (!e.getClientRects().length) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.05 && r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth }
+          // code, diffs, logs, a commit's own text, the graph, Markdown from the server and the AI's words have their own look
+          const FREE = '.dv, .diff, .dv-line, pre, code, .mono, .pj-log, .log, .graph-canvas, .md, .note-body, svg, .sr-only, .kbd, kbd, .res-code, .cf-hub, .tm-table code, .hunk, .cmp-file pre, input, textarea, select, .pal-input, .empty svg, .zoom-badge, .spinner'
+          const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body
+          const els = [...root.querySelectorAll('*'), ...[...document.querySelectorAll('.menu')].flatMap((m) => [...m.querySelectorAll('*')])]
+          const seen = new Set()
+          for (const e of els) {
+            if (seen.has(e)) continue; seen.add(e)
+            if (e.closest(FREE) || !vis(e)) continue
+            const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+            if (!own) continue
+            const cs = getComputedStyle(e), fs = parseFloat(cs.fontSize), fw = parseInt(cs.fontWeight) || 400
+            const mono = /mono|consol|courier|menlo/i.test(cs.fontFamily)
+            if (mono) continue
+            const cls = (e.className || e.tagName).toString().split(' ').filter(Boolean).slice(0, 2).join('.') || e.tagName
+            // the kinds of text: 11 px (chips, tags, counts, pills, a menu's group label), 12 px (hints, secondary lines,
+            // row buttons, group headings), 13 px (body, buttons, headers, fields), 16 px (a text field on touch),
+            // 15 px for the one title of a sheet or dialog; weights 400 / 500 / 600
+            const KIND = { 11: [400, 500, 600], 12: [400, 500, 600], 13: [400, 500, 600], 16: [600] }
+            const k = Math.round(fs * 2) / 2
+            if (!KIND[k] || !KIND[k].includes(fw)) { out.push(`text ${cls} ${fs}px/${fw}: no kind`); continue }
+            if (k === 16 && !e.closest('.mrd-title, .sheet-title, .cd-title, h1, h2')) { out.push(`text ${cls} 16px: only a detail page's title`); continue }
+            // 11 px: chips, tags, counts, pills, a menu's group label, a time or an age at a row's end
+            if (k === 11 && !e.closest('.pill, .chip, .ref, .tab, .tab-count, .count, .badge, .menu .label, .ci, .rov-tag, time, .br-age, .pc-time, .stash-when, .meta-right, .rv-when, .c-when, .date, .when, .rv-appr, .mrd-state, .host-badge, .tag, .tb-count, .tb-arrow, .lang-code, .rov-group-n, .rv-n, .mrd-avatar, .avatar, .rk') && !(fw === 600 && e.closest('.graph-head, .col-head, .pc-head, thead, .th, [role=columnheader], [class^=col-], [class*=" col-"]'))) { out.push(`text ${cls} (in ${(e.parentElement?.className || '').toString().split(' ').slice(0, 2).join('.')}) "${e.textContent.trim().slice(0, 12)}" 11px/${fw}: a hint or a secondary line is 12 px`); continue }
+            // a badge: a short text on its own filled or framed shape that is not a control
+            if (e.matches('button, a, [role=button], [role=tab], label, summary') || e.closest('button, a, [role=button], [role=tab], summary')) continue
+            const bg = cs.backgroundColor, bw = parseFloat(cs.borderTopWidth) || 0
+            const filled = bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg) && !/ 0\)$/.test(bg)
+            const r = e.getBoundingClientRect()
+            if ((filled || bw > 0) && r.height < 26 && r.width < 200 && cs.display.includes('inline') && e.textContent.trim().length <= 24) {
+              const h = Math.round(r.height), rad = parseFloat(cs.borderTopLeftRadius) || 0
+              if (h !== 18 || fs !== 11 || fw !== 500 || rad < h / 2 - 0.5) out.push(`badge ${cls} "${e.textContent.trim().slice(0, 14)}": ${h}px ${fs}px/${fw} corners ${rad}, not the pill (18 px, 11/500, round)`)
+            }
+          }
+          return out
+        })
+        for (const s of got) if (!f.has(s)) f.set(s, where)
+      }
+      await tourAll(scan)
+      await esc()
+      // the MR page's sub-tabs are as high as the main tabs
+      await clickTab('MR / PR').catch(() => {}); await sleep(900)
+      await page.evaluate(() => document.querySelector('#main .review-row')?.click()); await sleep(1800)
+      const hh = await page.evaluate(() => { const a = [...document.querySelectorAll('#tabs .tab')].find((t) => t.getClientRects().length), b = document.querySelector('.mrd-tabs .mrd-tab'); return a && b ? [Math.round(a.getBoundingClientRect().height), Math.round(b.getBoundingClientRect().height)] : null })
+      if (hh && hh[0] !== hh[1]) f.set(`the MR page's tabs are ${hh[1]} px high, the main tabs ${hh[0]}`, 'merge request')
+      await esc()
+      const u = [...f].map(([s, w]) => `${w}: ${s}`)
+      console.log('TEXTKINDS ' + JSON.stringify(u))
+      u.length ? say(`R9u-P5-D ${tg}: ${u.slice(0, 16).join(' | ')}${u.length > 16 ? ` (+${u.length - 16})` : ''}`) : ok(`R9u-P5-D ${tg}: every text element on the tour is of one kind of the table, every badge the pill`)
+    })
     // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
     // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls
     // included), is held against the English texts this language translates. Allowed: what the language keeps in
@@ -5031,38 +5125,63 @@ try {
         }, pats, mine, mineAll)
         for (const s of got) if (!f.has(s)) f.set(s, where)
       }
-      const escAll = async () => { for (let i = 0; i < 4 && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
-      const clickAll = async (where, sel, n = 12) => {
-        const count = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length).length, sel)
-        for (let i = 0; i < Math.min(count, n); i++) {
-          const did = await page.evaluate((sel, i) => { const b = [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length)[i]; if (!b || b.disabled) return ''; b.click(); return b.getAttribute('aria-label') || b.title || b.textContent.trim().slice(0, 20) }, sel, i)
-          if (!did) continue
-          await sleep(700)
-          if (await page.$('.overlay, .menu')) await scan(`${where} › ${did}`)
-          await escAll()
-        }
-      }
-      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
-        await escAll(); await clickTab(tab).catch(() => {}); await sleep(1300)
-        await scan(tab)
-        // its row menus (More) and the toolbar's buttons that open a dialog, a menu or the palette
-        await clickAll(`${tab} more`, '#main button.icon-btn:has([data-i="more"]), #main .more-btn', 4)
-        if (tab === 'Graph' || tab === 'Settings') await clickAll(`${tab} toolbar`, '#toolbar button:not([data-op="fetch"]):not([data-op="pull"]):not([data-op="push"]):not([data-op="refresh"]):not([data-op="undo"]), header button:not(#sideToggle)', 24)
-        if (tab === 'Settings') await clickAll('Settings', '#main .segmented button', 6).then(() => scan('Settings pane'))
-      }
-      await escAll(); await clickTab('Graph').catch(() => {}); await sleep(800)
-      await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500); await scan('commit details')
-      await escAll(); await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row[data-hash]')][1]; const q = r?.getBoundingClientRect(); q && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: q.left + 40, clientY: q.top + 6 })) }); await sleep(700); await scan('commit row menu')
-      await escAll(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .review-row')?.click()); await sleep(1800); await scan('merge request')
-      for (const sub of [1, 2, 3]) { await page.evaluate((i) => [...document.querySelectorAll('.mr-detail [role=tab], .mrd-tabs button')][i]?.click(), sub); await sleep(900); await scan(`merge request tab ${sub + 1}`) }
-      await escAll(); await clickTab('Pipelines').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .pipe-row')?.click()); await sleep(1500); await scan('pipeline')
-      await escAll(); await page.evaluate(() => document.getElementById('sideToggle')?.getClientRects().length && document.getElementById('sideToggle').click()); await sleep(500); await scan('branches')
-      await escAll(); await page.evaluate(() => document.querySelector('#repoBtn')?.click()); await sleep(700); await scan('repository menu')
-      await page.evaluate(() => document.querySelector('.menu [data-i="server"]')?.closest('button, [role=menuitem]')?.click()); await sleep(900); await scan('servers')
-      await escAll()
+      await tourAll(scan)
+      await esc()
       const u = [...f].map(([s, w]) => `${w}: ${s}`)
       console.log('ENGLISH ' + JSON.stringify(u))
       u.length ? say(`R9u-P2 ${tg} ${L}: English left: ${u.slice(0, 14).join(' | ')}${u.length > 14 ? ` (+${u.length - 14})` : ''}`) : ok(`R9u-P2 ${tg} ${L}: no English text, title or name left in what was reached`)
+    })
+    // round 9u, part 5, A: a floating box (menu, list, toast, dialog, popover, palette) is opaque: no mask-image on it or
+    // its ancestors, and with a bright marker drawn under it no pixel inside it changes. A box that scrolls shows a fade
+    // (an overlay that takes no clicks) at the edge where more follows, gone at the end
+    if (doing('floatfade')) await step('floatfade', async () => {
+      const f = []
+      const FLOAT = '.menu, .ref-more-pop, .toast, .overlay .dialog, .palette, .combo-list, .pal-list'
+      const masks = () => page.evaluate((FLOAT) => [...document.querySelectorAll(FLOAT)].filter((e) => e.getClientRects().length).flatMap((e) => { const out = []; for (let x = e; x && x !== document.documentElement; x = x.parentElement) { const cs = getComputedStyle(x); const m = cs.maskImage || cs.webkitMaskImage; if (m && m !== 'none') out.push(`${(e.className || '').toString().split(' ')[0]}: mask-image on ${(x.className || x.tagName).toString().split(' ').slice(0, 2).join('.')}`) } return out }), FLOAT)
+      // the marker test: the same picture of the box with and without a magenta block under it
+      const marker = async (sel, where) => {
+        const q = await page.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).at(-1); if (!e) return null; const r = e.getBoundingClientRect(); const k = Math.ceil(Math.max(2, parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)) + 1; return { x: Math.max(0, Math.floor(r.left) + k), y: Math.max(0, Math.floor(r.top) + k), width: Math.floor(Math.min(r.width, innerWidth - r.left)) - 2 * k, height: Math.floor(Math.min(r.height, innerHeight - r.top)) - 2 * k, z: getComputedStyle(e).zIndex } }, sel)
+        if (!q || q.width < 8 || q.height < 8) return f.push(`${where}: no ${sel} to test`)
+        const a = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+        await page.evaluate((q) => { const m = document.createElement('div'); m.id = '__marker'; Object.assign(m.style, { position: 'fixed', left: q.x + 'px', top: q.y + 'px', width: q.width + 'px', height: q.height + 'px', background: '#ff00ff', zIndex: String(Math.max(0, (parseInt(q.z) || 1) - 1)), pointerEvents: 'none' }); document.body.append(m) }, q)
+        await sleep(150)
+        const b = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+        await page.evaluate(() => document.getElementById('__marker')?.remove())
+        const diff = await page.evaluate(async (a, b) => {
+          const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
+          const [ia, ib] = await Promise.all([load(a), load(b)])
+          const px = (i) => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data }
+          const da = px(ia), db = px(ib); let n = 0, first = null
+          for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 12) { n++; if (!first) first = [(i / 4) % ia.width, Math.floor(i / 4 / ia.width)] }
+          return { n, first }
+        }, a, b)
+        if (diff.n) f.push(`${where}: ${diff.n} pixels inside the box change with a marker under it (first at ${diff.first})`)
+      }
+      // the commit row menu (HEAD), taller than a phone's screen
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(900)
+      await page.evaluate(() => { const r = document.querySelector('#main .commit-row[data-hash]'); const q = r?.getBoundingClientRect(); q && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: q.left + 40, clientY: q.top + 6 })) }); await sleep(800)
+      f.push(...await masks())
+      const st = await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); if (!m) return null; const sc = m.scrollHeight > m.clientHeight + 2; const a = getComputedStyle(m, '::after'); return { sc, fade: m.classList.contains('more-b') && a.content !== 'none' && a.pointerEvents === 'none' } })
+      if (!st) f.push('no commit row menu')
+      else {
+        if (st.sc && !st.fade) f.push('the row menu scrolls but shows no fade (or the fade catches clicks)')
+        await marker('.menu', 'row menu')
+        if (st.sc) { await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); m.scrollTop = m.scrollHeight }); await sleep(300); if (await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); return m.classList.contains('more-b') || getComputedStyle(m, '::after').content !== 'none' })) f.push('the fade stays at the end of the scroll'); await marker('.menu', 'row menu at its end') }
+      }
+      await esc()
+      // a long error toast (Git's words) and the palette
+      await page.evaluate(() => window.__toast?.('error: ' + 'a long line of what Git said. '.repeat(30), 'error'))
+      await sleep(400)
+      if (await page.$('.toast')) { f.push(...await masks()); const tf = await page.evaluate(() => { const b = document.querySelector('.toast .toast-body'); return b ? { sc: b.scrollHeight > b.clientHeight + 2, fade: b.classList.contains('more-b') } : null }); if (tf?.sc && !tf.fade) f.push('a toast that scrolls shows no fade'); await marker('.toast', 'toast') }
+      await page.evaluate(() => document.querySelector('.toast')?.remove())
+      await page.evaluate(() => document.querySelector('.tb-cmds, .tb-cmds-alt')?.click()); await sleep(600)
+      if (await page.$('.palette')) { f.push(...await masks()); await marker('.palette', 'palette') }
+      await esc()
+      // the sweep: no mask on any floating box in the style sheet
+      const css = readFileSync(path.join(PLUGIN, 'panel', 'style.css'), 'utf8')
+      for (const m of css.matchAll(/([^{}]+)\{[^}]*\bmask-image:\s*(?!none)[^;}]+/g)) if (/\.(menu|toast|dialog|palette|pal-list|combo-list|ref-more-pop|popover|pop\b)/.test(m[1])) f.push(`style.css: mask-image on ${m[1].trim().slice(0, 60)}`)
+      const u = [...new Set(f)]
+      u.length ? say(`R9u-P5-A ${tg}: ${u.join(' | ')}`) : ok(`R9u-P5-A ${tg}: floating boxes are opaque (marker test), no mask on any; a scrolling menu and toast show a fade that takes no clicks and ends with the scroll`)
     })
     // round 9t, item 5: the first box under the tabs starts at one place in every tab, with no hairline above it of its own
     if (doing('tabstart')) await step('tabstart', async () => {
