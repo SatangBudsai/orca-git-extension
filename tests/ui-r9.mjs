@@ -79,10 +79,10 @@ export function r9Sizes() {
 
 // round 9, item 5: faults against the size table (height, text size, weight); padding and radius are listed by r9Sizes
 // runs in Node on r9Sizes' answer; env is { phone, rowH } read in the page
-export const r9Env = () => ({ phone: matchMedia('(max-width: 820px), (pointer: coarse)').matches, rowH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h')) || 28 })
-export function r9SizeFaults(s, { phone, rowH }) {
+export const r9Env = () => ({ phone: matchMedia('(max-width: 820px), (pointer: coarse)').matches, coarse: matchMedia('(pointer: coarse)').matches, rowH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h')) || 28 })
+export function r9SizeFaults(s, { phone, coarse, rowH }) {
   const out = []
-  const want = { btn: [phone ? 40 : 30, 13, 500], 'btn.sm': [phone ? 40 : 24, 12, 500], input: [phone ? 40 : 30, phone && matchMedia('(pointer: coarse)').matches ? 16 : 13, null], badge: [18, 11, 500], label: [null, 12, 500], check: [null, 13, 400] }
+  const want = { btn: [phone ? 40 : 30, 13, 500], 'btn.sm': [phone ? 40 : 24, 12, 500], input: [phone ? 40 : 30, phone && coarse ? 16 : 13, null], badge: [18, 11, 500], label: [null, 12, 500], check: [null, 13, 400] }
   for (const [k, [h, fs, fw]] of Object.entries(want)) for (const [v, who] of Object.entries(s[k] || {})) {
     const [, vh, vfs, vfw] = v.match(/h(\d+) fs([\d.]+) fw(\d+)/) || []
     // the phone's MR head bar keeps its buttons on one row with 12 px words (report: size table, exceptions)
