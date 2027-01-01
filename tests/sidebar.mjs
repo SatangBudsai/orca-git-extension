@@ -3851,6 +3851,47 @@ try {
     await closeSheets()
   })
 
+  await step('a repository-bound tab can explicitly follow another workspace and pin again', async () => {
+    const choose = async (label) => {
+      await clickNow('#repoBtn')
+      await until(() => page.evaluate((label) => {
+        const button = [...document.querySelectorAll('.menu button')].find((b) => b.textContent.trim() === label)
+        if (!button || button.disabled) return false
+        button.click()
+        return true
+      }, label), label)
+    }
+    const shownRepo = (name, stage) => until(() => page.$eval('#repoName', (el, name) => el.textContent === name, name), `${stage}: expected ${name}`)
+    try {
+      focusedRepo = repo2
+      await page.setViewport({ width: 1200, height: 700 })
+      await page.goto('http://tab.gitx.test/graph.html', { waitUntil: 'domcontentloaded' })
+      await shownRepo('app', 'document opens') // the document still defaults to its own repository
+      await choose('Follow focused workspace')
+      await shownRepo('other', 'Follow selected')
+      focusedRepo = repo
+      await page.evaluate(() => window.workspaceChanged())
+      await shownRepo('app', 'second workspace')
+      focusedRepo = repo2
+      await page.evaluate(() => window.workspaceChanged())
+      await shownRepo('other', 'third workspace')
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await shownRepo('other', 'reload') // the tab remembers Follow through a frame reload
+      await openPath(picker, repo)
+      await shownRepo('app', 'manual path')
+      await page.evaluate(() => window.workspaceChanged())
+      await quiet()
+      if (await page.$eval('#repoName', (el) => el.textContent) !== 'app') throw new Error('focus overrode an explicit pin')
+      await choose('Follow focused workspace')
+      await shownRepo('other', 'Follow selected again')
+    } finally {
+      await page.evaluate(() => sessionStorage.clear()).catch(() => {})
+      focusedRepo = repo
+      await page.goto('about:blank')
+      await page.setViewport({ width: 340, height: 820 })
+    }
+  })
+
   await step('full-tab refresh keeps the scrolled branch list visible and inert until replacement', async () => {
     const git = handlers.git
     let version = 'old', release
