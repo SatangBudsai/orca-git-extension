@@ -30,6 +30,7 @@ mkdirSync(OUT, { recursive: true })
 const CHROME = process.env.CHROME || { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }[process.platform] || '/usr/bin/google-chrome'
 
 // a neutral folder at the drive root, so no real user name or temp path shows in a picture
+const fakeStore = {} // round 9u: the fake host's storage (FAKE_SERVER=1)
 const root = mkdtempSync(path.join(process.env.SHOTS_ROOT || path.parse(process.cwd()).root, 'work-'))
 process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the person's real config
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Kit T.\n\temail = kit@acme.example\n')
@@ -359,10 +360,13 @@ try {
     commands: { register: () => ({ dispose() {} }) },
     events: { on: () => ({ dispose() {} }) },
     host: {
-      has: (m) => m === 'settings.get' || m === 'workspace.list',
+      has: (m) => m === 'settings.get' || m === 'workspace.list' || (!!process.env.FAKE_SERVER && /^storage\./.test(m)),
       // acme-web, acme-api and acme-admin are open in Orca; the others are found by scanning the folder
-      call: async (m) =>
-        m === 'workspace.list'
+      // round 9u, item 6: FAKE_SERVER=1 keeps one made-up server (never reached) in the plugin's storage, to remove it
+      call: async (m, a = {}) =>
+        m === 'storage.get' ? { value: (fakeStore[a.key] ??= a.key === 'servers.v1' ? { manual: ['build.example.test'], prefs: {} } : null) }
+        : m === 'storage.set' ? ((fakeStore[a.key] = a.value), {})
+        : m === 'workspace.list'
           ? { workspaces: process.env.EMPTY_REPOS ? [] : ['acme-web', 'acme-api', 'acme-admin'].map((n) => ({ name: n, path: path.join(code, n), kind: 'folder', hostId: 'local' })) } // round 9t: EMPTY_REPOS, no repository in Orca
           : { settings: { aiAgent: 'claude', scanFolders: process.env.EMPTY_REPOS ? '' : code } }
     }
@@ -4482,6 +4486,106 @@ try {
     })
     // round 9t, item 8: scrolled in steps of 8 px, exactly one whole Approve (and one Merge, where it can be pressed) is on screen at
     // every step: the box's when all of it is in view, else the bar's
+    // round 9u, item 1: the bar's words ("1 more approval") show whenever they fit: after the page has settled, at the top,
+    // scrolled and at the end, and after a change of width; hidden only when measuring shows no room for them
+    if (doing('barwords')) await step('barwords', async () => {
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
+      await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
+      await until(() => page.$('.mr-detail .mrw .mrw-approve'), 'merge box', 12000); await sleep(1500)
+      const f = []
+      const probe = (y) => page.evaluate(async (y) => {
+        const sc = document.querySelector('.mr-detail .sheet-body')
+        if (sc) sc.scrollTop = y < 0 ? sc.scrollHeight : y
+        await new Promise((k) => setTimeout(k, 900))
+        const bar = document.querySelector('.mr-detail .mrd-bar'); if (!bar) return { none: true }
+        const st = bar.querySelector('.mrd-bar-state'), words = st?.querySelector('.mrd-bar-t')
+        if (!st || st.hidden || !words) return { skip: 'no state ' + !!st + ' ' + st?.hidden + ' ' + !!words }
+        const off = words.classList.contains('mrd-t-off')
+        // the box's own state line in sight: the bar's words stand aside by design (round 9o, item 19)
+        const sr = sc.getBoundingClientRect(), top = Math.min(sr.bottom, bar.getBoundingClientRect().top)
+        const stick = Math.max(sr.top, ...[...sc.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= sr.top + 60).map((e) => e.getBoundingClientRect().bottom))
+        const boxSeen = [...document.querySelectorAll('.mr-detail .mrw .mrw-row')].some((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.bottom > stick + 0.5 && q.top < top - 0.5 })
+        if (boxSeen) return { skip: 'box seen' }
+        const shown = !off && words.getClientRects().length && !bar.classList.contains('acts-notext')
+        if (shown) return { ok: true }
+        // measure: the bar without the classes that took the words away, on one row and nothing cut?
+        const had = [...bar.classList].filter((k) => /^acts-/.test(k)); bar.classList.remove(...had); words.classList.remove('mrd-t-off')
+        const kids = [...bar.children].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect()).filter((r) => r.height > 1)
+        const room = bar.scrollWidth <= bar.clientWidth + 1 && kids.every((r) => kids.every((q) => r.top < q.bottom - 1 && r.bottom > q.top + 1)) && words.scrollWidth <= words.clientWidth + 1
+        bar.classList.add(...had); if (off) words.classList.add('mrd-t-off')
+        return { room, had: had.join(' '), w: bar.clientWidth }
+      }, y)
+      for (const y of [0, 200, 400, -1]) { const r = await probe(y); if (r.none) { f.push('no bar'); break } if (r.room) f.push(`at ${y < 0 ? 'the end' : y + ' px'}: the words are hidden (${r.had || 'off'}) with room for them in ${r.w} px`) }
+      // a change of width, then back: the answer follows the width
+      const vp = page.viewport(); await page.setViewport({ ...vp, width: Math.max(320, Math.round(vp.width * 0.6)) }); await sleep(900); await page.setViewport(vp); await sleep(1200)
+      for (const y of [200, -1]) { const r = await probe(y); if (r.room) f.push(`after a change of width, at ${y < 0 ? 'the end' : y + ' px'}: the words are hidden (${r.had || 'off'}) with room`) }
+      await esc()
+      f.length ? say(`R9u-1 ${tg}: ${f.join(' | ')}`) : ok(`R9u-1 ${tg}: the bar's words show wherever they fit`)
+    })
+    // round 9u, item 2: a Repo Overview row on the phone keeps one distance between its lines (within 8 px), touch targets
+    // 40 px through their hit area, not their height; the quiet words of a row ("clean", "no tags") one size
+    if (doing('rovgaps')) await step('rovgaps', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 3), 'overview', 15000).catch(() => {}); await sleep(1500)
+      const R = await page.evaluate(() => {
+        window.__dbgrow = true; const out = [], quiet = {}
+        const painted = (e) => { const cs = getComputedStyle(e); const a = (c) => { if (!c || c === 'transparent') return 0; const s = c.match(/\/\s*([\d.]+)/); if (s) return +s[1]; const m = c.match(/rgba?\(([^)]+)\)/); if (m) { const p = m[1].split(',').map(Number); return p.length > 3 ? p[3] : 1 } return /^color\(/.test(c) ? 1 : 0 }; return a(cs.backgroundColor) > 0.05 || (parseFloat(cs.borderTopWidth) > 0 && a(cs.borderTopColor) > 0.05 && cs.borderTopStyle !== 'none') }
+        for (const row of document.querySelectorAll('.rov-row')) {
+          if (!row.getClientRects().length) continue
+          const rr = row.getBoundingClientRect(); if (rr.bottom < 0 || rr.top > innerHeight * 3) continue
+          const boxes = []
+          const walk = (e) => {
+            for (const k of e.childNodes) {
+              if (k.nodeType === 3) { if (!k.textContent.trim()) continue; const g = document.createRange(); g.selectNodeContents(k); for (const r of g.getClientRects()) if (r.height > 1) boxes.push([r.top, r.bottom]) }
+              else if (k.nodeType === 1) { const cs = getComputedStyle(k); if (cs.display === 'none' || cs.visibility === 'hidden' || !k.getClientRects().length) continue; if (k.matches('svg')) { const r = k.getBoundingClientRect(); if (r.height > 1) boxes.push([r.top, r.bottom]); continue } if (k !== row && painted(k) && !k.matches('.rov-row')) { const r = k.getBoundingClientRect(); if (r.height > 1 && r.height < 60) { boxes.push([r.top, r.bottom]); continue } } walk(k) }
+            }
+          }
+          walk(row)
+          boxes.sort((a, b) => a[0] - b[0])
+          const lines = []
+          for (const b of boxes) { const l = lines.at(-1); if (l && b[0] < l[1] - 1) l[1] = Math.max(l[1], b[1]); else lines.push([b[0], b[1]]) }
+          const gaps = lines.slice(1).map((l, i) => Math.round(l[0] - lines[i][1]))
+          const name = row.querySelector('.rov-name, .rov-title, strong')?.textContent.trim().slice(0, 16) || '?'
+          if (gaps.length > 1 && Math.max(...gaps) - Math.min(...gaps) > 8) out.push(`${name}: gaps ${gaps.join("/")}${window.__dbgrow ? " lines " + lines.map((l) => Math.round(l[0]) + "-" + Math.round(l[1])).join(",") : ""}`)
+          for (const q of row.querySelectorAll('.dim')) { const t = q.textContent.trim(); if (/^(clean|no tags|up to date|not published)$/.test(t) && q.getClientRects().length) quiet[getComputedStyle(q).fontSize] = t }
+        }
+        if (Object.keys(quiet).length > 1) out.push(`quiet words in ${Object.keys(quiet).length} sizes: ${Object.entries(quiet).map(([s, t]) => t + ' ' + s).join(', ')}`)
+        return out
+      })
+      if (process.env.DBGROW) console.log('ROWDBG', await page.evaluate(() => { const b = document.querySelector('.rov-row .rov-branch'), cs = getComputedStyle(b); return [cs.backgroundColor, cs.borderTopWidth, cs.borderTopColor, cs.borderTopStyle, cs.boxShadow, cs.outline].join(' | ') }), await page.evaluate(() => [...document.querySelector('.rov-row .rov-cells').children].map((e) => e.className + ' ' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height) + ' [' + [...e.children].map((k) => k.className + ' ' + Math.round(k.getBoundingClientRect().top) + '/' + Math.round(k.getBoundingClientRect().height)).join(', ') + ']').join(' ; ')))
+      R.length ? say(`R9u-2 ${tg}: ${R.slice(0, 6).join(' | ')}`) : ok(`R9u-2 ${tg}: every row's lines one distance apart, quiet words one size`)
+    })
+    // round 9u, item 4: no header or toolbar row holds one lone icon (the language button alone on a row), here and in a
+    // repository that is in a merge
+    if (doing('loneicon')) await step('loneicon', async () => {
+      const f = []
+      const look = (where) => page.evaluate((where) => {
+        const items = [...document.querySelectorAll('header button, header .sync, header .pill, header .ci, header .mr-pill, header .branch-chip, #toolbar > *')].filter((e) => { if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden' || e.closest('[hidden]')) return false; const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 })
+          .filter((e, i, a) => !a.some((o) => o !== e && o.contains(e)))
+        const rows = []
+        for (const e of items) { const r = e.getBoundingClientRect(); const row = rows.find((w) => r.top < w.b - 4 && r.bottom > w.t + 4); if (row) { row.e.push(e); row.t = Math.min(row.t, r.top); row.b = Math.max(row.b, r.bottom) } else rows.push({ t: r.top, b: r.bottom, e: [e] }) }
+        return rows.filter((w) => w.e.length === 1 && !w.e[0].innerText.trim().replace(/[▾▴]/g, '')).map((w) => `${where}: ${w.e[0].getAttribute('aria-label') || w.e[0].className} alone on a header row`)
+      }, where)
+      f.push(...await look('here'))
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview', 12000).catch(() => {}); await sleep(800)
+      if (await page.evaluate(() => { const b = [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open'); b?.click(); return !!b })) { await until(() => page.$('.op-banner'), 'merge banner', 12000).catch(() => {}); await sleep(1500); f.push(...await look('in a merge')) }
+      f.length ? say(`R9u-4 ${tg}: ${[...new Set(f)].join(' | ')}`) : ok(`R9u-4 ${tg}: no header row holds a lone icon`)
+    })
+    // round 9u, item 5 (the full sweep is alldialogs): the AI review dialog's buttons keep their words on one line
+    if (doing('reviewdlg')) await step('reviewdlg', async () => {
+      await esc(); await clickTab('Commit').catch(() => {}); await sleep(1200)
+      // the branch's review (its next step is Create merge request): a menu's Review with AI, else the commit box's
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(1200)
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row')].find((x) => /fix\/cart-rounding/.test(x.textContent)); if (!r) return; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + 10 })) }); await sleep(800)
+      const fromMenu = await page.evaluate(() => { const i = [...document.querySelectorAll('.menu .ai-item')].find((x) => x.getClientRects().length); i?.click(); return !!i })
+      if (fromMenu) { await sleep(600); if (!(await page.$('.overlay'))) await page.evaluate(() => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); [...(ms.at(-1)?.querySelectorAll('button, [role=menuitem]') || [])].find((b) => b.getClientRects().length)?.click() }) }
+      if (!fromMenu) { await esc(); await page.evaluate(() => [...document.querySelectorAll('#main button')].find((b) => b.classList.contains('ai-review-btn'))?.click()) }
+      await until(() => page.$('.overlay .dialog, .overlay [role=dialog]'), 'review dialog', 8000).catch(() => {}); await sleep(900)
+      const bad = (await page.evaluate(r9cDialog, { touch: VW <= 820, cancelWords: ['Cancel', 'Close'] })).filter((x) => /R9u-5/.test(x))
+      const names = await page.evaluate(() => [...document.querySelectorAll('.overlay button')].filter((b) => b.getClientRects().length).map((b) => b.textContent.trim()).filter(Boolean).join(', '))
+      await esc()
+      bad.length ? say(`R9u-5 ${tg}: ${bad.join(' | ')}`) : ok(`R9u-5 ${tg}: the review dialog's buttons on one line each (${names.slice(0, 80)})`)
+    })
+    if (doing('dumpbtns')) await step('dumpbtns', async () => { await esc(); await clickTab(process.env.TAB || 'Commit').catch(() => {}); await sleep(1800); console.log('DUMP', await page.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 3).map((e) => e.className + ' {' + [...e.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).trim().slice(0, 30) + (b.getClientRects().length ? '' : '(hid)')).join(' | ') + '}').join(' ;; '), process.env.SEL || '#main')) })
     if (doing('approvescroll')) await step('approvescroll', async () => {
       await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
       await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
@@ -4609,7 +4713,7 @@ try {
       if (k >= 0) { const L = await look(k); if (L.cut) f.push(`row ${k} focused: the icons cover ${L.over} of ${L.w} px of the date`) }
       f.length ? say(`R9t-P5-F ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-F ${tg}: a hovered or focused row's icons cover the whole date or none of it${k < 0 ? ' (no keyboard row)' : ''}`)
     })
-    if (doing('shot')) await step('shot', async () => { await sleep(1500); await page.screenshot({ path: path.join(OUT, `shot-${tg.replace(/\W+/g, '-')}.png`) }); console.log('TBHTML', await page.evaluate(() => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector('[data-i="push"]')); return b ? b.outerHTML.replace(/<svg.*?<\/svg>/g, '') + ' | ' + [...b.querySelectorAll('*')].map((e) => e.className + ':' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height)).join(' ') + ' | fine=' + matchMedia('(pointer: fine)').matches : '' })) })
+    if (doing('shot')) await step('shot', async () => { if (process.env.TAB) { await esc(); await clickTab(process.env.TAB).catch(() => {}) } await sleep(2500); await page.screenshot({ path: path.join(OUT, `shot-${tg.replace(/\W+/g, '-')}.png`) }); console.log('TBHTML', await page.evaluate(() => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector('[data-i="push"]')); return b ? b.outerHTML.replace(/<svg.*?<\/svg>/g, '') + ' | ' + [...b.querySelectorAll('*')].map((e) => e.className + ':' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height)).join(' ') + ' | fine=' + matchMedia('(pointer: fine)').matches : '' })) })
     // round 9t, part 5, A: three states: no remote with commits, no remote and no commits (an orphan branch), a remote on a
     // server that is none of GitHub, GitLab or Bitbucket. No text names a server the repository does not use; with no remote
     // MR / PR and Pipelines show the one notice with Add a remote…, and Fetch, Pull and Push are refused at every door
@@ -4680,6 +4784,99 @@ try {
       await esc()
       f.length ? say(`R9t-P5-B ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-B ${tg}: focus stays in its box after ${done.join(', ')}`)
     })
+    // round 9u, item 6: the rest of part 5 B's list, with the keyboard: after each action the focus is never on the page
+    // and stays in the same box, row or list (or, where that box goes away with the action, in the view it was in)
+    if (doing('focusmore')) await step('focusmore', async () => {
+      const f = [], done = [], absent = []
+      const LISTS = '.changes-list, .rv-list, .stash-view, .wt-list, .wt-view, .side-section, .mrw, .mrd-pane, .mrd-bar, .mr-detail, .pipe-detail, .pd-bar, .pipe-list, .sheet-body, .cfg, .commit-box, .cf-hub, .op-banner, #side, #main'
+      const act = async (name, t) => {
+        const before = await page.evaluate((t, L) => {
+          const named = (b) => (b.getAttribute('aria-label') || b.title || b.textContent).replace(/\s+/g, ' ').trim()
+          let scope = [...document.querySelectorAll(t.scope)].filter((e) => e.getClientRects().length)
+          if (t.row) scope = scope.filter((e) => new RegExp(t.row).test(e.textContent))
+          const b = scope.flatMap((s) => [...s.querySelectorAll('button, [role=button]')]).find((x) => !x.disabled && new RegExp(t.re).test(named(x)) && (x.getClientRects().length || x.closest('.hover-actions')))
+          if (!b) return null
+          if (!b.getClientRects().length) { const row = b.closest('.item, .side-item, .wt-row, .srv-row') || b.parentElement; const q = row.getBoundingClientRect(); return { hover: [q.left + q.width / 2, q.top + q.height / 2] } }
+          b.focus()
+          const l = b.closest(L); return { list: l ? (l.id ? '#' + l.id : '.' + l.className.split(' ')[0]) : '', btn: named(b) }
+        }, t, LISTS)
+        if (before?.hover) { await page.mouse.move(before.hover[0], before.hover[1]); await sleep(300); return act(name, { ...t, hovered: true }) }
+        if (!before) return absent.push(name)
+        await page.keyboard.press(t.key || 'Enter'); await sleep(500)
+        if (t.menu) {
+          const ok = await page.evaluate((re) => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); const i = [...(ms.at(-1)?.querySelectorAll('button, [role=menuitem]') || [])].find((x) => x.getClientRects().length && new RegExp(re).test(x.textContent.trim())); i?.focus(); return !!i }, t.menu)
+          if (!ok) { await esc(); return absent.push(name + ' (menu)') }
+          await page.keyboard.press('Enter'); await sleep(500)
+        }
+        for (let i = 0; i < 2 && (await page.$('.overlay .dialog, .overlay [role=dialog]')); i++) {
+          if (t.type) { await page.evaluate(() => document.querySelector('.overlay textarea, .overlay input[type=text], .overlay input:not([type])')?.focus()); await page.keyboard.type(t.type); await sleep(200) }
+          const pressed = await page.evaluate((re) => { const d = [...document.querySelectorAll('.overlay')].at(-1); const bs = [...d.querySelectorAll('button')].filter((b) => b.getClientRects().length && !b.disabled); const b = (re && bs.find((x) => new RegExp(re).test(x.textContent.trim()))) || bs.find((x) => x.matches('.danger, .primary, [type=submit]')); b?.focus(); return !!b }, t.confirm || '')
+          if (!pressed) break
+          await page.keyboard.press('Enter'); await sleep(700)
+        }
+        await sleep(2500)
+        const r = await page.evaluate((L) => { const a = document.activeElement; if (!a || a === document.body || !a.isConnected) return { body: 1 }; const l = a.closest(L); return { list: l ? (l.id ? '#' + l.id : '.' + l.className.split(' ')[0]) : '', what: (a.getAttribute('aria-label') || a.textContent || a.className).trim().slice(0, 20) + (document.querySelector('.sheet') ? ' sheet:' + [...document.querySelectorAll('.sheet .history-bar')].map((x) => x.className).join('+') : ' no sheet') } }, LISTS)
+        done.push(name)
+        if (r.body) f.push(`${name}: the focus fell to the page`)
+        else if (!t.gone && before.list && r.list !== before.list) f.push(`${name}: the focus left ${before.list} for ${r.list || 'elsewhere'} (${r.what})`)
+        await esc()
+      }
+      const tab = async (n) => { await esc(); await clickTab(n).catch(() => {}); await sleep(1400) }
+      const openMr = async () => { await tab('MR / PR'); await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click()); await until(() => page.$('.mr-detail .mrw'), 'merge box', 12000).catch(() => {}); await sleep(1500) }
+      // the merge request: a comment, then Approve and Merge now
+      await openMr()
+      await act('send a comment', { scope: '.mr-detail', re: '^Comment…?$', type: 'Looks good', confirm: '^Comment$|^Post|^Send' })
+      await openMr()
+      if (await page.$('.mrw .mrw-approve:not([disabled])')) { await page.evaluate(() => document.querySelector('.mrw .mrw-approve')?.focus()); await page.keyboard.press('Enter'); await sleep(2500) }
+      await act('merge', { scope: '.mr-detail .mrw', re: '^Merge( now)?…?$', confirm: '^Merge', gone: true })
+      // a pipeline: retry its failed jobs, cancel a running one
+      await tab('Pipelines')
+      await page.evaluate(() => [...document.querySelectorAll('#main .pipe-row')].find((x) => /fail/i.test(x.className + x.textContent))?.click()); await sleep(1800)
+      await act('retry a pipeline', { scope: '.pipe-detail, .sheet, #main', re: '^Retry failed$' })
+      await tab('Pipelines')
+      await page.evaluate(() => [...document.querySelectorAll('#main .pipe-row')].find((x) => /running/i.test(x.className + x.textContent))?.click()); await sleep(1800)
+      await act('cancel a pipeline', { scope: '.pipe-detail, .sheet, #main', re: '^Cancel( pipeline|…)', confirm: '^Cancel pipeline' })
+      // changes: discard a file, commit
+      await tab('Commit')
+      await act('discard', { scope: '.changes-list .item', re: '^Discard (changes|file)', confirm: '^Discard' })
+      await page.evaluate(() => document.querySelector('.commit-box textarea')?.focus()); await page.keyboard.type('Tidy the filters'); await sleep(300)
+      await act('commit', { scope: '.commit-box', re: '^Commit( all| \\d)?', confirm: '^Commit' })
+      // a stash: made, then dropped
+      writeFileSync(path.join(code, 'acme-web', 'scratch.txt'), 'a note\n'); await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click()); await sleep(1500)
+      await tab('Stash')
+      await page.evaluate(() => document.querySelector('.stash-form .btn.primary')?.click()); await sleep(2500)
+      await act('drop a stash', { scope: '.stash-view', re: '^Drop$', confirm: '^Drop' })
+      // a branch and a tag, from their rows' More menu
+      await tab('Graph')
+      await act('delete a branch', { scope: '#side .item', row: 'fix/cart-rounding', re: '^More', menu: '^Delete', confirm: '^Delete' })
+      await page.evaluate(() => [...document.querySelectorAll('#side .side-fold, #side .side-head button')].find((b) => /^Tags/.test(b.textContent.trim()) && b.getAttribute('aria-expanded') === 'false')?.click()); await sleep(800)
+      await act('delete a tag', { scope: '#side .item', row: 'v1\\.', re: '^More', menu: '^Delete', confirm: '^Delete' })
+      await page.evaluate(() => [...document.querySelectorAll('#side .side-fold, #side .side-head button')].find((b) => /^Remotes/.test(b.textContent.trim()) && b.getAttribute('aria-expanded') === 'false')?.click()); await sleep(800)
+      // a worktree, a remote, a profile, a server
+      try { execFileSync('git', ['-C', path.join(code, 'acme-web'), 'worktree', 'add', '-q', '-b', 'wt-extra', path.join(code, 'acme-web-extra')], { stdio: 'ignore' }) } catch {}
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click()); await sleep(1500)
+      await tab('Worktrees')
+      await act('remove a worktree', { scope: '#main', re: '^More', menu: '^Remove', confirm: '^Remove' })
+      await tab('Settings')
+      await page.evaluate(() => [...document.querySelectorAll('#main button')].find((b) => /^This repository$/.test(b.textContent.trim()))?.click()); await sleep(1500)
+      await act('remove a remote', { scope: '#main', re: '^Remove remote', confirm: '^Remove' })
+      await act('remove a profile', { scope: '#main', re: '^Delete profile', confirm: '^Delete' })
+      await esc(); await page.evaluate(() => document.querySelector('#repoBtn')?.click()); await sleep(700)
+      await page.evaluate(() => [...document.querySelectorAll('.menu [role="menuitem"], .menu button')].find((x) => x.querySelector('[data-i="server"]') && !x.disabled)?.click()); await until(() => page.$('.servers-sheet'), 'servers', 6000).catch(() => {}); await sleep(1200)
+      await act('remove a server', { scope: '.servers-sheet', re: '^More', menu: '^Remove$', confirm: '^Remove' })
+      // a merge stopped in conflict: abort it; started again, resolved and continued
+      await tab('Repo Overview'); await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview', 12000).catch(() => {})
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await until(() => page.$('.op-banner'), 'merge banner', 12000).catch(() => {}); await sleep(1200)
+      await act('abort', { scope: '.op-banner', re: '^Abort', confirm: '^Abort', gone: true })
+      try { execFileSync('git', ['-C', path.join(code, 'shared-ui'), 'merge', 'theme-tokens'], { stdio: 'ignore' }) } catch {}
+      await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click()); await until(() => page.$('.op-banner .op-open'), 'the merge again', 12000).catch(() => {}); await sleep(1200)
+      await page.evaluate(() => document.querySelector('.op-banner .op-open')?.click()); await until(() => page.$('.cf-hub .cf-file'), 'conflicts', 10000).catch(() => {}); await sleep(800)
+      await page.evaluate(() => [...document.querySelectorAll('.cf-hub .cf-file .btn')].find((b) => /^Current$/.test(b.textContent.trim()))?.click()); await sleep(2500); await esc()
+      await act('continue', { scope: '.op-banner, .cf-hub', re: '^(Commit merge|Continue)$', gone: true })
+      const miss = absent.length ? ` (not found in the fake data: ${absent.join(', ')})` : ''
+      f.length ? say(`R9u-6 ${tg}: ${f.join(' | ')}${miss}`) : (absent.length ? say(`R9u-6 ${tg}: focus kept after ${done.join(', ')}, but${miss}`) : ok(`R9u-6 ${tg}: focus kept after ${done.join(', ')}`))
+    })
     // round 9t, part 5, C: on touch every icon-only button is at least 40x40 and is what a finger at its centre reaches
     // (elementFromPoint), in every view, commit details and the merge request page; every menu a view opens fades where it
     // scrolls and never scrolls sideways
@@ -4726,13 +4923,15 @@ try {
         const vis = (e) => { if (!e.getClientRects().length || e.closest('.menu, [hidden], [inert], .toast')) return false; const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== 'hidden' }
         const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, .pp-chip, .mr-people li, tr'
         const SKIP = '[role="tab"], .tab, .rov-tag, .linkish, .link-btn, .ci, .mr-pill *, .mr-pill-x, .rv-repo-head, .pipe-row, .branch-chip, .rov-count, .segmented > button, .ref, .pill, .chip, .rov-chip, .fold-sum, summary, .dv *, .diff *, .graph-canvas *, .md *, .cf-hub *, .rov-pick-hit, .side-fold, .density-btn, .combo *, .pp-box *, .mrd-tabs *, .hunk *, .close-x, .sheet-close, .toast *, .cmp-nav *'
-        const seen = {}
+        const seen = {}, touch = matchMedia('(pointer: coarse)').matches || innerWidth <= 820
         for (const b of document.querySelectorAll('#main button, header button, .sheet button, .overlay .dialog button, #toolbar button')) {
           if (!vis(b) || b.matches(SKIP) || b.closest(SKIP)) continue
           const cs = getComputedStyle(b), r = b.getBoundingClientRect(), h = Math.round(r.height), fs = parseFloat(cs.fontSize)
           const row = !!b.closest(ROW), iconOnly = !b.textContent.trim()
           const kind = row ? [24, 12] : b.matches('.fold-btn, .side-fold') ? [30, 12] : [30, 13] // a folding group's heading: 30 high, 12 px as every group heading
-          const okH = h === kind[0] || (row && h <= 24 && iconOnly) || (!row && iconOnly && (h === 30 || h === 24 && !!b.closest('.section-head, .side-head') === false))
+          // round 9u, item 2: on touch (a coarse pointer or 820 px and less) every control is 40 high; the toolbar's words 12
+          if (touch) { kind[0] = 40; if (b.closest('#toolbar')) kind[1] = 12 }
+          const okH = touch ? h >= 40 && h <= 44 : h === kind[0] || (row && h <= 24 && iconOnly) || (!row && iconOnly && (h === 30 || h === 24 && !!b.closest('.section-head, .side-head') === false))
           const okF = iconOnly || Math.abs(fs - kind[1]) < 0.5
           if (!okH || !okF) { const k = `${(b.className || 'button').toString().split(' ').slice(0, 2).join('.')} h${h} fs${fs}${row ? ' (row)' : ''}`; (seen[k] ||= []).push(b.getAttribute('aria-label') || b.textContent.trim().slice(0, 18)) }
         }

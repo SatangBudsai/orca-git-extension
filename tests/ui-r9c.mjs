@@ -150,6 +150,14 @@ export function r9cDialog({ touch, cancelWords, root }) {
   // 10 (round 9e): no button's words wider than its inner box
   const over = (typeof r9eFit === "function" ? r9eFit : window.__r9eFit)(d) // in the page it is window.__r9eFit
   if (over.length) bad.push(`10 words wider than the button: ${over.slice(0, 4).join('; ')}`)
+  // round 9u, item 5: no button of a dialog breaks its words onto a second line (the buttons go under each other instead)
+  if (!root) for (const b of d.querySelectorAll('button')) {
+    if (!vis(b) || b.closest('.menu, .pal-list, .combo, .cf-files, .md')) continue
+    const tops = new Set()
+    const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode());) { if (!n.textContent.trim() || !n.parentElement.getClientRects().length) continue; const g = document.createRange(); g.selectNodeContents(n); for (const r of g.getClientRects()) if (r.width > 1 && r.height > 4) tops.add(Math.round(r.top / 4)) }
+    if (tops.size > 1) bad.push(`R9u-5 "${b.textContent.trim().slice(0, 30)}" breaks onto ${tops.size} lines`)
+  }
   return bad
 }
 

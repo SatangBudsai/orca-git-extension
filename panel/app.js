@@ -935,6 +935,17 @@ function fitToolbar() {
   if (document.querySelector('header.fit-stack')) tb.classList.add('tb-stack') // the wide header's own step (fitHeader)
   const over = () => tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1
   for (const s of STEPS) { if (!over()) break; tb.classList.add(s) }
+  // round 9u, item 4: the language button never stands alone on a header row (no merge request or CI chip beside it):
+  // then the header's first row keeps it, at its end (the branch name gives way)
+  const line = document.getElementById('branchLine')
+  line?.classList.remove('lang-row1')
+  const alt = line?.querySelector('.lang-pick-alt')
+  const lone = () => {
+    if (!alt || !alt.getClientRects().length) return false
+    const a = alt.getBoundingClientRect()
+    return ![...alt.parentElement.children].some((k) => k !== alt && k.getClientRects().length && getComputedStyle(k).visibility !== 'hidden' && (() => { const r = k.getBoundingClientRect(); return r.width > 1 && r.top < a.bottom - 2 && r.bottom > a.top + 2 })())
+  }
+  if (lone()) line.classList.add('lang-row1')
   fitToolbar.busy = false
 }
 function watchToolbar() {
@@ -3107,9 +3118,14 @@ function renderServers() {
               danger: true,
               onClick: async () => {
                 if (!(await confirmBox(t('Remove {name}?', { name: x.label }), t('Its projects leave the repository menu. Nothing on the server changes.'), t('Remove'), true))) return
+                const at = state.servers.findIndex((s) => s.id === x.id)
                 state.servers = await request('servers.remove', { id: x.id })
                 await loadServerRepos()
                 renderServers()
+                // round 9u, item 6: focus stays in the list: the next server's More button, or the empty list's Add server
+                const sheet = document.querySelector('.servers-sheet')
+                const mores = sheet ? [...sheet.querySelectorAll('.server-more')] : []
+                ;(mores[Math.min(Math.max(at, 0), mores.length - 1)] || sheet?.querySelector('.empty-actions button'))?.focus()
               }
             }
           : null
@@ -12785,7 +12801,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => whole(b, top)).map((b) => b.textContent.trim()))
       for (const c of state.querySelectorAll('button[data-of]')) c.hidden = seen.has(c.textContent.trim())
       // round 9o, item 19: the bar's words never stand beside the box's own state line
-      const boxSeen = [...body.querySelectorAll('.mrw .mrw-row')].some((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.bottom > st + 0.5 && q.top < top - 0.5 })
+      const tEdge = topEdge() // round 9u, item 1: a row under the sticky heading is not in sight
+      const boxSeen = [...body.querySelectorAll('.mrw .mrw-row')].some((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.bottom > Math.max(st, tEdge) + 0.5 && q.top < top - 0.5 })
       state.querySelector('.mrd-bar-t')?.classList.toggle('mrd-t-off', boxSeen)
       state.hidden = !state.querySelector('button[data-of]:not([hidden])') && (boxSeen || !state.querySelector('button[data-of]'))
       bar.classList.toggle('with-state', !state.hidden)
@@ -15330,8 +15347,8 @@ a11yFix(document.body)
 // on what took the control's place, the next step when there is one (after Approve: Merge now when it can merge, else
 // Revoke), else the first control of the same box, row or list; never on the page's body
 {
-  const BOX = '.mrw, .mr-detail .mrd-bar, .item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .branch-row, .ref-row, .side-item, .note, .mrd-thread, .cf-file, .srv-row, .idp-card, .cfg-group, .changes-list, .stash-view, .commit-box, .sheet, .op-banner'
-  const LIST = '.changes-list, .rv-list, .stash-view, .wt-list, .side-section, .mrw, .mrd-pane, .sheet-body, .cfg, #main > .view'
+  const BOX = '.history-bar, .pd-bar, .pd-acts, .mrw, .mr-detail .mrd-bar, .item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .branch-row, .ref-row, .side-item, .note, .mrd-thread, .cf-file, .srv-row, .idp-card, .cfg-group, .changes-list, .stash-view, .commit-box, .sheet, .op-banner'
+  const LIST = '.changes-list, .rv-list, .stash-view, .wt-list, .side-section, .mrw, .mrd-pane, .sheet-body, .cfg, .sheet, #side, #main > .view'
   const FOC = 'button:not([disabled]):not([hidden]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
   const NEXT = { approve: ['.mrw-merge-btn:not([disabled])', '.mrw-revoke'], unapprove: ['.mrw-approve'] }
   const key = (e) => { if (!e) return null; const a = [...e.classList].filter((c) => !/^(on|sel|active|busy|hover|focus)/.test(c)).slice(0, 2).map((c) => '.' + CSS.escape(c)).join(''); const d = [...e.attributes].filter((x) => /^data-(path|hash|ref|iid|id|repo|key|name|file|k)$/.test(x.name)).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join(''); return (e.tagName.toLowerCase() + a + d) || null }
@@ -15352,15 +15369,19 @@ a11yFix(document.body)
     if (!last || Date.now() - last.at > 6000) return
     const a = document.activeElement
     if (document.querySelector('.overlay .dialog, .menu') || last.moved) return
-    const lost = !a || a === document.body || !a.isConnected
+    // round 9u, item 6: a spot the page falls back to (a tab, a sheet's Close) is lost too, unless the action started there
+    const lost = !a || a === document.body || !a.isConnected || (a.matches('[role="tab"], .tab, .sheet-close, .close-x, [aria-label^="Close"]') && key(a) !== last.btn) || (() => { const top = [...document.querySelectorAll('.sheet')].filter(vis).at(-1); return !!top && !top.contains(a) && !a.closest('.overlay, .menu, header, #toolbar') })()
     if (NEXT[last.op] && (lost || !a.matches(NEXT[last.op].join(', ')))) { for (const sel of NEXT[last.op]) { const x = [...document.querySelectorAll(sel)].find(vis); if (x) return x.focus() } }
     if (!lost) return
     const pick = (root) => root && [...root.querySelectorAll(FOC)].filter(vis)
-    const same = last.btn && [...document.querySelectorAll(last.btn)].find(vis)
-    const box = last.box && [...document.querySelectorAll(last.box)].find(vis)
-    const list = last.list && [...document.querySelectorAll(last.list)].find(vis)
+    const list = last.list && [...document.querySelectorAll(last.list)].filter(vis).at(-1)
+    const box = last.box && ((list && [...list.querySelectorAll(last.box)].find(vis)) || [...document.querySelectorAll(last.box)].filter(vis).at(-1))
     const inList = pick(list) || []
-    const to = same || pick(box)?.[0] || inList[Math.min(last.idx, inList.length - 1)] || pick(document.querySelector('#main'))?.[0]
+    // round 9u, item 6: the same control inside its box, else the box's first, else the same place in its list; the same
+    // control anywhere only when its key names it (a path, a ref)
+    const sameIn = (root) => root && last.btn && [...root.querySelectorAll(last.btn)].find(vis)
+    const named = last.btn && /\[data-/.test(last.btn) && [...document.querySelectorAll(last.btn)].find(vis)
+    const to = sameIn(box) || pick(box)?.[0] || sameIn(list) || inList[Math.min(last.idx, inList.length - 1)] || named || pick(document.querySelector('#main'))?.[0]
     if (to) to.focus({ preventScroll: false })
   }
   let raf = 0
