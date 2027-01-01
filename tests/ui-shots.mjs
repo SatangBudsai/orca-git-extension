@@ -4731,7 +4731,7 @@ try {
           if (!vis(b) || b.matches(SKIP) || b.closest(SKIP)) continue
           const cs = getComputedStyle(b), r = b.getBoundingClientRect(), h = Math.round(r.height), fs = parseFloat(cs.fontSize)
           const row = !!b.closest(ROW), iconOnly = !b.textContent.trim()
-          const kind = row ? [24, 12] : [30, 13]
+          const kind = row ? [24, 12] : b.matches('.fold-btn, .side-fold') ? [30, 12] : [30, 13] // a folding group's heading: 30 high, 12 px as every group heading
           const okH = h === kind[0] || (row && h <= 24 && iconOnly) || (!row && iconOnly && (h === 30 || h === 24 && !!b.closest('.section-head, .side-head') === false))
           const okF = iconOnly || Math.abs(fs - kind[1]) < 0.5
           if (!okH || !okF) { const k = `${(b.className || 'button').toString().split(' ').slice(0, 2).join('.')} h${h} fs${fs}${row ? ' (row)' : ''}`; (seen[k] ||= []).push(b.getAttribute('aria-label') || b.textContent.trim().slice(0, 18)) }

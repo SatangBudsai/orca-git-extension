@@ -2554,7 +2554,7 @@ async function viewRepos() {
     // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
     // round 9t, item 1: what could not be read is a notice of its own, whole, above the list (the other tabs' notice bar)
     const tagged = (cls, el) => (el?.classList.add(...cls.split(' ')), el)
-    const unread = (said) => [tagged('rov-mr-unread rov-mr-err', noticeBar(said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded')), () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again())))))]
+    const unread = (said) => [tagged('rov-mr-unread rov-mr-err', noticeBar(said || (typeof state.rovMrFailed === 'string' ? runtimeWords(wt(state.rovMrFailed)) : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded')), () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again())))))]
     if (!d) {
       if (state.rovMrFailed) return unread()
       loadReviews().then(() => state.tab === 'repos' && again(), (e) => ((state.rovMrFailed = (typeof e?.message === 'string' && e.message) || true), state.tab === 'repos' && again())) // round 9q, item 7: the same words as the MR tab
@@ -2566,7 +2566,7 @@ async function viewRepos() {
     // round 9q, item 7: an http address not yet allowed says that (the real reason), as the MR and Pipelines tabs do
     if (out?.http) return [tagged('rov-mr-http', httpBar(typeof out.http === 'object' ? out.http : { host: out.host }, () => loadReviews(true).then(again, again)))]
     if (out) return [h('div', { class: 'banner rov-mr-out', role: 'alert' }, h('div', { class: 'row' }, icon('user'), h('span', { class: 'grow' }, t('Not signed in to {host}', { host: out.host })), h('button', { class: 'btn sm rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))))]
-    if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(String(d.errors[0]))) // round 9q, item 7: the MR tab's words
+    if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(wt(d.errors[0]))) // round 9q, item 7: the MR tab's words
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
     return [

@@ -3990,7 +3990,6 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
   header .lang-pick { font-size: 13px !important; }
   header .branch-chip { font-size: 13px !important; }
 } /* round 9t, part 5, D: an icon button in a bar or pane head is 30 x 30 with a mouse, as the sizes table says */
-@media (pointer: fine) { .fold-head > .fold-btn.fold-btn { font-size: 13px !important; } }
 
 /* Round 9t, part 5, E: while the conflicts panel or the resolver is open the banner is one line (two at most at 390): its
    title and route, no Resolve conflicts (that is what is open), no hint and no buttons */
