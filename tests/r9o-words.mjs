@@ -26,7 +26,7 @@ check('R9o-16 en', !/t\('Check out(\||')/.test(app) && !/t\('Switch to it'\)/.te
   const a = app.indexOf('function gitNextStep(msg)'), b = app.indexOf('\n}\n', a)
   const h = (tag, attrs, ...kids) => ({ tag, kids: kids.flat(9).filter((k) => k != null && k !== false) })
   const text = (n) => (typeof n === 'string' ? n : n.kids.map(text).join(''))
-  const fn = a < 0 ? null : new Function('t', 'h', 'maskLogin', app.slice(a, b + 2) + '\nreturn gitNextStep')((k) => k, h, (x) => x)
+  const fn = a < 0 ? null : new Function('t', 'h', 'maskLogin', 'foldSummary', app.slice(a, b + 2) + '\nreturn gitNextStep')((k) => k, h, (x) => x, (...k) => h('summary', null, ...k))
   const r = fn && fn("fatal: Unable to create '/home/dev/code/web/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository")
   const good = r && typeof r === 'object' && /Another Git command/.test(text(r.kids[0])) && JSON.stringify(r).includes('"details"')
   check('R9o-26', !!good, good ? 'the lock is said in our words, Git\'s text folded' : 'the lock is shown as Git wrote it')

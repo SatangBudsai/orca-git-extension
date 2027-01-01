@@ -368,7 +368,10 @@ function fitParts(root = document) {
   const twoLine = TWO_LINE_MQ.matches
   const fullOf = (d) => d.dataset.full ?? d.textContent
   const cuts = []
-  if (twoLine) {
+  // round 9s, item 12: at every width (a folder beside its name is cut by its box too): first every folder whole, so its box
+  // shows the room it really has (after a widening), then one read of every box, then the cuts
+  for (const d of dirs) { const full = d.dataset.full; if (full != null && d.textContent !== full) d.textContent = full }
+  {
     const ctx = (fitParts.ctx ||= document.createElement('canvas').getContext('2d'))
     const lists = new Map()
     for (const d of dirs) { const l = d.closest('.item, .cmp-file')?.parentElement; if (l) (lists.get(l) || lists.set(l, []).get(l)).push(d) }
@@ -398,11 +401,10 @@ function fitParts(root = document) {
   for (const [d, full, text] of cuts) { if (d.dataset.full !== full) d.dataset.full = full; if (d.textContent !== text) d.textContent = text; if (d.title !== full) d.title = full }
   for (const d of dirs) {
     d.classList.remove('fit-gone', 'fit-keep')
-    if (!twoLine && d.dataset.full != null && d.textContent !== d.dataset.full) d.textContent = d.dataset.full // wide again: the whole folder
     if (twoLine || !d.getClientRects().length || !d.textContent.trim()) continue
     if (count.get(nameOf(d)) > 1) { d.classList.add('fit-keep'); continue }
     const fs = parseFloat(getComputedStyle(d).fontSize) || 12
-    if (d.scrollWidth > d.clientWidth + 1 && d.clientWidth < fs * 3.4) d.classList.add('fit-gone')
+    if (d.clientWidth < fs * 3.4 && (d.dataset.full || d.textContent).length > 4) d.classList.add('fit-gone')
   }
   // round 9q, item 13: a separator never ends or starts a wrapped line
   for (const sep of root.querySelectorAll('.rov-count-sep')) {
@@ -422,6 +424,11 @@ document.addEventListener('pointerdown', (e) => {
   const f = w.querySelector('input:not([type=hidden]), textarea')
   if (f && !f.disabled) { e.preventDefault(); f.focus() }
 }, true)
+// round 9s, item 11: the frame has a click listener of its own, so a touch's target adjustment counts it as a target and a
+// tap on its edge goes to the field, not to the nearest control beside it ("Select all" was ticked by a tap at x 46-50)
+const FIELD_FRAMES = '.rv-search-wrap, .graph-search-wrap, .pp-box, .combo'
+const frameClick = (e) => { const w = e.currentTarget; if (e.target.closest('input, textarea, select, button, a')) return; const f = w.querySelector('input:not([type=hidden]), textarea'); if (f && !f.disabled && document.activeElement !== f) f.focus() }
+new MutationObserver(() => { for (const w of document.querySelectorAll(FIELD_FRAMES)) if (!w.__frameClick) { w.__frameClick = true; w.addEventListener('click', frameClick) } }).observe(document.documentElement, { childList: true, subtree: true })
 const fitPartsSoon = () => fitPartsTick || (fitPartsTick = requestAnimationFrame(() => ((fitPartsTick = 0), fitParts())))
 new MutationObserver(fitPartsSoon).observe(document.documentElement, { childList: true, subtree: true })
 addEventListener('resize', fitPartsSoon)
@@ -2702,7 +2709,8 @@ async function viewRepos() {
     // the row on screen now (the tab may have been drawn again since this one was built)
     const row = [...document.querySelectorAll('.rov-row')].find((x) => x.dataset?.path === r.path)
     if (row) fillRow(row, r)
-    if (alone) paintCounts()
+    // the live page counts (this closure may belong to a page drawn over since: its root is gone, its data an older copy)
+    if (alone) document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-counts'))
   }
   function paintAll() {
     for (const r of data?.repos || []) paintRow(r, false)
@@ -2997,6 +3005,7 @@ async function viewRepos() {
     load()
   }
   root.addEventListener('rov-summary', () => data && paintAll())
+  root.addEventListener('rov-counts', () => data && paintCounts())
   if (data) draw()
   if (!data || Date.now() - rovState.at > 30000) load() // stale: read again behind what is shown
   return root
@@ -6870,7 +6879,7 @@ async function viewChanges() {
 
   if (unstaged.length) {
     root.append(
-      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, viewToggle('changes'), iconBtn('discard', t('Discard all changes'), () => discard(unstaged)), iconBtn('plus', t('Stage all'), () => run('stage', { files: paths(unstaged) }))))
+      foldHead('changes', t('Changes'), h('span', { class: 'count' }, unstaged.length), h('div', { class: 'actions' }, viewToggle('changes'), iconBtn('discard', t('Discard all changes'), () => discard(unstaged), { 'data-asks': '1' }), iconBtn('plus', t('Stage all'), () => run('stage', { files: paths(unstaged) }))))
     )
     fileList(
       'changes',
@@ -6881,11 +6890,11 @@ async function viewChanges() {
           onClick: (e) => openChangesDiff(f, e),
           actions: [
             iconBtn('more', t('More'), (e) => fileMenu(e.currentTarget, f)),
-            iconBtn('discard', t('Discard changes'), () => discard([f])),
+            iconBtn('discard', t('Discard changes'), () => discard([f]), { 'data-asks': '1' }),
             iconBtn('plus', t('Stage'), () => run('stage', { files: [f.path], single: true }), { class: 'icon-btn stage-btn' })
           ]
         }),
-      (inside) => [iconBtn('discard', t('Discard changes'), () => discard(inside)), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
+      (inside) => [iconBtn('discard', t('Discard changes'), () => discard(inside), { 'data-asks': '1' }), iconBtn('plus', t('Stage'), () => run('stage', { files: paths(inside) }))]
     )
   }
   return finish(t('Select a file to see its changes'))
@@ -9079,7 +9088,7 @@ async function identityProfiles(globalP, localP, scope = 'global') {
       state.repo && !isLocal && h('button', { class: 'btn sm', title: t('Commit as this identity in this repository only'), onClick: () => apply(p, 'local') }, icon('check', 12), t('Use for this repository')),
       !isGlobal && h('button', { class: 'btn sm', title: t('Make this the identity for every repository'), onClick: () => apply(p, 'global') }, icon('globe', 12), t('Set global')),
       iconBtn('edit', t('Edit profile'), () => edit(p)),
-      iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)))
+      iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)), { 'data-asks': '1' })
     ]
   }
   // round 9l, item 2: one section: the Identity head holds the held identity's badges, its actions and New profile
@@ -9104,7 +9113,7 @@ async function identityProfiles(globalP, localP, scope = 'global') {
         state.repo && !isLocal && h('button', { class: 'btn sm', title: t('Commit as this identity in this repository only'), onClick: () => apply(p, 'local') }, icon('check', 12), t('Use for this repository')),
         !isGlobal && h('button', { class: 'btn sm', title: t('Make this the identity for every repository'), onClick: () => apply(p, 'global') }, icon('globe', 12), t('Set global')),
         iconBtn('edit', t('Edit profile'), () => edit(p)),
-        iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)))
+        iconBtn('trash', t('Delete profile (Git settings stay as they are)'), async () => (await confirmBox(t('Delete profile {name}?', { name: p.label || p.name }), t('Only the saved profile is removed; your Git settings stay as they are.'), t('Delete'), true)) && save(list.filter((x) => x.id !== p.id)), { 'data-asks': '1' })
       )
     )
   }
@@ -11237,15 +11246,17 @@ async function viewReviews() {
   )
   // nothing came back because every server failed: say so, not "nothing open"
   if (allFailed)
-    root.append(h('div', { class: 'empty', role: 'alert' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), serverProblems(data.errors, data.repoHost, retryReviews)))
+    // round 9s, item 15: the notice or the sign-in box says what is wrong and what to do; no heading over it
+    root.append(h('div', { role: 'alert' }, serverProblems(data.errors, data.repoHost, retryReviews)))
   else if (httpHosts.length)
     // round 9q, item 7: the reason first, then what could not be loaded, in the order offline and Pipelines use
     root.append(
-      h('div', { class: 'pipes-problem', role: 'alert' }, ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))),
-      h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), h('div', { class: 'dim' }, t('Fix the problem above, then try again.')))
+      // round 9s, item 15: the notice says it; no second message below it
+      h('div', { class: 'pipes-problem', role: 'alert' }, ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error')))))
     )
   else if (!items.length && ((data.errors || []).length || noList))
-    root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
+    // round 9s, item 15: where a notice stands above (an error was read), it says it all; with none, what could not be loaded
+    { if (!(data.errors || []).length && !root.querySelector('.banner, .setup-card, .pipes-problem, .srv-problems, .http-notice') && !document.querySelector('#main .banner, #main .setup-card')) root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, (prOnly(data) ? t('Could not load pull requests') : t('Could not load merge requests'))))) }
   else if (!items.length)
     root.append(
       h(
@@ -12610,7 +12621,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const rows = []
     if (ci)
       rows.push(
-        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: ciWord(ci) })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))), h('button', { class: 'btn', onClick: () => go('pipeline') }, icon('pipeline', 12), t('View pipeline')))
+        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: ciWord(ci) })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))))
       )
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
@@ -12892,7 +12903,7 @@ async function viewPipelinesTab() {
       // round 9q, item 7: the MR tab's order: what is wrong (or the sign-in box) first, then what could not be loaded
       if (c.http) root.append(h('div', { class: 'pipes-problem', role: 'alert' }, httpNotice(c.http, again)))
       else root.append(...problemNotices([c.error], again)) // round 9r, item 1: the MR tab's notice bar, or its sign-in box as it stands there
-      root.append(h('div', { class: 'empty', role: 'status' }, icon('alert', 28), h('div', null, t('Could not load pipelines')), h('div', { class: 'dim' }, t('Fix the problem above, then try again.'))))
+      // round 9s, item 15: the notice above says it; no second message below it
       return root
     }
     root.append(h('div', { class: 'skeleton-list' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton-row' }, h('span', { class: 'bar' })))))
@@ -14917,7 +14928,7 @@ function commandPalette() {
     [ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable')], // round 9p, item 2: on touch too
     [t('Keyboard shortcuts…'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
-    ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id)])
+    ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id), false, label]) // round 9s, item 16: its object (c[4]), the tab
   ].filter((c) => !c[3])
   const input = h('input', { type: 'text', class: 'pal-input', placeholder: t('Type a command…'), spellcheck: 'false' })
   const list = h('div', { class: 'pal-list', role: 'listbox' })
@@ -14936,7 +14947,7 @@ function commandPalette() {
     shown = q ? cmds.filter((c) => q.split(/\s+/).every((w) => c[0].toLowerCase().includes(w))) : cmds
     // round 9r, item 29: an entry whose name is what was typed comes first, then one that starts with it, then one that
     // holds it whole; the rest keep their order ("Go to Commit" before "Go to the checked-out commit"), in every language
-    if (q) { const fit = (c) => { const n = c[0].toLowerCase().replace(/[…]+$/, ''); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3 }; shown = shown.map((c, i) => [fit(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) }
+    if (q) { const fit = (c) => { const n = c[0].toLowerCase().replace(/[…]+$/, ''), o = String(c[4] || '').toLowerCase(); return n === q || o === q ? 0 : n.startsWith(q) || (o && o.startsWith(q)) ? 1 : n.includes(q) ? 2 : 3 }; shown = shown.map((c, i) => [fit(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) }
     sel = Math.min(sel, Math.max(0, shown.length - 1))
     clear(list)
     shown.forEach((c, i) =>

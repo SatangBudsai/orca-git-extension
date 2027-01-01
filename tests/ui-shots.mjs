@@ -3055,8 +3055,9 @@ try {
     await step('P3-1', async () => {
       await esc(); await clickTab('MR / PR'); await until(() => page.$$eval('.review-row', (r) => r.length >= 2), 'mr list', 8000)
       await clickText('.review-row', 'price, brand and stock'); await until(() => page.$('.mr-detail'), 'mr page', 8000); await sleep(800)
-      const pressed = await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail button')].find((x) => x.textContent.includes(w)); b?.click(); return !!b }, TRL('View pipeline'))
-      if (!pressed) return say(`R9n-P3-1 ${tg}: no View pipeline on the MR page`)
+      // round 9s, item 18: the Pipeline tab (the box's View pipeline, which did the same, is gone)
+      const pressed = await page.evaluate((w) => { const b = [...document.querySelectorAll('.mr-detail .mrd-tab')].find((x) => x.textContent.trim().startsWith(w)); b?.click(); return !!b }, TRL('Pipeline'))
+      if (!pressed) return say(`R9n-P3-1 ${tg}: no Pipeline tab on the MR page`)
       await until(() => page.$('.sheet .pipe-row'), 'branch pipelines', 8000)
       await sleep(500)
       const rows = await page.evaluate(() => [...document.querySelectorAll('.sheet .pipe-row')].filter((r) => r.getClientRects().length).map((r) => ({ title: r.querySelector('.pipe-title')?.textContent.trim() || '', text: r.textContent })))
@@ -3875,6 +3876,9 @@ try {
             const r = e.getBoundingClientRect()
             out.push(`${e.className.split(' ')[0]}${nested ? '[nested]' : ''}(${btns.join(',')})@${Math.round(r.left)}`)
           }
+          // round 9s, item 15: no second message below a notice ("Could not load … Fix the problem above")
+          const second = [...document.querySelectorAll('#main .empty')].filter((e) => e.getClientRects().length && /\bempty\b/.test(e.className) && e.querySelector('[data-i="alert"]'))
+          if (kids.length && second.length) out.push('[second message: ' + second[0].textContent.trim().slice(0, 50) + ']')
           return out.join(' ')
         })
       }
@@ -4045,6 +4049,20 @@ try {
       const first = await page.evaluate(() => document.querySelector('.pal-list .pal-item')?.textContent.trim() || '')
       await esc()
       first === want ? ok(`R9r-29 ${tg}: "${want}" comes first`) : say(`R9r-29 ${tg}: typed "${want}", first is "${first}"`)
+      // round 9s, item 16: the tab's name alone puts "Go to <tab>" first (its own object is the word typed), for every tab
+      const f16 = []
+      for (const tab of ['Commit', 'Graph', 'Stash', 'Reflog', 'Settings', 'Pipelines', 'Worktrees']) {
+        const word = TRL(tab), want16 = TRL('Go to {tab}').replace('{tab}', word)
+        await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
+        await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control')
+        await until(() => page.$('.pal-input'), 'palette', 4000)
+        await page.evaluate((v) => { const i = document.querySelector('.pal-input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, word)
+        await sleep(300)
+        const got = await page.evaluate(() => document.querySelector('.pal-list .pal-item')?.textContent.trim() || '')
+        await esc()
+        if (got !== want16) f16.push(`"${word}" → "${got}"`)
+      }
+      f16.length ? say(`R9s-16 ${tg}: ${f16.join(', ')}`) : ok(`R9s-16 ${tg}: each tab's name puts its Go to first`)
     })
     // round 9r, item 28: the pipelines beside an opened pipeline: every title starts at one x, whatever the state pill
     if (doing('pipex') && !process.env.SIDE) await step('pipex', async () => {
@@ -4102,34 +4120,52 @@ try {
     })
     // round 9r, item 24 (STATE=bulk): no two file rows show the same visible text (120 files in region-NNN folders)
     if (doing('samerows')) await step('samerows', async () => {
+      // round 9s, item 12: what is painted is read (each letter's rectangle against the boxes that clip it, so an ellipsis drawn by
+      // CSS hides the letters it covers), at every width, in the Commit list and commit details, again after a resize
       const f = [], seen0 = []
-      for (const tab of ['Commit']) {
-        await esc(); await clickTab(tab).catch(() => {}); await sleep(1500)
-        const r = await page.evaluate(() => {
-          const rows = [...document.querySelectorAll('#main .item')].filter((e) => e.getClientRects().length && e.querySelector('.file-dir'))
-          const seen = new Map()
-          const bad = []
-          for (const row of rows) {
-            const nm = row.querySelector('.file-name'), dir = row.querySelector('.file-dir')
-            const v = [nm, dir].map((e) => e?.innerText.trim() || '').join(' | '); seen.set(v, (seen.get(v) || 0) + 1)
-            // what shows is what is read: the folder on line 2, smaller than the name, and not cut by the box (an ellipsis drawn
-            // by CSS would hide the part that differs while innerText still holds it)
-            if (nm && dir && dir.innerText.trim()) {
-              const a = nm.getBoundingClientRect(), b = dir.getBoundingClientRect()
-              if (b.top < a.bottom - 2) bad.push(`"${v}" folder beside the name`)
-              else if (parseFloat(getComputedStyle(dir).fontSize) >= parseFloat(getComputedStyle(nm).fontSize)) bad.push(`"${v}" folder not smaller`)
-              else if (dir.scrollWidth > dir.clientWidth + 1) bad.push(`"${v}" folder cut by the box`)
-            }
+      const read = () => page.evaluate(() => {
+        const painted = (el) => {
+          if (!el) return ''
+          let clip = el.getBoundingClientRect(); const clipR = [clip.left, clip.right]
+          for (let p = el; p && p !== document.body; p = p.parentElement) { const cs = getComputedStyle(p); if (cs.overflowX !== 'visible' || cs.textOverflow === 'ellipsis') { const r = p.getBoundingClientRect(); clipR[0] = Math.max(clipR[0], r.left); clipR[1] = Math.min(clipR[1], r.right) } }
+          // an ellipsis drawn by CSS takes about one letter at the end of the box
+          const cut = el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis'
+          const right = clipR[1] - (cut ? parseFloat(getComputedStyle(el).fontSize) * 0.9 : 0)
+          let out = ''
+          const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const rg = document.createRange()
+          for (let n; (n = w.nextNode()); ) for (let i = 0; i < n.data.length; i++) { rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect(); if (r.width === 0 && n.data[i] !== ' ') continue; if (r.right <= right + 0.5 && r.left >= clipR[0] - 0.5) out += n.data[i] }
+          return out.trim() + (cut ? '…' : '')
+        }
+        const rows = [...document.querySelectorAll('#main .item, .sheet .item, .cmp-file')].filter((e) => e.getClientRects().length && e.querySelector('.file-dir, .cmp-dir'))
+        const seen = new Map(), bad = []
+        const narrow = innerWidth <= 600
+        for (const row of rows) {
+          const nm = row.querySelector('.file-name, .cmp-name'), dir = row.querySelector('.file-dir, .cmp-dir')
+          const v = `${painted(nm)} | ${painted(dir)}`; seen.set(v, (seen.get(v) || 0) + 1)
+          if (narrow && nm && dir && dir.textContent.trim()) {
+            const a = nm.getBoundingClientRect(), b = dir.getBoundingClientRect()
+            if (b.top < a.bottom - 2) bad.push(`"${v}" folder beside the name`)
+            else if (parseFloat(getComputedStyle(dir).fontSize) >= parseFloat(getComputedStyle(nm).fontSize)) bad.push(`"${v}" folder not smaller`)
           }
-          document.querySelector('#main .item .file-dir[data-full*=region]')?.closest('.item')?.scrollIntoView({ block: 'start' })
-          return { n: rows.length, bad, twins: [...seen].filter(([, c]) => c > 1).map(([v, c]) => `${c}× "${v}"`), sample: [...seen.keys()].slice(0, 3) }
-        })
-        await sleep(300); if (process.env.SHOT) await page.screenshot({ path: path.join(OUT, `samerows-${tg.replace(/\W+/g, '-')}.png`) })
-        if (r.n < 3) f.push(`${tab}: only ${r.n} rows`)
-        else if (r.twins.length) f.push(`${tab}: ${r.twins.slice(0, 3).join(', ')}`)
-        else if (r.bad.length) f.push(`${tab}: ${r.bad.length} rows: ${r.bad.slice(0, 3).join(', ')}`)
-        else seen0.push(`${tab} ${r.n} rows (${r.sample.join(' / ')})`)
+        }
+        return { n: rows.length, bad, twins: [...seen].filter(([, c]) => c > 1).map(([v, c]) => `${c}× "${v}"`), sample: [...seen.keys()].filter((k) => /region/.test(k)).slice(0, 2) }
+      })
+      const judge = (where, r) => {
+        if (r.n < 3) f.push(`${where}: only ${r.n} rows`)
+        else if (r.twins.length) f.push(`${where}: ${r.twins.length} texts shown twice or more: ${r.twins.slice(0, 2).join(', ')}`)
+        else if (r.bad.length) f.push(`${where}: ${r.bad.length} rows: ${r.bad.slice(0, 2).join(', ')}`)
+        else seen0.push(`${where} ${r.n} rows (${r.sample.join(' / ')})`)
       }
+      await esc(); await clickTab('Commit').catch(() => {}); await sleep(1500)
+      judge('Commit', await read())
+      await sleep(300); if (process.env.SHOT) await page.screenshot({ path: path.join(OUT, `samerows-${tg.replace(/\W+/g, '-')}.png`) })
+      // after a resize (narrower, then back)
+      const vp = page.viewport(); await page.setViewport({ ...vp, width: Math.max(320, vp.width - 300) }); await sleep(900); await page.setViewport(vp); await sleep(1200)
+      judge('Commit after a resize', await read())
+      // with a file's diff open beside the list (the list narrows with no window resize)
+      await page.evaluate(() => [...document.querySelectorAll('#main .item[data-path]')].find((e) => e.getClientRects().length && /region/.test(e.textContent))?.click()); await sleep(1500)
+      judge('Commit, a diff open', await read())
+      await esc()
       f.length ? say(`R9r-24 ${tg}: ${f.join('; ')}`) : ok(`R9r-24 ${tg}: every row reads differently: ${seen0.join(', ')}`)
     })
     // round 9s, item 1: Repo Overview's top, its groups and its rows' red dots count the same, after the CI states and the
@@ -4313,6 +4349,106 @@ try {
       if (r.over && !r.hint) f.push('counts scroll sideways with no hint')
       f.length ? say(`R9s-10 ${tg}: ${f.join('; ')}`) : ok(`R9s-10 ${tg}: first repository at ${r.row}, its Open ends at ${r.open}; counts ${r.counts} px${r.over ? ', scrolling with a fade' : ''}`)
     })
+    // round 9s, item 11: a real touch (a finger's radius, through the browser's target adjustment) on every edge pixel of a
+    // field's frame goes to its field: nothing beside it is ticked, discarded or opened
+    if (doing('frametap') && !process.env.SIDE) await step('frametap', async () => {
+      const cdp = await page.target().createCDPSession()
+      const touch = async (x, y) => {
+        const p = [{ x, y, radiusX: 11, radiusY: 11, force: 1, id: 1 }]
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: p })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      const state = () => page.evaluate(() => JSON.stringify({ ticked: [...document.querySelectorAll('#main input[type=checkbox]')].filter((c) => c.checked).length, sheets: document.querySelectorAll('.sheet, .overlay, .menu').length, sel: [...document.querySelectorAll('#main .rv-selbar, #main .rov-selbar')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim().slice(0, 30)), tab: document.querySelector('#tabs .tab.on, .tab.active')?.textContent.trim() }))
+      const f = []
+      for (const tab of ['MR / PR', 'Repo Overview', 'Graph', 'Pipelines']) {
+        await esc(); await clickTab(tab).catch(() => {}); await sleep(1200)
+        const frames = await page.evaluate(() => [...document.querySelectorAll('#main .rv-search-wrap, #main .graph-search-wrap, #main .pp-box')].filter((e) => e.getClientRects().length && e.querySelector('input')).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cls: e.className.split(' ')[0] } }).filter((r) => r.y > 0 && r.y + r.h < innerHeight))
+        for (const fr of frames) {
+          const pts = []
+          const L = Math.ceil(fr.x) + 1, R = Math.floor(fr.x + fr.w) - 2, T = Math.ceil(fr.y) + 1, B = Math.floor(fr.y + fr.h) - 2
+          for (let y = T; y <= B; y += 2) pts.push([L, y], [L + 2, y], [R, y], [R - 2, y])
+          for (let x = L; x <= R; x += 3) pts.push([x, T], [x, B])
+          const s0 = await state()
+          let bad = 0, first = ''
+          for (const [x, y] of pts) {
+            await touch(x, y); await sleep(30)
+            const s1 = await state()
+            if (s1 !== s0) { bad++; if (!first) first = `(${x},${y}) ${s1.slice(0, 140)}`; await esc(); await page.evaluate(() => { for (const c of document.querySelectorAll('#main input[type=checkbox]')) if (c.checked) c.click() }); await sleep(200) }
+          }
+          if (bad && process.env.FTDBG) console.log('FTDBG', tab, JSON.stringify(fr), await page.evaluate((fx) => [...document.querySelectorAll('button, a, input, [role=button], .pipe-row, .review-row, .rov-row, label, summary')].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [e.tagName + '.' + (e.className || '').toString().split(' ')[0] + ' ' + (e.getAttribute('aria-label') || e.textContent.trim()).slice(0, 20), Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] }).filter(([, l, t, r, b]) => r > fx.x - 14 && l < fx.x + fx.w + 14 && b > fx.y - 14 && t < fx.y + fx.h + 14), fr))
+          if (bad) f.push(`${tab} ${fr.cls}: ${bad} of ${pts.length} taps on the frame changed something, first ${first}`)
+        }
+      }
+      await cdp.detach().catch(() => {})
+      f.length ? say(`R9s-11 ${tg}: ${f.join(' | ')}`) : ok(`R9s-11 ${tg}: every tap on a field's frame stays with its field`)
+    })
+    // round 9s, item 11: a control that selects, discards, deletes, approves or merges keeps 8 px from every other target on
+    // touch, in every view and in what a row opens
+    if (doing('dangergap') && !process.env.SIDE) await step('dangergap', async () => {
+      const f = []
+      if (process.env.DGDBG) await page.evaluate(() => { window.__dg = 1 })
+      const scan = (where) => page.evaluate((where) => {
+        // on screen and not covered by another pane (what is under an opened sheet cannot be tapped)
+        const vis = (e) => { const r = e.getBoundingClientRect(); if (!(r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== 'hidden')) return false; const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)); const at = document.elementFromPoint(x, y); return !!at && (e.contains(at) || at.contains(e) || at.closest('label') === e.closest('label') && !!e.closest('label')) }
+        const RISK = /^(select|discard|delete|drop|approve|merge|remove|revoke)/i
+        const all = [...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], .rv-search-wrap, .graph-search-wrap, .pp-box')].filter(vis)
+        // the target is the outermost of nested ones (a field and its frame are one)
+        const tg = all.filter((e) => !all.some((o) => o !== e && o.contains(e) && !o.matches('.rv-search-wrap, .graph-search-wrap, .pp-box') ? false : o !== e && o.contains(e)))
+        const name = (e) => (e.getAttribute('aria-label') || e.title || e.textContent || e.className || '').toString().trim().replace(/\s+/g, ' ').slice(0, 24)
+        // a control that asks first (a confirm, a dialog: data-asks, a name ending in …, a menu) changes nothing on a wrong tap
+        const risky = tg.filter((e) => (e.matches('input[type=checkbox]') || RISK.test(name(e)) || e.matches('.danger, .btn.danger')) && !e.disabled && !e.matches('[data-asks], [aria-haspopup]') && !/…$/.test(name(e)))
+        const out = []
+        for (const a of risky) {
+          const ra = a.getBoundingClientRect()
+          for (const b of tg) {
+            if (b === a || a.contains(b) || b.contains(a) || b.disabled) continue
+            const rb = b.getBoundingClientRect()
+            const dx = Math.max(0, rb.left - ra.right, ra.left - rb.right), dy = Math.max(0, rb.top - ra.bottom, ra.top - rb.bottom)
+            const gap = Math.hypot(dx, dy)
+            // a checkbox's own words (its label) are the same target
+            if (b.matches('label') && b.contains(a)) continue
+            if (a.closest('label') && a.closest('label') === b.closest('label')) continue
+            if (gap < 7.5) out.push(`${where}: "${name(a)}" ${gap.toFixed(1)} px from "${name(b)}"` + (window.__dg ? ` [${a.parentElement.className} | ${b.parentElement.className} ${Math.round(ra.bottom)}/${Math.round(rb.top)}]` : ''))
+          }
+        }
+        return out
+      }, where)
+      const seen = new Set()
+      const take = (xs) => { for (const x of xs) { if (!seen.has(x)) { seen.add(x); f.push(x) } } }
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1000); take(await scan(tab)) }
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(900)
+      await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((e) => e.getClientRects().length)?.click()); await sleep(1800); take(await scan('merge request'))
+      await esc()
+      if (process.env.DGDBG) console.log('DGDBG\n' + f.join('\n'))
+      f.length ? say(`R9s-11b ${tg}: ${f.length} risky controls too close: ${f.slice(0, 6).join(' | ')}`) : ok(`R9s-11b ${tg}: every control that selects, discards, deletes, approves or merges keeps 8 px from the next`)
+    })
+    // round 9s, item 14: no view and no dialog scrolls sideways (Settings did by 4-11 px: .cfg-save wider than its pane).
+    // Sideways scrollers by design are named: the tab row, Repo Overview's counts below 400 px, code, diffs and logs
+    if (doing('hscroll')) await step('hscroll', async () => {
+      const f = []
+      const scan = (where) => page.evaluate((where) => {
+        const OK = '#tabs, .tabs, .tab-row, .rov-counts, pre, code, .dv, .diff, .diff-pane .dv-body, .pipe-log, .pl, .graph-canvas, .hunk, .blame, .file-history .dv, .md table, .table-wrap, .history-bar .segmented'
+        const out = []
+        const se = document.scrollingElement
+        if (se.scrollWidth > innerWidth + 1) out.push(`${where}: the page is ${se.scrollWidth - innerWidth} px wider than the window`)
+        for (const e of document.querySelectorAll('#main *, .sheet *, .overlay *, header *, #main, .sheet, .overlay .dialog')) {
+          if (!e.getClientRects().length || e.closest(OK)) continue
+          const cs = getComputedStyle(e)
+          if (!/(auto|scroll)/.test(cs.overflowX) && !(cs.overflowX === 'visible' && e === document.querySelector('#main'))) continue
+          const over = e.scrollWidth - e.clientWidth
+          if (over > 1) out.push(`${where}: ${(e.className || e.tagName).toString().split(' ')[0]} scrolls sideways by ${over} px${[...e.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > e.getBoundingClientRect().right + 1).slice(0, 1).map((c) => ' (' + (c.className || c.tagName).toString().split(' ')[0] + ')').join('')}`)
+        }
+        return out
+      }, where)
+      const views = process.env.SIDE ? ['Graph', 'Commit', 'Settings', 'MR / PR'] : ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']
+      for (const tab of views) { await esc(); await clickTab(tab).catch(() => {}); await sleep(900); f.push(...await scan(tab)) }
+      // what a row opens, and a dialog
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((e) => e.getClientRects().length)?.click()); await sleep(1600); f.push(...await scan('merge request'))
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(800); await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1400); f.push(...await scan('commit details'))
+      await esc()
+      const u = [...new Set(f)]
+      u.length ? say(`R9s-14 ${tg}: ${u.slice(0, 6).join(' | ')}${u.length > 6 ? ` (+${u.length - 6})` : ''}`) : ok(`R9s-14 ${tg}: nothing scrolls sideways`)
+    })
     // round 9s, item 2: every fold (details/summary) shows a chevron, also where its summary is a flex box (no marker)
     if (doing('folds') && !process.env.SIDE) await step('folds', async () => {
       const f = []
@@ -4361,6 +4497,18 @@ try {
         group('text link', '.linkish', ['fontWeight'])
         group('hint', '.hint, .field-hint, .dialog-hint, .rov-sel-hint, .tm-fetch-note, .cb-hint', ['fontSize'])
         group('segmented switch', '.segmented', ['height'])
+        // round 9s, item 13: every text field is 16 px on touch (a phone zooms the page on a smaller one); with a mouse one height,
+        // 30 like the buttons beside it (its frame where it has one)
+        for (const fi of document.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=color]), textarea, select')) {
+          if (!vis(fi) || fi.closest('.pal-list')) continue
+          const fs = parseFloat(cs(fi).fontSize)
+          if (touch && Math.abs(fs - 16) > 0.2) out.push(`field "${(fi.getAttribute('aria-label') || fi.placeholder || fi.className).slice(0, 20)}" ${fs}px on touch (want 16)`)
+          if (!touch && fi.tagName !== 'TEXTAREA') {
+            const box = fi.closest('.rv-search-wrap, .graph-search-wrap, .pp-box, .combo') || fi
+            const hh = Math.round(box.getBoundingClientRect().height)
+            if (Math.abs(hh - 30) > 0.6 && !fi.closest('.palette, .pal, .overlay .pal-input')) out.push(`field "${(fi.getAttribute('aria-label') || fi.placeholder || fi.className).slice(0, 20)}" ${hh}px high (want 30)`)
+          }
+        }
         group('dialog field', '.overlay input[type=text], .overlay input:not([type]), .overlay select, .overlay textarea', ['fontSize', 'fontWeight', 'fontFamily'])
         const sizes = new Map()
         for (const s of document.querySelectorAll('[data-i] > svg')) { if (!vis(s)) continue; const w = Math.round(parseFloat(getComputedStyle(s).width)); sizes.set(w, (sizes.get(w) || 0) + 1); if (![12, 14, 28].includes(w)) out.push(`icon ${w}px: ${s.parentElement.dataset.i} in ${(s.parentElement.parentElement.className || s.parentElement.parentElement.tagName).toString().split(' ')[0]}`) }

@@ -496,6 +496,11 @@ jobs:
               for sz in 1024x700 1280x800 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=langcode ONLY=r9r run "ui-r9s-lang-$sz" node ui-shots.mjs .. "$shots/ui-r9s-lang-$sz"; done
               for sz in 1500x900 800x900 420x900; do SIDE=1 MOUSE=1 SIZE=$sz R9R=tbwords ONLY=r9r run "ui-r9s-tbwords-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-tbwords-side-$sz"; done
               for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=rovfirst ONLY=r9r run "ui-r9s-rovfirst-$lc" node ui-shots.mjs .. "$shots/ui-r9s-rovfirst-$lc"; done
+              for sz in 390x844 320x700; do SIZE=$sz R9R=frametap,dangergap ONLY=r9r run "ui-r9s-taps-$sz" node ui-shots.mjs .. "$shots/ui-r9s-taps-$sz"; done
+              for sz in 1500x900 1024x700; do MOUSE=1 STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9s-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9s-samerows-$sz"; done
+              for sz in 390x844 320x700 1024x700; do SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-$sz"; done
+              for sz in 420x900 360x900; do SIDE=1 SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-side-$sz"; done
+              for lc in ko zh-CN; do LOCALE=$lc SIZE=1500x900 R9R=palrank ONLY=r9r run "ui-r9s-palrank-$lc" node ui-shots.mjs .. "$shots/ui-r9s-palrank-$lc"; done
               for lc in ja ko; do for sz in 320x700 390x844 1024x700 1500x900; do LOCALE=$lc SIZE=$sz R9R=explain ONLY=r9r run "ui-r9s-explain-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9s-explain-$lc-$sz"; done; done
               MOUSE=1 SIZE=1500x900 R9R=looks ONLY=r9r run "ui-r9r-looks-mouse" node ui-shots.mjs .. "$shots/ui-r9r-looks-mouse"
               for sz in 390x844 320x700; do SIZE=$sz R9R=looks ONLY=r9r run "ui-r9r-looks-$sz" node ui-shots.mjs .. "$shots/ui-r9r-looks-$sz"; done
