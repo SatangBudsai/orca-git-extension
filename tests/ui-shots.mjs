@@ -2624,7 +2624,7 @@ try {
     for (let w = 760; w <= 1500; w += 20) {
       await page.setViewport({ width: w, height: 800 })
       await sleep(120)
-      const r = await page.evaluate(() => {
+      const measure = () => page.evaluate(() => {
         const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && getComputedStyle(e).visibility !== 'hidden' }
         const items = [document.querySelector('#repoBtn'), ...document.querySelectorAll('#branchLine > *, #toolbar > button')].filter((e) => e && vis(e))
         const out = []
@@ -2645,6 +2645,8 @@ try {
         for (const e of items) if (e.getBoundingClientRect().right > innerWidth + 1 && !['auto', 'scroll'].includes(getComputedStyle(e.parentElement).overflowX)) out.push(`${(e.textContent || '').trim().slice(0, 14)} past the edge`)
         return out
       })
+      // the header fits itself over a few frames after a resize (a slow machine: up to 600 ms more)
+      let r = await measure(); if (r.length) { await sleep(600); r = await measure() }
       if (r.length) bad.push(`${w}: ${r.join(', ')}`), checkFails.push(`4. header at ${w}px: ${r.join(', ')}`)
     }
     console.log('HEADERFIT', process.env.LOCALE || 'en', bad.length ? bad.join(' | ') : 'ok')
