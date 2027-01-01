@@ -245,6 +245,7 @@
   "{n} commit ahead": "นำหน้า {n} Commit",
   "{n} commits ahead": "นำหน้า {n} Commit",
   "Clean and up to date": "ไม่มีการเปลี่ยนแปลงและเป็นปัจจุบัน",
+  "Filter…": "กรอง…",
   "Filter by name or branch…": "กรองตามชื่อหรือ Branch…",
   "{n} commit to pull": "รอ Pull {n} Commit",
   "{n} commits to pull": "รอ Pull {n} Commit",

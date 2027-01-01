@@ -2665,7 +2665,7 @@ html.light .rv-n.hot { color: color-mix(in srgb, var(--accent) 78%, #000); }
 html.light .side-chip .side-k { color: #fff; }
 html.light .side-chip.current .side-k { background: color-mix(in srgb, var(--success) 70%, #000); }
 html.light .side-chip.incoming .side-k { background: color-mix(in srgb, var(--accent) 80%, #000); }
-@media (max-width: 820px) { .rov-cells .ref { border-top-width: 14px !important; border-bottom-width: 14px !important; margin-top: -14px; margin-bottom: -14px; } }
+@media (max-width: 820px) { .rov-cells .ref:not(.rov-tag > .ref) { border-top-width: 14px !important; border-bottom-width: 14px !important; margin-top: -14px; margin-bottom: -14px; } }
 html.light :is(.pill.rv-conflict, .ci.ci-failed, .pill.rv-noreviewer.bad) { color: color-mix(in srgb, var(--error) 78%, #000); }
 html.light :is(.ci.ci-running, .ci.ci-pending) { color: color-mix(in srgb, var(--info, var(--accent)) 78%, #000); }
 html.light .ci.ci-passed { color: color-mix(in srgb, var(--success) 72%, #000); }
@@ -3960,20 +3960,23 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 /* round 9t, part 5, C: every icon-only button is at least 40x40 on touch (one shared rule); a menu that scrolls fades at the
    edge where more follows, and never scrolls sideways */
 @media (pointer: coarse) {
-  .icon-btn, button:not([role="tab"]):not([role="menuitem"]):has(> [data-i]:only-child) { min-width: 40px !important; min-height: 40px !important; }
+  .icon-btn, button:not([role="tab"]):not([role="menuitem"]):not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i]:only-child) { min-width: 40px !important; min-height: 40px !important; }
 }
 .menu { overflow-x: hidden !important; }
 .menu.more-b { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 .menu.more-t { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); }
 .menu.more-t.more-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
-@media (pointer: coarse) { button:has(> [data-i] + .btn-words), button:has(> [data-i] + .tb-label) { min-width: 40px !important; min-height: 40px !important; } } /* round 9t, part 5, C: an icon whose words are hidden is an icon-only button too */
+@media (pointer: coarse) { button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .btn-words), button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .tb-label) { min-width: 40px !important; min-height: 40px !important; } } /* round 9t, part 5, C: an icon whose words are hidden is an icon-only button too */
 @media (pointer: coarse) { button:has(> [data-i] + .btn-words) { flex-shrink: 0 !important; } }
 
 /* round 9t, part 5, D: one look per kind at 1500 with a mouse: the toolbar's words 13 px as the other bars; the header row's
    branch chip and repository button 30 high as the rest of that row; buttons in a pane head and the sidebar's section heads
    30; Repo Overview's branch button 12 px as a list row's button, its tag the graph's tag chip; the task tick 12 */
 .rov-branch { font-size: 12px !important; }
-.rov-tag.ref.tag { cursor: pointer; }
+.rov-tag { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; max-width: 100%; cursor: pointer; border-radius: var(--radius-sm); }
+.rov-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rov-tag > .ref.tag { min-width: 0; }
+@media (pointer: coarse), (max-width: 820px) { .rov-tag { min-height: 40px !important; min-width: 40px !important; } }
 @media (pointer: fine) {
   #toolbar button, #toolbar .tb-label { font-size: 13px !important; }
   #repoBtn, header .branch-chip, #branchLine .branch-chip { height: 30px !important; min-height: 30px !important; box-sizing: border-box; }
@@ -3982,7 +3985,7 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 }
 .md-task svg { width: 12px; height: 12px; }
 @media (pointer: fine) {
-  .icon-btn:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, tr, .menu, .cfg-field) .icon-btn) { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; }
+  .icon-btn:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, tr, .menu, .cfg-field, header, .toolbar, #toolbar) .icon-btn) { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; }
   .fold-btn { min-height: 30px !important; }
   header .lang-pick { font-size: 13px !important; }
   header .branch-chip { font-size: 13px !important; }
@@ -4005,3 +4008,4 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
   .commit-row:is(:hover, .kbd):has(> .row-actions) > :is(.col-date, .col-hash) { visibility: hidden; }
   .on-col-edge .commit-row:hover > :is(.col-date, .col-hash) { visibility: visible; }
 }
+.rov-tag > .ref.tag { align-self: center; height: 18px !important; min-height: 0 !important; max-height: 18px; padding-top: 0 !important; padding-bottom: 0 !important; flex: 0 1 auto; }

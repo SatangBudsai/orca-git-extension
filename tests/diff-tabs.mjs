@@ -261,6 +261,10 @@ try {
     ok(detaches(full.calls).length === before && full.calls.slice(callsBefore).some((c) => /onflict/i.test(c.n)), 'tab setting: a conflicted file opens its resolver, not a tab', full.calls.slice(callsBefore).map((c) => c.n).join(', '))
     await full.page.keyboard.press('Escape')
     await sleep(300)
+    // round 9t, part 5, E: the merge banner is one line while the resolver is open and grows back when it closes: click once it has
+    for (let i = 0; i < 5 && (await full.page.evaluate(() => !!document.querySelector('.resolver, .cf-hub'))); i++) { await full.page.keyboard.press('Escape'); await sleep(400) }
+    await until(() => full.page.evaluate(() => !document.querySelector('.resolver, .cf-hub')), 'resolver closed', 5000).catch(() => {})
+    await sleep(300)
 
     // the same file again: the tab already open is brought back (same file, --focus), never a second one
     const filesBefore = tabFiles().length

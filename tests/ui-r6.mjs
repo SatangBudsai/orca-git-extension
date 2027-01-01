@@ -147,7 +147,8 @@ export function r6Scan(opts) {
   const mono = (cs) => (/mono|consolas|courier|menlo/i.test(cs.fontFamily) ? 'mono' : 'sans')
   const KINDS = [
     ['branch or tag name', '.ref:not(.ref-more):not(.pc-mr)', (e, cs) => `${mono(cs)} ${cs.fontSize} ${cs.fontWeight} r${cs.borderTopLeftRadius} ${e.querySelector('svg') ? 'icon' : 'no icon'}`],
-    ['branch button', '.rov-branch, .rov-tag', (e, cs) => `${mono(cs)} ${cs.fontSize} ${cs.fontWeight}`],
+    ['branch button', '.rov-branch', // round 9t, part 5, D: the tag is the graph's tag chip (checked with the branch and tag names)
+    (e, cs) => `${mono(cs)} ${cs.fontSize} ${cs.fontWeight}`],
     ['folding group heading', '.fold-head, .side-fold, .rv-repo-head, .rov-group-head', (e, cs) => { const x = e.matches('.fold-head') ? e.querySelector('.fold-btn') || e : e; const c = getComputedStyle(x); return `${c.fontSize} ${c.fontWeight} ${c.textTransform} ${c.letterSpacing}` }],
     ['Explain', '.btn', (e) => (/^(Explain|Explicar|説明|설명|解释|อธิบาย)/.test(e.textContent.trim()) ? (e.querySelector('svg') && getComputedStyle(e.querySelector('svg')).display !== 'none' ? 'with icon' : 'no icon') : null)],
     ['Open in Repo Overview', '.rov-open', (e, cs) => `${e.classList.contains('primary') ? 'primary' : 'secondary'} ${hOf(e, cs)}px ${cs.fontSize}`],

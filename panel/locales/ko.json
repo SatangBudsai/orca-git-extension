@@ -245,6 +245,7 @@
   "{n} commit ahead": "커밋 {n}개 앞섬",
   "{n} commits ahead": "커밋 {n}개 앞섬",
   "Clean and up to date": "변경 없음, 최신",
+  "Filter…": "필터…",
   "Filter by name or branch…": "이름 또는 브랜치로 필터…",
   "{n} commit to pull": "풀할 커밋 {n}개",
   "{n} commits to pull": "풀할 커밋 {n}개",

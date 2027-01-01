@@ -195,6 +195,8 @@ function noRemoteWhy(st) { return st?.noRemote ? t('This repository has no remot
 function noRemoteNotice() {
   return h('div', { class: 'banner no-remote', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, t('This repository has no remote')), h('button', { class: 'btn sm', onClick: () => (setTab('settings'), setTimeout(() => addRemote(), 300)) }, icon('plus', 12), t('Add a remote…'))))
 }
+// Push with no remote publishes once there is one: it asks for the remote (the same door as the notice's Add a remote…)
+function askRemote() { setTab('settings'); setTimeout(() => addRemote(), 300) }
 function unmergedWhy(st) { return (st?.files || []).some((f) => f.conflict) ? t('Resolve the conflicts first') : null }
 function ago(ts) {
   const s = Date.now() / 1000 - ts
@@ -1571,7 +1573,8 @@ function fitPipeColumns(list) {
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   // round 9t, part 4, item 2: whichever door it came from, a command Git refuses while files are unmerged says why
   if (/^(stashSave|pull|checkout)$/.test(op) && unmergedWhy(state.status)) return toast(unmergedWhy(state.status), 'error')
-  if (/^(fetch|pull|push|tagPush)$/.test(op) && noRemoteWhy(state.status)) return toast(noRemoteWhy(state.status), 'error') // round 9t, part 5, A
+  if (/^(push|tagPush)$/.test(op) && noRemoteWhy(state.status)) return askRemote() // round 9t, part 5, A: Push asks for the remote itself
+  if (/^(fetch|pull)$/.test(op) && noRemoteWhy(state.status)) return toast(noRemoteWhy(state.status), 'error') // round 9t, part 5, A
   const t0 = Date.now()
   setBusy(1)
   setWorking(op, true)
@@ -2550,7 +2553,8 @@ async function viewRepos() {
     const again = () => document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary'))
     // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
     // round 9t, item 1: what could not be read is a notice of its own, whole, above the list (the other tabs' notice bar)
-    const unread = (said) => [noticeBar(said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded')), () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))))]
+    const tagged = (cls, el) => (el?.classList.add(...cls.split(' ')), el)
+    const unread = (said) => [tagged('rov-mr-unread rov-mr-err', noticeBar(said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded')), () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again())))))]
     if (!d) {
       if (state.rovMrFailed) return unread()
       loadReviews().then(() => state.tab === 'repos' && again(), (e) => ((state.rovMrFailed = (typeof e?.message === 'string' && e.message) || true), state.tab === 'repos' && again())) // round 9q, item 7: the same words as the MR tab
@@ -2560,8 +2564,8 @@ async function viewRepos() {
     // round 9p, item 4: signed out it says so in the same place, with the way to sign in (the MR tab's box)
     const out = !(d.items || []).length && (d.providers || []).find((p) => p.signedIn === false && !p.implied)
     // round 9q, item 7: an http address not yet allowed says that (the real reason), as the MR and Pipelines tabs do
-    if (out?.http) return [httpBar(typeof out.http === 'object' ? out.http : { host: out.host }, () => loadReviews(true).then(again, again))]
-    if (out) return [h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('user'), h('span', { class: 'grow' }, t('Not signed in to {host}', { host: out.host })), h('button', { class: 'btn sm', onClick: () => setTab('reviews') }, t('Sign in…'))))]
+    if (out?.http) return [tagged('rov-mr-http', httpBar(typeof out.http === 'object' ? out.http : { host: out.host }, () => loadReviews(true).then(again, again)))]
+    if (out) return [h('div', { class: 'banner rov-mr-out', role: 'alert' }, h('div', { class: 'row' }, icon('user'), h('span', { class: 'grow' }, t('Not signed in to {host}', { host: out.host })), h('button', { class: 'btn sm rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))))]
     if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(String(d.errors[0]))) // round 9q, item 7: the MR tab's words
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
@@ -2634,7 +2638,7 @@ async function viewRepos() {
       // round 8: the separator only stands between two groups (none when the merge request counts are missing)
       ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrOwn.filter((e) => e && !e.matches?.('.banner')))
     )
-    const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
+    const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: matchMedia('(max-width: 400px)').matches ? t('Filter…') : t('Filter by name or branch…'), 'aria-label': t('Filter by name or branch…'), value: text }) // round 9t: the short word where the field is narrow
     // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)
     // round 9q, item 16: one filter field everywhere (the MR list's: a frame with the magnifier, the field inside)
     const rovSearchWrap = h('div', { class: 'rv-search-wrap rov-search-wrap' }, icon('search', 12), search)
@@ -2781,7 +2785,7 @@ async function viewRepos() {
               r.conflicts ? h('span', { class: 'bad' }, r.conflicts > 1 ? t('{n} conflicts', { n: r.conflicts }) : t('{n} conflict', { n: r.conflicts })) : r.changes ? t('{n} changed', { n: r.changes }) : h('span', { class: 'dim' }, t('clean')),
               r.state ? h('span', { class: 'pill rv-conflict', title: t('A {op} is in progress', { op: opWord(r.state) }) }, opWord(r.state)) : null
             ),
-            h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'ref tag rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, icon('tag', 10), h('span', { class: 'ref-t' }, r.tag)) : h('span', { class: 'dim' }, t('no tags'))), // round 9t, part 5, D: the graph's tag chip
+            h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, h('span', { class: 'ref tag' }, icon('tag', 10), h('span', { class: 'ref-t' }, r.tag))) : h('span', { class: 'dim' }, t('no tags'))), // round 9t, part 5, D: the graph's tag chip in a button that is a whole target on touch
             h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: ciWord(r.ci) }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), ciLabel(r.ci)) : null),
             h(
               'span',
@@ -3227,7 +3231,7 @@ function renderHeader() {
   append(tb, [
     lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis || !!nor, why: whyDis || nor }), t('Fetch')),
     counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: pullDis, why: whyPull }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
-    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn || !!nor, why: whyUnborn || nor }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('push', t('Push'), (e) => (nor ? askRemote() : pushMenu(e.currentTarget)), { disabled: dis || unborn, why: whyUnborn || (nor ? t('Add a remote…') : null) }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
     lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length || !!unm, why: whyUnborn || unm || t('No changes to stash') }), t('Stash')),
     sep(),
@@ -14951,7 +14955,7 @@ function commandPalette() {
     ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repository {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
     [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') }), !!unmergedWhy(st) || !!noRemoteWhy(st)],
     [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') }), !!unmergedWhy(st) || !!noRemoteWhy(st)],
-    [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') }), !!noRemoteWhy(st)],
+    [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
     [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length || !!unmergedWhy(st)],
     [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady || !!unmergedWhy(st)],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
@@ -15340,8 +15344,8 @@ a11yFix(document.body)
     const all = list ? [...list.querySelectorAll(FOC)] : []
     last = { at: Date.now(), op, box: key(box), list: key(list), idx: Math.max(0, all.indexOf(b)), btn: key(b) }
   }
-  document.addEventListener('click', (e) => e.detail && mark(e), true)
-  document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ' ? mark(e) : last && /^(Tab|Arrow|Escape|Home|End|Page)/.test(e.key) && (last.moved = true)), true)
+  // the keyboard only (Enter or Space on the focused control): a mouse or a script puts the focus where it clicks
+  document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ' ? e.isTrusted && mark(e) : last && /^(Tab|Arrow|Escape|Home|End|Page)/.test(e.key) && (last.moved = true)), true)
   document.addEventListener('pointerdown', () => last && (last.moved = true), true)
   const vis = (e) => e && e.getClientRects().length && !e.closest('[hidden], [inert]')
   const restore = () => {

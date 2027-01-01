@@ -63,6 +63,9 @@ try {
   g('config', 'user.name', 'Compare Tester')
   g('config', 'user.email', 'compare@e2e.test')
   g('config', 'core.autocrlf', 'false')
+  // round 9t, part 5, A: MR / PR needs a remote (a repository with none shows the one notice); a local bare one, no network
+  execFileSync('git', ['init', '-q', '--bare', path.join(root, 'origin.git')])
+  g('remote', 'add', 'origin', path.join(root, 'origin.git'))
 
   const write = (rel, content) => {
     const full = path.join(repo, rel)
@@ -4566,6 +4569,7 @@ try {
     const other = path.join(root, 'other').replace(/\\/g, '/')
     g('init', '-q', '-b', 'main', other)
     g('-C', other, 'commit', '--allow-empty', '-qm', 'Initial')
+    g('-C', other, 'remote', 'add', 'origin', path.join(root, 'origin.git'))
     overrides['repo.inside'] = () => ({ path: root, isRepo: false, children: [{ path: REPO, name: 'First' }, { path: other, name: 'Second' }] })
     const firstFull = hold(), secondQuick = hold(), secondFull = hold()
     const asks = []

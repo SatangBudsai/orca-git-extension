@@ -53,6 +53,7 @@ try {
   writeFileSync(path.join(repo2, 'o.txt'), 'o\n')
   execFileSync('git', ['add', '.'], { cwd: repo2 })
   execFileSync('git', ['commit', '-qm', 'Other project'], { cwd: repo2 })
+  execFileSync('git', ['remote', 'add', 'origin', origin], { cwd: repo2 }) // round 9t, part 5, A: MR / PR needs a remote
   let focusedRepo = repo
   const task = path.join(root, '.task')
   const anchor = path.join(task, 'api')
@@ -3893,7 +3894,7 @@ try {
       if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || !await page.$('.branch-chip[aria-disabled="true"]')) throw new Error('sidebar jumped or picker stayed active')
       release()
       await until(() => page.$('#side:not([inert]) [data-drag-ref="new/0"]'), 'live new sidebar')
-      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || await page.$('#side [data-drag-ref="old/0"]')) throw new Error('scroll or branch replacement lost')
+      if (await page.$eval('#side', (el) => el.scrollTop) !== scroll || await page.$('#side [data-drag-ref="old/0"]')) throw new Error('scroll or branch replacement lost: ' + (await page.$eval('#side', (el) => el.scrollTop + '/' + el.scrollHeight + '/' + el.clientHeight)) + ' want ' + scroll)
     } finally {
       release?.()
       handlers.git = git

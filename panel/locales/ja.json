@@ -245,6 +245,7 @@
   "{n} commit ahead": "{n} コミット先行",
   "{n} commits ahead": "{n} コミット先行",
   "Clean and up to date": "クリーンかつ最新",
+  "Filter…": "絞り込み…",
   "Filter by name or branch…": "名前またはブランチで絞り込み…",
   "{n} commit to pull": "プルする {n} 件のコミット",
   "{n} commits to pull": "プルする {n} 件のコミット",

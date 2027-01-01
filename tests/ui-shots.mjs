@@ -838,7 +838,8 @@ try {
         await sleep(120)
         const n = await page.evaluate((process_dbg) => {
           const sc = document.querySelector('.mr-detail .sheet-body').getBoundingClientRect(), bar = document.querySelector('.mr-detail .mrd-bar')?.getBoundingClientRect()
-          const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.bottom > sc.top + 0.5 && r.top < Math.min(sc.bottom, bar ? bar.top : sc.bottom) - 0.5 } // round 9o, item 19: the box's button counts as soon as it shows at all (the bar's copy goes then)
+          const body = document.querySelector('.mr-detail .sheet-body'); const stickTop = Math.max(sc.top, ...[...body.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= sc.top + 1).map((e) => e.getBoundingClientRect().bottom))
+          const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.top >= stickTop - 0.5 && r.bottom <= Math.min(sc.bottom, bar ? bar.top : sc.bottom) + 0.5 } // round 9t, part 3: the box's button counts only when it is wholly in view (the bar keeps its copy until then)
           const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => whole(b, !!b.closest('.mrd-bar'))).length
           const dbg = process_dbg ? JSON.stringify({ fn: [...document.querySelectorAll('.sheet-body')].map((e) => !!e._mrdSyncFn + ':' + (e === document.querySelector('.mr-detail .sheet-body'))), k: document.querySelector('.mrd-bar-state')?.dataset.k, sc: [sc.top, sc.bottom], bar: bar && [bar.top, bar.bottom, document.querySelector('.mr-detail .mrd-bar').className], ap: [...document.querySelectorAll('.mr-detail .mrw-approve, .mr-detail .mrd-bar-state [data-of]')].map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)] }) }) : ''; return { dbg, approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]'), mergeOff: [...document.querySelectorAll('.mr-detail .mrw .mrw-merge-btn')].every((b) => b.disabled) }
         }, !!process.env.DEBUG_R9J)
@@ -922,7 +923,8 @@ try {
       await page.evaluate(() => { const b = document.querySelector('.cf-file .btn.primary'); b?.focus(); b?.click() })
       await until(() => page.$$eval('.res-block, .resolver', (x) => x.length > 0), 'the resolver', 8000).catch(() => {})
       await sleep(800)
-      await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /^Accept all current/.test(b.textContent.trim()))?.click())
+      // round 9t, part 5, E: Accept all shows only from two blocks; with one, its own Current side is the same choice
+      await page.evaluate(() => { const all = [...document.querySelectorAll('button')].find((b) => /^Accept all current/.test(b.textContent.trim())); if (all) all.click(); else document.querySelectorAll('.res-block .res-side.current').forEach((s) => s.click()) })
       await sleep(400)
       const saved = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => /^Save & (mark resolved|next file)/.test(x.textContent.trim()) && !x.disabled); if (!b) return false; b.focus(); b.click(); return true })
       if (!saved) fail(`R6-26 ${sizeTag} · Save & mark resolved: no enabled save button after Accept all current`)
@@ -3212,8 +3214,11 @@ try {
             out.rows = new Set([...bar.querySelectorAll('.btn')].filter(vis).map((c) => { const r = c.getBoundingClientRect(); return Math.round((r.top + r.height / 2) / 12) })).size
             const sr = sc.getBoundingClientRect(), bt = Math.min(sr.bottom, bar.getBoundingClientRect().top)
             const inBox = (b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > sr.top + 1 && r.top < bt - 1 }
+            // round 9t, part 3: a box's Approve or Merge counts as shown only when the whole button is in view (the bar keeps its own until then)
+            const stickTop = Math.max(sr.top, ...[...sc.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= sr.top + 1).map((e) => e.getBoundingClientRect().bottom))
+            const whole = (b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= stickTop - 1 && r.bottom <= bt + 1 }
             const count = {}
-            for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (inBox(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
+            for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (whole(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
             for (const b of bar.querySelectorAll('.mrd-bar-state .btn')) if (vis(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
             out.twice = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k)
             const t = bar.querySelector('.mrd-bar-t'); out.words = !!(t && vis(t) && [...sheet.querySelectorAll('.mrw .mrw-row')].some(inBox)) ? t.textContent.trim().slice(0, 30) : false
@@ -4203,7 +4208,7 @@ try {
           if (b.matches('.sheet-title')) {
             // a sheet's title may end cut (the merge request's own title after it): the Explain word at its start must show whole
             const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let n, hit = null
-            while ((n = tw.nextNode())) { const i = n.data.search(/AI で説明|AI 설명|Explain/); if (i >= 0) { hit = [n, i, n.data.match(/AIで説明|AI 설명|Explain/)[0].length]; break } }
+            while ((n = tw.nextNode())) { const i = n.data.search(/AI で説明|AI 설명|Explain/); if (i >= 0) { hit = [n, i, n.data.match(/AI で説明|AI 설명|Explain/)[0].length]; break } }
             if (hit) { const rg = document.createRange(); rg.setStart(hit[0], hit[1]); rg.setEnd(hit[0], hit[1] + hit[2]); const wr = rg.getBoundingClientRect(); cut = wr.right > r.right - 12 }
           }
           const text = b.textContent.trim()
@@ -4604,6 +4609,7 @@ try {
       if (k >= 0) { const L = await look(k); if (L.cut) f.push(`row ${k} focused: the icons cover ${L.over} of ${L.w} px of the date`) }
       f.length ? say(`R9t-P5-F ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-F ${tg}: a hovered or focused row's icons cover the whole date or none of it${k < 0 ? ' (no keyboard row)' : ''}`)
     })
+    if (doing('shot')) await step('shot', async () => { await sleep(1500); await page.screenshot({ path: path.join(OUT, `shot-${tg.replace(/\W+/g, '-')}.png`) }); console.log('TBHTML', await page.evaluate(() => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector('[data-i="push"]')); return b ? b.outerHTML.replace(/<svg.*?<\/svg>/g, '') + ' | ' + [...b.querySelectorAll('*')].map((e) => e.className + ':' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height)).join(' ') + ' | fine=' + matchMedia('(pointer: fine)').matches : '' })) })
     // round 9t, part 5, A: three states: no remote with commits, no remote and no commits (an orphan branch), a remote on a
     // server that is none of GitHub, GitLab or Bitbucket. No text names a server the repository does not use; with no remote
     // MR / PR and Pipelines show the one notice with Add a remote…, and Fetch, Pull and Push are refused at every door
@@ -4630,14 +4636,17 @@ try {
       for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1500); f.push(...await look(tab)) }
       if (none) {
         const tb = await page.evaluate(() => ['fetch', 'pull', 'push'].map((op) => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector(`[data-i="${op}"]`)); return b ? { op, dis: b.disabled || b.getAttribute('aria-disabled') === 'true', why: b.title || b.getAttribute('aria-description') || '' } : { op, gone: 1 } }))
-        for (const x of tb) if (!x.gone && (!x.dis || !(kind === "empty" ? /no remote|no commits/i : /no remote/i).test(x.why))) f.push(`toolbar ${x.op} ${x.dis ? 'disabled' : 'enabled'}${x.why ? ` (${x.why})` : ''}`)
+        // Push publishes and asks for the remote itself: enabled (with commits), and it opens where a remote is added
+        for (const x of tb.filter((x) => x.op === 'push' && kind !== 'empty')) if (x.dis) f.push(`toolbar push disabled${x.why ? ` (${x.why})` : ''}: it should ask for a remote`)
+        if (kind !== 'empty' && tb.some((x) => x.op === 'push' && !x.dis)) { await page.evaluate(() => [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector('[data-i="push"]'))?.click()); await sleep(1500); const d = await page.evaluate(() => [...document.querySelectorAll('.overlay .dialog, .sheet, dialog')].filter((e) => e.getClientRects().length).map((e) => e.textContent).join(' ')); if (!/remote/i.test(d)) f.push('Push with no remote does not open where a remote is added'); await esc() }
+        for (const x of tb.filter((x) => x.op !== 'push' || kind === 'empty')) if (!x.gone && (!x.dis || !(kind === "empty" ? /no remote|no commits/i : /no remote/i).test(x.why))) f.push(`toolbar ${x.op} ${x.dis ? 'disabled' : 'enabled'}${x.why ? ` (${x.why})` : ''}`)
         await esc(); await page.keyboard.down('Control'); await page.keyboard.press('Period'); await page.keyboard.up('Control'); await sleep(700)
         const pal = await page.evaluate(() => [...document.querySelectorAll('.palette .item, .palette [role="option"], .overlay .pal-item, .overlay li')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()))
-        for (const w of ['Fetch all', 'Pull', 'Push', 'Pull with rebase', 'Merge request']) if (pal.some((x) => x === w || x.startsWith(w + '…') || x.startsWith(w + ' ('))) f.push(`palette offers ${w}`)
+        for (const w of ['Fetch all', 'Pull', 'Pull with rebase', 'Merge request']) if (pal.some((x) => x === w || x.startsWith(w + '…') || x.startsWith(w + ' ('))) f.push(`palette offers ${w}`)
         await esc()
       }
       const u = [...new Set(f)]
-      u.length ? say(`R9t-P5-A ${kind} ${tg}: ${u.join(' | ')}`) : ok(`R9t-P5-A ${kind} ${tg}: nothing names another server${none ? '; one notice with Add a remote…, Fetch, Pull and Push refused' : ''}`)
+      u.length ? say(`R9t-P5-A ${kind} ${tg}: ${u.join(' | ')}`) : ok(`R9t-P5-A ${kind} ${tg}: nothing names another server${none ? '; one notice with Add a remote…, Fetch and Pull refused, Push asks for a remote' : ''}`)
     })
     // round 9t, part 5, B: actions done with the keyboard whose button goes away or changes: afterwards the focus is never on
     // the body and stays in the same box, row or list (after Approve: on Merge now, or Revoke)
@@ -4716,7 +4725,7 @@ try {
         const out = []
         const vis = (e) => { if (!e.getClientRects().length || e.closest('.menu, [hidden], [inert], .toast')) return false; const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== 'hidden' }
         const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, .pp-chip, .mr-people li, tr'
-        const SKIP = '[role="tab"], .tab, .linkish, .link-btn, .ci, .mr-pill *, .mr-pill-x, .rv-repo-head, .pipe-row, .branch-chip, .rov-count, .segmented > button, .ref, .pill, .chip, .rov-chip, .fold-sum, summary, .dv *, .diff *, .graph-canvas *, .md *, .cf-hub *, .rov-pick-hit, .side-fold, .density-btn, .combo *, .pp-box *, .mrd-tabs *, .hunk *, .close-x, .sheet-close, .toast *, .cmp-nav *'
+        const SKIP = '[role="tab"], .tab, .rov-tag, .linkish, .link-btn, .ci, .mr-pill *, .mr-pill-x, .rv-repo-head, .pipe-row, .branch-chip, .rov-count, .segmented > button, .ref, .pill, .chip, .rov-chip, .fold-sum, summary, .dv *, .diff *, .graph-canvas *, .md *, .cf-hub *, .rov-pick-hit, .side-fold, .density-btn, .combo *, .pp-box *, .mrd-tabs *, .hunk *, .close-x, .sheet-close, .toast *, .cmp-nav *'
         const seen = {}
         for (const b of document.querySelectorAll('#main button, header button, .sheet button, .overlay .dialog button, #toolbar button')) {
           if (!vis(b) || b.matches(SKIP) || b.closest(SKIP)) continue
@@ -4842,7 +4851,7 @@ try {
         const group = (name, sel, props) => {
           for (const e of [...document.querySelectorAll(sel)].filter(vis)) groups.push([name, props.map((p) => p === 'height' ? Math.round(e.getBoundingClientRect().height) + 'h' : cs(e)[p].split(',')[0]).join(' '), (e.textContent.trim() || e.className).slice(0, 14)])
         }
-        group('tag chip', '.ref.tag, .ref-tag, .rov-tag, .chip.tag', ['fontSize', 'height'])
+        group('tag chip', '.ref.tag, .ref-tag, .chip.tag', ['fontSize', 'height'])
         group('tab count', '#tabs .tab .badge, .mrd-count, .rv-tabs .rv-n, .tb-count', ['fontSize', 'fontWeight', 'fontFamily'])
         group('text link', '.linkish', ['fontWeight'])
         group('hint', '.hint, .field-hint, .dialog-hint, .rov-sel-hint, .tm-fetch-note, .cb-hint', ['fontSize'])

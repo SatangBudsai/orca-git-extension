@@ -245,6 +245,7 @@
   "{n} commit ahead": "领先 {n} 个提交",
   "{n} commits ahead": "领先 {n} 个提交",
   "Clean and up to date": "无更改且为最新",
+  "Filter…": "筛选…",
   "Filter by name or branch…": "按名称或分支筛选…",
   "{n} commit to pull": "{n} 个待拉取的提交",
   "{n} commits to pull": "{n} 个待拉取的提交",
