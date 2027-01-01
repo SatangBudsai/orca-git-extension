@@ -16,7 +16,7 @@ if (L('ja')['Pipeline {state}'] !== 'パイプライン{state}') bad.push(`ja "P
 
 // part 2, item 1 (code): a worker's words (x.reason, x.error) never reach the screen as they are: through wt(),
 // mergeReason() or t(); and every static word of index.html and tab.html is set again, in the language, by app.js
-const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8')
+const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8').replace(/\r\n/g, '\n') // a Windows checkout has CRLF
 const lines = app.split('\n')
 lines.forEach((ln, i) => {
   if (/^\s*\/\//.test(ln)) return
@@ -88,7 +88,7 @@ for (const f of ['tab.html', 'index.html']) {
     if (/ “/.test(v) && /[\u3400-\u9fff] “/.test(v)) bad.push(`zh-CN "${k.slice(0, 40)}": a space before “`)
   }
   is('zh', 'Push and create the {noun} on {service} right here', (v) => !/在此处于/.test(v))
-  const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8'), main = readFileSync(path.join(root, 'worker', 'main.mjs'), 'utf8')
+  const app = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8').replace(/\r\n/g, '\n'), main = readFileSync(path.join(root, 'worker', 'main.mjs'), 'utf8').replace(/\r\n/g, '\n')
   if (!app.includes("'Force: unlock it and discard its uncommitted changes'")) bad.push('en: Force: unlock it and discard its uncommitted changes')
   if (!app.includes("'AI resolved {n} file. Review it before you commit.'")) bad.push('en: AI resolved {n} file. Review it')
   if (!main.includes('the Git on this computer is older. Update it.')) bad.push('en: the Git on this computer is older. Update it.')

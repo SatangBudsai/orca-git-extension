@@ -4011,8 +4011,11 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 @media (max-width: 820px) {
   .rov-cells .rov-tag { min-height: 0 !important; min-width: 0 !important; }
   .rov-cells .rov-tag::before { left: -11px !important; right: -11px !important; }
-  .rov-actions { margin-top: -6px !important; }
   .rov-cells { row-gap: 12px !important; }
+  /* the actions keep their 40 px targets clear of the chips' (the R9-taps rule) and show their icon and words at the
+     top of them, so the line still stands 12 px under the chips; the rest of the target lies below */
+  .rov-actions { margin-top: 6px !important; }
+  .rov-actions > :is(button, .btn) { align-items: flex-start !important; padding-top: 0 !important; padding-bottom: 0 !important; }
 }
 .rov-cells .dim { font-size: var(--text-sm) !important; } /* the quiet words of a row one size: clean, no tags, up to date */
 /* Round 9u, item 4: no header row holds the language button alone: with nothing beside it on its own row it ends the
@@ -4060,3 +4063,14 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 /* round 9u, part 5, B: the sign-in box's heading never breaks a host name; the Open link goes under it when there is no room */
 .setup-card > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
 .setup-card > .row:first-child > strong { overflow-wrap: normal !important; word-break: normal !important; flex: 1 1 auto; min-width: 0; }
+/* round 9u: where a row's chips fall onto two lines (350 px and less), two 18 px chips need 22 px between them for their
+   40 px targets (R9-taps, R9r-25/26); every line of the row then stands 22 px apart, so it keeps one distance (R9u-2) */
+@media (max-width: 350px) {
+  .rov-cells { row-gap: 22px !important; }
+  .rov-actions { margin-top: 16px !important; }
+}
+/* round 9u, part 5, D: a palette line is one line; what does not fit ends in … and the whole name is its title */
+.pal-item .pal-words { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* round 9u: the sign-in step names a host: one line, … when the dialog is narrow, the whole words in its title */
+.mr-steps .mr-step-login { max-width: 100%; min-width: 0; white-space: nowrap; }
+.mr-steps .mr-step-login > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

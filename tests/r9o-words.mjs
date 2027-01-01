@@ -12,7 +12,8 @@ for (const [l, d] of Object.entries(L)) check(`R9o-7 ${l}`, !!d['opened by me'] 
 // 8
 check('R9o-8 es pill', L.es['Opened by me'] && !/^Abiertas/.test(L.es['Opened by me']), `one request's pill is singular (${L.es['Opened by me']})`)
 check('R9o-8 es Todas', L.es['All|mr'] === 'Todas' && /t\('All\|mr'\)/.test(app), `the MR list's All agrees with Abiertas (${L.es['All|mr']})`)
-check('R9o-8 th', L.th['Updated {when}'] && !/ \{when\}/.test(L.th['Updated {when}']), `no space before the time (${L.th['Updated {when}']})`)
+// round 9u part 3 turned this round: Thai keeps a space between อัปเดต and the time
+check('R9o-8 th', L.th['Updated {when}'] === 'อัปเดต {when}', `a space before the time (${L.th['Updated {when}']})`)
 const koJob = Object.entries(L.ko).filter(([k, v]) => /\bjob/i.test(k) && /(?<!\{)job(?!\})/i.test(v))
 check('R9o-8 ko', !koJob.length, koJob.length ? `the English word stays: ${koJob.map(([, v]) => v).join(', ')}` : 'job is 작업')
 // 14: short ages in the branch list

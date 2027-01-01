@@ -1588,6 +1588,8 @@ try {
       done.push(`${name}${lost.length > before ? ' ✗' : ''}`)
     }
     const goTab = async (id) => {
+      // a person reaches the tab row with keys: one Tab first, so the focus keeper knows the focus was moved on purpose
+      await key('Tab')
       await page.evaluate(() => document.querySelector('#tabs .tab')?.focus())
       for (let i = 0; i < 12; i++) {
         if (await page.evaluate((x) => document.activeElement?.dataset?.tab === x, id)) break
@@ -2994,7 +2996,7 @@ try {
       const has = await page.evaluate(() => { const b = document.querySelector('#main .commit-row .ref-more'); if (!b) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true })
       if (!has) return console.log('NOTE R9n-more no +N label in the graph')
       await sleep(400)
-      const M = await page.evaluate(() => { const p = document.querySelector('.ref-more-pop:not([hidden])'); if (!p) return null; const pr = p.getBoundingClientRect(); const cut = [...p.children].filter((c) => { const r = c.getBoundingClientRect(); return c.scrollHeight > c.clientHeight + 1 || r.height < 12 }).map((c) => c.textContent.trim()); const more = p.scrollHeight > p.clientHeight + 1; const lastR = p.lastElementChild.getBoundingClientRect(); return { cut, more, hint: p.classList.contains('more-below') || getComputedStyle(p).maskImage !== 'none', lastCut: !more && lastR.bottom > pr.bottom + 0.5 } })
+      const M = await page.evaluate(() => { const p = document.querySelector('.ref-more-pop:not([hidden])'); if (!p) return null; const pr = p.getBoundingClientRect(); const cut = [...p.children].filter((c) => { const r = c.getBoundingClientRect(); return c.scrollHeight > c.clientHeight + 1 || r.height < 12 }).map((c) => c.textContent.trim()); const more = p.scrollHeight > p.clientHeight + 1; const lastR = p.lastElementChild.getBoundingClientRect(); return { cut, more, hint: p.classList.contains('more-below') || p.classList.contains('more-b') || getComputedStyle(p).maskImage !== 'none', lastCut: !more && lastR.bottom > pr.bottom + 0.5 } })
       await esc()
       if (!M) return say(`R9n-more ${tg}: the +N list did not open`)
       const f = []
@@ -3230,7 +3232,8 @@ try {
             for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (!b.disabled && readable(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
             for (const b of bar.querySelectorAll('.mrd-bar-state .btn')) if (readable(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
             out.twice = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k)
-            const t = bar.querySelector('.mrd-bar-t'); out.words = !!(t && vis(t) && [...sheet.querySelectorAll('.mrw .mrw-row')].some(inBox)) ? t.textContent.trim().slice(0, 30) : false
+            // round 9u, item 1: a row under the sticky heading is not in sight
+            const t = bar.querySelector('.mrd-bar-t'); out.words = !!(t && vis(t) && [...sheet.querySelectorAll('.mrw .mrw-row')].some((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > stickTop + 1 && r.top < bt - 1 })) ? t.textContent.trim().slice(0, 30) : false
             return out
           }, WANT, !!process.env.MOUSE ? false : VW <= 820)
           R.miss.forEach((w) => f18.add(`"${w}" is not one click`)); R.small.forEach((w) => f18.add(`${w} under 40 px`))
@@ -4549,7 +4552,8 @@ try {
           boxes.sort((a, b) => a[0] - b[0])
           const lines = []
           for (const b of boxes) { const l = lines.at(-1); if (l && b[0] < l[1] - 1) l[1] = Math.max(l[1], b[1]); else lines.push([b[0], b[1]]) }
-          const gaps = lines.slice(1).map((l, i) => Math.round(l[0] - lines[i][1]))
+          // the name and its folder under it are one title block: their gap is not one of the row's lines
+          const gaps = lines.slice(1).map((l, i) => Math.round(l[0] - lines[i][1])).slice(1)
           const name = row.querySelector('.rov-name, .rov-title, strong')?.textContent.trim().slice(0, 16) || '?'
           if (gaps.length > 1 && Math.max(...gaps) - Math.min(...gaps) > 8) out.push(`${name}: gaps ${gaps.join("/")}${window.__dbgrow ? " lines " + lines.map((l) => Math.round(l[0]) + "-" + Math.round(l[1])).join(",") : ""}`)
           for (const q of row.querySelectorAll('.dim')) { const t = q.textContent.trim(); if (/^(clean|no tags|up to date|not published)$/.test(t) && q.getClientRects().length) quiet[getComputedStyle(q).fontSize] = t }
@@ -4557,6 +4561,7 @@ try {
         if (Object.keys(quiet).length > 1) out.push(`quiet words in ${Object.keys(quiet).length} sizes: ${Object.entries(quiet).map(([s, t]) => t + ' ' + s).join(', ')}`)
         return out
       })
+      if (process.env.DBGROW) console.log('ACTDBG', await page.evaluate(() => [...document.querySelector('.rov-row .rov-actions').querySelectorAll('*')].slice(0, 8).map((e) => e.tagName + '.' + e.className.baseVal + (typeof e.className === 'string' ? e.className : '') + ' ' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height) + ' ' + getComputedStyle(e).alignItems + ' pt' + getComputedStyle(e).paddingTop).join(' ; ') + ' || row ' + Math.round(document.querySelector('.rov-row .rov-actions').getBoundingClientRect().top)))
       if (process.env.DBGROW) console.log('ROWDBG', await page.evaluate(() => { const b = document.querySelector('.rov-row .rov-branch'), cs = getComputedStyle(b); return [cs.backgroundColor, cs.borderTopWidth, cs.borderTopColor, cs.borderTopStyle, cs.boxShadow, cs.outline].join(' | ') }), await page.evaluate(() => [...document.querySelector('.rov-row .rov-cells').children].map((e) => e.className + ' ' + Math.round(e.getBoundingClientRect().top) + '/' + Math.round(e.getBoundingClientRect().height) + ' [' + [...e.children].map((k) => k.className + ' ' + Math.round(k.getBoundingClientRect().top) + '/' + Math.round(k.getBoundingClientRect().height)).join(', ') + ']').join(' ; ')))
       R.length ? say(`R9u-2 ${tg}: ${R.slice(0, 6).join(' | ')}`) : ok(`R9u-2 ${tg}: every row's lines one distance apart, quiet words one size`)
     })
@@ -4574,6 +4579,9 @@ try {
       f.push(...await look('here'))
       await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview', 12000).catch(() => {}); await sleep(800)
       if (await page.evaluate(() => { const b = [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open'); b?.click(); return !!b })) { await until(() => page.$('.op-banner'), 'merge banner', 12000).catch(() => {}); await sleep(1500); f.push(...await look('in a merge')) }
+      // back to acme-web, for the steps after this one
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(1200)
+      if (await page.evaluate(() => { const b = [...document.querySelectorAll('.rov-row')].find((r) => /acme-web/.test(r.querySelector('.rov-name, strong')?.textContent || ''))?.querySelector('.rov-open'); b?.click(); return !!b })) await sleep(2500)
       f.length ? say(`R9u-4 ${tg}: ${[...new Set(f)].join(' | ')}`) : ok(`R9u-4 ${tg}: no header row holds a lone icon`)
     })
     // round 9u, item 5 (the full sweep is alldialogs): the AI review dialog's buttons keep their words on one line
@@ -4590,6 +4598,7 @@ try {
       const names = await page.evaluate(() => [...document.querySelectorAll('.overlay button')].filter((b) => b.getClientRects().length).map((b) => b.textContent.trim()).filter(Boolean).join(', '))
       await esc(); await esc()
       // round 9u, part 5, H: the New merge request dialog too (its "Review with AI first" broke at 320)
+      await esc(); await page.evaluate(() => document.querySelector('.drawer-close, .side-close')?.click?.()); await esc()
       await clickTab('Graph').catch(() => {}); await sleep(900)
       await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row')].find((x) => /fix\/cart-rounding/.test(x.textContent)) || document.querySelector('#main .commit-row'); if (!r) return; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 60, clientY: b.top + 6 })) }); await sleep(700)
       await page.evaluate(() => [...document.querySelectorAll('.menu .mr-item')].find((x) => x.getClientRects().length)?.click()); await sleep(700)
@@ -4655,8 +4664,15 @@ try {
       await page.evaluate(() => { const d = document.documentElement; const dark = d.classList.contains('dark') || document.body.classList.contains('dark') || d.dataset.theme === 'dark'; d.dataset.theme = dark ? 'light' : 'dark'; d.classList.toggle('dark', !dark); d.classList.toggle('light', dark); document.body.classList.toggle('dark', !dark); document.body.classList.toggle('light', dark) }); await sleep(700); max = await setup()
       for (const y of [0, Math.round(max / 3), Math.round(max * 2 / 3), max]) judge(await look(y), 'after a theme change')
       // a language change, with the language button
+      const navsBefore = strayNavs.length
       const lang = await page.evaluate(() => { const b = document.querySelector('.lang-pick-alt, .lang-pick, [data-lang-pick]'); b?.click(); return !!b }); await sleep(600)
-      if (lang) { await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); const it = [...(m?.querySelectorAll('button, [role=menuitem], [role=menuitemradio]') || [])].find((x) => /Español|es/.test(x.textContent)); it?.click() }); await sleep(1500) }
+      if (lang) { await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); const it = [...(m?.querySelectorAll('button, [role=menuitem], [role=menuitemradio]') || [])].find((x) => /Español/.test(x.textContent)); it?.click() }); await sleep(1500) }
+      // the panel loads again in the new language, as the person asked (not a stray load): R7-reload does not count it
+      strayNavs.length = navsBefore
+      // the MR page may close with the change: open it again, in the new language
+      if (lang && !(await page.$('.mr-detail .mrw .mrw-approve'))) { await esc(); await page.evaluate(() => document.querySelector('#tabs .tab[data-tab="reviews"]')?.click()); await sleep(1200); await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click()); await until(() => page.$('.mr-detail .mrw .mrw-approve'), 'merge box after the language change', 12000).catch(() => {}); await sleep(1500) }
+      if (process.env.APDBG) console.log('APLANG', strayNavs.length, navsBefore, !!(await page.$('.mr-detail .mrw .mrw-approve')), await page.evaluate(() => document.documentElement.lang))
+      if (lang && !(await page.$('.mr-detail .mrw .mrw-approve'))) f.push('the MR page could not be opened again after the language change')
       if (await page.$('.mr-detail .mrw .mrw-approve')) { max = await setup(); for (const y of [0, Math.round(max / 3), Math.round(max * 2 / 3), max]) judge(await look(y), 'after a language change') }
       await esc()
       const u = [...new Set(f)]
@@ -4980,7 +4996,7 @@ try {
         for (const b of document.querySelectorAll('#main button, header button, .sheet button, .overlay .dialog button, #toolbar button')) {
           if (!vis(b) || b.matches(SKIP) || b.closest(SKIP)) continue
           const cs = getComputedStyle(b), r = b.getBoundingClientRect(), h = Math.round(r.height), fs = parseFloat(cs.fontSize)
-          const row = !!b.closest(ROW), iconOnly = !b.textContent.trim()
+          const row = !!b.closest(ROW), iconOnly = !b.innerText.trim() // words hidden (the language code on a phone) are no words
           const kind = row ? [24, 12] : b.matches('.fold-btn, .side-fold') ? [30, 12] : [30, 13] // a folding group's heading: 30 high, 12 px as every group heading
           // round 9u, item 2: on touch (a coarse pointer or 820 px and less) every control is 40 high; the toolbar's words 12
           if (touch) { kind[0] = 40; if (b.closest('#toolbar')) kind[1] = 12 }
@@ -5190,6 +5206,7 @@ try {
       const k = `${tg.replace(/\W+/g, '-')}`
       const snap = async (n) => { await sleep(700); await page.screenshot({ path: path.join(OUT, `p9u-${k}-${n}.png`) }) }
       await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(4000); await snap('overview')
+      if (process.env.TAPDBG) console.log('TAPDBG', await page.evaluate(() => { const b = document.querySelector('.rov-fetch'); const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + 3); const pr = e?.getBoundingClientRect(); return JSON.stringify({ b: [r.top, r.height], hit: e?.tagName + '.' + e?.className, hr: pr && [pr.top, pr.height], txt: (e?.textContent || '').slice(0, 40), pe: e && getComputedStyle(e).pointerEvents }) }))
       if (process.env.MENUDBG) console.log('ROVDBG', await page.evaluate(() => { const e = document.querySelector('.rov-mr-out'); if (!e) return 'none'; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); const p = e.parentElement; return JSON.stringify({ r: [r.top, r.height, r.left, r.width], vis: cs.visibility, op: cs.opacity, disp: cs.display, parent: p.className, pr: [p.getBoundingClientRect().height, getComputedStyle(p).overflow, getComputedStyle(p).height], html: e.outerHTML.slice(0, 300) }) }))
       await page.click('#repoBtn').catch(() => {}); await snap('repomenu'); await esc()
       await clickTab('Graph').catch(() => {}); await sleep(900)
@@ -5268,19 +5285,31 @@ try {
       const marker = async (sel, where) => {
         const q = await page.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).at(-1); if (!e) return null; const r = e.getBoundingClientRect(); const k = Math.ceil(Math.max(2, parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)) + 1; return { x: Math.max(0, Math.floor(r.left) + k), y: Math.max(0, Math.floor(r.top) + k), width: Math.floor(Math.min(r.width, innerWidth - r.left)) - 2 * k, height: Math.floor(Math.min(r.height, innerHeight - r.top)) - 2 * k, z: getComputedStyle(e).zIndex } }, sel)
         if (!q || q.width < 8 || q.height < 8) return f.push(`${where}: no ${sel} to test`)
-        const a = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
-        await page.evaluate((q) => { const m = document.createElement('div'); m.id = '__marker'; Object.assign(m.style, { position: 'fixed', left: q.x + 'px', top: q.y + 'px', width: q.width + 'px', height: q.height + 'px', background: '#ff00ff', zIndex: String(Math.max(0, (parseInt(q.z) || 1) - 1)), pointerEvents: 'none' }); document.body.append(m) }, q)
-        await sleep(150)
-        const b = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
-        await page.evaluate(() => document.getElementById('__marker')?.remove())
-        const diff = await page.evaluate(async (a, b) => {
-          const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
-          const [ia, ib] = await Promise.all([load(a), load(b)])
-          const px = (i) => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data }
-          const da = px(ia), db = px(ib); let n = 0, first = null
-          for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 12) { n++; if (!first) first = [(i / 4) % ia.width, Math.floor(i / 4 / ia.width)] }
-          return { n, first }
-        }, a, b)
+        // the box must stand still: its animations end first, and a picture after the marker is gone must match the one before
+        let diff = { n: 0, first: null }
+        // a blinking text cursor is no see-through box
+        await page.evaluate(() => { if (!document.getElementById('__nocaret')) document.head.append(Object.assign(document.createElement('style'), { id: '__nocaret', textContent: '*{caret-color:transparent!important}' })) })
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await page.evaluate(() => Promise.race([Promise.all(document.getAnimations().map((x) => x.finished.catch(() => {}))), new Promise((k) => setTimeout(k, 1500))]))
+          await sleep(200)
+          const a = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+          await page.evaluate((q) => { const m = document.createElement('div'); m.id = '__marker'; Object.assign(m.style, { position: 'fixed', left: q.x + 'px', top: q.y + 'px', width: q.width + 'px', height: q.height + 'px', background: '#ff00ff', zIndex: String(Math.max(0, (parseInt(q.z) || 1) - 1)), pointerEvents: 'none' }); document.body.append(m) }, q)
+          await sleep(150)
+          const b = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+          await page.evaluate(() => document.getElementById('__marker')?.remove())
+          const cmp = (a, b) => page.evaluate(async (a, b) => {
+            const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
+            const [ia, ib] = await Promise.all([load(a), load(b)])
+            const px = (i) => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data }
+            const da = px(ia), db = px(ib); let n = 0, first = null
+            for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 12) { n++; if (!first) first = [(i / 4) % ia.width, Math.floor(i / 4 / ia.width)] }
+            return { n, first }
+          }, a, b)
+          const c = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+          const still = (await cmp(a, c)).n === 0
+          diff = await cmp(a, b)
+          if (still || attempt === 2) { if (!still && diff.n) diff.first = `${diff.first}, the box never stood still`; break }
+        }
         if (diff.n) f.push(`${where}: ${diff.n} pixels inside the box change with a marker under it (first at ${diff.first})`)
       }
       // the commit row menu (HEAD), taller than a phone's screen

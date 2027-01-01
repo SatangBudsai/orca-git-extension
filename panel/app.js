@@ -1558,7 +1558,7 @@ function signInCard(p, { onCheck, onHttp } = {}) {
         p.problem && h('div', { class: 'setup-problem' }, icon('alert', 12), h('span', null, loginSentence(p, pipes))),
         p.problem && loginAnswer(p),
         p.http && onHttp && httpNotice(p.http, onHttp),
-        !p.problem && h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (false ? '' : (pipes ? t('See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host }))) : p.provider === 'github' ? (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli })) : (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli }))),
+        !p.problem && !(p.http && onHttp) && h('div', { class: 'dim' }, p.provider === 'bitbucket' ? (false ? '' : (pipes ? t('See its pipelines here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pipelines), then save your Bitbucket user name and the token in Git once.', { host: p.host }) : t('See and approve its pull requests here, with the login Git keeps for {host}: create a Bitbucket API token (repositories and pull requests), then save your Bitbucket user name and the token in Git once.', { host: p.host }))) : p.provider === 'github' ? (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its pull requests here. Needs {cli}, set up once.', { cli: p.cli })) : (pipes ? t('See its pipelines here. Needs {cli}, set up once.', { cli: p.cli }) : t('See and approve its merge requests here. Needs {cli}, set up once.', { cli: p.cli }))),
         h(
           'div',
           { class: 'actions-wrap' },
@@ -3667,6 +3667,7 @@ function renderTabs() {
       const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1
       if (j < 0) return
       e.preventDefault()
+      nav._keyAt = Date.now() // the focus keeper leaves a tab reached by the arrows alone
       // a tab already chosen is only focused (a click would close Repo Overview); the row may redraw, so the
       // target is found again by its place among all the tabs (the divider is not a tab)
       if (tabs[j].getAttribute('aria-selected') !== 'true') tabs[j].click()
@@ -10838,7 +10839,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
             { class: 'mr-steps' },
             isBb && h('button', { type: 'button', class: 'btn sm', onClick: () => openLink('https://id.atlassian.com/manage-profile/security/api-tokens') }, icon('open', 12), t('Create an API token')),
             !info.tools.installed && info.tools.canInstall && h('button', { type: 'button', class: 'btn sm', onClick: () => setup(isGh ? 'gh-install' : 'glab-install') }, icon('download', 12), t('1. Install {cli}', { cli: info.tools.cli })),
-            h('button', { type: 'button', class: 'btn sm', disabled: !info.tools.installed, onClick: () => setup(isGh ? 'gh-login' : isBb ? 'bb-login' : 'glab-login') }, icon('user', 12), isBb ? t('Save it in Git') : info.tools.installed ? t('Sign in to {service}', { service }) : t('2. Sign in to {service}', { service })),
+            (() => { const w = isBb ? t('Save it in Git') : info.tools.installed ? t('Sign in to {service}', { service }) : t('2. Sign in to {service}', { service }); return h('button', { type: 'button', class: 'btn sm mr-step-login', title: w, disabled: !info.tools.installed, onClick: () => setup(isGh ? 'gh-login' : isBb ? 'bb-login' : 'glab-login') }, icon('user', 12), h('span', { class: 'ellipsis' }, w)) })(),
             h('button', { type: 'button', class: 'btn sm', disabled: busy, onClick: recheck }, icon('refresh', 12), t('Check again'))
           )
         )
@@ -15118,7 +15119,7 @@ function commandPalette() {
     sel = Math.min(sel, Math.max(0, shown.length - 1))
     clear(list)
     shown.forEach((c, i) =>
-      list.append(h('button', { type: 'button', class: `pal-item ${i === sel ? 'on' : ''}`, role: 'option', onMousemove: () => sel !== i && ((sel = i), draw()), onClick: () => runCmd(c) }, icon(c[1], 14), h('span', null, c[0])))
+      list.append(h('button', { type: 'button', class: `pal-item ${i === sel ? 'on' : ''}`, role: 'option', onMousemove: () => sel !== i && ((sel = i), draw()), onClick: () => runCmd(c), title: c[0] }, icon(c[1], 14), h('span', { class: 'pal-words ellipsis' }, c[0])))
     )
     if (!shown.length) list.append(h('div', { class: 'pal-none' }, t('Nothing matches')))
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
@@ -15468,7 +15469,7 @@ a11yFix(document.body)
     const box = b.closest(BOX), list = b.closest(LIST)
     const op = b.classList.contains('mrw-approve') ? 'approve' : b.classList.contains('mrw-revoke') ? 'unapprove' : ''
     const all = list ? [...list.querySelectorAll(FOC)] : []
-    last = { at: Date.now(), op, box: key(box), list: key(list), idx: Math.max(0, all.indexOf(b)), btn: key(b) }
+    last = { at: Date.now(), op, box: key(box), list: key(list), idx: Math.max(0, all.indexOf(b)), btn: key(b), tab: !!b.closest('[role="tab"], .tab') }
   }
   // the keyboard only (Enter or Space on the focused control): a mouse or a script puts the focus where it clicks
   document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ' ? e.isTrusted && mark(e) : last && /^(Tab|Arrow|Escape|Home|End|Page)/.test(e.key) && (last.moved = true)), true)
@@ -15479,7 +15480,7 @@ a11yFix(document.body)
     const a = document.activeElement
     if (document.querySelector('.overlay .dialog, .menu') || last.moved) return
     // round 9u, item 6: a spot the page falls back to (a tab, a sheet's Close) is lost too, unless the action started there
-    const lost = !a || a === document.body || !a.isConnected || (a.matches('[role="tab"], .tab, .sheet-close, .close-x, [aria-label^="Close"]') && key(a) !== last.btn) || (() => { const top = [...document.querySelectorAll('.sheet')].filter(vis).at(-1); return !!top && !top.contains(a) && !a.closest('.overlay, .menu, header, #toolbar') })()
+    const lost = !a || a === document.body || !a.isConnected || (a.matches('[role="tab"], .tab, .sheet-close, .close-x, [aria-label^="Close"]') && key(a) !== last.btn && !(a.matches('[role="tab"], .tab') && (last.tab || (a.closest('#tabs')?._keyAt || 0) >= last.at))) || (() => { const top = [...document.querySelectorAll('.sheet')].filter(vis).at(-1); return !!top && !top.contains(a) && !a.closest('.overlay, .menu, header, #toolbar') })()
     if (NEXT[last.op] && (lost || !a.matches(NEXT[last.op].join(', ')))) { for (const sel of NEXT[last.op]) { const x = [...document.querySelectorAll(sel)].find(vis); if (x) return x.focus() } }
     if (!lost) return
     const pick = (root) => root && [...root.querySelectorAll(FOC)].filter(vis)

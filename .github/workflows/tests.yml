@@ -570,7 +570,9 @@ jobs:
               SIDE=1 SIZE=360x800 R9R=floatfade ONLY=r9r run "ui-r9u-float-side" node ui-shots.mjs .. "$shots/ui-r9u-float-side"
               for lc in en es ja ko th zh-CN; do LOCALE=$lc MOUSE=1 SIZE=1500x900 R9R=textkinds ONLY=r9r run "ui-r9u-kinds-$lc" node ui-shots.mjs .. "$shots/ui-r9u-kinds-$lc"; done
               for sz in 390x844 320x700; do SIZE=$sz R9R=textkinds ONLY=r9r run "ui-r9u-kinds-$sz" node ui-shots.mjs .. "$shots/ui-r9u-kinds-$sz"; done
-              STATE=bulk MOUSE=1 SIZE=1500x900 R9R=textkinds,counts ONLY=r9r run "ui-r9u-bulk-1500" node ui-shots.mjs .. "$shots/ui-r9u-bulk-1500"
+              STATE=bulk MOUSE=1 SIZE=1500x900 R9R=textkinds ONLY=r9r run "ui-r9u-bulk-1500" node ui-shots.mjs .. "$shots/ui-r9u-bulk-1500"
+              # the counts on a fresh page: the kinds tour before it commits and stashes
+              STATE=bulk MOUSE=1 SIZE=1500x900 R9R=counts ONLY=r9r run "ui-r9u-counts-1500" node ui-shots.mjs .. "$shots/ui-r9u-counts-1500"
               STATE=bulk SIZE=390x844 R9R=counts ONLY=r9r run "ui-r9u-bulk-390" node ui-shots.mjs .. "$shots/ui-r9u-bulk-390"
               ;;
             ui-r9u-forge)
