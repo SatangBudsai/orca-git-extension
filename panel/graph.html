@@ -3476,7 +3476,7 @@ body:has(#toolbar.tb-cmd-up) #branchLine .tb-cmds-alt { display: inline-flex !im
 /* round 9k, item 16: on the phone a menu fills the screen under the header; while a toast shows, the menu ends above it */
 @media (max-width: 820px) {
   body:has(.menu) #toasts { top: auto !important; bottom: 8px !important; }
-  body:has(#toasts > .toast):has(.menu) .menu { max-height: calc(100dvh - var(--hdr-b, 0px) - 72px) !important; }
+  body:has(#toasts > .toast):has(.menu) .menu { max-height: calc(100dvh - var(--hdr-b, 0px) - max(72px, var(--toasts-h, 64px) + 20px)) !important; }
 }
 /* round 9k: tabs 4 px narrower each side when that saves a row */
 #tabs.tabs-tight > .tab { padding-left: 4px !important; padding-right: 4px !important; }
@@ -3940,6 +3940,8 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 /* round 9s, item 14: Settings' save bar reached 16 px past each side, more than the pane's padding on a phone and in the
    side panel, so the page scrolled sideways by 4-11 px: there it stays inside the pane */
 @media (max-width: 820px) { .cfg-save { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; max-width: 100%; box-sizing: border-box; flex-wrap: wrap; } }
+/* the placeholder stays 13 px on touch: the phone's zoom looks at the field's own size, and the hint fits its box */
+@media (pointer: coarse) { input::placeholder, textarea::placeholder { font-size: 13px; } }
 
 </style>
   </head>
@@ -4823,6 +4825,9 @@ function toast(msg, kind = 'ok', ms, action) {
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
   $('#toasts').append(el)
+  // round 9s: a menu on a phone ends above the toasts as tall as they really are (a toast with Git's message folded under it
+  // is taller than the 64 px the menu used to leave)
+  { const box = $('#toasts'); if (!box.__ro) { box.__ro = new ResizeObserver(() => document.documentElement.style.setProperty('--toasts-h', `${Math.ceil(box.getBoundingClientRect().height)}px`)); box.__ro.observe(box) } }
   watchToasts()
   setTimeout(() => el.remove(), ms ?? (kind === 'error' ? 9000 : 2600))
 }
@@ -5280,6 +5285,13 @@ function menu(anchor, items, parent = null) {
   }
   el.style.left = zpx(left)
   el.style.top = zpx(top)
+  // round 9s: a menu ends above the toasts showing at the bottom (a taller toast covered its last entries); it scrolls inside
+  {
+    const tb = [...document.querySelectorAll('#toasts > .toast')].filter((t) => t.getClientRects().length).map((t) => t.getBoundingClientRect().top)
+    const r = el.getBoundingClientRect()
+    const floor = tb.length ? Math.min(...tb) - 8 : window.innerHeight - 8
+    if (tb.length && r.bottom > floor && r.top < floor) { el.style.setProperty('max-height', zpx(Math.max(120, floor - r.top)), 'important'); el.style.overflowY = 'auto' }
+  }
   if (!parent) {
     // One outside-click and one key listener for the whole cascade, removed when it closes.
     const off = (e) => {

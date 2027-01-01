@@ -854,6 +854,9 @@ function toast(msg, kind = 'ok', ms, action) {
   const el = h('div', { class: `toast ${kind}` }, icon(kind === 'error' ? 'alert' : 'check'), h('div', { class: 'grow' }, msg), action && h('button', { class: 'toast-act', onClick: (e) => (e.stopPropagation(), el.remove(), action.run()) }, action.label))
   el.addEventListener('click', () => el.remove())
   $('#toasts').append(el)
+  // round 9s: a menu on a phone ends above the toasts as tall as they really are (a toast with Git's message folded under it
+  // is taller than the 64 px the menu used to leave)
+  { const box = $('#toasts'); if (!box.__ro) { box.__ro = new ResizeObserver(() => document.documentElement.style.setProperty('--toasts-h', `${Math.ceil(box.getBoundingClientRect().height)}px`)); box.__ro.observe(box) } }
   watchToasts()
   setTimeout(() => el.remove(), ms ?? (kind === 'error' ? 9000 : 2600))
 }
@@ -1311,6 +1314,13 @@ function menu(anchor, items, parent = null) {
   }
   el.style.left = zpx(left)
   el.style.top = zpx(top)
+  // round 9s: a menu ends above the toasts showing at the bottom (a taller toast covered its last entries); it scrolls inside
+  {
+    const tb = [...document.querySelectorAll('#toasts > .toast')].filter((t) => t.getClientRects().length).map((t) => t.getBoundingClientRect().top)
+    const r = el.getBoundingClientRect()
+    const floor = tb.length ? Math.min(...tb) - 8 : window.innerHeight - 8
+    if (tb.length && r.bottom > floor && r.top < floor) { el.style.setProperty('max-height', zpx(Math.max(120, floor - r.top)), 'important'); el.style.overflowY = 'auto' }
+  }
   if (!parent) {
     // One outside-click and one key listener for the whole cascade, removed when it closes.
     const off = (e) => {

@@ -119,7 +119,8 @@ export function r7Scan() {
     if (e.value || !visible(e)) continue
     const r = e.getBoundingClientRect(); if (r.width < 2 || r.bottom < 0 || r.top > H) continue
     const s = getComputedStyle(e)
-    cv.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
+    const ph = getComputedStyle(e, '::placeholder') // the placeholder's own size (13 px on touch, the field 16)
+    cv.font = `${ph.fontStyle || s.fontStyle} ${ph.fontWeight || s.fontWeight} ${ph.fontSize || s.fontSize} ${ph.fontFamily || s.fontFamily}`
     const room = e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)
     if (e.tagName === 'INPUT' && cv.measureText(e.placeholder).width > room + 1) out.past.push(`placeholder "${e.placeholder.slice(0, 30)}" cut (${Math.round(cv.measureText(e.placeholder).width)} > ${Math.round(room)} px)`)
   }

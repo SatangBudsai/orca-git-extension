@@ -49,6 +49,8 @@ export function r9cDialog({ touch, cancelWords, root }) {
       // passing under the dialog's own sticky footer while the body scrolls: a matter of scrolling, not of size
       const sticky = [...d.querySelectorAll('.buttons')].find((f) => getComputedStyle(f).position === 'sticky' && !f.contains(e))
       if (sticky && R(sticky).top < r.bottom && R(sticky).bottom > r.top) continue
+      // round 9s: cut by the edge of the list it scrolls in (a menu ending above a toast): a matter of scrolling too
+      { let cut = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll)/.test(ps.overflowY) && p.scrollHeight > p.clientHeight + 1) { const q = R(p); if (r.top < q.top - 0.5 || r.bottom > q.bottom + 0.5) cut = true; break } } if (cut) continue }
       if (!w || !hgt) small.push(`${name(e)} ${Math.round(r.width)}x${Math.round(r.height)}`)
     }
     if (small.length) bad.push(`1 under 40x40 on touch: ${[...new Set(small)].slice(0, 8).join('; ')}${small.length > 8 ? ` (+${small.length - 8})` : ''}`)
