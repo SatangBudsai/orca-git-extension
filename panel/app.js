@@ -2432,7 +2432,7 @@ async function tagManyModal(repos, onDone) {
             { class: 'tm-branch' },
             sel,
             row.error
-              ? h('span', { class: 'bad' }, icon('alert', 11), row.error)
+              ? h('span', { class: 'bad' }, icon('alert', 11), wt(row.error))
               : h('span', { class: `ellipsis ${row.fetchError ? 'tm-warn' : 'dim'}`, title: `${row.at} · ${(row.hash || "").slice(0, 7)}\n${row.subject || ''}${row.fetchError ? '\n' + t('Could not fetch: {error}', { error: row.fetchError }) : ''}` }, (row.fetchError ? t('not fetched (as last fetched) · ').trimEnd() + '\u00a0' : '') + (fallback ? t('no {branch} here · ', { branch: top }).trimEnd() + '\u00a0' : '') + `${(row.hash || '').slice(0, 7)} ${row.subject || ''}`) // one text: the · goes to a new line only with the id after it
           ),
           h('span', { class: 'tm-latest mono' }, row.latest || h('span', { class: 'dim' }, t('none yet'))),
@@ -2472,7 +2472,7 @@ async function tagManyModal(repos, onDone) {
       if (!el) continue
       el.classList.remove('working')
       el.classList.add(r.ok ? 'made' : 'failed')
-      el.querySelector('.tm-new').replaceChildren(r.ok ? h('span', { class: 'pill tm-made' }, icon('check', 10), r.pushed ? t('{tag} · pushed', { tag: r.name }) : r.name) : h('span', { class: 'bad', title: r.error }, icon('alert', 11), r.error))
+      el.querySelector('.tm-new').replaceChildren(r.ok ? h('span', { class: 'pill tm-made' }, icon('check', 10), r.pushed ? t('{tag} · pushed', { tag: r.name }) : r.name) : h('span', { class: 'bad', title: wt(r.error) }, icon('alert', 11), wt(r.error)))
     }
     const good = res.filter((r) => r.ok).length
     toast(good === res.length ? (good === 1 ? t('Tagged {n} repository', { n: good }) : t('Tagged {n} repositories', { n: good })) : t('Tagged {n} of {total}', { n: good, total: res.length }), good === res.length ? 'ok' : 'error')
@@ -2778,7 +2778,7 @@ async function viewRepos() {
           : h('div', { class: 'rov-path dim mono ellipsis' }, shortPath(r.host ? r.path.replace(/^ssh:\/\/[^/]+/, '') : r.path))
       ),
       r.error
-        ? h('span', { class: 'rov-err', title: r.error }, icon('alert', 12), h('span', { class: 'ellipsis' }, r.error))
+        ? h('span', { class: 'rov-err', title: wt(r.error) }, icon('alert', 12), h('span', { class: 'ellipsis' }, wt(r.error)))
         : h(
             'div',
             { class: 'rov-cells' },
@@ -3133,7 +3133,7 @@ function renderServers() {
     const fix =
       x.error &&
       !x.scanning &&
-      h('div', { class: 'server-error' }, h('div', { class: 'server-error-text' }, x.error), h('div', { class: 'row server-error-actions' }, h('button', { class: 'btn sm', onClick: rescan }, icon('refresh', 13), h('span', null, t('Try again')))))
+      h('div', { class: 'server-error' }, h('div', { class: 'server-error-text' }, wt(x.error)), h('div', { class: 'row server-error-actions' }, h('button', { class: 'btn sm', onClick: rescan }, icon('refresh', 13), h('span', null, t('Try again')))))
     return h(
       'div',
       { class: `server-row${x.hidden ? ' hidden-server' : ''}`, title: x.orcaName ? t('{name} (in Orca: {orca})', { name: x.label, orca: x.orcaName }) : x.label },
@@ -3213,6 +3213,8 @@ function renderHeader() {
   clear($('#repoCaret')).append(icon('down', 12))
   const side = $('#sideToggle')
   if (side && !side.querySelector('svg')) clear(side).append(icon('menu', 16))
+  // round 9u, part 2: the static title and name of index.html / tab.html, in the panel's language
+  if (side) { side.title = t('Branches'); side.setAttribute('aria-label', t('Show branches')) }
 
   const tbKeep = $('#toolbar')?.scrollLeft || 0 // a toolbar scrolled by hand stays where it was
   const tb = clear($('#toolbar'))
@@ -8853,7 +8855,7 @@ ${t('Git no longer finds this worktree. Its record is removed; any files left in
                       fields: w.prunable
                         ? []
                         : [
-                            { key: 'force', label: w.locked ? t('Force (it is locked, and discard its uncommitted changes)') : t('Force (discard its uncommitted changes)'), type: 'check', value: !!w.locked },
+                            { key: 'force', label: w.locked ? t('Force: unlock it and discard its uncommitted changes') : t('Force (discard its uncommitted changes)'), type: 'check', value: !!w.locked },
                             w.branch && { key: 'deleteBranch', label: t('Also delete branch {branch} (only if it is merged)', { branch: w.branch }), type: 'check', value: false },
                             w.branch && { key: 'forceBranch', label: t('Delete {branch} even if it has unmerged commits', { branch: w.branch }), type: 'check', value: false }
                           ].filter(Boolean),
@@ -11666,7 +11668,7 @@ function moreMergedFooter(data, extra, filtering) {
     return foot
   }
   if (extra.error) {
-    foot.append(h('span', { class: 'dim' }, icon('alert', 12), extra.error), h('button', { class: 'btn sm', onClick: () => ((state.rvMore = null), loadMerged(1), renderView({ force: true })) }, t('Try again')))
+    foot.append(h('span', { class: 'dim' }, icon('alert', 12), wt(extra.error)), h('button', { class: 'btn sm', onClick: () => ((state.rvMore = null), loadMerged(1), renderView({ force: true })) }, t('Try again')))
     return foot
   }
   const more = extra.more
@@ -12721,7 +12723,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
               ? h('button', { class: 'btn primary mrw-merge-btn', title: t('GitLab merges it as soon as the pipeline passes'), onClick: (e) => act(e.currentTarget, 'merge', { ...opts(), auto: true }, t('Setting…')) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
               : !m.autoSet && (ci === 'running' || ci === 'pending')
                 ? h('button', { class: 'btn primary mrw-merge-btn', title: t('Merges in the background as soon as the pipeline passes (and whatever else it waits for)'), onClick: async (e) => ((e.currentTarget.disabled = true), await queueMerge([it], false, opts()), toast(t('{ref} merges when the pipeline passes', { ref: mrRef(it) }))) }, h('span', { class: 'spinner sm' }), t('Merge when pipeline passes'))
-                : !m.autoSet && h('button', { class: 'btn mrw-merge-btn', disabled: true, title: m.reason || '' }, icon('merge', 12), t('Merge'))
+                : !m.autoSet && h('button', { class: 'btn mrw-merge-btn', disabled: true, title: m.reason ? mergeReason(m.reason) : '', 'aria-label': t('Merge'), 'aria-description': m.reason ? mergeReason(m.reason) : null }, icon('merge', 12), t('Merge'))
         )
       )
     }
@@ -13950,7 +13952,7 @@ function openConflicts() {
         if (tag) append(clear(tag), [icon('alert', 11), t('AI could not resolve it')])
       }
     }
-    if (done) toast(done > 1 ? t('AI resolved {n} files. Review them before you commit.', { n: done }) : t('AI resolved {n} file. Review them before you commit.', { n: done }), 'ok', 7000)
+    if (done) toast(done > 1 ? t('AI resolved {n} files. Review them before you commit.', { n: done }) : t('AI resolved {n} file. Review it before you commit.', { n: done }), 'ok', 7000)
     if (fails.length) toast(fails.join('\n'), 'error', 9000)
     await refreshAll()
     busy = false

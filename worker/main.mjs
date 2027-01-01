@@ -357,7 +357,7 @@ export function newerGit(err, host) {
   if (!m) return null
   const name = m[1] || (m[2] && `--${m[2]}`) || m[3]
   const v = NEWER_GIT[name]
-  return v ? `${String(err).trim()}\n${host ? say('This needs Git {version} or newer ({name}); the Git on {host} is older. Update Git there.', { version: v, name, host }) : say('This needs Git {version} or newer ({name}); the Git on this computer is older. Update Git there.', { version: v, name })}` : null
+  return v ? `${String(err).trim()}\n${host ? say('This needs Git {version} or newer ({name}); the Git on {host} is older. Update Git there.', { version: v, name, host }) : say('This needs Git {version} or newer ({name}); the Git on this computer is older. Update it.', { version: v, name })}` : null
 }
 
 /** Git commands of ours running on this machine now: the commit-graph write waits for none. */

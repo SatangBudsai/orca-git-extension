@@ -10,7 +10,8 @@ const want = (lc, k, test, why) => { const v = L(lc)[k]; if (!(typeof test === '
 // 3: the merge box's pipeline line is a state and a sha, no sentence, in every language
 if (/t\('for \{sha\}'/.test(src) || !/' · ' \+ d\.headSha\.slice\(0, 8\)/.test(src)) bad.push('the merge box says "Pipeline failed for {sha}" as a sentence, not "Pipeline failed · {sha}"')
 // 6.1: zh-CN open is 开放中 in every form, the count keeps its word at n = 1
-for (const k of ['{n} open', '{n} open|one', 'Open|state', 'Not open', 'No open merge requests', 'No open pull requests', 'Every open one']) want('zh-CN', k, (v) => v.includes('开放中'), 'open is 开放中')
+for (const k of ['{n} open', '{n} open|one', 'Open|state', 'No open merge requests', 'No open pull requests', 'Every open one']) want('zh-CN', k, (v) => v.includes('开放中'), 'open is 开放中')
+want('zh-CN', 'Not open', (v) => v === '未开放', 'round 9u: Not open is 未开放')
 // 6.2, 6.3: Updated {when} reads with "just now" and "30m ago"
 want('zh-CN', 'Updated {when}', '{when}更新'); want('ja', 'Updated {when}', '{when}更新')
 want('ja', '{author} · opened {ago} · {repo}', (v) => !/\{ago\}に/.test(v), 'no "たった今に"'); want('ja', 'merged {ago}', (v) => !/\{ago\}に/.test(v), 'no "たった今に"')

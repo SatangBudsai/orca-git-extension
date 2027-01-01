@@ -1304,7 +1304,7 @@ const SKIP = ['node_modules', 'vendor', 'venv', '__pycache__', 'site-packages', 
  */
 export async function findRepos(roots, depth = 4) {
   const host = currentHost()
-  if (!host) throw new HostError(say('findRepos runs on a remote host'))
+  if (!host) throw new Error('findRepos needs a remote host') // a programming error: the panel only asks with a server; never shown, so not translated
   const prune = SKIP.map((n) => `-name ${shq(n)}`).join(' -o ')
   const script = [
     'd=$1; shift',

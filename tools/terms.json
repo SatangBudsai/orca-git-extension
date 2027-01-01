@@ -686,7 +686,12 @@
       "ms",
       "exit",
       "AI",
-      "true (Windows: CRLF ↔ LF)"
+      "true (Windows: CRLF ↔ LF)",
+      "GitHub token",
+      "GitLab token",
+      "Slack token",
+      "Global",
+      "{value}  (global)"
     ]
   },
   "zh-CN": {
@@ -1110,7 +1115,7 @@
     "need attention | needs attention": "singular and plural verb of one count",
     "repositories | repository": "plural and singular unit of one count"
   },
-  "_concepts_about": "Round 9t: one table of concepts, one word per language. states, actions and things: 'en' finds the concept in an English key (all its forms, as regular expressions, case ignored); each language lists the forms of its one word. tools/i18n.mjs --check demands that word in the translation of every key whose English uses the concept, unless concept_except lists the key with its reason, and fails when two concepts of one group share a word unless concept_share_ok lists the pair with its reason.",
+  "_concepts_about": "Round 9t: one table of concepts, one word per language. states, actions and things: 'en' finds the concept in an English key (all its forms, as regular expressions, case ignored); each language lists the forms of its one word. tools/i18n.mjs --check demands that word in the translation of every key whose English uses the concept, unless concept_except lists the key with its reason, and fails when two concepts of one group share a word unless concept_share_ok lists the pair with its reason. Round 9u, part 3: conflict marker, identity, agent, instructions, global and profile have one word each; Instructions and Commands, Agent and proxy are in one group, so their words must differ.",
   "concepts": {
     "states": {
       "open": {
@@ -1140,7 +1145,8 @@
           "เปิดอยู่"
         ],
         "zh-CN": [
-          "开放中"
+          "开放中",
+          "开放"
         ]
       },
       "merged": {
@@ -2745,7 +2751,149 @@
           "โปรไฟล์"
         ],
         "zh-CN": [
-          "配置文件"
+          "身份配置"
+        ]
+      },
+      "conflict marker": {
+        "en": [
+          "\\bconflict markers?\\b"
+        ],
+        "es": [
+          "marcadores de conflicto",
+          "marcador de conflicto"
+        ],
+        "ja": [
+          "競合マーカー"
+        ],
+        "ko": [
+          "충돌 표시"
+        ],
+        "th": [
+          "conflict marker"
+        ],
+        "zh-CN": [
+          "冲突标记"
+        ]
+      },
+      "identity": {
+        "en": [
+          "\\bidentit(y|ies)\\b"
+        ],
+        "es": [
+          "identidad"
+        ],
+        "ja": [
+          "ユーザー情報"
+        ],
+        "ko": [
+          "사용자 정보"
+        ],
+        "th": [
+          "ข้อมูลผู้ใช้"
+        ],
+        "zh-CN": [
+          "身份"
+        ]
+      },
+      "agent": {
+        "en": [
+          "\\bagents?\\b"
+        ],
+        "es": [
+          "agente"
+        ],
+        "ja": [
+          "エージェント"
+        ],
+        "ko": [
+          "에이전트"
+        ],
+        "th": [
+          "เอเจนต์",
+          "agent"
+        ],
+        "zh-CN": [
+          "智能体"
+        ]
+      },
+      "instructions": {
+        "en": [
+          "\\binstructions\\b"
+        ],
+        "es": [
+          "instrucciones"
+        ],
+        "ja": [
+          "指示"
+        ],
+        "ko": [
+          "지시 사항"
+        ],
+        "th": [
+          "คำแนะนำ"
+        ],
+        "zh-CN": [
+          "指令"
+        ]
+      },
+      "global": {
+        "en": [
+          "\\bglobal\\b"
+        ],
+        "es": [
+          "global"
+        ],
+        "ja": [
+          "グローバル"
+        ],
+        "ko": [
+          "전역"
+        ],
+        "th": [
+          "global"
+        ],
+        "zh-CN": [
+          "全局"
+        ]
+      },
+      "commands": {
+        "en": [
+          "\\bcommands?\\b"
+        ],
+        "es": [
+          "comando"
+        ],
+        "ja": [
+          "コマンド"
+        ],
+        "ko": [
+          "명령"
+        ],
+        "th": [
+          "คำสั่ง"
+        ],
+        "zh-CN": [
+          "命令"
+        ]
+      },
+      "proxy": {
+        "en": [
+          "\\bprox(y|ies)\\b"
+        ],
+        "es": [
+          "proxy"
+        ],
+        "ja": [
+          "プロキシ"
+        ],
+        "ko": [
+          "프록시"
+        ],
+        "th": [
+          "proxy"
+        ],
+        "zh-CN": [
+          "代理"
         ]
       }
     }

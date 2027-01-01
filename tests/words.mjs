@@ -54,7 +54,7 @@ for (const f of readdirSync(path.join(root, 'panel', 'locales')).filter((f) => f
   check(!bare.length, `es: one word for merge (fusión/fusionar)${bare.length ? ' (left: ' + bare[0] + ')' : ''}`)
   const mr = Object.values(es9).filter((v) => /solicitud(es)? de (combinación|integración|merge)/i.test(v))
   check(!mr.length, `es: merge request is always solicitud de fusión${mr.length ? ' (left: ' + mr[0] + ')' : ''}`)
-  check(loc('th').Global === 'ทั้งเครื่อง', 'th: Global is ทั้งเครื่อง')
+  check(loc('th').Global === 'Global', 'th: Global is "Global" (round 9u: git config --global is per user, not the whole machine)')
 }
 console.log(bad ? `${bad} failed` : 'all passed')
 process.exit(bad ? 1 : 0)

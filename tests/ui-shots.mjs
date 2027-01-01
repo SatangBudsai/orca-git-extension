@@ -4805,7 +4805,7 @@ try {
         await page.keyboard.press(t.key || 'Enter'); await sleep(500)
         if (t.menu) {
           const ok = await page.evaluate((re) => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); const i = [...(ms.at(-1)?.querySelectorAll('button, [role=menuitem]') || [])].find((x) => x.getClientRects().length && new RegExp(re).test(x.textContent.trim())); i?.focus(); return !!i }, t.menu)
-          if (!ok) { await esc(); return absent.push(name + ' (menu)') }
+          if (!ok) { if (process.env.MENUDBG) console.log('MENUDBG', name, JSON.stringify(before), await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) + ' ## ' + [...document.querySelectorAll('.menu, .sheet-menu, [role=menu]')].map((m) => m.className + ':' + m.getClientRects().length + ':' + m.textContent.slice(0, 200)).join(' || '))); await esc(); return absent.push(name + ' (menu)') }
           await page.keyboard.press('Enter'); await sleep(500)
         }
         for (let i = 0; i < 2 && (await page.$('.overlay .dialog, .overlay [role=dialog]')); i++) {
@@ -4815,7 +4815,7 @@ try {
           await page.keyboard.press('Enter'); await sleep(700)
         }
         await sleep(2500)
-        const r = await page.evaluate((L) => { const a = document.activeElement; if (!a || a === document.body || !a.isConnected) return { body: 1 }; const l = a.closest(L); return { list: l ? (l.id ? '#' + l.id : '.' + l.className.split(' ')[0]) : '', what: (a.getAttribute('aria-label') || a.textContent || a.className).trim().slice(0, 20) + (document.querySelector('.sheet') ? ' sheet:' + [...document.querySelectorAll('.sheet .history-bar')].map((x) => x.className).join('+') : ' no sheet') } }, LISTS)
+        const r = await page.evaluate((L) => { const a = document.activeElement; if (!a || a === document.body || !a.isConnected) return { body: 1 }; const l = a.closest(L); return { list: l ? (l.id ? '#' + l.id : '.' + l.className.split(' ')[0]) : '', what: (a.getAttribute('aria-label') || a.textContent || a.className).trim().slice(0, 20) } }, LISTS)
         done.push(name)
         if (r.body) f.push(`${name}: the focus fell to the page`)
         else if (!t.gone && before.list && r.list !== before.list) f.push(`${name}: the focus left ${before.list} for ${r.list || 'elsewhere'} (${r.what})`)
@@ -4848,14 +4848,19 @@ try {
       await act('drop a stash', { scope: '.stash-view', re: '^Drop$', confirm: '^Drop' })
       // a branch and a tag, from their rows' More menu
       await tab('Graph')
+      // on the phone the branches are a drawer: open it first (the ☰ button)
+      const openSide = () => page.evaluate(() => { const s = document.getElementById('sideToggle'); if (s && s.getClientRects().length && !document.body.classList.contains('side-open') && !document.querySelector('#side.open')) s.click() })
+      await openSide(); await sleep(600)
       await act('delete a branch', { scope: '#side .item', row: 'fix/cart-rounding', re: '^More', menu: '^Delete', confirm: '^Delete' })
       await page.evaluate(() => [...document.querySelectorAll('#side .side-fold, #side .side-head button')].find((b) => /^Tags/.test(b.textContent.trim()) && b.getAttribute('aria-expanded') === 'false')?.click()); await sleep(800)
+      await openSide(); await sleep(600)
       await act('delete a tag', { scope: '#side .item', row: 'v1\\.', re: '^More', menu: '^Delete', confirm: '^Delete' })
       await page.evaluate(() => [...document.querySelectorAll('#side .side-fold, #side .side-head button')].find((b) => /^Remotes/.test(b.textContent.trim()) && b.getAttribute('aria-expanded') === 'false')?.click()); await sleep(800)
       // a worktree, a remote, a profile, a server
       try { execFileSync('git', ['-C', path.join(code, 'acme-web'), 'worktree', 'add', '-q', '-b', 'wt-extra', path.join(code, 'acme-web-extra')], { stdio: 'ignore' }) } catch {}
       await page.evaluate(() => document.querySelector('#toolbar [data-op="refresh"]')?.click()); await sleep(1500)
       await tab('Worktrees')
+      await page.evaluate(() => document.body.classList.contains('side-open') && document.getElementById('sideToggle')?.click()); await sleep(600)
       await act('remove a worktree', { scope: '#main', re: '^More', menu: '^Remove', confirm: '^Remove' })
       await tab('Settings')
       await page.evaluate(() => [...document.querySelectorAll('#main button')].find((b) => /^This repository$/.test(b.textContent.trim()))?.click()); await sleep(1500)
@@ -4951,6 +4956,79 @@ try {
       const u = [...new Set(f)]
       console.log('KINDS ' + JSON.stringify(u))
       u.length ? say(`R9t-P5-D ${tg}: ${u.slice(0, 12).join(' | ')}${u.length > 12 ? ` (+${u.length - 12})` : ''}`) : ok(`R9t-P5-D ${tg}: every control, chip, icon and date in a kind of the sizes table`)
+    })
+    // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
+    // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls
+    // included), is held against the English texts this language translates. Allowed: what the language keeps in
+    // English (tools/terms.json english_ok and the Git nouns it keeps), repository and server data.
+    if (doing('english')) await step('english', async () => {
+      const L = process.env.LOCALE || 'en'
+      if (L === 'en') return ok(`R9u-P2 ${tg}: English is the panel's own language`)
+      const loc = JSON.parse(readFileSync(path.join(PLUGIN, 'panel', 'locales', `${L}.json`), 'utf8'))
+      const terms = JSON.parse(readFileSync(path.join(PLUGIN, 'tools', 'terms.json'), 'utf8'))[L] || {}
+      const keep = new Set([...(terms.english_ok || []), ...(terms.terms || []).filter((x) => x.use === x.en || (x.avoid || []).length === 0).map((x) => x.en)].map((s) => s.toLowerCase()))
+      // the English texts this language says otherwise: a value that differs from its key
+      const pats = Object.entries(loc).filter(([k, v]) => v && v !== k && /[A-Za-z]{4}/.test(k.replace(/\{[^}]+\}/g, '')) && !keep.has(k.toLowerCase()) && !/^[A-Z0-9_.-]+$/.test(k)).map(([k]) => k)
+      const mine = Object.values(loc).filter((v) => v && /\{/.test(v))
+      const mineAll = Object.values(loc).filter(Boolean).map((v) => v.replace(/\s+/g, ' ').trim())
+      const f = new Map()
+      const scan = async (where) => {
+        const got = await page.evaluate((pats, mine, mineAll) => {
+          const same = new Set(mineAll)
+          const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+          const rx = (k) => new RegExp('^' + esc(k.replace(/\s+/g, ' ').trim()).replace(/\\?\{[^}]+\\?\}|\{[^}]+\}/g, '.+?') + '$')
+          const res = pats.map((k) => [k, rx(k)])
+          const ours = mine.map(rx) // a text this language says with a placeholder (Fetch de {repo}) is its own
+          const DATA = '.commit-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, [data-path], [data-hash] .c-subj'
+          const strs = new Set()
+          const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+          const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body
+          for (const e of root.querySelectorAll('*')) {
+            if (!vis(e) || e.closest('svg, script, style')) continue
+            for (const a of e.closest('.commit-row, .subject, .mr-title, .note-body') ? ['aria-label', 'aria-description', 'placeholder', 'alt'] : ['title', 'aria-label', 'aria-description', 'placeholder', 'alt']) { const v = e.getAttribute(a); if (v) for (const line of v.split('\n')) strs.add(line) }
+            if (e.closest(DATA)) continue
+            const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ')
+            if (own.trim()) strs.add(own)
+          }
+          for (const m of document.querySelectorAll('.menu')) if (vis(m)) for (const e of m.querySelectorAll('*')) { const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '); if (own.trim()) strs.add(own); for (const a of ['title', 'aria-label']) if (e.getAttribute(a)) strs.add(e.getAttribute(a)) }
+          const out = []
+          for (const s0 of strs) { const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
+          return out
+        }, pats, mine, mineAll)
+        for (const s of got) if (!f.has(s)) f.set(s, where)
+      }
+      const escAll = async () => { for (let i = 0; i < 4 && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
+      const clickAll = async (where, sel, n = 12) => {
+        const count = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length).length, sel)
+        for (let i = 0; i < Math.min(count, n); i++) {
+          const did = await page.evaluate((sel, i) => { const b = [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length)[i]; if (!b || b.disabled) return ''; b.click(); return b.getAttribute('aria-label') || b.title || b.textContent.trim().slice(0, 20) }, sel, i)
+          if (!did) continue
+          await sleep(700)
+          if (await page.$('.overlay, .menu')) await scan(`${where} › ${did}`)
+          await escAll()
+        }
+      }
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+        await escAll(); await clickTab(tab).catch(() => {}); await sleep(1300)
+        await scan(tab)
+        // its row menus (More) and the toolbar's buttons that open a dialog, a menu or the palette
+        await clickAll(`${tab} more`, '#main button.icon-btn:has([data-i="more"]), #main .more-btn', 4)
+        if (tab === 'Graph' || tab === 'Settings') await clickAll(`${tab} toolbar`, '#toolbar button:not([data-op="fetch"]):not([data-op="pull"]):not([data-op="push"]):not([data-op="refresh"]):not([data-op="undo"]), header button:not(#sideToggle)', 24)
+        if (tab === 'Settings') await clickAll('Settings', '#main .segmented button', 6).then(() => scan('Settings pane'))
+      }
+      await escAll(); await clickTab('Graph').catch(() => {}); await sleep(800)
+      await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500); await scan('commit details')
+      await escAll(); await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row[data-hash]')][1]; const q = r?.getBoundingClientRect(); q && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: q.left + 40, clientY: q.top + 6 })) }); await sleep(700); await scan('commit row menu')
+      await escAll(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .review-row')?.click()); await sleep(1800); await scan('merge request')
+      for (const sub of [1, 2, 3]) { await page.evaluate((i) => [...document.querySelectorAll('.mr-detail [role=tab], .mrd-tabs button')][i]?.click(), sub); await sleep(900); await scan(`merge request tab ${sub + 1}`) }
+      await escAll(); await clickTab('Pipelines').catch(() => {}); await sleep(900); await page.evaluate(() => document.querySelector('#main .pipe-row')?.click()); await sleep(1500); await scan('pipeline')
+      await escAll(); await page.evaluate(() => document.getElementById('sideToggle')?.getClientRects().length && document.getElementById('sideToggle').click()); await sleep(500); await scan('branches')
+      await escAll(); await page.evaluate(() => document.querySelector('#repoBtn')?.click()); await sleep(700); await scan('repository menu')
+      await page.evaluate(() => document.querySelector('.menu [data-i="server"]')?.closest('button, [role=menuitem]')?.click()); await sleep(900); await scan('servers')
+      await escAll()
+      const u = [...f].map(([s, w]) => `${w}: ${s}`)
+      console.log('ENGLISH ' + JSON.stringify(u))
+      u.length ? say(`R9u-P2 ${tg} ${L}: English left: ${u.slice(0, 14).join(' | ')}${u.length > 14 ? ` (+${u.length - 14})` : ''}`) : ok(`R9u-P2 ${tg} ${L}: no English text, title or name left in what was reached`)
     })
     // round 9t, item 5: the first box under the tabs starts at one place in every tab, with no hairline above it of its own
     if (doing('tabstart')) await step('tabstart', async () => {

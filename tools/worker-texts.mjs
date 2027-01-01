@@ -32,6 +32,7 @@ export function workerKeys() {
 
 // Texts a person never reads, each with its reason. A line matches an entry when it contains its text.
 export const NOT_SHOWN = {
+  "new Error('findRepos needs a remote host')": 'round 9u: a programming error; the panel asks findRepos only with a server, so a person never reads it',
   "new Error('changed')": 'a signal inside maskedAnswer(): caught there, the AI answer is refused with its own say() text',
   "new Error('dropped')": 'a signal inside maskedAnswer(): caught there, as above',
   "new Error('masked')": 'a signal inside maskedAnswer(): caught there, as above',
