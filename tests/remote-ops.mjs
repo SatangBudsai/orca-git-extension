@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url)) // works on Windows too
 // Windows: not under Temp, which Git's sh shows as /tmp (git itself as C:/…/Temp): the paths would differ
-const W = fs.mkdtempSync(path.join(process.platform === 'win32' ? ROOT : os.tmpdir(), process.platform === 'win32' ? '.tmp-remote-' : 'gitx-remote-'))
+const W = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === 'win32' ? ROOT : os.tmpdir(), process.platform === 'win32' ? '.tmp-remote-' : 'gitx-remote-'))) // macOS: its temp folder is a link (/var), and git answers with the real path
 // Windows: W is inside this checkout, so Git must not find the checkout above it
 if (process.platform === 'win32') process.env.GIT_CEILING_DIRECTORIES = ROOT
 const gcfg = path.join(W, 'global.gitconfig')
