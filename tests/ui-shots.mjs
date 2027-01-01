@@ -1750,6 +1750,8 @@ try {
       await key('Enter'); await settleK()
       if (process.env.KBDEBUG) console.log('KBTL', (await page.evaluate(() => window.__tl)).join(' '))
       if (await page.$('.overlay .dialog')) { await tabTo(isBtn('/^(Commit|Continue)/'), 'Commit in the dialog', 30); await key('Enter'); await settleK() }
+      // a slow machine: the commit may still be running when the keys are done; up to 8 s for it to end
+      for (let i = 0; i < 16 && T('rev-parse', '-q', '--verify', 'MERGE_HEAD'); i++) await sleep(500)
       if (T('rev-parse', '-q', '--verify', 'MERGE_HEAD')) lost.push(`resolve a conflict and finish the merge: the merge is still under way (${T('status', '--short').replace(/\n/g, ' ')}) [${trail.slice(-14).join(' > ')}]`)
     })
     console.log('R9h-kb tasks:', done.join(' | '))
@@ -4552,8 +4554,7 @@ try {
           boxes.sort((a, b) => a[0] - b[0])
           const lines = []
           for (const b of boxes) { const l = lines.at(-1); if (l && b[0] < l[1] - 1) l[1] = Math.max(l[1], b[1]); else lines.push([b[0], b[1]]) }
-          // the name and its folder under it are one title block: their gap is not one of the row's lines
-          const gaps = lines.slice(1).map((l, i) => Math.round(l[0] - lines[i][1])).slice(1)
+          const gaps = lines.slice(1).map((l, i) => Math.round(l[0] - lines[i][1]))
           const name = row.querySelector('.rov-name, .rov-title, strong')?.textContent.trim().slice(0, 16) || '?'
           if (gaps.length > 1 && Math.max(...gaps) - Math.min(...gaps) > 8) out.push(`${name}: gaps ${gaps.join("/")}${window.__dbgrow ? " lines " + lines.map((l) => Math.round(l[0]) + "-" + Math.round(l[1])).join(",") : ""}`)
           for (const q of row.querySelectorAll('.dim')) { const t = q.textContent.trim(); if (/^(clean|no tags|up to date|not published)$/.test(t) && q.getClientRects().length) quiet[getComputedStyle(q).fontSize] = t }
@@ -5310,6 +5311,7 @@ try {
           diff = await cmp(a, b)
           if (still || attempt === 2) { if (!still && diff.n) diff.first = `${diff.first}, the box never stood still`; break }
         }
+        if (diff.n && Array.isArray(diff.first)) console.log('MARKERDBG', where, JSON.stringify(await page.evaluate((x, y) => { const out = []; for (let e = document.elementFromPoint(x, y); e && e !== document.documentElement; e = e.parentElement) { const cs = getComputedStyle(e); out.push(`${e.tagName}.${(e.className || '').toString().slice(0, 40)} bg=${cs.backgroundColor} op=${cs.opacity} z=${cs.zIndex} pos=${cs.position} filt=${cs.backdropFilter || ''}`) } return out.slice(0, 8) }, q.x + diff.first[0], q.y + diff.first[1])))
         if (diff.n) f.push(`${where}: ${diff.n} pixels inside the box change with a marker under it (first at ${diff.first})`)
       }
       // the commit row menu (HEAD), taller than a phone's screen

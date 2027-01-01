@@ -4064,9 +4064,9 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 .setup-card > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
 .setup-card > .row:first-child > strong { overflow-wrap: normal !important; word-break: normal !important; flex: 1 1 auto; min-width: 0; }
 /* round 9u: where a row's chips fall onto two lines (350 px and less), two 18 px chips need 22 px between them for their
-   40 px targets (R9-taps, R9r-25/26); every line of the row then stands 22 px apart, so it keeps one distance (R9u-2) */
+   40 px targets (R9-taps, R9r-25/26); every line of the row then stands 16 to 22 px apart, so it keeps one distance (R9u-2) */
 @media (max-width: 350px) {
-  .rov-cells { row-gap: 22px !important; }
+  .rov-cells { row-gap: 22px !important; margin-top: 10px !important; }
   .rov-actions { margin-top: 16px !important; }
 }
 /* round 9u, part 5, D: a palette line is one line; what does not fit ends in … and the whole name is its title */
@@ -4074,3 +4074,5 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 /* round 9u: the sign-in step names a host: one line, … when the dialog is narrow, the whole words in its title */
 .mr-steps .mr-step-login { max-width: 100%; min-width: 0; white-space: nowrap; }
 .mr-steps .mr-step-login > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* round 9u: the AI review's Start review / Review again keeps its words on one line beside the status and the verdict */
+.overlay .dialog .ai-review-btn, .overlay .dialog .ai-gen { white-space: nowrap; flex: none; }
