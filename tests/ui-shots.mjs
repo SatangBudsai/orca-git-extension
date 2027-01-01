@@ -363,8 +363,8 @@ try {
       // acme-web, acme-api and acme-admin are open in Orca; the others are found by scanning the folder
       call: async (m) =>
         m === 'workspace.list'
-          ? { workspaces: ['acme-web', 'acme-api', 'acme-admin'].map((n) => ({ name: n, path: path.join(code, n), kind: 'folder', hostId: 'local' })) }
-          : { settings: { aiAgent: 'claude', scanFolders: code } }
+          ? { workspaces: process.env.EMPTY_REPOS ? [] : ['acme-web', 'acme-api', 'acme-admin'].map((n) => ({ name: n, path: path.join(code, n), kind: 'folder', hostId: 'local' })) } // round 9t: EMPTY_REPOS, no repository in Orca
+          : { settings: { aiAgent: 'claude', scanFolders: process.env.EMPTY_REPOS ? '' : code } }
     }
   }))
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true }); atCleanup(() => browser?.close())
@@ -4203,7 +4203,7 @@ try {
           if (b.matches('.sheet-title')) {
             // a sheet's title may end cut (the merge request's own title after it): the Explain word at its start must show whole
             const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let n, hit = null
-            while ((n = tw.nextNode())) { const i = n.data.search(/AIで説明|AI 설명|Explain/); if (i >= 0) { hit = [n, i, n.data.match(/AIで説明|AI 설명|Explain/)[0].length]; break } }
+            while ((n = tw.nextNode())) { const i = n.data.search(/AI で説明|AI 설명|Explain/); if (i >= 0) { hit = [n, i, n.data.match(/AIで説明|AI 설명|Explain/)[0].length]; break } }
             if (hit) { const rg = document.createRange(); rg.setStart(hit[0], hit[1]); rg.setEnd(hit[0], hit[1] + hit[2]); const wr = rg.getBoundingClientRect(); cut = wr.right > r.right - 12 }
           }
           const text = b.textContent.trim()
@@ -4424,6 +4424,163 @@ try {
     })
     // round 9s, item 14: no view and no dialog scrolls sideways (Settings did by 4-11 px: .cfg-save wider than its pane).
     // Sideways scrollers by design are named: the tab row, Repo Overview's counts below 400 px, code, diffs and logs
+    // round 9t, item 1: Repo Overview keeps every message and command of 1500 on screen at every width: the server's notice
+    // whole and above the first repository, Select all, Fetch every repository and the filter; only the counts scroll
+    if (doing('rovreach')) await step('rovreach', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(1800)
+      const r = await page.evaluate(() => {
+        const seen = (e) => { if (!e || !e.getClientRects().length) return 0; const b = e.getBoundingClientRect(); let L = Math.max(0, b.left), T = Math.max(0, b.top), R = Math.min(innerWidth, b.right), B = Math.min(innerHeight, b.bottom); for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const cs = getComputedStyle(p); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { const q = p.getBoundingClientRect(); L = Math.max(L, q.left); T = Math.max(T, q.top); R = Math.min(R, q.right); B = Math.min(B, q.bottom) } } return R > L && B > T ? ((R - L) * (B - T)) / (b.width * b.height) : 0 }
+        const f = []
+        const notes = [...document.querySelectorAll('#main .rov [role="alert"], #main .rov .banner, #main .rov .rov-mr-unread')].filter((e) => e.getClientRects().length)
+        for (const n of notes) { const v = seen(n); if (v < 0.99) f.push(`the notice "${n.textContent.trim().slice(0, 40)}" is ${Math.round(v * 100)}% on screen`); const a = n.querySelector('button'); if (a && seen(a) < 0.99) f.push(`its ${a.textContent.trim().slice(0, 24)} is out of sight`) }
+        const first = [...document.querySelectorAll('#main .rov-row')].find((e) => e.getClientRects().length)
+        for (const n of notes) if (first && n.getBoundingClientRect().top > first.getBoundingClientRect().top) f.push('the notice stands below the first repository')
+        const need = { 'Select all': '.rov-sel-hint, .rov-pick-all, .rov-selbar input[type=checkbox]', 'Fetch every repository': '.rov-fetch-all', 'the filter': '.rov-search-wrap' }
+        for (const [k, sel] of Object.entries(need)) { const e = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length); if (!e) f.push(`${k}: not there`); else if (seen(e) < 0.99) f.push(`${k}: ${Math.round(seen(e) * 100)}% on screen`) }
+        const fa = document.querySelector('.rov-fetch-all'); if (fa && !(fa.getAttribute('aria-label') || fa.textContent.trim())) f.push('Fetch every repository has no name')
+        return { f, notes: notes.map((n) => n.textContent.trim().slice(0, 30)) }
+      })
+      r.f.length ? say(`R9t-1 ${tg}: ${r.f.join(' | ')}`) : ok(`R9t-1 ${tg}: notice${r.notes.length ? ` "${r.notes[0]}"` : ' none'}, Select all, Fetch every repository and the filter on screen`)
+    })
+    // round 9t, item 2: one notice in MR / PR and Pipelines: http, offline and timed out are the same bar (the edge, plain
+    // text) with their one action at the same place
+    if (doing('notices') && process.env.STATE) await step('notices', async () => {
+      const f = [], seen = []
+      for (const tab of ['MR / PR', 'Pipelines', 'Repo Overview']) {
+        await esc(); await clickTab(tab).catch(() => {}); await sleep(2200)
+        const r = await page.evaluate(() => {
+          const n = [...document.querySelectorAll('#main [role="alert"], #main .banner, #main .http-notice, #main .srv-problems')].filter((e) => e.getClientRects().length && !e.closest('.setup-card, .sign-in-card'))[0]
+          if (!n) return null
+          const box = n.classList.contains('banner') ? n : n.closest('.banner') || n
+          const cs = getComputedStyle(box), txt = box.querySelector('.grow, span, div') || box, tc = getComputedStyle(txt).color, body = getComputedStyle(document.body).color
+          const b = box.querySelector('button'), br = b?.getBoundingClientRect(), bx = box.getBoundingClientRect()
+          return { cls: box.className, edge: parseFloat(cs.borderLeftWidth), plain: tc === body || tc === getComputedStyle(document.querySelector('#main')).color, tc, btn: b ? b.textContent.trim().slice(0, 30) : '', right: b ? Math.round(bx.right - br.right) : null }
+        })
+        if (!r) continue
+        seen.push(`${tab} ${r.edge}px ${r.right}`)
+        if (r.edge < 3) f.push(`${tab}: the notice has no coloured edge (${r.cls})`)
+        if (!r.plain) f.push(`${tab}: the notice's text is coloured (${r.tc})`)
+        if (!r.btn) f.push(`${tab}: the notice has no action`)
+        else if (r.right > 24) f.push(`${tab}: its ${r.btn} stands ${r.right} px from the right edge`)
+      }
+      f.length ? say(`R9t-2 ${tg}: ${f.join(' | ')}`) : ok(`R9t-2 ${tg}: one notice bar (${seen.join(', ')})`)
+    })
+    // round 9t, item 4: the Settings Save bar reaches both edges of the view
+    if (doing('savebar')) await step('savebar', async () => {
+      await esc(); await clickTab('Settings').catch(() => {}); await sleep(1200)
+      const r = await page.evaluate(() => { const b = document.querySelector('.cfg-save'), v = b?.closest('.view') || document.querySelector('#main'); if (!b) return null; const x = b.getBoundingClientRect(), y = v.getBoundingClientRect(); return { l: Math.round(x.left - y.left), r: Math.round(y.left + v.clientWidth - x.right), over: document.scrollingElement.scrollWidth - innerWidth, vs: v.scrollWidth - v.clientWidth } })
+      if (!r) return say(`R9t-4 ${tg}: no Save bar`)
+      const f = []
+      if (Math.abs(r.l) > 1 || Math.abs(r.r) > 1) f.push(`the Save bar starts ${r.l} px in on the left and ends ${r.r} px before the right edge`)
+      if (r.over > 1 || r.vs > 1) f.push(`it makes the page scroll sideways by ${Math.max(r.over, r.vs)} px`)
+      f.length ? say(`R9t-4 ${tg}: ${f.join(' | ')}`) : ok(`R9t-4 ${tg}: the Save bar goes from edge to edge`)
+    })
+    // round 9t, item 8: scrolled in steps of 8 px, exactly one whole Approve (and one Merge, where it can be pressed) is on screen at
+    // every step: the box's when all of it is in view, else the bar's
+    if (doing('approvescroll')) await step('approvescroll', async () => {
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
+      await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
+      await until(() => page.$('.mr-detail .mrw .mrw-approve'), 'merge box', 12000); await sleep(1500)
+      const f = [], N = {}
+      const max = await page.evaluate(() => { const b = document.querySelector('.mr-detail .mrw'); let sc = b.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; window.__sc = sc || document.scrollingElement; window.__sc.scrollTop = 0; return window.__sc.scrollHeight - window.__sc.clientHeight })
+      for (let y = 0; y <= max + 8; y += 8) {
+        const r = await page.evaluate(async (y) => {
+          const sc = window.__sc; sc.scrollTop = y; await new Promise((k) => requestAnimationFrame(() => requestAnimationFrame(k)))
+          const bar = document.querySelector('.mrd-bar'), bt = bar ? bar.getBoundingClientRect().top : innerHeight
+          const s = sc.getBoundingClientRect()
+          const top = Math.max(s.top, ...[...document.querySelectorAll('.mr-detail *')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= s.top + 60).map((e) => e.getBoundingClientRect().bottom))
+          const whole = (b) => { const q = b.getBoundingClientRect(); return q.height > 0 && q.top >= top - 0.5 && q.bottom <= Math.min(bt, innerHeight) + 0.5 }
+          const some = (b) => { const q = b.getBoundingClientRect(); return q.height > 0 && q.bottom > top + 0.5 && q.top < Math.min(bt, innerHeight) - 0.5 }
+          const out = {}
+          for (const [k, box, inBar] of [['Approve', '.mrw .mrw-approve', 'button[data-of="approve"], .mrd-bar-state .mrw-approve'], ['Merge', '.mrw .mrw-merge-btn', 'button[data-of="merge"], .mrd-bar-state .mrw-merge-btn']]) {
+            const bx = [...document.querySelectorAll(box)].filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && b.getClientRects().length)
+            if (!bx.length) continue
+            const inbox = bx.filter(whole).length, part = bx.filter((b) => some(b) && !whole(b)).length
+            const bb = [...document.querySelectorAll('.mrd-bar ' + inBar.split(', ').join(', .mrd-bar '))].filter((b) => b.getClientRects().length && !b.hidden && !b.closest('[hidden]')).length
+            out[k] = { inbox, part, bb }
+          }
+          return out
+        }, y)
+        for (const [k, v] of Object.entries(r)) { const n = v.inbox + v.bb; N[k] = (N[k] || 0) + 1; if (n !== 1) f.push(`${k} at ${y} px: ${n} whole on screen (box ${v.inbox}, bar ${v.bb}${v.part ? `, ${v.part} cut` : ''})`) }
+      }
+      await esc()
+      f.length ? say(`R9t-8 ${tg}: ${f.slice(0, 6).join(' | ')}${f.length > 6 ? ` (+${f.length - 6})` : ''}`) : ok(`R9t-8 ${tg}: one whole ${Object.keys(N).join(' and one ')} at every 8 px step (${Math.round(max / 8) + 1} steps)`)
+    })
+    // round 9t, part 4, item 1: in every view, sheet and settings pane, filled and EMPTY (no servers, remotes, profiles, stashes,
+    // worktrees, merge requests, pipelines or repositories: STATE=empty EMPTY_REPOS=1), no command is offered by two visible
+    // buttons at once. A list's rows may each have their own (Open on every row); the same name twice outside rows fails
+    if (doing('emptydoors')) await step('emptydoors', async () => {
+      const f = [], seen = []
+      if (process.env.STATE === 'empty') { // nothing of each kind: no remote, no stash, no worktree, no profile
+        for (const a of [['remote', 'remove', 'origin'], ['stash', 'clear'], ['worktree', 'prune']]) { try { execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' }) } catch {} }
+        await page.evaluate(() => localStorage.setItem('gitx.identityProfiles', '[]')); await page.reload(); await sleep(2500)
+      }
+      const scan = (where) => page.evaluate((where) => {
+        const vis = (e) => { if (!e.getClientRects().length) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return cs.visibility !== 'hidden' && r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight }
+        const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .server-row, .idp-card, .remote-row, .cfg-remote, tr, li, .menu'
+        const top = document.querySelector('.sheet, .overlay .dialog') || document.querySelector('#main')
+        const btns = [...top.querySelectorAll('button, a.btn, [role="button"]')].filter((b) => vis(b) && !b.closest(ROW) && !b.closest('#tabs, .tabs, header, .mrd-tabs, .segmented, [role="tablist"]'))
+        const name = (b) => (b.getAttribute('aria-label') || b.textContent || b.title || '').replace(/\s+/g, ' ').replace(/…$/, '').trim().toLowerCase()
+        const by = new Map()
+        for (const b of btns) { const n = name(b); if (!n || n.length < 2) continue; (by.get(n) || by.set(n, []).get(n)).push(b) }
+        return [...by].filter(([, l]) => l.length > 1).map(([n, l]) => `${where}: "${n}" ${l.length} times (${l.map((b) => (b.className || b.tagName).toString().split(' ')[0]).join(', ')})`)
+      }, where)
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1400); seen.push(tab); f.push(...await scan(tab)) }
+      // the Servers sheet, from the repository menu
+      await esc(); await page.click('#repoBtn').catch(() => {}); await sleep(500)
+      if (await page.evaluate(() => { const m = [...document.querySelectorAll('.menu [role="menuitem"], .menu button, .menu .mi')].find((x) => x.querySelector('[data-i="server"]') && !x.disabled); m?.click(); return !!m })) { await until(() => page.$('.servers-sheet'), 'Servers', 6000).catch(() => {}); await sleep(900); seen.push('Servers'); f.push(...await scan('Servers')) } else f.push('no Servers… in the repository menu')
+      await esc()
+      const u = [...new Set(f)]
+      u.length ? say(`R9t-P4-1 ${tg}: ${u.join(' | ')}`) : ok(`R9t-P4-1 ${tg}: no command twice in ${seen.length} views and sheets`)
+    })
+    // round 9t, part 4, item 2: during a merge with unmerged files, Stash, Pull and Switch branch are refused by Git: the toolbar,
+    // the Stash tab and the palette all say so (disabled with the reason, or left out of the palette), none offers it enabled
+    if (doing('unmerged')) await step('unmerged', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview', 12000).catch(() => {}); await sleep(900)
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await until(() => page.$('.op-banner'), 'conflict banner', 12000); await sleep(1500)
+      const f = []
+      const tb = await page.evaluate(() => ['stash', 'pull'].map((op) => { const b = document.querySelector(`#toolbar [data-op="${op}"]`) || [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector(`[data-i="${op}"]`)); return b ? { op, dis: b.disabled || b.getAttribute('aria-disabled') === 'true', why: b.title || b.getAttribute('aria-description') || '' } : { op, none: 1 } }))
+      for (const x of tb) if (!x.none && (!x.dis || !/conflict/i.test(x.why))) f.push(`toolbar ${x.op}: ${x.dis ? 'disabled' : 'enabled'}${x.why ? ` (${x.why})` : ''}`)
+      await clickTab('Stash').catch(() => {}); await sleep(1200)
+      const sb = await page.evaluate(() => { const b = document.querySelector('.stash-form .btn.primary'); return b ? { dis: b.disabled, why: b.title || '' } : null })
+      if (!sb) f.push('Stash tab: no Stash changes button'); else if (!sb.dis || !/conflict/i.test(sb.why)) f.push(`Stash tab: Stash changes is ${sb.dis ? 'disabled' : 'enabled'}${sb.why ? ` (${sb.why})` : ' with no reason'}`)
+      await esc(); await page.keyboard.down('Control'); await page.keyboard.press('Period'); await page.keyboard.up('Control'); await sleep(700)
+      const pal = await page.evaluate(() => [...document.querySelectorAll('.palette .item, .palette [role="option"], .overlay .pal-item, .overlay li')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()))
+      for (const w of ['Stash changes', 'Pull', 'Pull with rebase', 'Switch branch']) if (pal.some((x) => x === w || x.startsWith(w + '…') || x.startsWith(w + ' ('))) f.push(`palette offers ${w}`)
+      if (!pal.length) f.push('the palette did not open')
+      await esc()
+      f.length ? say(`R9t-P4-2 ${tg}: ${f.join(' | ')}`) : ok(`R9t-P4-2 ${tg}: Stash, Pull and Switch branch say "resolve the conflicts first" at every door`)
+    })
+    // round 9t, item 5: the first box under the tabs starts at one place in every tab, with no hairline above it of its own
+    if (doing('tabstart')) await step('tabstart', async () => {
+      const rows = []
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+        await esc(); await clickTab(tab).catch(() => {}); await sleep(1000)
+        rows.push(await page.evaluate((tab) => {
+          const tabs = document.querySelector('#tabs, .tabs'); const tb = tabs ? tabs.getBoundingClientRect().bottom : 0
+          const main = document.querySelector('#main'); const m = main.getBoundingClientRect()
+          // the first painted box in the left column of the view: the first element below the tabs with a border, background or text
+          const els = [...main.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); if (!r.width || !r.height || r.left > m.left + m.width / 2 || r.bottom <= tb) return false; const cs = getComputedStyle(e); return cs.visibility !== 'hidden' && ((parseFloat(cs.borderTopWidth) && !/rgba\(.*, 0\)$/.test(cs.borderTopColor) && r.height > 12) || [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) })
+          const first = els.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]
+          // a hairline: a box 0-2 px high, or a border-top / box-shadow line, between the tabs and the first box
+          const ft = first ? first.getBoundingClientRect().top : 1e9
+          // a line of its own: a painted box that ends above the first box (an empty bar with a border or a shadow line)
+          const hair = [...main.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); if (!r.width || r.top < tb - 0.5 || r.bottom > ft + 0.5 || r.width < m.width / 3) return false; if (e.contains(first)) return false; const cs = getComputedStyle(e); return parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0 || (cs.boxShadow !== 'none' && !e.textContent.trim()) || (r.height <= 2 && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') })
+          const kids = [...(document.querySelector('#main > .view') || main).children].map((e) => (e.className || e.tagName).toString().split(' ')[0] + (e.getClientRects().length ? '' : '(hidden)')).join(','); return { kids, tab, gap: first ? Math.round(first.getBoundingClientRect().top - tb) : null, what: first ? (first.className || first.tagName).toString().split(' ')[0] : '', hair: hair.map((e) => (e.className || e.tagName).toString().split(' ')[0]).slice(0, 3), hairHtml: hair[0]?.outerHTML.slice(0, 300), chain: (() => { const o = []; for (let e = first; e && e !== main; e = e.parentElement) { const cs = getComputedStyle(e); o.push((e.className || e.tagName).toString().split(' ')[0] + ':' + cs.paddingTop + '/' + cs.marginTop) } return o.join(' < ') })() }
+        }, tab))
+      }
+      const f = []
+      const ref = rows.find((r) => r.tab === 'Pipelines')
+      // MR / PR and Pipelines start alike in every state; with no problem to show every tab's first box is 8 px under the tabs
+      for (const r of rows) {
+        if (r.hair.length) f.push(`${r.tab}: a line above the first box (${r.hair.join(', ')})`)
+        if (r.tab === 'MR / PR' && ref && Math.abs(r.gap - ref.gap) > 1) f.push(`MR / PR: the first box (${r.what}) starts ${r.gap} px under the tabs, Pipelines ${ref.gap}`)
+        if ((!process.env.STATE || r.what === 'banner') && r.gap != null && Math.abs(r.gap - 8) > 1) f.push(`${r.tab}: the first box (${r.what}) starts ${r.gap} px under the tabs, not 8`)
+      }
+      console.log('TABSTART', JSON.stringify(rows))
+      f.length ? say(`R9t-5 ${tg}: ${f.join(' | ')}`) : ok(`R9t-5 ${tg}: every tab's first box starts ${ref?.gap} px under the tabs, no line above it`)
+    })
     if (doing('hscroll')) await step('hscroll', async () => {
       const f = []
       const scan = (where) => page.evaluate((where) => {

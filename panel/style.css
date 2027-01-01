@@ -2744,7 +2744,7 @@ html.light .pill.rv-waiting, html.light .rv-mine { color: color-mix(in srgb, var
   .rov-counts .rov-refresh { display: none !important; }
   .rov-phone-acts { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; }
   .rov-refresh-ph { width: 40px; padding: 0 !important; justify-content: center; }
-  .rov-selbar .rov-fetch-all, .rov-selbar > .grow { display: none !important; }
+  .rov-selbar > .grow { display: none !important; }
   .rov-filterbar { flex-wrap: nowrap !important; gap: 8px; }
   .rov-filterbar > .rov-selbar { flex: none; flex-wrap: nowrap; gap: 8px; }
   .rov-filterbar > .rov-search { flex: 1 1 auto; min-width: 0; width: auto; }
@@ -3934,3 +3934,31 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 @media (max-width: 820px) { .cfg-save { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; max-width: 100%; box-sizing: border-box; flex-wrap: wrap; } }
 /* the placeholder stays 13 px on touch: the phone's zoom looks at the field's own size, and the hint fits its box */
 @media (pointer: coarse) { input::placeholder, textarea::placeholder { font-size: 13px; } }
+
+/* round 9t, item 1: on the phone the server's notice has its own line above the counts, and Fetch every repository is
+   an icon beside Select all; the filter field fills the rest of the row to its right edge */
+.rov-notice { margin: 0 0 8px !important; }
+@media (max-width: 820px) {
+  .rov-selbar .rov-fetch-all { display: inline-flex !important; width: 40px; min-width: 40px; padding: 0 !important; justify-content: center; }
+  .rov-selbar .rov-fetch-all .rov-fa-lbl { display: none; }
+  .rov-filterbar > .grow { display: none !important; }
+  .rov-filterbar > .rov-search-wrap { flex: 1 1 auto !important; min-width: 0 !important; width: auto !important; max-width: none !important; }
+}
+@media (max-width: 820px) and (pointer: fine) { .rov-selbar .rov-fetch-all { width: 30px; min-width: 30px; } }
+/* round 9t, item 2: the http notice is the notice bar; its action, longer than Try again, goes below the text when the row is narrow */
+.banner.http-bar > .row:first-child { flex-wrap: wrap; align-items: center; }
+.banner.http-bar > .row > .grow { flex: 1 1 240px; min-width: 0; }
+.banner.http-bar > .row > .btn { margin-left: auto; max-width: 100%; }
+@media (max-width: 820px) { .cfg-save { margin-left: calc(-1 * var(--cfg-l, 0px)) !important; margin-right: calc(-1 * var(--cfg-r, 0px)) !important; padding-left: max(12px, var(--cfg-l, 0px)) !important; padding-right: max(12px, var(--cfg-r, 0px)) !important; max-width: none; } } /* round 9t, item 4 */
+/* round 9t, item 5: every tab's first box starts 8 px under the tabs; a bar with nothing in it is not drawn (MR showed an
+   empty filter bar's line above its notice) */
+#main .view > .history-bar:not(:has(> :not(.grow))) { display: none !important; }
+#main .view > .banner:first-child, #main .view > .history-bar:not(:has(> :not(.grow))) + .banner { margin-top: 0 !important; }
+#main .rov-summary { padding-top: 0 !important; }
+#main .view > .commit-box, #main .changes-files > .commit-box:first-child { padding-top: 8px !important; }
+#main .stash-view > .stash-form { padding-top: 8px !important; }
+#main .view > .card:first-child, #main .view > .history-bar:not(:has(> :not(.grow))) ~ .card:nth-child(-n+3) { margin-top: 0 !important; }
+#main .view > .cfg-scope:first-child { padding-top: 0 !important; }
+#main .view > .history-bar:not(:has(> :not(.grow))) + .rv-filters.off + :is(.banner, .card) { margin-top: 0 !important; }
+#main .rov-summary > .rov-counts:first-child { padding-top: 0 !important; }
+.btn[hidden], .icon-btn[hidden], button[hidden] { display: none !important; } /* round 9t: a hidden button takes no room */

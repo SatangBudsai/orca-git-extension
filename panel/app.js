@@ -188,6 +188,8 @@ const dirname = (p) => {
   const i = p.lastIndexOf('/')
   return i < 0 ? '' : p.slice(0, i)
 }
+// Round 9t, part 4, item 2: Git refuses to stash, pull or switch while files are unmerged: every door says so, with one reason
+function unmergedWhy(st) { return (st?.files || []).some((f) => f.conflict) ? t('Resolve the conflicts first') : null }
 function ago(ts) {
   const s = Date.now() / 1000 - ts
   if (s < 60) return t('just now')
@@ -547,39 +549,27 @@ const httpLocalText = (host, name) => t('{host} is an http address on the server
  * saved Git login is not sent, and one button that allows it for this server. `after` runs once it is allowed.
  * An http address on an SSH server that means the server itself has no button: it is never sent.
  */
+function httpAllowBtn(n, after, extra = {}) {
+  return h('button', { type: 'button', class: 'btn sm', ...extra, onClick: async (e) => {
+    e.currentTarget.disabled = true
+    try {
+      await request('forge.httpAllow', { host: n.host, allow: true })
+      toast(t('The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.', { host: n.host }), 'ok', 6000)
+      after?.()
+    } catch (err) {
+      e.currentTarget.disabled = false
+      toast(err.message, 'error')
+    }
+  } }, icon('lock', 12), t('Allow http for {host}', { host: n.host }))
+}
 function httpNotice(n, after) {
   if (n.kind === 'http-server-local') return h('div', { class: 'setup-problem http-notice' }, icon('alert', 12), h('span', null, httpLocalText(n.host, String(n.host).replace(/:\d+$/, ''))))
-  return h(
-    'div',
-    { class: 'setup-problem http-notice' },
-    icon('alert', 12),
-    h(
-      'div',
-      { class: 'grow' },
-      h('div', null, httpText(n.host)),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn sm',
-          style: { marginTop: '6px' },
-          onClick: async (e) => {
-            e.currentTarget.disabled = true
-            try {
-              await request('forge.httpAllow', { host: n.host, allow: true })
-              toast(t('The saved Git login is now sent to {host} over http. You can take this back in the MR / PR tab.', { host: n.host }), 'ok', 6000)
-              after?.()
-            } catch (err) {
-              e.currentTarget.disabled = false
-              toast(err.message, 'error')
-            }
-          }
-        },
-        icon('lock', 12),
-        t('Allow http for {host}', { host: n.host })
-      )
-    )
-  )
+  return h('div', { class: 'setup-problem http-notice' }, icon('alert', 12), h('div', { class: 'grow' }, h('div', null, httpText(n.host)), httpAllowBtn(n, after, { style: { marginTop: '6px' } })))
+}
+// Round 9t, item 2: a list's http notice is the notice bar of offline and timed out: the edge, plain text, its one action on the right
+function httpBar(n, after) {
+  if (n.kind === 'http-server-local') return noticeBar(httpLocalText(n.host, String(n.host).replace(/:\d+$/, '')), null)
+  return h('div', { class: 'banner http-bar', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, httpText(n.host)), httpAllowBtn(n, after)))
 }
 /** An error box of a view: its message, with the http notice's button when the error is that one. */
 const errorBox = (e, retry) => h('div', { class: 'empty' }, icon('alert', 28), e?.data?.kind === 'http-login' ? httpNotice(e.data, retry) : h('div', null, e.message))
@@ -1563,6 +1553,8 @@ function fitPipeColumns(list) {
   list._fit.observe(list)
 }
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
+  // round 9t, part 4, item 2: whichever door it came from, a command Git refuses while files are unmerged says why
+  if (/^(stashSave|pull|checkout)$/.test(op) && unmergedWhy(state.status)) return toast(unmergedWhy(state.status), 'error')
   const t0 = Date.now()
   setBusy(1)
   setWorking(op, true)
@@ -2540,7 +2532,8 @@ async function viewRepos() {
     const d = state.reviews
     const again = () => document.querySelector('.rov-page')?.dispatchEvent(new Event('rov-summary'))
     // round 9o: when they could not be read (offline, signed out), it says so quietly in their place, with Try again
-    const unread = (said) => [h('span', { class: 'rov-count dim rov-mr-unread' }, icon('alert', 11), ' ', said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded'))), h('button', { class: 'linkish rov-mr-again', onClick: () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))) }, t('Try again'))]
+    // round 9t, item 1: what could not be read is a notice of its own, whole, above the list (the other tabs' notice bar)
+    const unread = (said) => [noticeBar(said || (typeof state.rovMrFailed === 'string' ? state.rovMrFailed : null) || (prOnly() ? t('Pull requests could not be loaded') : t('Merge requests could not be loaded')), () => ((state.rovMrFailed = false), loadReviews(true).then(again, () => ((state.rovMrFailed = true), again()))))]
     if (!d) {
       if (state.rovMrFailed) return unread()
       loadReviews().then(() => state.tab === 'repos' && again(), (e) => ((state.rovMrFailed = (typeof e?.message === 'string' && e.message) || true), state.tab === 'repos' && again())) // round 9q, item 7: the same words as the MR tab
@@ -2550,8 +2543,8 @@ async function viewRepos() {
     // round 9p, item 4: signed out it says so in the same place, with the way to sign in (the MR tab's box)
     const out = !(d.items || []).length && (d.providers || []).find((p) => p.signedIn === false && !p.implied)
     // round 9q, item 7: an http address not yet allowed says that (the real reason), as the MR and Pipelines tabs do
-    if (out?.http) return [h('span', { class: 'rov-count dim rov-mr-unread rov-mr-out rov-mr-http' }, icon('alert', 11), ' ', httpText(out.host)), h('button', { class: 'linkish rov-mr-signin', onClick: () => setTab('reviews') }, t('Allow http for {host}', { host: out.host }))]
-    if (out) return [h('span', { class: 'rov-count dim rov-mr-unread rov-mr-out' }, icon('user', 11), ' ', t('Not signed in to {host}', { host: out.host })), h('button', { class: 'linkish rov-mr-signin', onClick: () => setTab('reviews') }, t('Sign in…'))]
+    if (out?.http) return [httpBar(typeof out.http === 'object' ? out.http : { host: out.host }, () => loadReviews(true).then(again, again))]
+    if (out) return [h('div', { class: 'banner', role: 'alert' }, h('div', { class: 'row' }, icon('user'), h('span', { class: 'grow' }, t('Not signed in to {host}', { host: out.host })), h('button', { class: 'btn sm', onClick: () => setTab('reviews') }, t('Sign in…'))))]
     if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(String(d.errors[0]))) // round 9q, item 7: the MR tab's words
     const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
     const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
@@ -2596,7 +2589,7 @@ async function viewRepos() {
             cmd('plus', t('New branch…'), t('Create the same branch in the selected'), () => newBranchMany(), 'rov-new-branch'),
             h('button', { class: 'btn sm ghost', title: t('Clear the selection'), onClick: () => (rovState.sel.clear(), redrawPage()) }, t('Clear'))
           ]
-        : [h('span', { class: 'rov-sel-hint', title: t('Tick repositories to fetch, pull, push, tag or switch them together'), onClick: () => pick.click() }, t('Select all')), h('span', { class: 'grow' }), cmd('fetch', t('Fetch every repository'), t('Fetch every repository shown (4 at a time)'), () => fetchAll(), 'rov-fetch-all'),
+        : [h('span', { class: 'rov-sel-hint', title: t('Tick repositories to fetch, pull, push, tag or switch them together'), onClick: () => pick.click() }, t('Select all')), h('span', { class: 'grow' }), h('button', { class: 'btn sm rov-fetch-all', title: t('Fetch every repository shown (4 at a time)'), 'aria-label': t('Fetch every repository'), onClick: () => fetchAll() }, icon('fetch', 12), h('span', { class: 'rov-fa-lbl' }, t('Fetch every repository'))), // round 9t, item 1: on the phone its icon, in the room beside Select all
           ],
       failed ? h('button', { class: `btn sm rov-failed ${filter === 'failed' ? 'on' : ''}`, title: t('Show only the repositories whose last command failed'), onClick: () => ((filter = rovState.filter = filter === 'failed' ? '' : 'failed'), draw()) }, icon('alert', 12), t('{n} failed', { n: failed })) : null
     ].flat().filter(Boolean))
@@ -2611,6 +2604,7 @@ async function viewRepos() {
     // one row of counts instead of tiles, a health bar and a merge request box: each count filters the list
     // (pressed again: every repository), zeros are hidden, colour only where something needs action
     const cnt = (k, n, label, tone, title) => (k && !n) ? null : h('button', { class: `rov-count ${tone ? 'tone-' + tone : ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', 'aria-pressed': String(filter === k), title, 'aria-label': title ? `${n} ${label} · ${title}` : null, onClick: () => setFilter(k) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label)
+    const mrOwn = mrCounts(), mrNotes = mrOwn.filter((e) => e?.matches?.('.banner'))
     const counts = h(
       'div',
       { class: 'rov-counts', role: 'toolbar', 'aria-label': t('Repo Overview') },
@@ -2621,11 +2615,7 @@ async function viewRepos() {
       cnt('ahead', count('ahead'), t('to push'), '', (sum('ahead') === 1 ? t('{n} commit ahead', { n: 1 }) : t('{n} commits ahead', { n: sum('ahead') }))),
       cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
       // round 8: the separator only stands between two groups (none when the merge request counts are missing)
-      ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrCounts()),
-      // round 9, item 1: the toolbar's Refresh reads every repository again; the view has no Refresh of its own
-      // round 7, item 8: on the phone Fetch all ends the row of counts (the filter row then holds Select all and the search)
-      h('span', { class: 'rov-phone-acts' },
-        h('button', { class: 'btn sm rov-fetch-all-ph', title: t('Fetch every repository shown (4 at a time)'), onClick: () => fetchAll() }, icon('fetch', 12), t('Fetch every repository'))) /* round 9r, item 22: not the toolbar's "Fetch all (prune)" */
+      ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrOwn.filter((e) => e && !e.matches?.('.banner')))
     )
     const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: t('Filter by name or branch…'), value: text })
     // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)
@@ -2641,7 +2631,7 @@ async function viewRepos() {
       sum('ahead') && (sum('ahead') === 1 ? t('{n} commit to push', { n: 1 }) : t('{n} commits to push', { n: sum('ahead') })),
       branches.size && (branches.size === 1 ? t('{n} branch', { n: 1 }) : t('{n} branches', { n: branches.size }))
     ].filter(Boolean)
-    append(clear(summary), [counts]) // round 9n: no totals line; the counts' tooltips and names carry the totals, each row its own
+    append(clear(summary), [...mrNotes.map((n) => (n.classList.add('rov-notice'), n)), counts]) // round 9n: no totals line; the counts' tooltips and names carry the totals, each row its own
     // round 9s, item 10: below 400 px the counts are one row that scrolls sideways; a fade at the edge says there is more
     const more = () => { const over = counts.scrollWidth > counts.clientWidth + 2; counts.classList.toggle('more-r', over && counts.scrollLeft + counts.clientWidth < counts.scrollWidth - 2); counts.classList.toggle('more-l', over && counts.scrollLeft > 2) }
     counts.addEventListener('scroll', more, { passive: true })
@@ -3046,7 +3036,7 @@ function serversHint() {
 function openServers() {
   openSheet(t('Servers'), h('div', { class: 'servers-sheet' }), [
     h('button', { class: 'btn sm', title: t('Look for projects on every server again'), onClick: async () => (await loadServerRepos({ refresh: true }), renderServers()) }, icon('refresh', 13), h('span', null, t('Rescan'))),
-    h('button', { class: 'btn sm primary', onClick: addServer }, icon('plus', 13), h('span', null, t('Add server')))
+    h('button', { class: 'btn sm primary srv-add-head', onClick: addServer }, icon('plus', 13), h('span', null, t('Add server')))
   ])
   renderServers()
   loadServerRepos().then(renderServers)
@@ -3055,6 +3045,9 @@ function renderServers() {
   const root = document.querySelector('.servers-sheet')
   if (!root) return
   const intro = h('p', { class: 'servers-intro' }, t('Projects on these servers show up in the repository menu.'))
+  // round 9t, part 4, item 1: one Add server: the empty state's while there is no server, the head's once there is one (Rescan too)
+  for (const b of document.querySelectorAll('.srv-add-head')) b.hidden = !state.servers.length
+  for (const b of [...document.querySelectorAll('.sheet-head button, .sheet .sheet-actions button')].filter((x) => /Rescan|\u21bb/.test(x.textContent) || x.title === t('Look for projects on every server again'))) b.hidden = !state.servers.length
   if (!state.servers.length)
     return clear(root).append(intro, h('div', { class: 'empty' }, icon('server', 28), h('div', null, t('No servers yet')), h('div', { class: 'empty-actions' }, h('button', { class: 'btn primary', onClick: addServer }, icon('plus', 13), h('span', null, t('Add server'))))))
   const row = (x) => {
@@ -3193,8 +3186,9 @@ function renderHeader() {
   // round 9r, item 18: said only when true; an orphan branch of a repository with commits has no commits of its own
   const whyUnborn = whyDis || (unborn ? (st.unborn?.repoCommits ? t('This branch has no commits yet') : t('The repository has no commits yet')) : null)
   // Pull needs something to pull from, not a commit: a repository cloned while empty pulls a colleague's first commit
-  const pullDis = dis || (unborn && !st.upstream)
-  const whyPull = whyDis || (pullDis ? t('This branch has no upstream to pull from') : null)
+  const pullDis = dis || (unborn && !st.upstream) || (st?.files || []).some((f) => f.conflict)
+  const unm = unmergedWhy(st)
+  const whyPull = whyDis || unm || (pullDis ? t('This branch has no upstream to pull from') : null)
   document.body.classList.toggle('unborn', unborn)
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
   const phoneLbl = (b, text) => (b.append(h('span', { class: 'tb-label tb-phone' }, text)), b) // only phones show it
@@ -3217,7 +3211,7 @@ function renderHeader() {
     counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: pullDis, why: whyPull }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
     counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
-    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length, why: whyUnborn || t('No changes to stash') }), t('Stash')),
+    lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length || !!unm, why: whyUnborn || unm || t('No changes to stash') }), t('Stash')),
     sep(),
     phoneLbl(iconBtn('refresh', t('Refresh'), () => manualRefresh(), { disabled: !state.repo && !state.followPreview && state.tab !== 'repos' }), t('Refresh')),
     phoneLbl(iconBtn('undo', t('Undo the last action (commit, reset, merge, rebase…)'), undoLast, { disabled: dis || unborn, why: whyUnborn }), t('Undo')),
@@ -8318,6 +8312,7 @@ const checkout = repoAction(async (name, opts = {}) => {
   const label = opts.track ? remoteBranch(name) : name
   // Uncommitted changes: ask first what to do with them, as Git Extensions does.
   if (DETACHED) await refreshAll() // a detached tab keeps no status of its own: read it now
+  if (unmergedWhy(state.status)) return toast(unmergedWhy(state.status), 'error') // round 9t, part 4, item 2
   const dirty = state.status?.files?.length || 0
   if (dirty && !opts.stash && !opts.merge && !opts.discard && !opts.keep) {
     const how = store.get('checkoutChanges', null) || (await checkoutChangesDialog(label, dirty))
@@ -8888,7 +8883,9 @@ async function viewStash() {
         'button',
         {
           class: 'btn primary',
-          disabled: !dirty,
+          disabled: !dirty || !!unmergedWhy(state.status),
+          title: unmergedWhy(state.status) || null,
+          'aria-description': unmergedWhy(state.status) || null,
           onClick: () => run('stashSave', { message: msg.value.trim(), untracked: untracked.checked, keepIndex: keepIndex.checked }, { success: t('Stashed') })
         },
         icon('stash', 13),
@@ -9269,6 +9266,10 @@ async function viewSettings() {
       )
     )
   )
+  // round 9t, item 4: on the phone the Save bar reaches both edges of the view, as the other bars do (no sideways scroll)
+  { const bar = form.querySelector('.cfg-save'), view = () => bar.closest('.view') || document.getElementById('main')
+    const edge = () => { if (!bar.isConnected) return; bar.style.removeProperty('--cfg-l'); bar.style.removeProperty('--cfg-r'); const v = view()?.getBoundingClientRect(), b = bar.getBoundingClientRect(); if (!v) return; bar.style.setProperty('--cfg-l', Math.max(0, b.left - v.left) + 'px'); bar.style.setProperty('--cfg-r', Math.max(0, v.left + (view().clientWidth || v.width) - b.right) + 'px') }
+    requestAnimationFrame(edge); new ResizeObserver(edge).observe(form) }
   root.append(form)
   {
     const fields = [...form.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select, textarea')]
@@ -11262,7 +11263,7 @@ async function viewReviews() {
     // round 9q, item 7: the reason first, then what could not be loaded, in the order offline and Pipelines use
     root.append(
       // round 9s, item 15: the notice says it; no second message below it
-      h('div', { class: 'pipes-problem', role: 'alert' }, ...httpHosts.map((p) => httpNotice(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error')))))
+      ...httpHosts.map((p) => httpBar(p.http, () => loadReviews(true).then(() => renderView({ force: true }), (e) => toast(e.message, 'error'))))
     )
   else if (!items.length && ((data.errors || []).length || noList))
     // round 9s, item 15: where a notice stands above (an error was read), it says it all; with none, what could not be loaded
@@ -12631,7 +12632,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const rows = []
     if (ci)
       rows.push(
-        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: ciWord(ci) })), d.headSha && h('span', { class: 'dim mono' }, ' ' + t('for {sha}', { sha: d.headSha.slice(0, 8) }))))
+        rowEl(`ci-${ci}`, ci === 'running' || ci === 'pending' ? h('span', { class: 'spinner sm' }) : ciIcon(ci), h('span', { class: 'grow' }, h('b', { class: 'nw' }, t('Pipeline {state}', { state: ciWord(ci) })), d.headSha && h('span', { class: 'dim mono ci-sha' }, ' · ' + d.headSha.slice(0, 8)) /* round 9t, item 3: a state and a sha, no sentence */))
       )
     const approvedBy = d.approvals.names || d.reviewers.filter((r) => r.state === 'approved').map((r) => r.name)
     const need = d.approvals.required
@@ -12751,11 +12752,14 @@ async function reviewDetailSheet(it, tab = 'overview') {
     lock()
     go(tab === 'commits' ? 'commits' : 'overview')
     scroller.scrollTop = scroll
+    // round 9t, item 8: a button of the box counts as in view only when all of it is: below the sticky heading and above the bar's top edge
+    const topEdge = () => Math.max(scroller.getBoundingClientRect().top, ...[...body.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 60).map((e) => e.getBoundingClientRect().bottom))
+    const whole = (b, bottom, top = topEdge()) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= top - 0.5 && r.bottom <= bottom + 0.5 }
     const sync = () => {
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
       const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
-      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom > st + 0.5 && r.top < top - 0.5 }).map((b) => b.textContent.trim()))
+      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => whole(b, top)).map((b) => b.textContent.trim()))
       for (const c of state.querySelectorAll('button[data-of]')) c.hidden = seen.has(c.textContent.trim())
       // round 9o, item 19: the bar's words never stand beside the box's own state line
       const boxSeen = [...body.querySelectorAll('.mrw .mrw-row')].some((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.bottom > st + 0.5 && q.top < top - 0.5 })
@@ -12772,7 +12776,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // round 9n: judged against the bar as it is with the state in it, so the choice does not flip as the bar's height changes
       const bottom = Math.min(sr.bottom, br.top)
       // round 9j, item 1: a button counts as seen only when it is wholly visible above the bar; until then the bar shows it
-      const unseen = btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 0.5 && r.top < bottom - 0.5) }) // round 9o, item 19: gone as soon as the box's button shows at all
+      const unseen = btns.filter((b) => !whole(b, bottom)) // round 9t, item 8: until all of it is in view the bar has it
       const show = unseen.length > 0
       const key = unseen.map((b) => b.textContent.trim()).join('|')
       if (state.dataset.k !== key) { clear(state); state.dataset.k = key }
@@ -12798,6 +12802,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
     // round 9n: the bar's height settles a moment later (its fit): look again then
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => scroller._mrdSyncFn === sync && sync()) }).observe(bar) }
     requestAnimationFrame(sync)
+    // round 9t, item 8: and again after the fonts load and after the page's late parts arrive
+    document.fonts?.ready.then(() => scroller._mrdSyncFn === sync && sync())
+    if (window.MutationObserver) { let raf2 = 0; const mo = new MutationObserver(() => { if (!bar.isConnected) return mo.disconnect(); cancelAnimationFrame(raf2); raf2 = requestAnimationFrame(() => scroller._mrdSyncFn === sync && sync()) }); mo.observe(pane, { childList: true, subtree: true }) }
   }
   function previewDetail(value) {
     d = value
@@ -12911,7 +12918,7 @@ async function viewPipelinesTab() {
       const again = () => (pipesCache.delete(repo), renderView({ force: true }))
       // round 9, item 1: one message and one Try again
       // round 9q, item 7: the MR tab's order: what is wrong (or the sign-in box) first, then what could not be loaded
-      if (c.http) root.append(h('div', { class: 'pipes-problem', role: 'alert' }, httpNotice(c.http, again)))
+      if (c.http) root.append(httpBar(c.http, again))
       else root.append(...problemNotices([c.error], again)) // round 9r, item 1: the MR tab's notice bar, or its sign-in box as it stands there
       // round 9s, item 15: the notice above says it; no second message below it
       return root
@@ -14922,11 +14929,11 @@ function commandPalette() {
     [t('Fetch all'), 'fetch', () => run('fetch', {}, { success: t('Fetched') })],
     [t('Repo Overview'), 'grid', () => reposOverview()],
     ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repository {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
-    [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') })],
-    [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') })],
+    [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') }), !!unmergedWhy(st)],
+    [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') }), !!unmergedWhy(st)],
     [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
-    [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length],
-    [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady],
+    [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length || !!unmergedWhy(st)],
+    [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady || !!unmergedWhy(st)],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
     [t('Merge request…'), 'pr', () => mergeRequestDialog()],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],

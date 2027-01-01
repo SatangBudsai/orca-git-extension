@@ -154,6 +154,29 @@ for (const f of readdirSync(locDir).filter((f) => f.endsWith('.json')).sort()) {
         }
       }
     }
+    // round 9t, item 7: one table of concepts (TERMS.concepts: states, actions, things) with one word per language: a key
+    // whose English uses a concept (any of its forms) holds that concept's word, unless TERMS.concept_except lists the key
+    // with its reason; and two concepts of one group never share a word unless TERMS.concept_share_ok lists the pair
+    {
+      const fold = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').toLocaleLowerCase(lang)
+      const exc = TERMS.concept_except || {}, share = TERMS.concept_share_ok || {}
+      for (const [g, cs] of Object.entries(TERMS.concepts || {})) {
+        const list = Object.entries(cs).map(([name, c]) => ({ name, res: c.en.map((r) => (r.startsWith('=') ? new RegExp(r.slice(1)) : new RegExp(r, 'i'))), forms: (c[lang] || []).map(fold) })).filter((c) => c.forms.length)
+        for (const c of list) for (const k of keys) {
+          if (!dict[k]) continue
+          const en = k.replace(/\|(\w+)$/, (m, x) => (x === 'state' || x === 'one' ? ' |' + x : '')).replace(/\{\w+\}/g, '{}').replace(/`[^`]*`/g, ' ')
+          if (!c.res.some((r) => r.test(en))) continue
+          const v = fold(dict[k].replace(/\{\w+\}/g, ' '))
+          if (c.forms.some((f) => v.includes(f))) continue
+          if (exc[`${g}:${c.name} | ${k}`] || exc[`${lang}:${g}:${c.name} | ${k}`]) continue
+          termBad.push(`${g}:${c.name} is "${c.forms[0]}": ${JSON.stringify(k)} → ${JSON.stringify(dict[k])}`)
+        }
+        for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+          const both = list[a].forms.filter((f) => list[b].forms.includes(f))
+          if (both.length && !share[`${g}:${list[a].name} | ${list[b].name} | ${lang}`] && !share[`${g}:${list[b].name} | ${list[a].name} | ${lang}`]) termBad.push(`${g}: ${list[a].name} and ${list[b].name} share the word "${both[0]}" (give each its own, or list "${g}:${list[a].name} | ${list[b].name} | ${lang}" in concept_share_ok with the reason)`)
+        }
+      }
+    }
     console.log(`  terms: ${termBad.length} against tools/terms.json`)
     for (const b of termBad.slice(0, mode === '--check' ? 400 : 20)) console.log('  ✗ ' + b)
   }

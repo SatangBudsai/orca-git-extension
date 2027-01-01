@@ -7,7 +7,7 @@ const src = readFileSync(path.join(root, 'panel', 'app.js'), 'utf8')
 const bad = []
 const want = (lc, k, v) => { const d = L(lc); if (d[k] !== v) bad.push(`${lc} ${JSON.stringify(k)} is ${JSON.stringify(d[k])}, want ${JSON.stringify(v)}`) }
 // 3: Explain is not the word of Description (ja, ko)
-want('ja', 'Explain', 'AIで説明'); want('ja', 'Explain again', 'AIでもう一度説明'); want('ja', 'Explain · {what}', 'AIで説明 · {what}')
+want('ja', 'Explain', 'AI で説明'); want('ja', 'Explain again', 'AI でもう一度説明'); want('ja', 'Explain · {what}', 'AI で説明 · {what}')
 want('ko', 'Explain', 'AI 설명'); want('ko', 'Explain again', 'AI 다시 설명'); want('ko', 'Explain · {what}', 'AI 설명 · {what}')
 // 4: th, the state is not the action, one word for detached, identity, Revoke, Go back
 want('th', 'Changes requested', 'มีคำขอให้แก้ไข'); want('th', 'Requested changes', 'มีคำขอให้แก้ไข')

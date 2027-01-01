@@ -57,13 +57,19 @@ A folder too long for its line is cut in the middle: its first segment, "…", t
 
 MR and Pipelines show one notice for offline, timed out, signed out and http, with the same parts in the same order and place, never nested, and no second message below it; signing in has one box (`notice`). Repo Overview's top, each group and each row's dot count from one function, drawn together, also when CI states and merge requests arrive late (`rovcounts`). A pipeline with one failed job offers only "Retry failed"; with two or more, each failed job keeps its own retry (`retry`). The merge box counts approvals as "1 of 2 approvals" and names only the approvers who are not reviewers (`approvals`).
 
+The notice is one bar everywhere, http included: the coloured edge, plain text, its one action on the right (Try again, Allow http for …, Sign in…) (`notices`). Repo Overview shows a server's notice on its own line, whole, above the counts and the list; only the counts scroll sideways. Fetch every repository is an icon beside Select all on the phone, and the filter fills the rest of that row (`rovreach`, in every state at 1500, 390 and 320).
+
 ## Layout
 
 Pipelines beside an opened pipeline: every title starts at one left edge (`pipex`).
 
+Every tab's first box starts 8 px under the tabs, with no line of its own above it; a bar with nothing in it is not drawn (`tabstart`). The Settings Save bar reaches both edges of the view on the phone (`savebar`).
+
 ## Words
 
 One word for one thing in each language, and a text that names a control uses the control's own word (`node tools/i18n.mjs --check`, `tools/terms.json` controls and families). The palette puts an entry whose name, or whose own object (a tab for "Go to …"), equals what was typed first, then one that starts with it, in every language (`palrank`). Two different labels of one view have two words in every language (`i18n --check`, terms.json screens, the pairs that say one thing listed with their reason).
+
+One table of concepts in `tools/terms.json` (states, actions, things), one word per language: every key whose English uses a concept holds its word (`concepts`, `concept_except` with the reason for each key that does not), and two concepts of one group never share a word unless `concept_share_ok` says why (ja and th delete / remove). A state and a sha need no sentence: "Pipeline failed · 9e3f1e52".
 
 ## One door per thing
 
@@ -72,7 +78,9 @@ Two controls of one pane never run the same thing at the same time. On purpose, 
 - a list row and the thing it opened beside it (the row stays selected);
 - the CI state in the header and in Repo Overview's row (two panes);
 - a Repo Overview row's merge request chip and the row menu's "Merge requests" (the menu lists every way in, the chip only shows when there are some);
-- Approve or Merge in the merge request's bottom bar only while the box's own buttons are out of view (`approvals`, the bar's sync);
+- Approve or Merge in the merge request's bottom bar only while the box's own button is not wholly in view, below the sticky heading and above the bar's top edge: at every 8 px step exactly one whole Approve (`approvescroll`);
 - Explain in the merge request's header only when the bar's actions have moved into the header (never both).
 
 A fold (details) shows the panel's chevron, turned when open (`folds`).
+
+An empty state's button is the only one while the list is empty (Servers: Add server in the empty state, the head's once there is a server); no command twice in any view or sheet, filled or empty (`emptydoors`). A command Git refuses while files are unmerged (Stash, Pull, Switch branch) is refused at every door with one reason, "Resolve the conflicts first" (`unmerged`).

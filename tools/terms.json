@@ -1109,5 +1109,1670 @@
     "Pending | Waiting": "one state: a reviewer waiting, a job pending",
     "need attention | needs attention": "singular and plural verb of one count",
     "repositories | repository": "plural and singular unit of one count"
+  },
+  "_concepts_about": "Round 9t: one table of concepts, one word per language. states, actions and things: 'en' finds the concept in an English key (all its forms, as regular expressions, case ignored); each language lists the forms of its one word. tools/i18n.mjs --check demands that word in the translation of every key whose English uses the concept, unless concept_except lists the key with its reason, and fails when two concepts of one group share a word unless concept_share_ok lists the pair with its reason.",
+  "concepts": {
+    "states": {
+      "open": {
+        "en": [
+          "\\{\\} open\\b",
+          "\\bopen (merge|pull) requests?\\b",
+          "=^Not open$",
+          "=\\bIt is not open\\b",
+          "^Open \\|(state|one)$",
+          "\\bopen one\\b",
+          "\\bYour open\\b",
+          "\\b\\d+ open\\b",
+          "=^open$",
+          "\\bNothing open\\b"
+        ],
+        "es": [
+          "abiert"
+        ],
+        "ja": [
+          "オープン"
+        ],
+        "ko": [
+          "열림",
+          "열린"
+        ],
+        "th": [
+          "เปิดอยู่"
+        ],
+        "zh-CN": [
+          "开放中"
+        ]
+      },
+      "merged": {
+        "en": [
+          "^Merged\\b",
+          "=^merged$",
+          "\\bapproved, not merged\\b",
+          "\\bmerged (and|or) closed\\b"
+        ],
+        "es": [
+          "fusionad",
+          "sin fusionar"
+        ],
+        "ja": [
+          "マージ"
+        ],
+        "ko": [
+          "병합"
+        ],
+        "th": [
+          "merge"
+        ],
+        "zh-CN": [
+          "合并"
+        ]
+      },
+      "closed": {
+        "en": [
+          "\\bclosed\\b"
+        ],
+        "es": [
+          "cerrad"
+        ],
+        "ja": [
+          "クローズ"
+        ],
+        "ko": [
+          "닫"
+        ],
+        "th": [
+          "ปิด"
+        ],
+        "zh-CN": [
+          "关闭"
+        ]
+      },
+      "draft": {
+        "en": [
+          "\\bdraft\\b",
+          "^Drafts$"
+        ],
+        "es": [
+          "borrador"
+        ],
+        "ja": [
+          "ドラフト"
+        ],
+        "ko": [
+          "초안"
+        ],
+        "th": [
+          "ฉบับร่าง"
+        ],
+        "zh-CN": [
+          "草稿"
+        ]
+      },
+      "passed": {
+        "en": [
+          "\\bpassed\\b",
+          "\\bpasses\\b",
+          "\\bpassing\\b"
+        ],
+        "es": [
+          "correct",
+          "super",
+          "pas"
+        ],
+        "ja": [
+          "成功"
+        ],
+        "ko": [
+          "통과"
+        ],
+        "th": [
+          "ผ่าน"
+        ],
+        "zh-CN": [
+          "通过"
+        ]
+      },
+      "failed": {
+        "en": [
+          "\\bfailed\\b"
+        ],
+        "es": [
+          "fall"
+        ],
+        "ja": [
+          "失敗"
+        ],
+        "ko": [
+          "실패"
+        ],
+        "th": [
+          "ล้มเหลว"
+        ],
+        "zh-CN": [
+          "失败"
+        ]
+      },
+      "running": {
+        "en": [
+          "\\brunning\\b"
+        ],
+        "es": [
+          "ejecu"
+        ],
+        "ja": [
+          "実行"
+        ],
+        "ko": [
+          "실행"
+        ],
+        "th": [
+          "รัน"
+        ],
+        "zh-CN": [
+          "运行"
+        ]
+      },
+      "waiting": {
+        "en": [
+          "\\bwaiting\\b",
+          "^Pending$",
+          "^pending$"
+        ],
+        "es": [
+          "esper",
+          "pendiente"
+        ],
+        "ja": [
+          "待"
+        ],
+        "ko": [
+          "대기",
+          "기다리"
+        ],
+        "th": [
+          "รอ"
+        ],
+        "zh-CN": [
+          "等待",
+          "待"
+        ]
+      },
+      "canceled": {
+        "en": [
+          "\\bcancell?ed\\b"
+        ],
+        "es": [
+          "cancel"
+        ],
+        "ja": [
+          "キャンセル"
+        ],
+        "ko": [
+          "취소"
+        ],
+        "th": [
+          "ยกเลิก"
+        ],
+        "zh-CN": [
+          "取消"
+        ]
+      },
+      "skipped": {
+        "en": [
+          "\\bskipped\\b"
+        ],
+        "es": [
+          "omit"
+        ],
+        "ja": [
+          "スキップ"
+        ],
+        "ko": [
+          "건너"
+        ],
+        "th": [
+          "ข้าม"
+        ],
+        "zh-CN": [
+          "跳过"
+        ]
+      },
+      "blocked": {
+        "en": [
+          "\\bblocked\\b"
+        ],
+        "es": [
+          "bloque"
+        ],
+        "ja": [
+          "ブロック"
+        ],
+        "ko": [
+          "막힘",
+          "막혀",
+          "막힌"
+        ],
+        "th": [
+          "ติด"
+        ],
+        "zh-CN": [
+          "阻塞"
+        ]
+      },
+      "approved": {
+        "en": [
+          "\\bapproved\\b"
+        ],
+        "es": [
+          "aprob",
+          "aprueb"
+        ],
+        "ja": [
+          "承認"
+        ],
+        "ko": [
+          "승인"
+        ],
+        "th": [
+          "อนุมัติ"
+        ],
+        "zh-CN": [
+          "批准"
+        ]
+      },
+      "not published": {
+        "en": [
+          "\\bnot published\\b",
+          "\\bunpublished\\b"
+        ],
+        "es": [
+          "sin publicar"
+        ],
+        "ja": [
+          "未公開"
+        ],
+        "ko": [
+          "게시 안 됨",
+          "게시되지 않"
+        ],
+        "th": [
+          "ยังไม่เผยแพร่"
+        ],
+        "zh-CN": [
+          "未发布"
+        ]
+      },
+      "up to date": {
+        "en": [
+          "\\bup to date with\\b",
+          "^up to date$",
+          "\\band up to date\\b",
+          "\\balready up to date\\b"
+        ],
+        "es": [
+          "al día"
+        ],
+        "ja": [
+          "最新"
+        ],
+        "ko": [
+          "최신"
+        ],
+        "th": [
+          "เป็นปัจจุบัน"
+        ],
+        "zh-CN": [
+          "最新"
+        ]
+      },
+      "clean": {
+        "en": [
+          "^clean$",
+          "\\bWorking tree clean\\b",
+          "\\bClean and up to date\\b",
+          "\\bis clean\\b",
+          "\\bevery one clean\\b"
+        ],
+        "es": [
+          "limpi"
+        ],
+        "ja": [
+          "クリーン"
+        ],
+        "ko": [
+          "변경 없음",
+          "변경 사항 없음",
+          "변경 없"
+        ],
+        "th": [
+          "ไม่มีการเปลี่ยนแปลง"
+        ],
+        "zh-CN": [
+          "无更改",
+          "没有更改"
+        ]
+      },
+      "changed": {
+        "en": [
+          "\\{\\} changed\\b(?! or)",
+          "\\bfiles? changed\\b",
+          "^Changed files$"
+        ],
+        "es": [
+          "modific",
+          "cambi"
+        ],
+        "ja": [
+          "変更"
+        ],
+        "ko": [
+          "변경"
+        ],
+        "th": [
+          "เปลี่ยน"
+        ],
+        "zh-CN": [
+          "更改"
+        ]
+      },
+      "conflict": {
+        "en": [
+          "\\bconflicts?\\b",
+          "\\bconflicted\\b"
+        ],
+        "es": [
+          "conflict"
+        ],
+        "ja": [
+          "競合"
+        ],
+        "ko": [
+          "충돌"
+        ],
+        "th": [
+          "conflict"
+        ],
+        "zh-CN": [
+          "冲突"
+        ]
+      }
+    },
+    "actions": {
+      "stage": {
+        "en": [
+          "^Stage\\b",
+          "\\bStage (all|file|this)\\b",
+          "\\bstaged\\b(?! changes are unstaged)",
+          "\\bstaging\\b"
+        ],
+        "es": [
+          "prepar"
+        ],
+        "ja": [
+          "ステージ"
+        ],
+        "ko": [
+          "스테이징"
+        ],
+        "th": [
+          "stage"
+        ],
+        "zh-CN": [
+          "暂存"
+        ]
+      },
+      "unstage": {
+        "en": [
+          "\\bunstage[ds]?\\b"
+        ],
+        "es": [
+          "de preparados",
+          "de los preparados"
+        ],
+        "ja": [
+          "ステージ解除",
+          "ステージを解除",
+          "ステージから外"
+        ],
+        "ko": [
+          "스테이징 취소",
+          "스테이징을 취소",
+          "스테이징 해제"
+        ],
+        "th": [
+          "ยกเลิก stage"
+        ],
+        "zh-CN": [
+          "取消暂存"
+        ]
+      },
+      "discard": {
+        "en": [
+          "\\bdiscard(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "descart"
+        ],
+        "ja": [
+          "破棄"
+        ],
+        "ko": [
+          "버리",
+          "버렸",
+          "버림"
+        ],
+        "th": [
+          "ละทิ้ง"
+        ],
+        "zh-CN": [
+          "放弃"
+        ]
+      },
+      "commit": {
+        "en": [
+          "\\bcommit(s|ted|ting)?\\b"
+        ],
+        "es": [
+          "commit"
+        ],
+        "ja": [
+          "コミット"
+        ],
+        "ko": [
+          "커밋"
+        ],
+        "th": [
+          "commit"
+        ],
+        "zh-CN": [
+          "提交"
+        ]
+      },
+      "amend": {
+        "en": [
+          "\\bamend(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "amend"
+        ],
+        "ja": [
+          "修正"
+        ],
+        "ko": [
+          "수정",
+          "고치"
+        ],
+        "th": [
+          "amend"
+        ],
+        "zh-CN": [
+          "修改"
+        ]
+      },
+      "fetch": {
+        "en": [
+          "\\bfetch(es|ed|ing)?\\b"
+        ],
+        "es": [
+          "fetch"
+        ],
+        "ja": [
+          "フェッチ"
+        ],
+        "ko": [
+          "페치"
+        ],
+        "th": [
+          "fetch"
+        ],
+        "zh-CN": [
+          "获取"
+        ]
+      },
+      "pull": {
+        "en": [
+          "\\bpull(s|ed|ing)?\\b(?! requests?)"
+        ],
+        "es": [
+          "pull"
+        ],
+        "ja": [
+          "プル"
+        ],
+        "ko": [
+          "풀"
+        ],
+        "th": [
+          "pull"
+        ],
+        "zh-CN": [
+          "拉取"
+        ]
+      },
+      "push": {
+        "en": [
+          "\\bpush(es|ed|ing)?\\b"
+        ],
+        "es": [
+          "push"
+        ],
+        "ja": [
+          "プッシュ"
+        ],
+        "ko": [
+          "푸시"
+        ],
+        "th": [
+          "push"
+        ],
+        "zh-CN": [
+          "推送"
+        ]
+      },
+      "prune": {
+        "en": [
+          "\\bprun(e|es|ed|ing)\\b"
+        ],
+        "es": [
+          "pod"
+        ],
+        "ja": [
+          "整理"
+        ],
+        "ko": [
+          "가지치기"
+        ],
+        "th": [
+          "prune"
+        ],
+        "zh-CN": [
+          "修剪"
+        ]
+      },
+      "clean": {
+        "en": [
+          "\\bClean untracked\\b",
+          "\\bCleaned\\b",
+          "\\bto clean\\b",
+          "\\bClean up\\b",
+          "\\bcleaned\\b"
+        ],
+        "es": [
+          "limpi"
+        ],
+        "ja": [
+          "クリーンアップ",
+          "クリーン"
+        ],
+        "ko": [
+          "정리"
+        ],
+        "th": [
+          "ล้าง"
+        ],
+        "zh-CN": [
+          "清理"
+        ]
+      },
+      "garbage collect": {
+        "en": [
+          "\\bgarbage[ -]collect(ion|ed)?\\b"
+        ],
+        "es": [
+          "recolect"
+        ],
+        "ja": [
+          "ガベージコレクション"
+        ],
+        "ko": [
+          "가비지 컬렉션"
+        ],
+        "th": [
+          "เก็บกวาด"
+        ],
+        "zh-CN": [
+          "垃圾回收"
+        ]
+      },
+      "checkout": {
+        "en": [
+          "\\bcheck ?out\\b",
+          "\\bcheckouts?\\b"
+        ],
+        "es": [
+          "checkout"
+        ],
+        "ja": [
+          "チェックアウト"
+        ],
+        "ko": [
+          "체크아웃"
+        ],
+        "th": [
+          "checkout"
+        ],
+        "zh-CN": [
+          "签出"
+        ]
+      },
+      "switch": {
+        "en": [
+          "\\bswitch(es|ed|ing)?\\b(?! to (SSH|HTTPS))"
+        ],
+        "es": [
+          "cambi"
+        ],
+        "ja": [
+          "切り替"
+        ],
+        "ko": [
+          "전환"
+        ],
+        "th": [
+          "สลับ",
+          "เปลี่ยนไป"
+        ],
+        "zh-CN": [
+          "切换"
+        ]
+      },
+      "merge": {
+        "en": [
+          "\\bmerg(e|es|ed|ing)\\b(?! requests?)(?! and pull requests?)"
+        ],
+        "es": [
+          "fusi"
+        ],
+        "ja": [
+          "マージ"
+        ],
+        "ko": [
+          "병합"
+        ],
+        "th": [
+          "merge"
+        ],
+        "zh-CN": [
+          "合并"
+        ]
+      },
+      "rebase": {
+        "en": [
+          "\\brebas(e|es|ed|ing)\\b"
+        ],
+        "es": [
+          "rebase"
+        ],
+        "ja": [
+          "リベース"
+        ],
+        "ko": [
+          "리베이스"
+        ],
+        "th": [
+          "rebase"
+        ],
+        "zh-CN": [
+          "变基"
+        ]
+      },
+      "squash": {
+        "en": [
+          "\\bsquash(es|ed|ing)?\\b"
+        ],
+        "es": [
+          "squash"
+        ],
+        "ja": [
+          "スカッシュ"
+        ],
+        "ko": [
+          "스쿼시"
+        ],
+        "th": [
+          "squash"
+        ],
+        "zh-CN": [
+          "压缩"
+        ]
+      },
+      "cherry-pick": {
+        "en": [
+          "\\bcherry-pick(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "cherry-pick"
+        ],
+        "ja": [
+          "チェリーピック"
+        ],
+        "ko": [
+          "체리픽"
+        ],
+        "th": [
+          "cherry-pick"
+        ],
+        "zh-CN": [
+          "拣选"
+        ]
+      },
+      "revert": {
+        "en": [
+          "\\brevert(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "revert",
+          "revirt",
+          "revers",
+          "reviert"
+        ],
+        "ja": [
+          "リバート"
+        ],
+        "ko": [
+          "되돌리",
+          "되돌림",
+          "되돌렸"
+        ],
+        "th": [
+          "revert"
+        ],
+        "zh-CN": [
+          "还原"
+        ]
+      },
+      "reset": {
+        "en": [
+          "\\breset(s|ting)?\\b(?! zoom)(?<!double-click to reset)"
+        ],
+        "es": [
+          "reset"
+        ],
+        "ja": [
+          "リセット"
+        ],
+        "ko": [
+          "리셋"
+        ],
+        "th": [
+          "reset"
+        ],
+        "zh-CN": [
+          "重置"
+        ]
+      },
+      "undo": {
+        "en": [
+          "^Undo\\b",
+          "\\bundo (the|last|it|this|that)\\b",
+          "\\bundoing\\b",
+          "\\bCtrl\\+Z\\b"
+        ],
+        "es": [
+          "deshac",
+          "deshech",
+          "deshiz"
+        ],
+        "ja": [
+          "元に戻"
+        ],
+        "ko": [
+          "실행 취소"
+        ],
+        "th": [
+          "ย้อนกลับ"
+        ],
+        "zh-CN": [
+          "撤销"
+        ]
+      },
+      "abort": {
+        "en": [
+          "\\babort(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "abort"
+        ],
+        "ja": [
+          "中止"
+        ],
+        "ko": [
+          "중단"
+        ],
+        "th": [
+          "หยุดและย้อนกลับ"
+        ],
+        "zh-CN": [
+          "中止"
+        ]
+      },
+      "cancel": {
+        "en": [
+          "\\bcancel\\b",
+          "\\bcanceling\\b"
+        ],
+        "es": [
+          "cancel"
+        ],
+        "ja": [
+          "キャンセル"
+        ],
+        "ko": [
+          "취소"
+        ],
+        "th": [
+          "ยกเลิก"
+        ],
+        "zh-CN": [
+          "取消"
+        ]
+      },
+      "continue": {
+        "en": [
+          "\\bcontinu(e|es|ed|ing)\\b"
+        ],
+        "es": [
+          "continu"
+        ],
+        "ja": [
+          "続行",
+          "続け"
+        ],
+        "ko": [
+          "계속"
+        ],
+        "th": [
+          "ต่อ"
+        ],
+        "zh-CN": [
+          "继续"
+        ]
+      },
+      "skip": {
+        "en": [
+          "\\bskip(s|ping)?\\b"
+        ],
+        "es": [
+          "omit"
+        ],
+        "ja": [
+          "スキップ"
+        ],
+        "ko": [
+          "건너"
+        ],
+        "th": [
+          "ข้าม"
+        ],
+        "zh-CN": [
+          "跳过"
+        ]
+      },
+      "retry": {
+        "en": [
+          "^Retry\\b",
+          "^Try again$",
+          "\\bRetrying\\b",
+          "\\bretry (the|failed|it|this)\\b"
+        ],
+        "es": [
+          "reintent",
+          "intent"
+        ],
+        "ja": [
+          "再試行",
+          "やり直"
+        ],
+        "ko": [
+          "다시 시도",
+          "재시도"
+        ],
+        "th": [
+          "ลองอีกครั้ง",
+          "ลองใหม่",
+          "อีกครั้ง"
+        ],
+        "zh-CN": [
+          "重试"
+        ]
+      },
+      "approve": {
+        "en": [
+          "\\bapprov(e|es|ing)\\b",
+          "\\bapprovals?\\b"
+        ],
+        "es": [
+          "aprob",
+          "aprueb"
+        ],
+        "ja": [
+          "承認"
+        ],
+        "ko": [
+          "승인"
+        ],
+        "th": [
+          "อนุมัติ"
+        ],
+        "zh-CN": [
+          "批准"
+        ]
+      },
+      "revoke": {
+        "en": [
+          "^Revok",
+          "\\bApproval revoked\\b",
+          "\\brevoke (the |your |my )?approval\\b"
+        ],
+        "es": [
+          "retir"
+        ],
+        "ja": [
+          "取り消"
+        ],
+        "ko": [
+          "승인 취소"
+        ],
+        "th": [
+          "ถอนการอนุมัติ"
+        ],
+        "zh-CN": [
+          "撤销批准"
+        ]
+      },
+      "assign": {
+        "en": [
+          "\\bassign(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "asign"
+        ],
+        "ja": [
+          "割り当て"
+        ],
+        "ko": [
+          "할당"
+        ],
+        "th": [
+          "มอบหมาย"
+        ],
+        "zh-CN": [
+          "指派"
+        ]
+      },
+      "request changes": {
+        "en": [
+          "\\brequest(ed|s)? changes\\b",
+          "\\bchanges requested\\b"
+        ],
+        "es": [
+          "cambios"
+        ],
+        "ja": [
+          "変更"
+        ],
+        "ko": [
+          "변경 요청",
+          "변경을 요청"
+        ],
+        "th": [
+          "ให้แก้ไข"
+        ],
+        "zh-CN": [
+          "更改"
+        ]
+      },
+      "comment": {
+        "en": [
+          "\\bcomment(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "coment"
+        ],
+        "ja": [
+          "コメント"
+        ],
+        "ko": [
+          "댓글"
+        ],
+        "th": [
+          "ความคิดเห็น"
+        ],
+        "zh-CN": [
+          "评论"
+        ]
+      },
+      "close": {
+        "en": [
+          "^Close\\b",
+          "\\bclose (it|this|the|merge|pull)\\b"
+        ],
+        "es": [
+          "cerr",
+          "cierr"
+        ],
+        "ja": [
+          "閉じ",
+          "クローズ"
+        ],
+        "ko": [
+          "닫"
+        ],
+        "th": [
+          "ปิด"
+        ],
+        "zh-CN": [
+          "关闭"
+        ]
+      },
+      "delete": {
+        "en": [
+          "\\bdelet(e|es|ed|ing)\\b"
+        ],
+        "es": [
+          "elimin"
+        ],
+        "ja": [
+          "削除"
+        ],
+        "ko": [
+          "삭제"
+        ],
+        "th": [
+          "ลบ"
+        ],
+        "zh-CN": [
+          "删除"
+        ]
+      },
+      "remove": {
+        "en": [
+          "\\bremov(e|es|ed|ing)\\b"
+        ],
+        "es": [
+          "quit"
+        ],
+        "ja": [
+          "削除"
+        ],
+        "ko": [
+          "제거"
+        ],
+        "th": [
+          "ลบ"
+        ],
+        "zh-CN": [
+          "移除"
+        ]
+      },
+      "drop": {
+        "en": [
+          "^Drop\\b(?! a branch)",
+          "^Dropped\\b",
+          "\\bdrop (the |this |it |a )?stash",
+          "\\bdropp(ed|ing) (the |a )?stash"
+        ],
+        "es": [
+          "desech"
+        ],
+        "ja": [
+          "ドロップ"
+        ],
+        "ko": [
+          "폐기"
+        ],
+        "th": [
+          "ทิ้ง"
+        ],
+        "zh-CN": [
+          "丢弃"
+        ]
+      },
+      "apply": {
+        "en": [
+          "^Apply\\b",
+          "\\bapplied\\b",
+          "\\bapply (the|it|a|this|them|cleanly)\\b",
+          "\\bapplying\\b",
+          "\\bdid not apply\\b"
+        ],
+        "es": [
+          "aplic"
+        ],
+        "ja": [
+          "適用"
+        ],
+        "ko": [
+          "적용"
+        ],
+        "th": [
+          "นำไปใช้",
+          "ใช้"
+        ],
+        "zh-CN": [
+          "应用"
+        ]
+      },
+      "pop": {
+        "en": [
+          "\\bpop(s|ped|ping)?\\b"
+        ],
+        "es": [
+          "pop"
+        ],
+        "ja": [
+          "ポップ"
+        ],
+        "ko": [
+          "팝"
+        ],
+        "th": [
+          "pop"
+        ],
+        "zh-CN": [
+          "弹出"
+        ]
+      },
+      "copy": {
+        "en": [
+          "(?<![-\\w])cop(y|ies|ied|ying)\\b(?!-id)"
+        ],
+        "es": [
+          "copi",
+          "copy"
+        ],
+        "ja": [
+          "コピー"
+        ],
+        "ko": [
+          "복사"
+        ],
+        "th": [
+          "คัดลอก"
+        ],
+        "zh-CN": [
+          "复制"
+        ]
+      },
+      "open": {
+        "en": [
+          "=^Open\\b(?! \\|)(?! (merge|pull) requests?| threads)",
+          "^Reopen\\b",
+          "\\bopen (the|it|them|some|this|link|file|in)\\b",
+          "\\bopens\\b"
+        ],
+        "es": [
+          "abr",
+          "abiert",
+          "abra"
+        ],
+        "ja": [
+          "開"
+        ],
+        "ko": [
+          "열",
+          "여세요",
+          "엽니다",
+          "연 "
+        ],
+        "th": [
+          "เปิด"
+        ],
+        "zh-CN": [
+          "打开"
+        ]
+      },
+      "install": {
+        "en": [
+          "\\binstall(s|ed|ing)?\\b"
+        ],
+        "es": [
+          "instal"
+        ],
+        "ja": [
+          "インストール"
+        ],
+        "ko": [
+          "설치"
+        ],
+        "th": [
+          "ติดตั้ง"
+        ],
+        "zh-CN": [
+          "安装"
+        ]
+      },
+      "sign in": {
+        "en": [
+          "\\bsign(ed)? in\\b",
+          "\\bsigned out\\b",
+          "\\bnot signed in\\b"
+        ],
+        "es": [
+          "sesión"
+        ],
+        "ja": [
+          "サインイン"
+        ],
+        "ko": [
+          "로그인"
+        ],
+        "th": [
+          "ล็อกอิน"
+        ],
+        "zh-CN": [
+          "登录"
+        ]
+      }
+    },
+    "things": {
+      "repository": {
+        "en": [
+          "\\brepositor(y|ies)\\b",
+          "\\brepos?\\b"
+        ],
+        "es": [
+          "repositorio"
+        ],
+        "ja": [
+          "リポジトリ"
+        ],
+        "ko": [
+          "저장소"
+        ],
+        "th": [
+          "repository"
+        ],
+        "zh-CN": [
+          "仓库"
+        ]
+      },
+      "branch": {
+        "en": [
+          "\\bbranch(es)?\\b"
+        ],
+        "es": [
+          "rama"
+        ],
+        "ja": [
+          "ブランチ"
+        ],
+        "ko": [
+          "브랜치"
+        ],
+        "th": [
+          "branch"
+        ],
+        "zh-CN": [
+          "分支"
+        ]
+      },
+      "remote": {
+        "en": [
+          "\\bremotes?\\b(?! host)"
+        ],
+        "es": [
+          "remot"
+        ],
+        "ja": [
+          "リモート"
+        ],
+        "ko": [
+          "원격"
+        ],
+        "th": [
+          "remote"
+        ],
+        "zh-CN": [
+          "远程"
+        ]
+      },
+      "tag": {
+        "en": [
+          "\\btags?\\b",
+          "\\btagged\\b"
+        ],
+        "es": [
+          "etiquet"
+        ],
+        "ja": [
+          "タグ"
+        ],
+        "ko": [
+          "태그"
+        ],
+        "th": [
+          "tag"
+        ],
+        "zh-CN": [
+          "标签"
+        ]
+      },
+      "label": {
+        "en": [
+          "\\blabels?\\b"
+        ],
+        "es": [
+          "label"
+        ],
+        "ja": [
+          "ラベル"
+        ],
+        "ko": [
+          "라벨"
+        ],
+        "th": [
+          "ป้าย"
+        ],
+        "zh-CN": [
+          "标记"
+        ]
+      },
+      "worktree": {
+        "en": [
+          "\\bworktrees?\\b"
+        ],
+        "es": [
+          "worktree"
+        ],
+        "ja": [
+          "ワークツリー"
+        ],
+        "ko": [
+          "워크트리"
+        ],
+        "th": [
+          "worktree"
+        ],
+        "zh-CN": [
+          "工作树"
+        ]
+      },
+      "stash": {
+        "en": [
+          "\\bstash(es)?\\b"
+        ],
+        "es": [
+          "stash"
+        ],
+        "ja": [
+          "スタッシュ"
+        ],
+        "ko": [
+          "스태시"
+        ],
+        "th": [
+          "stash"
+        ],
+        "zh-CN": [
+          "储藏"
+        ]
+      },
+      "reflog": {
+        "en": [
+          "\\breflog\\b"
+        ],
+        "es": [
+          "reflog"
+        ],
+        "ja": [
+          "reflog"
+        ],
+        "ko": [
+          "reflog"
+        ],
+        "th": [
+          "reflog"
+        ],
+        "zh-CN": [
+          "引用日志"
+        ]
+      },
+      "commit": {
+        "en": [
+          "\\bcommits?\\b"
+        ],
+        "es": [
+          "commit"
+        ],
+        "ja": [
+          "コミット"
+        ],
+        "ko": [
+          "커밋"
+        ],
+        "th": [
+          "commit"
+        ],
+        "zh-CN": [
+          "提交"
+        ]
+      },
+      "hunk": {
+        "en": [
+          "\\bhunks?\\b"
+        ],
+        "es": [
+          "hunk"
+        ],
+        "ja": [
+          "ハンク"
+        ],
+        "ko": [
+          "헝크"
+        ],
+        "th": [
+          "hunk"
+        ],
+        "zh-CN": [
+          "代码块"
+        ]
+      },
+      "job": {
+        "en": [
+          "\\bjobs?\\b"
+        ],
+        "es": [
+          "job"
+        ],
+        "ja": [
+          "ジョブ"
+        ],
+        "ko": [
+          "작업"
+        ],
+        "th": [
+          "job"
+        ],
+        "zh-CN": [
+          "作业"
+        ]
+      },
+      "stage": {
+        "en": [
+          "^Stages$",
+          "\\bpipeline stages?\\b"
+        ],
+        "es": [
+          "etapa"
+        ],
+        "ja": [
+          "ステージ"
+        ],
+        "ko": [
+          "스테이지"
+        ],
+        "th": [
+          "stage"
+        ],
+        "zh-CN": [
+          "阶段"
+        ]
+      },
+      "pipeline": {
+        "en": [
+          "\\bpipelines?\\b",
+          "\\bCI\\b"
+        ],
+        "es": [
+          "pipeline",
+          "ci"
+        ],
+        "ja": [
+          "パイプライン",
+          "ci"
+        ],
+        "ko": [
+          "파이프라인",
+          "ci"
+        ],
+        "th": [
+          "pipeline",
+          "ci"
+        ],
+        "zh-CN": [
+          "流水线",
+          "ci"
+        ]
+      },
+      "merge request": {
+        "en": [
+          "\\bmerge requests?\\b",
+          "\\bMRs?\\b"
+        ],
+        "es": [
+          "solicitud",
+          "solicitudes",
+          "mr"
+        ],
+        "ja": [
+          "マージリクエスト",
+          "mr"
+        ],
+        "ko": [
+          "머지 리퀘스트",
+          "mr"
+        ],
+        "th": [
+          "merge request",
+          "mr"
+        ],
+        "zh-CN": [
+          "合并请求",
+          "mr"
+        ]
+      },
+      "pull request": {
+        "en": [
+          "\\bpull requests?\\b",
+          "\\bPRs?\\b"
+        ],
+        "es": [
+          "pull request",
+          "pr"
+        ],
+        "ja": [
+          "プルリクエスト",
+          "pr"
+        ],
+        "ko": [
+          "풀 리퀘스트",
+          "pr"
+        ],
+        "th": [
+          "pull request",
+          "pr"
+        ],
+        "zh-CN": [
+          "拉取请求",
+          "pr"
+        ]
+      },
+      "reviewer": {
+        "en": [
+          "\\breviewers?\\b"
+        ],
+        "es": [
+          "revisor"
+        ],
+        "ja": [
+          "レビュアー"
+        ],
+        "ko": [
+          "리뷰어"
+        ],
+        "th": [
+          "ผู้รีวิว"
+        ],
+        "zh-CN": [
+          "审查者"
+        ]
+      },
+      "assignee": {
+        "en": [
+          "\\bassignees?\\b"
+        ],
+        "es": [
+          "asignad"
+        ],
+        "ja": [
+          "担当者"
+        ],
+        "ko": [
+          "담당자"
+        ],
+        "th": [
+          "ผู้รับผิดชอบ"
+        ],
+        "zh-CN": [
+          "指派人"
+        ]
+      },
+      "profile": {
+        "en": [
+          "\\bprofiles?\\b"
+        ],
+        "es": [
+          "perfil"
+        ],
+        "ja": [
+          "プロファイル"
+        ],
+        "ko": [
+          "프로필"
+        ],
+        "th": [
+          "โปรไฟล์"
+        ],
+        "zh-CN": [
+          "配置文件"
+        ]
+      }
+    }
+  },
+  "concept_except": {
+    "_about": "'<group>:<concept> | <key>': the reason the translation of that key does not use the concept's word",
+    "actions:checkout | Checkout the new branch": "the control switches to the branch it just made, and every language says switch as the Switch button does",
+    "actions:checkout | Checkout {local} as it is": "a choice of the Switch dialog: it switches to the branch, said with the Switch button's word",
+    "actions:checkout | Checkout {dst}, then merge {src} in": "a choice of the Merge dialog that switches first: said with the Switch button's word",
+    "actions:remove | Removed at line {n}": "a line the diff shows as deleted, said with the diff's word for a removed line",
+    "actions:remove | No commit is removed and nothing changes: {branch} is already here.": "says that no commit is lost, not the Remove action",
+    "actions:remove | No commit is removed, but every uncommitted change in your files is thrown away.": "says that no commit is lost, not the Remove action",
+    "actions:remove | No commit is removed: staged changes are unstaged, your files stay as they are.": "says that no commit is lost, not the Remove action",
+    "actions:commit | Optional, e.g. \"Use Conventional Commits\", \"Write in Thai\", \"Mention the ticket ID\"": "the name of a convention (Conventional Commits), kept as its authors write it",
+    "things:commit | Optional, e.g. \"Use Conventional Commits\", \"Write in Thai\", \"Mention the ticket ID\"": "the name of a convention (Conventional Commits), kept as its authors write it",
+    "states:failed | the connection failed": "a network connection that could not be made, not a pipeline or job state",
+    "states:skipped | GitLab skipped some reviewers. Check the saved list.": "GitLab did not save some reviewers: said as what happened, not as a job's Skipped state",
+    "actions:commit | Detached at a commit": "the Thai wording the coordinator gave in 9s: not on a branch",
+    "things:commit | Detached at a commit": "the Thai wording the coordinator gave in 9s: not on a branch",
+    "actions:push | image pushed": "a container image sent to its registry, not a Git push",
+    "actions:assign | Nobody is assigned": "says there is no assignee, with the assignee word",
+    "actions:assign | Nobody is assigned and nobody was asked to review it": "says there is no assignee, with the assignee word",
+    "things:branch | Checkout the new branch": "the control switches to the branch it just made: it names no branch in any language, the dialog it sits in does"
+  },
+  "concept_share_ok": {
+    "_about": "'<group>:<a> | <b> | <lang>': the reason two concepts of one group may share a word in that language",
+    "actions:delete | remove | ja": "Japanese interfaces (Windows, VS Code ja, GitLab ja) say 削除 for both; what is taken away is always named beside it",
+    "actions:delete | remove | th": "Thai interfaces say ลบ for both (ลบ…ออก where a thing is taken out of a list); the object says which"
   }
 }
