@@ -5288,7 +5288,7 @@ try {
         if (!q || q.width < 8 || q.height < 8) return f.push(`${where}: no ${sel} to test`)
         // the box must stand still: its animations end first, and a picture after the marker is gone must match the one before;
         // then the box is pictured over a magenta and over a green marker, and no pixel may differ
-        let diff = { n: 0, first: null }
+        let diff = { n: 0, first: null }, lastShots = null
         // a blinking text cursor is no see-through box
         await page.evaluate(() => { if (!document.getElementById('__nocaret')) document.head.append(Object.assign(document.createElement('style'), { id: '__nocaret', textContent: '*{caret-color:transparent!important}' })) })
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -5301,6 +5301,7 @@ try {
           // the marker in a second colour: what reacts to a new element is the same in both pictures, only see-through differs
           await page.evaluate(() => { const m = document.getElementById('__marker'); if (m) m.style.background = '#00ff00' }); await sleep(150)
           const b2 = await page.screenshot({ clip: { x: q.x, y: q.y, width: q.width, height: q.height }, encoding: 'base64' })
+          lastShots = { a, b, b2, page: await page.screenshot({ encoding: 'base64' }) }
           await page.evaluate(() => document.getElementById('__marker')?.remove())
           const cmp = (a, b) => page.evaluate(async (a, b) => {
             const load = (s) => new Promise((k) => { const i = new Image(); i.onload = () => k(i); i.src = 'data:image/png;base64,' + s })
@@ -5315,6 +5316,7 @@ try {
           diff = await cmp(b, b2)
           if (still || attempt === 2) { if (!still && diff.n) diff.first = `${diff.first}, the box never stood still`; break }
         }
+        if (diff.n && lastShots) for (const [k, v] of Object.entries(lastShots)) writeFileSync(path.join(OUT, `marker-${where.replace(/\W+/g, '-')}-${k}.png`), Buffer.from(v, 'base64'))
         if (diff.n && Array.isArray(diff.first)) console.log('MARKERDBG', where, q.menus, q.z, JSON.stringify(await page.evaluate((x, y) => { const out = []; for (let e = document.elementFromPoint(x, y); e && e !== document.documentElement; e = e.parentElement) { const cs = getComputedStyle(e); out.push(`${e.tagName}.${(e.className || '').toString().slice(0, 40)} bg=${cs.backgroundColor} op=${cs.opacity} z=${cs.zIndex} pos=${cs.position} filt=${cs.backdropFilter || ''}`) } return out.slice(0, 8) }, q.x + diff.first[0], q.y + diff.first[1])))
         if (diff.n) f.push(`${where}: ${diff.n} pixels inside the box change with a marker under it (first at ${diff.first})`)
       }
