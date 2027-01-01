@@ -4586,34 +4586,68 @@ try {
       bad.length ? say(`R9u-5 ${tg}: ${bad.join(' | ')}`) : ok(`R9u-5 ${tg}: the review dialog's buttons on one line each (${names.slice(0, 80)})`)
     })
     if (doing('dumpbtns')) await step('dumpbtns', async () => { await esc(); await clickTab(process.env.TAB || 'Commit').catch(() => {}); await sleep(1800); console.log('DUMP', await page.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 3).map((e) => e.className + ' {' + [...e.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.title || b.textContent).trim().slice(0, 30) + (b.getClientRects().length ? '' : '(hid)')).join(' | ') + '}').join(' ;; '), process.env.SEL || '#main')) })
+    // round 9u, part 4: exactly one READABLE Approve and one readable Merge at every scroll position: the words of a button
+    // (Range.getClientRects of its text) are readable when elementFromPoint at their centre, top and bottom hits the button
+    // itself. Every 4 px down, then up, then jumps; after a resize, a theme change and a language change; no flip-flop
+    // (the bar's copy never comes and goes while nothing moves)
     if (doing('approvescroll')) await step('approvescroll', async () => {
       await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
       await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
       await until(() => page.$('.mr-detail .mrw .mrw-approve'), 'merge box', 12000); await sleep(1500)
       const f = [], N = {}
-      const max = await page.evaluate(() => { const b = document.querySelector('.mr-detail .mrw'); let sc = b.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; window.__sc = sc || document.scrollingElement; window.__sc.scrollTop = 0; return window.__sc.scrollHeight - window.__sc.clientHeight })
-      for (let y = 0; y <= max + 8; y += 8) {
-        const r = await page.evaluate(async (y) => {
-          const sc = window.__sc; sc.scrollTop = y; await new Promise((k) => requestAnimationFrame(() => requestAnimationFrame(k)))
-          const bar = document.querySelector('.mrd-bar'), bt = bar ? bar.getBoundingClientRect().top : innerHeight
-          const s = sc.getBoundingClientRect()
-          const top = Math.max(s.top, ...[...document.querySelectorAll('.mr-detail *')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= s.top + 60).map((e) => e.getBoundingClientRect().bottom))
-          const whole = (b) => { const q = b.getBoundingClientRect(); return q.height > 0 && q.top >= top - 0.5 && q.bottom <= Math.min(bt, innerHeight) + 0.5 }
-          const some = (b) => { const q = b.getBoundingClientRect(); return q.height > 0 && q.bottom > top + 0.5 && q.top < Math.min(bt, innerHeight) - 0.5 }
-          const out = {}
-          for (const [k, box, inBar] of [['Approve', '.mrw .mrw-approve', 'button[data-of="approve"], .mrd-bar-state .mrw-approve'], ['Merge', '.mrw .mrw-merge-btn', 'button[data-of="merge"], .mrd-bar-state .mrw-merge-btn']]) {
-            const bx = [...document.querySelectorAll(box)].filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && b.getClientRects().length)
-            if (!bx.length) continue
-            const inbox = bx.filter(whole).length, part = bx.filter((b) => some(b) && !whole(b)).length
-            const bb = [...document.querySelectorAll('.mrd-bar ' + inBar.split(', ').join(', .mrd-bar '))].filter((b) => b.getClientRects().length && !b.hidden && !b.closest('[hidden]')).length
-            out[k] = { inbox, part, bb }
-          }
-          return out
-        }, y)
-        for (const [k, v] of Object.entries(r)) { const n = v.inbox + v.bb; N[k] = (N[k] || 0) + 1; if (n !== 1) f.push(`${k} at ${y} px: ${n} whole on screen (box ${v.inbox}, bar ${v.bb}${v.part ? `, ${v.part} cut` : ''})`) }
+      const setup = () => page.evaluate(() => { const b = document.querySelector('.mr-detail .mrw'); let sc = b?.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; window.__sc = sc || document.scrollingElement; return window.__sc.scrollHeight - window.__sc.clientHeight })
+      let max = await setup()
+      const look = (y) => page.evaluate(async (y) => {
+        const sc = window.__sc; if (y != null) sc.scrollTop = y
+        for (let i = 0; i < 3; i++) await new Promise((k) => requestAnimationFrame(k))
+        const readable = (b) => {
+          if (!b.getClientRects().length || b.closest('[hidden]')) return false
+          const rg = document.createRange(); rg.selectNodeContents(b)
+          const rs = [...rg.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5)
+          if (!rs.length) return false
+          const top = Math.min(...rs.map((q) => q.top)), bot = Math.max(...rs.map((q) => q.bottom)), l = Math.min(...rs.map((q) => q.left)), r = Math.max(...rs.map((q) => q.right))
+          const x = (l + r) / 2
+          return [top + 1.5, (top + bot) / 2, bot - 1.5].every((yy) => { if (yy < 0 || yy > innerHeight || x < 0 || x > innerWidth) return false; const e = document.elementFromPoint(x, yy); return !!e && (e === b || b.contains(e)) })
+        }
+        const out = {}
+        for (const [k, box, inBar] of [['Approve', '.mrw .mrw-approve', '.mrd-bar button[data-of="approve"]'], ['Merge', '.mrw .mrw-merge-btn', '.mrd-bar button[data-of="merge"]']]) {
+          const bx = [...document.querySelectorAll(box)].filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
+          if (!bx.length) continue
+          const inbox = bx.filter(readable).length
+          const bars = [...document.querySelectorAll(inBar)].filter((b) => !b.hidden)
+          out[k] = { inbox, bb: bars.filter(readable).length, copy: bars.length }
+        }
+        return { y: Math.round(sc.scrollTop), out }
+      }, y)
+      if (process.env.APDBG) for (const y of process.env.APDBG.split(',').map(Number)) (await page.evaluate(async (y) => { window.__sc.scrollTop = y; for (let i = 0; i < 3; i++) await new Promise((k) => requestAnimationFrame(k)) }, y), await page.screenshot({ path: path.join(OUT, `apedge-${tg.replace(/\W+/g, '-')}-${y}.png`) })), console.log('APDBG', y, await page.evaluate(async (y) => { const sc = window.__sc; sc.scrollTop = y; for (let i = 0; i < 3; i++) await new Promise((k) => requestAnimationFrame(k)); const b = document.querySelector('.mrw .mrw-approve'); const rg = document.createRange(); rg.selectNodeContents(b); const q = rg.getBoundingClientRect(); const x = (q.left + q.right) / 2; const hit = (yy) => { const e = document.elementFromPoint(x, yy); return (e?.className || e?.tagName || '').toString().slice(0, 30) + '@' + Math.round(yy) }; const bar = document.querySelector('.mrd-bar').getBoundingClientRect(); const sticky = [...document.querySelectorAll('.mr-detail *')].filter((e) => getComputedStyle(e).position === 'sticky' || getComputedStyle(e).position === 'fixed').map((e) => e.className.toString().slice(0, 20) + ':' + Math.round(e.getBoundingClientRect().top) + '-' + Math.round(e.getBoundingClientRect().bottom)); return JSON.stringify({ st: Math.round(sc.scrollTop), words: [Math.round(q.top), Math.round(q.bottom)], bar: Math.round(bar.top), sc: Math.round(sc.getBoundingClientRect().top), hits: [hit(q.top + 1), hit((q.top + q.bottom) / 2), hit(q.bottom - 1)], copy: document.querySelectorAll('.mrd-bar button[data-of]:not([hidden])').length, sticky }) }, y))
+      const judge = (r, how) => { for (const [k, v] of Object.entries(r.out)) { N[k] = (N[k] || 0) + 1; const n = v.inbox + v.bb; if (n !== 1) f.push(`${k} ${how} at ${r.y} px: ${n} readable (box ${v.inbox}, bar ${v.bb})`) } }
+      const sweep = async (how) => {
+        for (let y = 0; y <= max + 4; y += 4) judge(await look(y), `${how} down`)
+        for (let y = max; y >= 0; y -= 4) judge(await look(y), `${how} up`)
+        const jumps = [0, max, Math.round(max / 2), 0, Math.round(max * 0.8), Math.round(max * 0.2), max, Math.round(max * 0.6)]
+        for (const y of jumps) judge(await look(y), `${how} jump`)
+        // no flip-flop: at rest, five looks give one answer, at a few places near each edge of the box
+        for (const y of [Math.round(max * 0.3), Math.round(max * 0.5), Math.round(max * 0.7)]) {
+          const seen = new Set(); for (let i = 0; i < 5; i++) { const r = await look(i ? null : y); seen.add(JSON.stringify(r.out)) }
+          if (seen.size > 1) f.push(`${how}: the bar's copy comes and goes at ${y} px with nothing moving`)
+        }
       }
+      await sweep('scroll')
+      // a resize: narrower and back
+      const vp = page.viewport()
+      await page.setViewport({ ...vp, width: Math.max(320, vp.width - 120), height: vp.height - 60 }); await sleep(900); max = await setup(); await sweep('after a resize')
+      await page.setViewport(vp); await sleep(900); max = await setup()
+      // a theme change
+      await page.evaluate(() => { const d = document.documentElement; const dark = d.classList.contains('dark') || document.body.classList.contains('dark') || d.dataset.theme === 'dark'; d.dataset.theme = dark ? 'light' : 'dark'; d.classList.toggle('dark', !dark); d.classList.toggle('light', dark); document.body.classList.toggle('dark', !dark); document.body.classList.toggle('light', dark) }); await sleep(700); max = await setup()
+      for (const y of [0, Math.round(max / 3), Math.round(max * 2 / 3), max]) judge(await look(y), 'after a theme change')
+      // a language change, with the language button
+      const lang = await page.evaluate(() => { const b = document.querySelector('.lang-pick-alt, .lang-pick, [data-lang-pick]'); b?.click(); return !!b }); await sleep(600)
+      if (lang) { await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); const it = [...(m?.querySelectorAll('button, [role=menuitem], [role=menuitemradio]') || [])].find((x) => /Español|es/.test(x.textContent)); it?.click() }); await sleep(1500) }
+      if (await page.$('.mr-detail .mrw .mrw-approve')) { max = await setup(); for (const y of [0, Math.round(max / 3), Math.round(max * 2 / 3), max]) judge(await look(y), 'after a language change') }
       await esc()
-      f.length ? say(`R9t-8 ${tg}: ${f.slice(0, 6).join(' | ')}${f.length > 6 ? ` (+${f.length - 6})` : ''}`) : ok(`R9t-8 ${tg}: one whole ${Object.keys(N).join(' and one ')} at every 8 px step (${Math.round(max / 8) + 1} steps)`)
+      const u = [...new Set(f)]
+      console.log('APPROVESCROLL ' + JSON.stringify(u.slice(0, 60)) + ' total ' + u.length)
+      u.length ? say(`R9u-P4 ${tg}: ${u.slice(0, 6).join(' | ')}${u.length > 6 ? ` (+${u.length - 6})` : ''}`) : ok(`R9u-P4 ${tg}: one readable ${Object.keys(N).join(' and one ')} at each of ${Object.values(N)[0] || 0} looks (4 px down and up, jumps, resize, theme, language)`)
     })
     // round 9t, part 4, item 1: in every view, sheet and settings pane, filled and EMPTY (no servers, remotes, profiles, stashes,
     // worktrees, merge requests, pipelines or repositories: STATE=empty EMPTY_REPOS=1), no command is offered by two visible

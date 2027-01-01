@@ -16861,7 +16861,22 @@ async function reviewDetailSheet(it, tab = 'overview') {
     scroller.scrollTop = scroll
     // round 9t, item 8: a button of the box counts as in view only when all of it is: below the sticky heading and above the bar's top edge
     const topEdge = () => Math.max(scroller.getBoundingClientRect().top, ...[...body.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 60).map((e) => e.getBoundingClientRect().bottom))
-    const whole = (b, bottom, top = topEdge()) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= top - 0.5 && r.bottom <= bottom + 0.5 }
+    // round 9u, part 4: what a person reads is the button's words. It counts as in view while its words, their whole
+    // height, are below the sticky heading and above the bar's top; then the bar has no copy, otherwise the bar has it.
+    // Asked of the page itself: a point 1.5 px inside the words' top line, their middle and 1.5 px inside their bottom
+    // line each hit the button (not the heading, the bar or anything else over it); the bottom and top edges passed in
+    // are kept as a first, cheap answer
+    const words = (b) => {
+      const rg = document.createRange(); rg.selectNodeContents(b)
+      const rs = [...rg.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5)
+      if (!rs.length) return null
+      return { top: Math.min(...rs.map((q) => q.top)), bottom: Math.max(...rs.map((q) => q.bottom)), x: (Math.min(...rs.map((q) => q.left)) + Math.max(...rs.map((q) => q.right))) / 2 }
+    }
+    const whole = (b, bottom, top = topEdge()) => {
+      const r = words(b)
+      if (!r || r.bottom - 1.5 > bottom + 2 || r.top + 1.5 < top - 2) return false
+      return [r.top + 1.5, (r.top + r.bottom) / 2, r.bottom - 1.5].every((y) => { if (y < 0 || y > innerHeight) return false; const e = document.elementFromPoint(r.x, y); return !!e && (e === b || b.contains(e)) })
+    }
     const sync = () => {
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
@@ -16903,7 +16918,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
       // the bar's height changed with it: what is seen above it changed too, so look once more
       // round 9n: the bar's height changed with it, so what is seen above it changed too: tell the caller to look again
       const b2 = Math.min(sr.bottom, bar.getBoundingClientRect().top)
-      return btns.filter((b) => { const r = b.getBoundingClientRect(); return !(r.height > 0 && r.bottom > sr.top + 0.5 && r.top < b2 - 0.5) }).map((b) => b.textContent.trim()).join('|') !== key
+      // round 9u, part 4: by the same rule as above (the words, whole), so a second look never undoes the first
+      return btns.filter((b) => !whole(b, b2)).map((b) => b.textContent.trim()).join('|') !== key
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
