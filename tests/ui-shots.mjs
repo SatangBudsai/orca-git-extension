@@ -844,7 +844,9 @@ try {
           const sc = document.querySelector('.mr-detail .sheet-body').getBoundingClientRect(), bar = document.querySelector('.mr-detail .mrd-bar')?.getBoundingClientRect()
           const body = document.querySelector('.mr-detail .sheet-body'); const stickTop = Math.max(sc.top, ...[...body.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= sc.top + 1).map((e) => e.getBoundingClientRect().bottom))
           const whole = (e, inBar) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0) || e.closest('[hidden]')) return false; const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') return false; return inBar ? r.top >= (bar?.top ?? 0) - 0.5 && r.bottom <= innerHeight + 0.5 : r.top >= stickTop - 0.5 && r.bottom <= Math.min(sc.bottom, bar ? bar.top : sc.bottom) + 0.5 } // round 9t, part 3: the box's button counts only when it is wholly in view (the bar keeps its copy until then)
-          const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => whole(b, !!b.closest('.mrd-bar'))).length
+          // round 9u, part 4: a button counts when a person can read it (its words, hit at their top, middle and bottom)
+          const readable = (b) => { if (!b.getClientRects().length || b.closest('[hidden]')) return false; const rg = document.createRange(); rg.selectNodeContents(b); const rs = [...rg.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5); if (!rs.length) return false; const top = Math.min(...rs.map((q) => q.top)), bot = Math.max(...rs.map((q) => q.bottom)), x = (Math.min(...rs.map((q) => q.left)) + Math.max(...rs.map((q) => q.right))) / 2; return [top + 1.5, (top + bot) / 2, bot - 1.5].every((yy) => { if (yy < 0 || yy > innerHeight) return false; const e = document.elementFromPoint(x, yy); return !!e && (e === b || b.contains(e)) }) }
+          const count = (sel) => [...document.querySelectorAll(sel)].filter((b) => readable(b)).length
           const dbg = process_dbg ? JSON.stringify({ fn: [...document.querySelectorAll('.sheet-body')].map((e) => !!e._mrdSyncFn + ':' + (e === document.querySelector('.mr-detail .sheet-body'))), k: document.querySelector('.mrd-bar-state')?.dataset.k, sc: [sc.top, sc.bottom], bar: bar && [bar.top, bar.bottom, document.querySelector('.mr-detail .mrd-bar').className], ap: [...document.querySelectorAll('.mr-detail .mrw-approve, .mr-detail .mrd-bar-state [data-of]')].map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)] }) }) : ''; return { dbg, approve: count('.mr-detail .mrw .mrw-approve, .mr-detail .mrd-bar-state [data-of=approve]'), merge: count('.mr-detail .mrw .mrw-merge-btn, .mr-detail .mrd-bar-state [data-of=merge]'), mergeOff: [...document.querySelectorAll('.mr-detail .mrw .mrw-merge-btn')].every((b) => b.disabled) }
         }, !!process.env.DEBUG_R9J)
         if (n.approve !== 1 || (n.merge !== 1 && !(n.mergeOff && n.merge === 0))) console.log('R9JDBG', i * 40, n.dbg), off.push(`${i * 40}px: Approve ${n.approve}, Merge ${n.merge}`)
@@ -3223,8 +3225,10 @@ try {
             const stickTop = Math.max(sr.top, ...[...sc.querySelectorAll('*')].filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar') && e.getBoundingClientRect().top <= sr.top + 1).map((e) => e.getBoundingClientRect().bottom))
             const whole = (b) => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= stickTop - 1 && r.bottom <= bt + 1 }
             const count = {}
-            for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (whole(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
-            for (const b of bar.querySelectorAll('.mrd-bar-state .btn')) if (vis(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
+            // round 9u, part 4: counted when readable (the words hit at their top, middle and bottom), in the box and in the bar
+            const readable = (b) => { if (!b.getClientRects().length || b.closest('[hidden]')) return false; const rg = document.createRange(); rg.selectNodeContents(b); const rs = [...rg.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5); if (!rs.length) return false; const top = Math.min(...rs.map((q) => q.top)), bot = Math.max(...rs.map((q) => q.bottom)), x = (Math.min(...rs.map((q) => q.left)) + Math.max(...rs.map((q) => q.right))) / 2; return [top + 1.5, (top + bot) / 2, bot - 1.5].every((yy) => { if (yy < 0 || yy > innerHeight) return false; const e = document.elementFromPoint(x, yy); return !!e && (e === b || b.contains(e)) }) }
+            for (const b of sheet.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')) if (!b.disabled && readable(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
+            for (const b of bar.querySelectorAll('.mrd-bar-state .btn')) if (readable(b)) count[b.textContent.trim()] = (count[b.textContent.trim()] || 0) + 1
             out.twice = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k)
             const t = bar.querySelector('.mrd-bar-t'); out.words = !!(t && vis(t) && [...sheet.querySelectorAll('.mrw .mrw-row')].some(inBox)) ? t.textContent.trim().slice(0, 30) : false
             return out
@@ -5150,11 +5154,13 @@ try {
     // fold, and offers at least one thing to press
     if (doing('failnotes')) await step('failnotes', async () => {
       const f = [], seen = []
-      const scan = (where) => page.evaluate((where) => {
+      const scan = (where) => page.evaluate((where, st) => {
         const out = []
         const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+        const must = /^(signedout|offline)$/.test(st) && /^(MR \/ PR|Pipelines|Repo Overview)$/.test(where)
         const notes = [...document.querySelectorAll('#main .banner[role=alert], #main .setup-card, #main .rov-mr-err, #main .rv-error, #main .empty, #main .srv-problems, .sheet .banner[role=alert], .sheet .empty')].filter(vis).filter((n) => !n.parentElement.closest('.banner[role=alert], .setup-card, .srv-problems'))
         for (const n of notes) {
+          const q = n.getBoundingClientRect(); if (q.right > innerWidth + 1 || q.left < -1) { out.push(`${where}: a notice stands off the screen (at ${Math.round(q.left)} px)`); continue }
           // the words a person reads: without folds, buttons and links
           const copy = n.cloneNode(true); for (const x of copy.querySelectorAll('details, button, a, .sr-only, [hidden], svg')) x.remove()
           const said = copy.textContent.replace(/\s+/g, ' ').trim()
@@ -5167,8 +5173,9 @@ try {
           const acts = [...n.querySelectorAll('button:not(:disabled), a[href]')].filter(vis).length + (n.nextElementSibling && vis(n.nextElementSibling) && n.nextElementSibling.matches('button:not(:disabled)') ? 1 : 0)
           if (!acts) out.push(`${where}: nothing to press beside "${said.slice(0, 60)}"`)
         }
+        if (must && !notes.some((n) => { const q = n.getBoundingClientRect(); return q.right <= innerWidth + 1 && q.left >= -1 })) out.push(`${where}: ${st}, yet no notice on the screen says so`)
         return out
-      }, where)
+      }, where, process.env.STATE || '')
       for (const tab of ['MR / PR', 'Pipelines', 'Repo Overview', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(tab === 'Repo Overview' ? 5000 : 3000); seen.push(tab); f.push(...await scan(tab)) }
       // the merge request page, where one is listed
       await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1500)
@@ -5177,6 +5184,32 @@ try {
       const u = [...new Set(f)]
       const tag2 = `${process.env.FORGE || 'gitlab'} ${process.env.STATE || 'normal'}`
       u.length ? say(`R9u-P5-B ${tg} ${tag2}: ${u.join(' | ')}`) : ok(`R9u-P5-B ${tg} ${tag2}: every failure in ${seen.join(', ')} says what happened in one sentence and offers something to press`)
+    })
+    // round 9u: pictures of every view, menu and dialog round 9u changed (PICS=1 runs, to look at)
+    if (doing('pics9u')) await step('pics9u', async () => {
+      const k = `${tg.replace(/\W+/g, '-')}`
+      const snap = async (n) => { await sleep(700); await page.screenshot({ path: path.join(OUT, `p9u-${k}-${n}.png`) }) }
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(4000); await snap('overview')
+      if (process.env.MENUDBG) console.log('ROVDBG', await page.evaluate(() => { const e = document.querySelector('.rov-mr-out'); if (!e) return 'none'; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); const p = e.parentElement; return JSON.stringify({ r: [r.top, r.height, r.left, r.width], vis: cs.visibility, op: cs.opacity, disp: cs.display, parent: p.className, pr: [p.getBoundingClientRect().height, getComputedStyle(p).overflow, getComputedStyle(p).height], html: e.outerHTML.slice(0, 300) }) }))
+      await page.click('#repoBtn').catch(() => {}); await snap('repomenu'); await esc()
+      await clickTab('Graph').catch(() => {}); await sleep(900)
+      await page.evaluate(() => { const r = document.querySelector('#main .commit-row[data-hash]'); const q = r?.getBoundingClientRect(); q && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: q.left + 40, clientY: q.top + 6 })) }); await snap('rowmenu')
+      if (process.env.MENUDBG) console.log('MENUDBG', await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); const r = m.getBoundingClientRect(); const cs = getComputedStyle(m); const e = document.elementFromPoint(150, innerHeight - 10); return JSON.stringify({ r: [r.top, r.bottom, r.left, r.right], ih: innerHeight, mask: cs.maskImage, wmask: cs.webkitMaskImage, op: cs.opacity, bg: cs.backgroundColor, cls: m.className, at: (e?.className || e?.tagName || '').toString().slice(0, 40), inMenu: m.contains(e), anc: (() => { const o = []; for (let x = m.parentElement; x; x = x.parentElement) { const s = getComputedStyle(x); if (s.opacity !== '1' || (s.maskImage && s.maskImage !== 'none')) o.push(x.tagName + '.' + x.className + ':' + s.opacity + ':' + s.maskImage) } return o })(), after: getComputedStyle(m, '::after').background.slice(0, 120) }) }))
+      if (process.env.MENUDBG) { await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].at(-1); m.scrollTop = m.scrollHeight }); await snap('rowmenu-end'); console.log('MENUITEMS', await page.evaluate(() => [...[...document.querySelectorAll('.menu')].at(-1).children].slice(-6).map((e) => e.tagName + '.' + e.className + ':' + e.textContent.trim().slice(0, 40) + '@' + Math.round(e.getBoundingClientRect().top)).join(' | '))) }
+      await esc()
+      await page.evaluate(() => window.__toast?.("fatal: Unable to create '/w/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again.", 'error', 60000)); await snap('toast-lock')
+      await page.evaluate(() => window.__toast?.('error: ' + 'something nobody knows, said by Git at length over many lines. '.repeat(8), 'error', 60000)); await snap('toast-long'); await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()))
+      await clickTab('MR / PR').catch(() => {}); await sleep(1500); await snap('mrlist')
+      await page.evaluate(() => document.querySelector('#main .review-row')?.click()); await sleep(2500); await snap('mrpage'); await esc()
+      await clickTab('Pipelines').catch(() => {}); await sleep(2000); await snap('pipelines')
+      await clickTab('Settings').catch(() => {}); await sleep(1500); await snap('settings')
+      await clickTab('Graph').catch(() => {}); await sleep(900)
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#main .commit-row')].find((x) => /fix\/cart-rounding/.test(x.textContent)) || document.querySelector('#main .commit-row'); const b = r?.getBoundingClientRect(); b && r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 60, clientY: b.top + 6 })) }); await sleep(600)
+      await page.evaluate(() => [...document.querySelectorAll('.menu .mr-item')].find((x) => x.getClientRects().length)?.click()); await sleep(600)
+      if (!(await page.$('.overlay .mr-dialog'))) await page.evaluate(() => { const ms = [...document.querySelectorAll('.menu')].filter((m) => m.getClientRects().length); [...(ms.at(-1)?.querySelectorAll('.mr-item, button') || [])].find((x) => x.getClientRects().length)?.click() })
+      await sleep(2000); await snap('newmr'); await esc(); await esc()
+      if (process.env.FORGE === 'bitbucket') { await clickTab('MR / PR').catch(() => {}); await sleep(2500); await page.evaluate(() => [...document.querySelectorAll('.setup-card .btn.primary')].find((b) => b.getClientRects().length)?.click()); await sleep(1200); await snap('replace-login'); await esc() }
+      ok(`pics9u ${tg}`)
     })
     // round 9u, part 2, item 1: no English left in another language. Every visible text, title, aria-label,
     // aria-description, placeholder and alt, in every view, sheet, menu and dialog reached here (disabled controls

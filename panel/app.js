@@ -2727,7 +2727,7 @@ async function viewRepos() {
     // one row of counts instead of tiles, a health bar and a merge request box: each count filters the list
     // (pressed again: every repository), zeros are hidden, colour only where something needs action
     const cnt = (k, n, label, tone, title) => (k && !n) ? null : h('button', { class: `rov-count ${tone ? 'tone-' + tone : ''} ${filter === k ? 'on' : ''}`, 'data-k': k || 'all', 'aria-pressed': String(filter === k), title, 'aria-label': title ? `${n} ${label} · ${title}` : null, onClick: () => setFilter(k) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label)
-    const mrOwn = mrCounts(), mrNotes = mrOwn.filter((e) => e?.matches?.('.banner'))
+    const mrOwn = mrCounts(), mrNotes = mrOwn.filter((e) => e?.matches?.('.banner, .setup-card')) // round 9u, part 5, B: the sign-in box too, on its own line
     const counts = h(
       'div',
       { class: 'rov-counts', role: 'toolbar', 'aria-label': t('Repo Overview') },
@@ -2738,7 +2738,7 @@ async function viewRepos() {
       cnt('ahead', count('ahead'), t('to push'), '', (sum('ahead') === 1 ? t('{n} commit ahead', { n: 1 }) : t('{n} commits ahead', { n: sum('ahead') }))),
       cnt('clean', count('clean'), t('up to date'), 'muted', t('Clean and up to date')),
       // round 8: the separator only stands between two groups (none when the merge request counts are missing)
-      ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrOwn.filter((e) => e && !e.matches?.('.banner')))
+      ...((mr) => (mr.filter(Boolean).length ? [h('span', { class: 'rov-count-sep', 'aria-hidden': 'true' }), ...mr] : []))(mrOwn.filter((e) => e && !e.matches?.('.banner, .setup-card')))
     )
     const search = h('input', { class: 'rov-search rv-search', type: 'search', placeholder: matchMedia('(max-width: 400px)').matches ? t('Filter…') : t('Filter by name or branch…'), 'aria-label': t('Filter by name or branch…'), value: text }) // round 9t: the short word where the field is narrow
     // round 9m: wide enough for its whole placeholder in every language (Japanese was cut at 1024)

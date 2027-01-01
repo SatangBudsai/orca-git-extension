@@ -433,7 +433,7 @@ try {
     await clickText('.tab', 'MR / PR')
     await until(() => page.evaluate((h) => [...document.querySelectorAll('.setup-card')].some((c) => c.textContent.includes(h)), HOST), 'Connect card')
     const card = await page.evaluate((h) => [...document.querySelectorAll('.setup-card')].find((c) => c.textContent.includes(h))?.textContent || '', HOST)
-    ok(/cannot read pull requests \(HTTP 403\)/.test(card) && card.includes('Replace the saved login') && card.includes('Create an API token'), 'UI: the Connect card says why and offers to replace the login', card)
+    ok(/cannot read pull requests\./.test(card) && /The server's answer\s*HTTP 403/.test(card) && card.includes('Replace the saved login') && card.includes('Create an API token'), 'UI: the Connect card says why in one sentence (the server\'s answer folded) and offers to replace the login', card)
     ok(!(await textOf('.banner')).includes(HOST), 'UI: no error banner for it', await textOf('.banner'))
     await shot('1-connect-replace')
   })

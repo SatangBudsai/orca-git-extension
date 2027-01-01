@@ -86,7 +86,7 @@ Two controls of one pane never run the same thing at the same time. On purpose, 
 - a list row and the thing it opened beside it (the row stays selected);
 - the CI state in the header and in Repo Overview's row (two panes);
 - a Repo Overview row's merge request chip and the row menu's "Merge requests" (the menu lists every way in, the chip only shows when there are some);
-- Approve or Merge in the merge request's bottom bar only while the box's own button is not wholly in view, below the sticky heading and above the bar's top edge: at every 8 px step exactly one whole Approve (`approvescroll`);
+- Approve or Merge in the merge request's bottom bar only while the box's own button cannot be read: its words (their whole height, as `Range.getClientRects` gives them) are hit at their top, middle and bottom by `elementFromPoint`, so below the sticky heading and above the bar's top. Exactly one readable Approve and one readable Merge at every 4 px, down, up and with jumps, after a resize, a theme and a language change, with no copy coming and going while nothing moves, at 1500, 1024, 700, 390 and 320 (`approvescroll`; `R9j-1` and `R9o-19` count the same way). Round 9u replaces the 9t "whole button" rule.
 - Explain in the merge request's header only when the bar's actions have moved into the header (never both).
 
 A fold (details) shows the panel's chevron, turned when open (`folds`).
@@ -101,3 +101,30 @@ An empty state's button is the only one while the list is empty (Servers: Add se
 - Conflicts: Accept all current / incoming show only from two blocks; while the conflicts panel or the resolver is open the banner has no Resolve conflicts and stays one line, two at most at 390 (`conflicts5`).
 - The signed-out MR page starts like Pipelines, with no empty divider above its card (`tabstart`, STATE=signedout).
 - A hovered or focused graph row's action icons cover the whole date or none of it (`rowdate`).
+
+## Text kinds
+
+| Kind | Size / weight | Where |
+|---|---|---|
+| Body, buttons, pane headers, fields | 13 px, 400 / 500 / 600 | everywhere |
+| Hint, secondary line, list-row button, group heading | 12 px, 400 / 500 / 600 | a field's hint, a file's folder, "Updated …", a menu item's second words, Settings' scope hint |
+| Chip, tag, count, pill, a menu's group label, a column heading (600), a time or an age at a row's end | 11 px, 400 / 500 / 600 | tags, tab counts, pills, `.br-age`, `.rf-time` |
+| A detail page's title | 16 px, 600 | the merge request page |
+| Badge (a short text on its own filled or framed shape, not a control): the state pill | 18 px high, 11 px / 500, round ends, coloured by state | open, merged, closed, draft; "1/2" approvals; "here" |
+
+Every visible text element of every view, dialog and menu on the tour (`tourAll`: the views, their row menus, the toolbar's dialogs and menus, the palette, Settings' panes, a commit, a commit row's menu, the merge request page and its tabs, a pipeline, the branches, the repository menu and Servers) is of one kind; what fits none fails. A button, a badge, a chip, a pill or a short status standing as an item of a row ("not published", "up to date") never breaks its words onto two lines. The merge request page's tabs are as high as the main tabs (`textkinds`, at 1500 in six languages, 390, 320 and with the bulk data).
+
+## Round 9u
+
+- The merge request bar's words ("1 more approval") show whenever they fit, at every width and after a width change; a box row under the sticky heading is not in sight (`barwords`, six sizes).
+- Repo Overview on the phone: a row's lines stand at equal gaps (within 8 px) at 390 and 320; touch targets keep 40 px through their hit area; its quiet words are one size (`rovgaps`; `kinds` counts the phone's rows at 40–44 px).
+- Japanese and Chinese: no space between two words of the language, nor between one and a placeholder that holds them ({state}, {noun}, {button}, {tab}); a space stays only beside Latin letters, digits or a placeholder holding them (`r9u-words`).
+- The header at 320 and 390 never has a row with only the language button: it joins the toolbar row or the first row, in every state and language (`loneicon`).
+- No dialog button breaks its label at 390 or 320 in six languages: the buttons go under each other instead (`R9u-5` in `r9cDialog`; `reviewdlg` opens the review and the New merge request dialogs).
+- The focus stays in the same box, row or list, never on the page, after merge, cancel and retry a pipeline, discard, commit, drop a stash, send a comment, delete a branch and a tag, remove a worktree, a server, a profile and a remote, continue and abort (`focusmore`, 1500 and 390; `FAKE_SERVER=1` gives the fake host one made-up server to remove). The panel has no "resolve a thread" action.
+- No English is left in another language: every visible text, title, aria-label, aria-description, placeholder and alt on the tour, disabled controls included, is held against the English texts that language translates; allowed are the words `terms.json` keeps in English, repository and server data (`english`, five languages at 1500, 1024, 390, 320 and the side panel). In the code, a worker's words (`x.reason`, `x.error`) reach the screen only through `wt()`, `mergeReason()` or `t()`, and every static word of index.html and tab.html is set again in the panel's language (`r9u-words`).
+- A floating box (menu, list, toast, dialog, popover, palette) is opaque: no `mask-image` on it or its ancestors, and with a bright marker under it no pixel inside it changes. A box that scrolls shows a fade at the edge where more follows: an overlay in its own background colour (`scrollFade`, `.fade-y`), which takes no clicks and goes away at the end of the scroll (`floatfade`, 1500, 390, 320 and the 360 side panel).
+- Git's failures are said in one plain sentence that says what to do, with Git's own text folded under it (commit, push, pull, switch branch, merge, rebase, stash pop, cherry-pick, tag and fetch: a locked index, a rejected push, local changes in the way, no name or email, a failing hook, nothing to commit, a branch or tag that exists, a branch not fully merged, a refused login, no network), in all six languages; an error nobody knows shows Git's text with its hard line breaks taken out of its sentences. One function, `gitNextStep`, and every error toast goes through it (`r9u-words`).
+- One number of changed files everywhere: files, as `git status --porcelain -uall` counts them (Repo Overview, the tab's count, the Commit headings, the status bar) (`counts`, with the bulk data). With 20,000 new files `-uall` takes about 0.05 s more than a folder per line.
+- The repository menu leaves out a heading with the same name as its only item (`repomenu`).
+- A refused Bitbucket login says so once, in one sentence that names what it cannot read there (pipelines or pull requests), with Create an API token, Replace the saved login (which asks for the Atlassian email the API needs and stores it in `gitcontrol.bitbucketEmail`), Open <server> and Check again; the server's own answer is folded; Repo Overview shows the same box. In every failure state (signed out, offline, timeout, http, empty) with GitLab, GitHub and Bitbucket, each failure of MR / PR, Pipelines, Repo Overview, Settings and the merge request page says what happened in one sentence, holds no shell command, and offers at least one thing to press (`failnotes`; `states` runs with `FORGE` too).

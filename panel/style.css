@@ -4057,3 +4057,6 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 @media (min-width: 821px) { .mrd-tab { height: 35px !important; } }
 /* round 9u, part 5, H: "not published" and "up to date" in a Repo Overview row keep their words on one line */
 .rov-sync-w { white-space: nowrap; }
+/* round 9u, part 5, B: the sign-in box's heading never breaks a host name; the Open link goes under it when there is no room */
+.setup-card > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
+.setup-card > .row:first-child > strong { overflow-wrap: normal !important; word-break: normal !important; flex: 1 1 auto; min-width: 0; }
