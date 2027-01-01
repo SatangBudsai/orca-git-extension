@@ -2625,6 +2625,10 @@ async function viewRepos() {
       branches.size && (branches.size === 1 ? t('{n} branch', { n: 1 }) : t('{n} branches', { n: branches.size }))
     ].filter(Boolean)
     append(clear(summary), [counts]) // round 9n: no totals line; the counts' tooltips and names carry the totals, each row its own
+    // round 9s, item 10: below 400 px the counts are one row that scrolls sideways; a fade at the edge says there is more
+    const more = () => { const over = counts.scrollWidth > counts.clientWidth + 2; counts.classList.toggle('more-r', over && counts.scrollLeft + counts.clientWidth < counts.scrollWidth - 2); counts.classList.toggle('more-l', over && counts.scrollLeft > 2) }
+    counts.addEventListener('scroll', more, { passive: true })
+    requestAnimationFrame(more); new ResizeObserver(more).observe(counts)
     append(clear(fbar), [
       h('div', { class: 'rov-filterbar' }, selBarEl, label ? h('button', { class: 'rov-chip on', title: t('Show every repository'), onClick: () => setFilter(filter) }, t('Only {label}', { label }), icon('x', 10)) : null, h('span', { class: 'grow' }), rovSearchWrap)
     ])
@@ -3248,7 +3252,7 @@ function renderHeader() {
 // round 9o: the repository's and branch's names count for more than a button's word: Stash, Fetch, then Pull lose
 // their words before the names are squeezed
 // round 9o, item 13: first the language code, the gaps, the CI pill's words (its mark stays, the words in its name)
-const FIT_STEPS = ['fit-rov', 'fit-lang-code', 'fit-gaps', 'fit-ci-mark', 'fit-tb-stash', 'fit-tb-fetch', 'fit-tb-pull', 'fit-tight', 'fit-stack', 'fit-tb']
+const FIT_STEPS = ['fit-rov', 'fit-gaps', 'fit-ci-mark', 'fit-tb-stash', 'fit-tb-fetch', 'fit-tb-pull', 'fit-tight', 'fit-stack', 'fit-tb']
 let fitWatch = false
 function fitHeader() {
   const head = document.querySelector('header')

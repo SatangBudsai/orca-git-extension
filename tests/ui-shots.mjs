@@ -4193,6 +4193,126 @@ try {
       if (!seen.length) f.push('no Explain button found')
       f.length ? say(`R9s-3 ${tg}: ${f.join(' | ')}`) : ok(`R9s-3 ${tg}: Explain whole: ${seen.join('; ')}`)
     })
+    // round 9s, item 6: every icon drawn on a filled shape keeps 3:1 against it, in light and dark: a mark inside the icon's
+    // own disc (HEAD's check), and an icon on a filled button, chip or pill
+    if (doing('marks') && !process.env.SIDE) await step('marks', async () => {
+      const f = [], seen = new Set()
+      if (process.env.MDBG) await page.evaluate(() => { window.__mdbg = true })
+      const scan = (where) => page.evaluate((where) => {
+        const cv = document.createElement('canvas').getContext('2d')
+        const rgb = (c) => {
+          if (!c || c === 'none' || c === 'transparent') return null
+          let m = c.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/)
+          if (m) return [m[1], m[2], m[3]].map((v) => Math.round(+v * 255)).concat(m[4] === undefined ? 1 : +m[4])
+          m = c.match(/^rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/)
+          if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]]
+          cv.fillStyle = '#010203'; cv.fillStyle = c; if (cv.fillStyle === '#010203') return null
+          m = cv.fillStyle.match(/^#(..)(..)(..)$/); return m ? [1, 2, 3].map((i) => parseInt(m[i], 16)).concat(1) : null
+        }
+        const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+        const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+        const out = []
+        for (const svg of document.querySelectorAll('[data-i] > svg')) {
+          const r = svg.getBoundingClientRect(); if (r.width < 4 || r.bottom < 0 || r.top > innerHeight || getComputedStyle(svg).visibility === 'hidden') continue
+          const cs = getComputedStyle(svg), ink = rgb(cs.color)
+          const name = svg.parentElement.dataset.i
+          // a mark inside the icon's own filled shape
+          const disc = [...svg.querySelectorAll('[fill="currentColor"]')][0]
+          if (disc) for (const p of svg.querySelectorAll('path, polyline, line')) {
+            const sa = p.getAttribute('stroke'); if (!sa || sa === 'currentColor' || sa === 'none' || p.getAttribute('fill') === 'currentColor') continue
+            const st = rgb(getComputedStyle(p).stroke); if (!st || !ink) continue
+            const k = ratio(st, ink); if (k < 3) out.push(`${where}: ${name} mark ${k.toFixed(2)}:1 on its disc`)
+          }
+          // the icon on a filled box: the nearest ancestor (3 up) with a background
+          let a = svg.parentElement, bg = null, box = null
+          for (let i = 0; i < 4 && a && !bg; i++, a = a.parentElement) { const c = rgb(getComputedStyle(a).backgroundColor); if (c && c[3] > 0.5) { bg = c; box = a } }
+          // filled: the box stands out from what is behind it (a filled button, chip or pill), not a pane's own background
+          let under = null
+          for (let u = box?.parentElement; u && !under; u = u.parentElement) { const c = rgb(getComputedStyle(u).backgroundColor); if (c && c[3] > 0.5) under = c }
+          under ||= rgb(getComputedStyle(document.body).backgroundColor) || [0, 0, 0, 1]
+          if (bg && ratio(bg, under) < 1.25) bg = null
+          a = box
+          if (bg && ink && a && a !== document.body && !a.matches('#main, .view, .sheet, .overlay, .dialog, .menu, header, body, html, .history-bar, .toolbar, .side-panel')) {
+            const k = ratio(ink, bg); if (k < 3) out.push(`${where}: ${name} ${k.toFixed(2)}:1 on ${(a.className || a.tagName).toString().split(' ')[0]}`); if (window.__mdbg && ratio(ink, bg) < 3) out.push(`dbg ink ${ink} bg ${bg} ${a.outerHTML.slice(0, 160)}`)
+          }
+        }
+        return out
+      }, where)
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+        await esc(); await clickTab(tab).catch(() => {}); await sleep(900)
+        for (const x of await scan(tab)) { const k = x.replace(/^[^:]+: /, ''); if (!seen.has(k)) { seen.add(k); f.push(x) } }
+      }
+      f.length ? say(`R9s-6 ${tg}: ${f.slice(0, 8).join(' | ')}${f.length > 8 ? ` (+${f.length - 8})` : ''}`) : ok(`R9s-6 ${tg}: every icon on a filled shape at 3:1 or more`)
+    })
+    // round 9s, item 7: the icon buttons of the Graph bar share one look (background, border, colour); a box only where a
+    // button is pressed (aria-pressed=true)
+    if (doing('barlook')) await step('barlook', async () => {
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(900)
+      await page.mouse.move(2, 2)
+      const r = await page.evaluate(() => {
+        const bar = document.querySelector('#main .history-bar'); if (!bar) return null
+        const icons = [...bar.querySelectorAll('button')].filter((b) => b.getClientRects().length && !b.closest('.segmented') && b.getAttribute('aria-pressed') !== 'true' && (b.matches('.icon-btn') || !b.querySelector('.btn-words') || getComputedStyle(b.querySelector('.btn-words')).display === 'none'))
+        return icons.map((b) => { const c = getComputedStyle(b); return { n: b.getAttribute('aria-label') || b.title || b.className, look: `${c.backgroundColor} ${c.borderTopColor === 'rgba(0, 0, 0, 0)' || c.borderTopWidth === '0px' ? 'none' : c.borderTopColor}` } })
+      })
+      if (!r) return say(`R9s-7 ${tg}: no Graph bar`)
+      const looks = [...new Set(r.map((x) => x.look))]
+      looks.length > 1 ? say(`R9s-7 ${tg}: the bar's icon buttons in ${looks.length} looks: ${looks.map((l) => `${l} (${r.filter((x) => x.look === l).map((x) => x.n.slice(0, 20)).join(', ')})`).join(' | ')}`) : ok(`R9s-7 ${tg}: ${r.length} icon buttons, one look`)
+    })
+    // round 9s, item 8: the language button says its code in every view or in none, at one width (a conflict in the header
+    // dropped it at 1024). The views, then the same with a merge stopped in conflict (STATE=conflict in the suite)
+    if (doing('langcode') && !process.env.SIDE) await step('langcode', async () => {
+      const seen = new Map()
+      const views = async (pre) => {
+        for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
+          await esc(); await clickTab(tab).catch(() => {}); await sleep(700)
+          const v = await page.evaluate(() => { const c = [...document.querySelectorAll('.lang-pick .lang-code')].find((e) => e.closest('.lang-pick').getClientRects().length); return c ? (c.getClientRects().length ? 'word' : 'globe') : 'none' })
+          seen.set(pre + tab, v)
+        }
+      }
+      await views('')
+      // the same views with a merge stopped in conflict (the fake shared-ui repository)
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(900)
+      if (await page.evaluate(() => { const b = [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open'); b?.click(); return !!b })) {
+        await until(() => page.$('.op-banner').then(Boolean), 'conflict banner', 8000).catch(() => {}); await sleep(1000)
+        await views('conflict, ')
+      }
+      const kinds = [...new Set(seen.values())].filter((x) => x !== 'none')
+      const want = VW >= 1200 ? 'word' : 'globe'
+      const off = [...seen].filter(([, v]) => v !== 'none' && v !== want)
+      off.length ? say(`R9s-8 ${tg}: the language button wants ${want} at ${VW}, shows ${off.map(([t, v]) => `${v} in ${t}`).join(', ')}`) : ok(`R9s-8 ${tg}: the language button shows ${kinds.join('/') || 'nothing'} in every view`)
+    })
+    // round 9s, item 9: the toolbar shows its words wherever the row has room, in the side panel as in the tab
+    if (doing('tbwords')) await step('tbwords', async () => {
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(900)
+      const r = await page.evaluate(() => {
+        const tb = document.querySelector('header .toolbar, #toolbar'); if (!tb) return null
+        const ops = ['fetch', 'pull', 'push', 'stash'].map((op) => { const b = tb.querySelector(`[data-op="${op}"]`); const l = b?.querySelector('.tb-label'); return { op, shown: !!b?.getClientRects().length, word: !!(l && l.getClientRects().length && l.getBoundingClientRect().width > 4) } }).filter((x) => x.shown)
+        const row = tb.parentElement.getBoundingClientRect(), last = [...tb.children].filter((e) => e.getClientRects().length).pop()
+        const free = row.right - (last ? last.getBoundingClientRect().right : row.left)
+        return { ops, free: Math.round(free) }
+      })
+      if (!r) return say(`R9s-9 ${tg}: no toolbar`)
+      const bare = r.ops.filter((x) => !x.word).map((x) => x.op)
+      // room: more than 200 px free on the row would hold the missing words
+      bare.length && r.free > 200 ? say(`R9s-9 ${tg}: ${bare.join(', ')} are icons only with ${r.free} px free on the row`) : ok(`R9s-9 ${tg}: words where there is room (${r.ops.map((x) => x.op + (x.word ? '' : ' icon')).join(', ')}; ${r.free} px free)`)
+    })
+    // round 9s, item 10: Repo Overview's first repository and its Open button are on the first screen; counts that do not
+    // fit are one row with a fade that says there is more
+    if (doing('rovfirst') && !process.env.SIDE) await step('rovfirst', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await sleep(1500)
+      const r = await page.evaluate(() => {
+        const row = [...document.querySelectorAll('.rov-row')].find((e) => e.getClientRects().length)
+        const open = row?.querySelector('.rov-open')
+        const c = document.querySelector('.rov-counts')
+        const over = c ? c.scrollWidth > c.clientWidth + 2 : false
+        return { row: row ? Math.round(row.getBoundingClientRect().top) : null, open: open ? Math.round(open.getBoundingClientRect().bottom) : null, H: innerHeight, over, hint: c ? c.classList.contains('more-r') || c.classList.contains('more-l') : false, counts: c ? Math.round(c.getBoundingClientRect().height) : 0 }
+      })
+      const f = []
+      if (r.row == null) f.push('no repository row')
+      else if (r.open == null || r.open > r.H) f.push(`the first repository's Open button ends at ${r.open} (screen ${r.H}; row at ${r.row}, counts ${r.counts} px high)`)
+      if (r.over && !r.hint) f.push('counts scroll sideways with no hint')
+      f.length ? say(`R9s-10 ${tg}: ${f.join('; ')}`) : ok(`R9s-10 ${tg}: first repository at ${r.row}, its Open ends at ${r.open}; counts ${r.counts} px${r.over ? ', scrolling with a fade' : ''}`)
+    })
     // round 9s, item 2: every fold (details/summary) shows a chevron, also where its summary is a flex box (no marker)
     if (doing('folds') && !process.env.SIDE) await step('folds', async () => {
       const f = []

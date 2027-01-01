@@ -492,6 +492,10 @@ jobs:
               for sz in 390x844 320x700; do STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9r-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9r-samerows-$sz"; done
               for sz in 1500x900 390x844; do SIZE=$sz R9R=rovcounts,folds ONLY=r9r run "ui-r9s-$sz" node ui-shots.mjs .. "$shots/ui-r9s-$sz"; done
               run ui-r9s-words node r9s-words.mjs ..
+              for th in light dark; do for sz in 1500x900 390x844; do THEME=$th SIZE=$sz R9R=marks,barlook ONLY=r9r run "ui-r9s-marks-$th-$sz" node ui-shots.mjs .. "$shots/ui-r9s-marks-$th-$sz"; done; done
+              for sz in 1024x700 1280x800 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=langcode ONLY=r9r run "ui-r9s-lang-$sz" node ui-shots.mjs .. "$shots/ui-r9s-lang-$sz"; done
+              for sz in 1500x900 800x900 420x900; do SIDE=1 MOUSE=1 SIZE=$sz R9R=tbwords ONLY=r9r run "ui-r9s-tbwords-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-tbwords-side-$sz"; done
+              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=rovfirst ONLY=r9r run "ui-r9s-rovfirst-$lc" node ui-shots.mjs .. "$shots/ui-r9s-rovfirst-$lc"; done
               for lc in ja ko; do for sz in 320x700 390x844 1024x700 1500x900; do LOCALE=$lc SIZE=$sz R9R=explain ONLY=r9r run "ui-r9s-explain-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9s-explain-$lc-$sz"; done; done
               MOUSE=1 SIZE=1500x900 R9R=looks ONLY=r9r run "ui-r9r-looks-mouse" node ui-shots.mjs .. "$shots/ui-r9r-looks-mouse"
               for sz in 390x844 320x700; do SIZE=$sz R9R=looks ONLY=r9r run "ui-r9r-looks-$sz" node ui-shots.mjs .. "$shots/ui-r9r-looks-$sz"; done

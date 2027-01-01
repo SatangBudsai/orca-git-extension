@@ -3894,3 +3894,32 @@ summary.fold-sum::marker { content: ''; }
 .fold-chev { display: inline-flex; flex: none; color: var(--text-subtle); transition: transform 0.12s; }
 .fold-chev [data-i] > svg { width: 12px !important; height: 12px !important; }
 details[open] > summary.fold-sum .fold-chev { transform: rotate(90deg); }
+/* round 9s, item 6: the HEAD mark outside a ref chip: its check takes the background's colour, so it shows on the disc
+   (the text colour) in light and dark, as in the graph's own HEAD chip */
+:not(.ref, .ref *) > [data-i="current"] { --ref-head-ink: var(--surface); }
+/* round 9s, item 6: a mark on a filled state dot takes the surface's colour (white on dark theme's light red was 2.5:1) */
+.pc-dot.st-failed { color: var(--surface) !important; }
+/* the graph's HEAD chip: the check is the chip's own fill, on the disc of the chip's text colour */
+.ref.current > span:first-child { --ref-head-ink: color-mix(in srgb, var(--lane) 78%, #000); }
+html.light .ref.current > span:first-child { background: color-mix(in srgb, var(--lane) 62%, #000); --ref-head-ink: color-mix(in srgb, var(--lane) 62%, #000); }
+/* round 9s, item 7: one look for the icon buttons of a bar: the density button has no box of its own (it is no pressed
+   state: its words say which density it switches to), as the search and HEAD icons beside it */
+.history-bar .density-btn, .history-bar .density-btn.on { background: transparent !important; border-color: transparent !important; color: inherit; }
+.history-bar .density-btn:hover { background: var(--hover, color-mix(in srgb, var(--fg) 8%, transparent)) !important; }
+/* round 9s, item 8: the language button's code ("EN") by one rule, the width, in every view (it was the fitter's second
+   step, so a busier header at the same width dropped it): the word from 1200 px, below it the globe alone */
+@media (max-width: 1199px) { .lang-pick .lang-code { display: none !important; } }
+@media (min-width: 1200px) { .lang-pick .lang-code { display: inline !important; } }
+/* round 9s, item 9: a wide side panel shows the toolbar's words as the tab does (they were always icons there); the
+   header's fitter still drops them, one by one, where the row is full */
+@media (min-width: 601px) { body.side-panel:not(.x) header .toolbar .tb-label { display: inline; } }
+/* round 9s, item 10: at 400 px and less Repo Overview's counts are one row that scrolls sideways (in es they were three
+   rows and pushed the first repository below the fold); a fade at an edge says more counts are there */
+@media (max-width: 400px) {
+  .rov-counts { flex-wrap: nowrap !important; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
+  .rov-counts::-webkit-scrollbar { display: none; }
+  .rov-counts > * { flex: none !important; scroll-snap-align: start; }
+  .rov-counts.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+  .rov-counts.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+  .rov-counts.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+}
