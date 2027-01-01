@@ -189,6 +189,12 @@ const dirname = (p) => {
   return i < 0 ? '' : p.slice(0, i)
 }
 // Round 9t, part 4, item 2: Git refuses to stash, pull or switch while files are unmerged: every door says so, with one reason
+// Round 9t, part 5, A: a repository with no remote: Fetch, Pull and Push are refused with this reason at every door, and
+// MR / PR and Pipelines show one notice with the one action that helps
+function noRemoteWhy(st) { return st?.noRemote ? t('This repository has no remote') : null }
+function noRemoteNotice() {
+  return h('div', { class: 'banner no-remote', role: 'alert' }, h('div', { class: 'row' }, icon('alert'), h('span', { class: 'grow' }, t('This repository has no remote')), h('button', { class: 'btn sm', onClick: () => (setTab('settings'), setTimeout(() => addRemote(), 300)) }, icon('plus', 12), t('Add a remote…'))))
+}
 function unmergedWhy(st) { return (st?.files || []).some((f) => f.conflict) ? t('Resolve the conflicts first') : null }
 function ago(ts) {
   const s = Date.now() / 1000 - ts
@@ -220,7 +226,14 @@ function agoShort(ts) {
   return ''
 }
 const agoTag = (ts) => h('span', { class: 'dim br-age', style: { fontSize: '11px' }, title: ago(ts), 'aria-label': ago(ts) }, agoShort(ts))
-const fullDate = (t) => new Date(t * 1000).toLocaleString(LANG)
+// Round 9t, part 5, D: one date formatter for the whole panel, in its language: "Dec 25, 2026, 7:45 AM", with seconds where
+// they help ("Dec 25, 2026, 7:45:12 AM"); a day, a month or a time alone use the same formatter with fewer parts
+function fmtDate(when, kind = 'min') {
+  const d = when instanceof Date ? when : new Date(when)
+  const o = typeof kind === 'object' ? kind : kind === 'sec' ? { dateStyle: 'medium', timeStyle: 'medium' } : kind === 'time' ? { timeStyle: 'medium' } : { dateStyle: 'medium', timeStyle: 'short' }
+  return d.toLocaleString(LANG, o)
+}
+const fullDate = (t) => fmtDate(t * 1000, 'sec')
 
 /* =========================================================================
    worker bridge
@@ -1311,6 +1324,9 @@ function menu(anchor, items, parent = null) {
     const floor = tb.length ? Math.min(...tb) - 8 : window.innerHeight - 8
     if (tb.length && r.bottom > floor && r.top < floor) { el.style.setProperty('max-height', zpx(Math.max(120, floor - r.top)), 'important'); el.style.overflowY = 'auto' }
   }
+  // round 9t, part 5, C: a menu that scrolls says so with a fade at the edge where more follows (as Repo Overview's counts)
+  { const more = () => { const over = el.scrollHeight > el.clientHeight + 2; el.classList.toggle('more-b', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2); el.classList.toggle('more-t', over && el.scrollTop > 2) }
+    el.addEventListener('scroll', more, { passive: true }); requestAnimationFrame(more); new ResizeObserver(more).observe(el) }
   if (!parent) {
     // One outside-click and one key listener for the whole cascade, removed when it closes.
     const off = (e) => {
@@ -1555,6 +1571,7 @@ function fitPipeColumns(list) {
 const run = repoAction(async (op, args, { success, refresh = true, quiet = false } = {}) => {
   // round 9t, part 4, item 2: whichever door it came from, a command Git refuses while files are unmerged says why
   if (/^(stashSave|pull|checkout)$/.test(op) && unmergedWhy(state.status)) return toast(unmergedWhy(state.status), 'error')
+  if (/^(fetch|pull|push|tagPush)$/.test(op) && noRemoteWhy(state.status)) return toast(noRemoteWhy(state.status), 'error') // round 9t, part 5, A
   const t0 = Date.now()
   setBusy(1)
   setWorking(op, true)
@@ -2764,7 +2781,7 @@ async function viewRepos() {
               r.conflicts ? h('span', { class: 'bad' }, r.conflicts > 1 ? t('{n} conflicts', { n: r.conflicts }) : t('{n} conflict', { n: r.conflicts })) : r.changes ? t('{n} changed', { n: r.changes }) : h('span', { class: 'dim' }, t('clean')),
               r.state ? h('span', { class: 'pill rv-conflict', title: t('A {op} is in progress', { op: opWord(r.state) }) }, opWord(r.state)) : null
             ),
-            h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, icon('tag', 10), h('span', { class: 'ellipsis' }, r.tag)) : h('span', { class: 'dim' }, t('no tags'))),
+            h('span', { class: 'rov-tagcol' }, r.tag ? h('button', { class: 'ref tag rov-tag', title: r.tagAt ? t('Latest tag {tag} ({when}). Click to tag again', { tag: r.tag, when: ago(r.tagAt) }) : t('Latest tag {tag}. Click to tag again', { tag: r.tag }), onClick: () => tagManyModal([r], () => load()) }, icon('tag', 10), h('span', { class: 'ref-t' }, r.tag)) : h('span', { class: 'dim' }, t('no tags'))), // round 9t, part 5, D: the graph's tag chip
             h('span', { class: 'rov-ci' }, r.ci ? h('button', { class: `ci ci-${r.ci}`, title: r.ciUrl ? t('Open the pipeline') : t('CI {state}', { state: ciWord(r.ci) }), onClick: () => r.ciUrl && openLink(r.ciUrl) }, ciIcon(r.ci), ciLabel(r.ci)) : null),
             h(
               'span',
@@ -3186,9 +3203,10 @@ function renderHeader() {
   // round 9r, item 18: said only when true; an orphan branch of a repository with commits has no commits of its own
   const whyUnborn = whyDis || (unborn ? (st.unborn?.repoCommits ? t('This branch has no commits yet') : t('The repository has no commits yet')) : null)
   // Pull needs something to pull from, not a commit: a repository cloned while empty pulls a colleague's first commit
-  const pullDis = dis || (unborn && !st.upstream) || (st?.files || []).some((f) => f.conflict)
+  const pullDis = dis || (unborn && !st.upstream) || (st?.files || []).some((f) => f.conflict) || !!st?.noRemote
   const unm = unmergedWhy(st)
-  const whyPull = whyDis || unm || (pullDis ? t('This branch has no upstream to pull from') : null)
+  const nor = noRemoteWhy(st)
+  const whyPull = whyDis || unm || nor || (pullDis ? t('This branch has no upstream to pull from') : null)
   document.body.classList.toggle('unborn', unborn)
   // In the full tab the main actions carry a label, like a toolbar; in the narrow panel icons only.
   const phoneLbl = (b, text) => (b.append(h('span', { class: 'tb-label tb-phone' }, text)), b) // only phones show it
@@ -3207,9 +3225,9 @@ function renderHeader() {
   const st0 = st || {}
   const sep = () => IN_TAB && h('span', { class: 'tb-sep' })
   append(tb, [
-    lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis, why: whyDis }), t('Fetch')),
+    lbl(iconBtn('fetch', t('Fetch all (prune)'), () => run('fetch', {}, { success: t('Fetched') }), { disabled: dis || !!nor, why: whyDis || nor }), t('Fetch')),
     counted(lbl(iconBtn('pull', t('Pull'), (e) => pullMenu(e.currentTarget), { disabled: pullDis, why: whyPull }), t('Pull')), st0.behind, st0.behind > 1 ? t('Pull: {n} commits on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') }) : t('Pull: {n} commit on {upstream}', { n: st0.behind, upstream: st0.upstream || t('the remote') })),
-    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn, why: whyUnborn }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
+    counted(lbl(iconBtn('push', t('Push'), (e) => pushMenu(e.currentTarget), { disabled: dis || unborn || !!nor, why: whyUnborn || nor }), t('Push')), st0.ahead, st0.ahead > 1 ? t('Push: {n} commits not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') }) : t('Push: {n} commit not on {upstream} yet', { n: st0.ahead, upstream: st0.upstream || t('the remote') })),
     sep(),
     lbl(iconBtn('stash', t('Stash changes'), () => run('stashSave', { untracked: true }, { success: t('Stashed') }), { disabled: dis || unborn || !st0.files?.length || !!unm, why: whyUnborn || unm || t('No changes to stash') }), t('Stash')),
     sep(),
@@ -3442,7 +3460,7 @@ function renderBanner() {
       h(
         'div',
         { class: 'row op-actions' },
-        conflicts > 0 && h('button', { class: 'btn primary', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
+        conflicts > 0 && h('button', { class: 'btn primary op-open', onClick: openConflicts }, icon('edit', 12), t('Resolve conflicts')),
         // round 9f, item 1: the whole job handed to the AI agent in a terminal (the panel's AI resolve does one file at a time)
         conflicts > 0 && h('button', { class: 'btn op-ai', title: t('Opens your AI agent in a terminal to resolve every conflict'), 'aria-label': t('Resolve with AI') + ': ' + t('Opens your AI agent in a terminal to resolve every conflict'), onClick: () => resolveWithAi() }, icon('wand', 12), t('Resolve with AI')),
         !conflicts && h('button', { class: 'btn primary', onClick: () => run('continue', {}, { success: st.state === 'merge' ? t('Merge committed') : t('Continued') }) }, st.state === 'merge' ? t('Commit merge') : t('Continue')),
@@ -7783,7 +7801,7 @@ async function viewHistory() {
           ? [
               h('div', { class: 'commit-text' }, h('div', { class: 'commit-subject' }, refPills(labelsOf(c), rows && rows[i] ? rows[i].color : null, { collapse: true }), h('span', { class: 's', title: c.subject }, marked(c.subject, H.search)), matchNote(c))),
               h('div', { class: 'col-author ellipsis', title: c.email }, marked(c.author, H.search)),
-              h('div', { class: 'col-date', title: fullDate(c.time) }, new Date(c.time * 1000).toLocaleString(LANG, { dateStyle: 'medium', timeStyle: 'short' })),
+              h('div', { class: 'col-date', title: fullDate(c.time) }, fmtDate(c.time * 1000)),
               h('div', { class: 'col-hash mono' }, H.search && c.hash.toLowerCase().startsWith(H.search.toLowerCase()) ? marked(c.hash.slice(0, Math.max(7, H.search.length)), H.search) : c.hash.slice(0, 7)),
               rowActions(c)
             ]
@@ -11095,6 +11113,7 @@ async function viewReviews() {
   if (!queueChecked) (queueChecked = true), watchQueue()
   state.rvSel ||= new Set()
   const root = h('div', { class: 'view reviews' })
+  if (noRemoteWhy(state.status)) return (root.append(noRemoteNotice()), root)
   // Show at once: the last list (even from an earlier session) while a fresh one loads behind it.
   if (!state.reviews) state.reviews = cachedReviews()
   const data = state.reviews || (state.rvPartial?.repo === state.repo && state.rvPartial)
@@ -11571,7 +11590,7 @@ function mergedDay(ts) {
   if (days <= 1) return t('Yesterday')
   if (days < 7) return t('Last 7 days')
   if (d.getMonth() === start.getMonth() && d.getFullYear() === start.getFullYear()) return t('Earlier this month')
-  return d.toLocaleDateString(LANG, { month: 'long', year: d.getFullYear() === start.getFullYear() ? undefined : 'numeric' })
+  return fmtDate(d, { month: 'long', year: d.getFullYear() === start.getFullYear() ? undefined : 'numeric' })
 }
 
 /** The foot of All: Show more merged (the next 20 of each list), or that there are no more. */
@@ -12173,7 +12192,7 @@ function mdHtml(src) {
       if (list !== 'ul') closeList(), (html += '<ul>'), (list = 'ul')
       // round 9, item 3: a task's state is a picture, not a check box nobody can press
       const done = m[1] && /x/i.test(m[1])
-      const box = m[1] ? `<span class="md-task${done ? ' done' : ''}" role="img">${done ? '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ''}</span> ` : ''
+      const box = m[1] ? `<span class="md-task${done ? ' done' : ''}" role="img">${done ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ''}</span> ` : ''
       html += `<li>${box}${inline(m[2])}</li>`
     } else if ((m = ln.match(/^\s*\d+[.)]\s+(.*)/))) {
       if (list !== 'ol') closeList(), (html += '<ol>'), (list = 'ol')
@@ -12909,6 +12928,7 @@ function refreshPipes(repo) {
 async function viewPipelinesTab() {
   clearTimeout(pipesTimer)
   const root = h('div', { class: 'view pipes-tab' })
+  if (noRemoteWhy(state.status)) return (root.append(noRemoteNotice()), root)
   const repo = state.repo
   const c = pipesCache.get(repo)
   // stale (or details missing): refresh in the background; a failure waits for Try again
@@ -12966,7 +12986,7 @@ async function viewPipelinesTab() {
           'button',
           { class: `pipe-row pr-${p.state}`, 'data-open-key': 'pipe:' + p.id, onClick: () => openPipelines({ branch: p.branch, openId: p.id, run: p, runProject: data.project, fromTab: true }), _aim: (pressed) => pipesAheadOf({ branch: p.branch, openId: p.id, project: data.project }, pressed) },
           // status, with how long it took and when
-          h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time', title: new Date(p.at * 1000).toLocaleString(LANG) }, p.duration != null && [icon('history', 10), dur(p.duration), ' · '], ago(p.finished || p.at))),
+          h('div', { class: 'pc-status' }, pipeBadge(p.state), h('div', { class: 'dim pc-time', title: fmtDate(p.at * 1000, 'sec') }, p.duration != null && [icon('history', 10), dur(p.duration), ' · '], ago(p.finished || p.at))),
           // what it ran on: the commit's message, the pipeline number, what started it
           h('div', { class: 'pc-main' }, h('div', { class: 'ellipsis pc-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || p.name), h('div', { class: 'pc-sub' }, h('span', { class: 'pc-id' }, p.name), p.event && h('span', { class: 'pill pc-src' }, PIPE_SRC[p.event] || String(p.event).replace(/_/g, ' ')))),
           // branch, tag or merge request, and the commit
@@ -13127,7 +13147,7 @@ async function openPipelines({ branch, sha, openId, jobId, project, run, runProj
                 // round 9g, item 3: the same parts as the tab's rows: the commit's title, then the number, the ref chip (!142 for a
                 // merge request) and the commit; the time and age stay whole, the ref takes the …
                 h('div', { class: 'pipe-main' }, h('div', { class: 'ellipsis pipe-title', title: p.commitTitle || p.title || '' }, p.commitTitle || p.title || (p.sha || '').slice(0, 7) || t('Pipeline')), h('div', { class: 'pipe-meta' }, h('b', { class: 'pc-id' }, p.name), refChip(p), h('span', { class: 'mono dim pc-sha' }, (p.sha || '').slice(0, 7)))),
-                h('span', { class: 'dim mono pipe-when', title: p.at ? new Date(p.at * 1000).toLocaleString(LANG) : '' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · ')),
+                h('span', { class: 'dim mono pipe-when', title: p.at ? fmtDate(p.at * 1000, 'sec') : '' }, [p.duration != null ? dur(p.duration) : null, ago(p.finished || p.at)].filter(Boolean).join(' · ')),
                 icon('right', 13)
               )
             )
@@ -13816,7 +13836,7 @@ async function openCmdLog() {
         h(
           'div',
           { class: `cmd-row ${c.code === 0 ? '' : 'bad'}` },
-          h('span', { class: 'cmd-t dim' }, new Date(c.at).toLocaleTimeString(LANG)),
+          h('span', { class: 'cmd-t dim' }, fmtDate(c.at, 'time')),
           h('code', { class: 'grow cmd-c', title: c.cmd }, c.cmd),
           h('span', { class: 'dim cmd-ms' }, c.code === 0 ? t('{n} ms', { n: c.ms }) : t('exit {code}', { code: c.code })),
           iconBtn('copy', t('Copy the command'), () => copy(c.cmd))
@@ -14117,8 +14137,8 @@ const resolveConflict = repoAction(async (file) => {
       h('div', { class: 'cf-route' }, sideChip('incoming', sides.incoming), icon('right', 14), sideChip('current', sides.current)),
       h('span', { class: 'grow' }),
       pos >= 0 && all.length > 1 && h('span', { class: 'dim' }, t('File {n} of {total}', { n: pos + 1, total: all.length })),
-      h('button', { class: 'btn sm', title: t("Keep {branch}'s side in every conflict below", { branch: sides.current }), onClick: () => blocks.forEach((b) => b.pick('ours')) }, t('Accept all current')),
-      h('button', { class: 'btn sm', title: t("Keep {branch}'s side in every conflict below", { branch: sides.incoming }), onClick: () => blocks.forEach((b) => b.pick('theirs')) }, t('Accept all incoming')),
+      blocks.length > 1 && h('button', { class: 'btn sm res-all', title: t("Keep {branch}'s side in every conflict below", { branch: sides.current }), onClick: () => blocks.forEach((b) => b.pick('ours')) }, t('Accept all current')),
+      blocks.length > 1 && h('button', { class: 'btn sm res-all', title: t("Keep {branch}'s side in every conflict below", { branch: sides.incoming }), onClick: () => blocks.forEach((b) => b.pick('theirs')) }, t('Accept all incoming')),
       hasBase && h('button', { class: 'btn sm', title: t('Show what the file looked like before either side changed it'), onClick: (e) => (body.classList.toggle('show-base'), e.currentTarget.classList.toggle('on')) }, icon('history', 12), t('Show base')),
       h('button', { class: 'btn sm ai-gen', title: t('AI merges both sides of this file; you check and edit before saving'), onClick: (e) => aiSuggest(e.currentTarget) }, icon('wand', 13), t('AI resolve'))
     )
@@ -14821,7 +14841,7 @@ function dayLabel(ts) {
   const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000)
   if (days === 0) return t('Today')
   if (days === 1) return t('Yesterday')
-  return d.toLocaleDateString(LANG, { weekday: days < 7 ? 'short' : undefined, month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
+  return fmtDate(d, { weekday: days < 7 ? 'short' : undefined, month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
 }
 let dateTick = 0
 function updateDateFloat() {
@@ -14926,16 +14946,16 @@ function commandPalette() {
   closeOverlays()
   const st = state.status || {}
   const cmds = [
-    [t('Fetch all'), 'fetch', () => run('fetch', {}, { success: t('Fetched') })],
+    [t('Fetch all'), 'fetch', () => run('fetch', {}, { success: t('Fetched') }), !!noRemoteWhy(st)],
     [t('Repo Overview'), 'grid', () => reposOverview()],
     ...(state.folder ? state.folder.children.filter((c) => !sameRepoPath(c.path, state.repo || '')).map((c) => [t('Switch to repository {name}', { name: c.name }), 'folder', () => pinRepo(c.path)]) : []),
-    [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') }), !!unmergedWhy(st)],
-    [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') }), !!unmergedWhy(st)],
-    [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') })],
+    [st.behind ? t('Pull ({n} waiting)', { n: st.behind }) : t('Pull'), 'pull', () => run('pull', {}, { success: t('Pulled') }), !!unmergedWhy(st) || !!noRemoteWhy(st)],
+    [t('Pull with rebase'), 'pull', () => run('pull', { rebase: true }, { success: t('Pulled with rebase') }), !!unmergedWhy(st) || !!noRemoteWhy(st)],
+    [st.ahead ? t('Push ({n} waiting)', { n: st.ahead }) : t('Push'), 'push', () => run('push', {}, { success: t('Pushed') }), !!noRemoteWhy(st)],
     [t('Stash changes'), 'stash', () => run('stashSave', { untracked: true }, { success: t('Stashed') }), !st.files?.length || !!unmergedWhy(st)],
     [t('Switch branch…'), 'branch', () => quickSwitch($('.branch-chip') || $('#toolbar')), !refsReady || !!unmergedWhy(st)],
     [t('New branch…'), 'plus', () => newBranch(st.oid || 'HEAD')],
-    [t('Merge request…'), 'pr', () => mergeRequestDialog()],
+    [t('Merge request…'), 'pr', () => mergeRequestDialog(), !!noRemoteWhy(st)],
     [t('Go to the checked-out commit'), 'current', () => goToHead()],
     [t('Search commits'), 'search', () => (setTab('history'), setTimeout(() => searchBox?.focus(), 50))],
     [t('Undo the last action… ({key})', { key: MOD + 'Z' }), 'undo', () => undoLast()],
@@ -15300,4 +15320,46 @@ a11yFix(document.body)
 {
   const m = document.getElementById('main')
   if (m) m.addEventListener('scroll', () => document.body.classList.toggle('scrolled', m.scrollTop > 8), { passive: true })
+}
+
+// Round 9t, part 5, B: an action whose button goes away or changes when it is done leaves the focus where the person was:
+// on what took the control's place, the next step when there is one (after Approve: Merge now when it can merge, else
+// Revoke), else the first control of the same box, row or list; never on the page's body
+{
+  const BOX = '.mrw, .mr-detail .mrd-bar, .item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .branch-row, .ref-row, .side-item, .note, .mrd-thread, .cf-file, .srv-row, .idp-card, .cfg-group, .changes-list, .stash-view, .commit-box, .sheet, .op-banner'
+  const LIST = '.changes-list, .rv-list, .stash-view, .wt-list, .side-section, .mrw, .mrd-pane, .sheet-body, .cfg, #main > .view'
+  const FOC = 'button:not([disabled]):not([hidden]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  const NEXT = { approve: ['.mrw-merge-btn:not([disabled])', '.mrw-revoke'], unapprove: ['.mrw-approve'] }
+  const key = (e) => { if (!e) return null; const a = [...e.classList].filter((c) => !/^(on|sel|active|busy|hover|focus)/.test(c)).slice(0, 2).map((c) => '.' + CSS.escape(c)).join(''); const d = [...e.attributes].filter((x) => /^data-(path|hash|ref|iid|id|repo|key|name|file|k)$/.test(x.name)).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join(''); return (e.tagName.toLowerCase() + a + d) || null }
+  let last = null
+  const mark = (ev) => {
+    const b = ev.target.closest?.('button, [role="button"], a.btn')
+    if (!b || b.closest('.menu, .overlay:not(.sheet-wrap)') && !b.closest('.sheet')) return
+    const box = b.closest(BOX), list = b.closest(LIST)
+    const op = b.classList.contains('mrw-approve') ? 'approve' : b.classList.contains('mrw-revoke') ? 'unapprove' : ''
+    const all = list ? [...list.querySelectorAll(FOC)] : []
+    last = { at: Date.now(), op, box: key(box), list: key(list), idx: Math.max(0, all.indexOf(b)), btn: key(b) }
+  }
+  document.addEventListener('click', (e) => e.detail && mark(e), true)
+  document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ' ? mark(e) : last && /^(Tab|Arrow|Escape|Home|End|Page)/.test(e.key) && (last.moved = true)), true)
+  document.addEventListener('pointerdown', () => last && (last.moved = true), true)
+  const vis = (e) => e && e.getClientRects().length && !e.closest('[hidden], [inert]')
+  const restore = () => {
+    if (!last || Date.now() - last.at > 6000) return
+    const a = document.activeElement
+    if (document.querySelector('.overlay .dialog, .menu') || last.moved) return
+    const lost = !a || a === document.body || !a.isConnected
+    if (NEXT[last.op] && (lost || !a.matches(NEXT[last.op].join(', ')))) { for (const sel of NEXT[last.op]) { const x = [...document.querySelectorAll(sel)].find(vis); if (x) return x.focus() } }
+    if (!lost) return
+    const pick = (root) => root && [...root.querySelectorAll(FOC)].filter(vis)
+    const same = last.btn && [...document.querySelectorAll(last.btn)].find(vis)
+    const box = last.box && [...document.querySelectorAll(last.box)].find(vis)
+    const list = last.list && [...document.querySelectorAll(last.list)].find(vis)
+    const inList = pick(list) || []
+    const to = same || pick(box)?.[0] || inList[Math.min(last.idx, inList.length - 1)] || pick(document.querySelector('#main'))?.[0]
+    if (to) to.focus({ preventScroll: false })
+  }
+  let raf = 0
+  new MutationObserver(() => { if (!last) return; cancelAnimationFrame(raf); raf = requestAnimationFrame(restore) }).observe(document.documentElement, { childList: true, subtree: true })
+  document.addEventListener('focusout', () => last && setTimeout(restore, 0), true)
 }

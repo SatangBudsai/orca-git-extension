@@ -4552,11 +4552,204 @@ try {
       await esc()
       f.length ? say(`R9t-P4-2 ${tg}: ${f.join(' | ')}`) : ok(`R9t-P4-2 ${tg}: Stash, Pull and Switch branch say "resolve the conflicts first" at every door`)
     })
+    // round 9t, part 5, E: in a conflict the pair "Accept all current / incoming" shows only from two blocks; while the
+    // conflicts panel or the resolver is open the banner has no Resolve conflicts and is one line, two at most
+    if (doing('conflicts5')) await step('conflicts5', async () => {
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$$eval('.rov-row', (r) => r.length >= 4), 'overview', 12000).catch(() => {}); await sleep(900)
+      await page.evaluate(() => [...document.querySelectorAll('.rov-row')].find((r) => r.textContent.includes('shared-ui'))?.querySelector('.rov-open')?.click())
+      await until(() => page.$('.op-banner'), 'conflict banner', 12000); await sleep(1200)
+      const f = []
+      const ban = () => page.evaluate(() => { const b = document.querySelector('.op-banner'); if (!b) return null; const s = b.querySelector('strong'); const lh = s ? s.getBoundingClientRect().height : 18; const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const inner = r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); const res = [...b.querySelectorAll('button')].some((x) => x.getClientRects().length && /Resolve conflicts/.test(x.textContent)); return { lines: Math.round(inner / Math.max(lh, 16)), h: Math.round(r.height), res } })
+      if (!(await ban())?.res) f.push('closed: the banner has no Resolve conflicts to open the panel')
+      await page.evaluate(() => document.querySelector('.op-banner .op-open')?.click())
+      await until(() => page.$('.cf-hub .cf-file'), 'conflicts panel', 10000).catch(() => {}); await sleep(900)
+      let B = await ban(); if (!B) f.push('panel open: no banner'); else { if (B.res) f.push('panel open: the banner still offers Resolve conflicts'); if (B.lines > 2) f.push(`panel open: the banner is ${B.lines} lines (${B.h}px)`) }
+      const names = await page.evaluate(() => [...document.querySelectorAll('.cf-hub .cf-file .cf-name')].map((e) => e.textContent.trim()))
+      let seen = 0
+      for (const n of names.slice(0, 4)) {
+        await page.evaluate((n) => [...document.querySelectorAll('.cf-hub .cf-file')].find((e) => e.querySelector('.cf-name')?.textContent.trim() === n)?.querySelector(':scope > .btn:last-of-type')?.click(), n)
+        if (!(await until(() => page.$('.resolver .res-block'), 'resolver', 8000).then(() => true, () => false))) continue
+        await sleep(600); seen++
+        const R = await page.evaluate(() => ({ blocks: document.querySelectorAll('.resolver .res-block').length, all: [...document.querySelectorAll('.resolver button')].filter((b) => b.getClientRects().length && /Accept all/.test(b.textContent)).length }))
+        if (R.blocks < 2 && R.all) f.push(`${n}: ${R.blocks} block and Accept all shown`)
+        if (R.blocks >= 2 && R.all !== 2) f.push(`${n}: ${R.blocks} blocks and ${R.all} Accept all buttons`)
+        B = await ban(); if (B?.res) f.push(`${n}: resolver open and the banner offers Resolve conflicts`); if (B && B.lines > 2) f.push(`${n}: resolver open and the banner is ${B.lines} lines`)
+        await esc(); await sleep(500)
+        if (!(await page.$('.cf-hub'))) { await page.evaluate(() => document.querySelector('.op-banner .op-open')?.click()); await until(() => page.$('.cf-hub .cf-file'), 'conflicts panel', 8000).catch(() => {}) }
+      }
+      if (!seen) f.push('no file opened in the resolver: ' + JSON.stringify(names))
+      await esc()
+      f.length ? say(`R9t-P5-E ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-E ${tg}: Accept all only from two blocks; the banner one line with no Resolve conflicts while the panel is open (${seen} files)`)
+    })
+    // round 9t, part 5, F: a hovered or focused graph row's action icons cover the whole date or none of it
+    if (doing('rowdate')) await step('rowdate', async () => {
+      await esc(); await clickTab('Graph').catch(() => {}); await until(() => page.$('.commit-row .row-actions'), 'graph rows', 12000).catch(() => {}); await sleep(800)
+      const f = []
+      const look = (i) => page.evaluate((i) => {
+        const row = document.querySelectorAll('.commit-row')[i]; const a = row?.querySelector('.row-actions'); const d = row?.querySelector('.col-date')
+        if (!a || !d || !a.getClientRects().length) return { shown: false }
+        if (!d.getClientRects().length || getComputedStyle(d).visibility === 'hidden') return { shown: true, cut: false }
+        const A = a.getBoundingClientRect(); const rg = document.createRange(); rg.selectNodeContents(d); const D = rg.getBoundingClientRect()
+        const over = Math.max(0, Math.min(A.right, D.right) - Math.max(A.left, D.left))
+        return { shown: true, cut: over > 0.5 && over < D.width - 0.5, over: Math.round(over), w: Math.round(D.width) }
+      }, i)
+      for (const i of [0, 2, 4]) {
+        const r = await page.$$('.commit-row'); if (!r[i]) continue
+        await r[i].hover(); await sleep(250)
+        const L = await look(i); if (!L.shown) f.push(`row ${i} hovered: no action icons`); else if (L.cut) f.push(`row ${i} hovered: the icons cover ${L.over} of ${L.w} px of the date`)
+      }
+      await page.mouse.move(2, 2); await page.evaluate(() => document.querySelector('.commit-row')?.closest('[tabindex]')?.focus() || document.querySelector('.commit-list, .graph-list')?.focus())
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await sleep(300)
+      const k = await page.evaluate(() => [...document.querySelectorAll('.commit-row')].findIndex((r) => r.classList.contains('kbd')))
+      if (k >= 0) { const L = await look(k); if (L.cut) f.push(`row ${k} focused: the icons cover ${L.over} of ${L.w} px of the date`) }
+      f.length ? say(`R9t-P5-F ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-F ${tg}: a hovered or focused row's icons cover the whole date or none of it${k < 0 ? ' (no keyboard row)' : ''}`)
+    })
+    // round 9t, part 5, A: three states: no remote with commits, no remote and no commits (an orphan branch), a remote on a
+    // server that is none of GitHub, GitLab or Bitbucket. No text names a server the repository does not use; with no remote
+    // MR / PR and Pipelines show the one notice with Add a remote…, and Fetch, Pull and Push are refused at every door
+    if (doing('noremote')) await step('noremote', async () => {
+      const kind = process.env.NOREMOTE || 'commits'
+      const gitr = (...a) => { try { execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' }) } catch {} }
+      if (kind === 'other') gitr('remote', 'set-url', 'origin', 'https://git.other.test/acme/web.git')
+      else { gitr('remote', 'remove', 'origin'); if (kind === 'empty') gitr('checkout', '-q', '--orphan', 'fresh') }
+      await page.reload(); await sleep(3000)
+      const f = [], none = kind !== 'other'
+      const FOREIGN = ['gitlab.example.test', 'github.com', 'bitbucket.org', 'glab', 'gh auth']
+      const look = (where) => page.evaluate((where, FOREIGN, none) => {
+        const out = []
+        const text = [...document.querySelectorAll('#main, header, .sheet, .overlay, .menu')].map((e) => e.innerText).join('\n')
+        for (const w of FOREIGN) if (text.includes(w)) out.push(`${where} names ${w}`)
+        if (none && /MR|Pipelines/.test(where)) {
+          const n = document.querySelector('#main .no-remote')
+          if (!n) out.push(`${where}: no "has no remote" notice`)
+          else { const b = [...n.querySelectorAll('button')]; if (b.length !== 1 || !/remote/i.test(b[0].textContent)) out.push(`${where}: the notice's actions are ${b.map((x) => x.textContent.trim()).join(', ') || 'none'}`) }
+          if ([...document.querySelectorAll('#main button')].some((b) => b.getClientRects().length && /^(Try again|Sign in)/.test(b.textContent.trim()))) out.push(`${where}: offers Try again or Sign in, which cannot help`)
+        }
+        return out
+      }, where, FOREIGN, none)
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1500); f.push(...await look(tab)) }
+      if (none) {
+        const tb = await page.evaluate(() => ['fetch', 'pull', 'push'].map((op) => { const b = [...document.querySelectorAll('#toolbar button')].find((x) => x.querySelector(`[data-i="${op}"]`)); return b ? { op, dis: b.disabled || b.getAttribute('aria-disabled') === 'true', why: b.title || b.getAttribute('aria-description') || '' } : { op, gone: 1 } }))
+        for (const x of tb) if (!x.gone && (!x.dis || !(kind === "empty" ? /no remote|no commits/i : /no remote/i).test(x.why))) f.push(`toolbar ${x.op} ${x.dis ? 'disabled' : 'enabled'}${x.why ? ` (${x.why})` : ''}`)
+        await esc(); await page.keyboard.down('Control'); await page.keyboard.press('Period'); await page.keyboard.up('Control'); await sleep(700)
+        const pal = await page.evaluate(() => [...document.querySelectorAll('.palette .item, .palette [role="option"], .overlay .pal-item, .overlay li')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()))
+        for (const w of ['Fetch all', 'Pull', 'Push', 'Pull with rebase', 'Merge request']) if (pal.some((x) => x === w || x.startsWith(w + '…') || x.startsWith(w + ' ('))) f.push(`palette offers ${w}`)
+        await esc()
+      }
+      const u = [...new Set(f)]
+      u.length ? say(`R9t-P5-A ${kind} ${tg}: ${u.join(' | ')}`) : ok(`R9t-P5-A ${kind} ${tg}: nothing names another server${none ? '; one notice with Add a remote…, Fetch, Pull and Push refused' : ''}`)
+    })
+    // round 9t, part 5, B: actions done with the keyboard whose button goes away or changes: afterwards the focus is never on
+    // the body and stays in the same box, row or list (after Approve: on Merge now, or Revoke)
+    if (doing('focusafter')) await step('focusafter', async () => {
+      const f = [], done = []
+      const LIST = '.changes-list, .rv-list, .stash-view, .wt-list, .side-section, .mrw, .mrd-pane, .sheet-body, .cfg, .commit-box'
+      const press = async (name, sel, wantSel) => {
+        const before = await page.evaluate((sel, LIST) => { const b = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length && !e.disabled); if (!b) return null; b.focus(); const l = b.closest(LIST); return { list: l ? l.className.split(' ')[0] : '' } }, sel, LIST)
+        if (!before) return f.push(`${name}: no button`)
+        await page.keyboard.press('Enter'); await sleep(400)
+        if (await page.$('.overlay .dialog')) { await page.keyboard.press('Enter'); await sleep(300) }
+        await sleep(2200)
+        const r = await page.evaluate((LIST, wantSel) => { const a = document.activeElement; if (!a || a === document.body) return { body: 1 }; const l = a.closest(LIST); return { list: l ? l.className.split(' ')[0] : '', what: (a.className || a.tagName).toString().split(' ')[0] + ':' + a.textContent.trim().slice(0, 16), want: wantSel ? a.matches(wantSel) : true } }, LIST, wantSel)
+        done.push(name)
+        if (r.body) f.push(`${name}: the focus fell to the page`)
+        else if (before.list && r.list !== before.list) f.push(`${name}: the focus left ${before.list} for ${r.list || 'elsewhere'} (${r.what})`)
+        else if (!r.want) f.push(`${name}: the focus is on ${r.what}, not the next step`)
+      }
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
+      await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
+      await until(() => page.$('.mr-detail .mrw .mrw-approve'), 'merge box', 12000).catch(() => {}); await sleep(1200)
+      await press('Approve', '.mrw .mrw-approve', '.mrw-merge-btn, .mrw-revoke')
+      await press('Revoke', '.mrw .mrw-revoke', '.mrw-approve, .mrw button')
+      await esc(); await clickTab('Commit').catch(() => {}); await sleep(1500)
+      await press('Stage', '.changes-list .item .stage-btn')
+      await press('Unstage', '.changes-list .item .unstage-btn, .changes-list .item [aria-label^="Unstage"]')
+      await clickTab('Stash').catch(() => {}); await sleep(1200)
+      await press('Stash changes', '.stash-form .btn.primary')
+      await press('Apply', '.stash-actions .btn:nth-child(1)')
+      await press('Pop', '.stash-actions .btn:nth-child(2)')
+      await esc()
+      f.length ? say(`R9t-P5-B ${tg}: ${f.join(' | ')}`) : ok(`R9t-P5-B ${tg}: focus stays in its box after ${done.join(', ')}`)
+    })
+    // round 9t, part 5, C: on touch every icon-only button is at least 40x40 and is what a finger at its centre reaches
+    // (elementFromPoint), in every view, commit details and the merge request page; every menu a view opens fades where it
+    // scrolls and never scrolls sideways
+    if (doing('touchsweep')) await step('touchsweep', async () => {
+      const f = []
+      const icons = (where) => page.evaluate((where) => {
+        const out = []
+        for (const b of document.querySelectorAll('#main button, header button, .sheet button, .overlay button')) {
+          if (!b.getClientRects().length || b.closest('.menu, [inert], [hidden]')) continue
+          const txt = [...b.childNodes].some((n) => (n.nodeType === 3 && n.textContent.trim()) || (n.nodeType === 1 && n.tagName !== 'svg' && n.getClientRects().length && n.textContent.trim()))
+          if (txt || !b.querySelector('svg')) continue
+          const r = b.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue
+          const nm = b.getAttribute('aria-label') || b.title || b.className
+          if (r.width < 39.5 || r.height < 39.5) out.push(`${where}: "${nm}" ${Math.round(r.width)}x${Math.round(r.height)}`)
+          const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)), hit = document.elementFromPoint(x, y)
+          if (hit && !b.contains(hit) && !hit.closest('.toast, .menu') ) out.push(`${where}: "${nm}" is covered by ${(hit.className || hit.tagName).toString().split(' ')[0]}`)
+        }
+        return out
+      }, where)
+      const menus = async (where) => {
+        const n = await page.evaluate(() => [...document.querySelectorAll('#main [aria-haspopup="menu"], #main [aria-haspopup="true"], #main [aria-label="More"], header [aria-haspopup="menu"], header [aria-haspopup="true"]')].filter((b) => b.getClientRects().length && !b.disabled).length)
+        for (let i = 0; i < Math.min(n, 6); i++) {
+          await page.evaluate((i) => [...document.querySelectorAll('#main [aria-haspopup="menu"], #main [aria-haspopup="true"], #main [aria-label="More"], header [aria-haspopup="menu"], header [aria-haspopup="true"]')].filter((b) => b.getClientRects().length && !b.disabled)[i]?.click(), i); await sleep(500)
+          const m = await page.evaluate(() => [...document.querySelectorAll('.menu')].filter((e) => e.getClientRects().length).map((e) => ({ over: e.scrollHeight > e.clientHeight + 2, fade: e.classList.contains('more-b') || e.classList.contains('more-t'), side: e.scrollWidth > e.clientWidth + 1, first: e.textContent.trim().slice(0, 20) })))
+          for (const x of m) { if (x.over && !x.fade) f.push(`${where}: the menu "${x.first}" scrolls with no fade`); if (x.side) f.push(`${where}: the menu "${x.first}" scrolls sideways`) }
+          await page.keyboard.press('Escape'); await sleep(250); await esc()
+        }
+      }
+      const views = process.env.SIDE ? ['Graph', 'Commit', 'MR / PR'] : ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']
+      for (const tab of views) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1200); f.push(...await icons(tab)); await menus(tab) }
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(800); await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500); f.push(...await icons('commit details')); await menus('commit details')
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((e) => e.getClientRects().length)?.click()); await sleep(1800); f.push(...await icons('merge request')); await menus('merge request')
+      await esc()
+      const u = [...new Set(f)]
+      u.length ? say(`R9t-P5-C ${tg}: ${u.slice(0, 10).join(' | ')}${u.length > 10 ? ` (+${u.length - 10})` : ''}`) : ok(`R9t-P5-C ${tg}: every icon-only button 40x40 and reachable, every scrolling menu fades`)
+    })
+    // round 9t, part 5, D: at 1500 with a mouse every visible control, chip, icon and date of every view and pane falls in a kind
+    // of the sizes table (docs/ui-rules.md): a button in a bar, pane head, box or dialog 30 px / 13 px, in a list row 24 / 12,
+    // a tag chip 18 / 11, icons 12, 14 or 28; a control that fits no kind fails; dates have one pattern (no 12/25/2026)
+    if (doing('kinds')) await step('kinds', async () => {
+      const f = []
+      const scan = (where) => page.evaluate((where) => {
+        const out = []
+        const vis = (e) => { if (!e.getClientRects().length || e.closest('.menu, [hidden], [inert], .toast')) return false; const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== 'hidden' }
+        const ROW = '.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .pj-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, .pp-chip, .mr-people li, tr'
+        const SKIP = '[role="tab"], .tab, .linkish, .link-btn, .ci, .mr-pill *, .mr-pill-x, .rv-repo-head, .pipe-row, .branch-chip, .rov-count, .segmented > button, .ref, .pill, .chip, .rov-chip, .fold-sum, summary, .dv *, .diff *, .graph-canvas *, .md *, .cf-hub *, .rov-pick-hit, .side-fold, .density-btn, .combo *, .pp-box *, .mrd-tabs *, .hunk *, .close-x, .sheet-close, .toast *, .cmp-nav *'
+        const seen = {}
+        for (const b of document.querySelectorAll('#main button, header button, .sheet button, .overlay .dialog button, #toolbar button')) {
+          if (!vis(b) || b.matches(SKIP) || b.closest(SKIP)) continue
+          const cs = getComputedStyle(b), r = b.getBoundingClientRect(), h = Math.round(r.height), fs = parseFloat(cs.fontSize)
+          const row = !!b.closest(ROW), iconOnly = !b.textContent.trim()
+          const kind = row ? [24, 12] : [30, 13]
+          const okH = h === kind[0] || (row && h <= 24 && iconOnly) || (!row && iconOnly && (h === 30 || h === 24 && !!b.closest('.section-head, .side-head') === false))
+          const okF = iconOnly || Math.abs(fs - kind[1]) < 0.5
+          if (!okH || !okF) { const k = `${(b.className || 'button').toString().split(' ').slice(0, 2).join('.')} h${h} fs${fs}${row ? ' (row)' : ''}`; (seen[k] ||= []).push(b.getAttribute('aria-label') || b.textContent.trim().slice(0, 18)) }
+        }
+        for (const [k, v] of Object.entries(seen)) out.push(`${where}: ${k} [${[...new Set(v)].slice(0, 2).join(', ')}]`)
+        for (const c of document.querySelectorAll('#main .ref.tag')) if (vis(c)) { const r = c.getBoundingClientRect(), fs = parseFloat(getComputedStyle(c).fontSize); if (Math.round(r.height) !== 18 || fs !== 11) { out.push(`${where}: tag chip ${c.className.split(' ').join('.')} h${Math.round(r.height)} fs${fs}`); break } }
+        const bad = new Set()
+        for (const i of document.querySelectorAll('#main [data-i] svg, header [data-i] svg, .sheet [data-i] svg, .md-task svg')) { if (!vis(i) || i.closest('.spinner, .graph-canvas')) continue; const w = parseFloat(getComputedStyle(i).width); if (![12, 14, 28].includes(Math.round(w)) && !(w >= 12 && i.closest('.ref, .pill, .tm-chip, .rov-dot'))) bad.add(`${i.parentElement.dataset.i || i.closest('[class]').className.split(' ')[0]} ${w}`) }
+        if (bad.size) out.push(`${where}: icons ${[...bad].slice(0, 4).join(', ')}`)
+        const txt = document.querySelector('#main')?.innerText || ''
+        if (/\b\d{1,2}\/\d{1,2}\/\d{4}\b/.test(txt) || [...document.querySelectorAll('#main [title]')].some((e) => /\b\d{1,2}\/\d{1,2}\/\d{4}\b/.test(e.title))) out.push(`${where}: a date in numbers (12/25/2026), not the panel's one pattern`)
+        return out
+      }, where)
+      for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) { await esc(); await clickTab(tab).catch(() => {}); await sleep(1200); f.push(...await scan(tab)) }
+      await esc(); await clickTab('Graph').catch(() => {}); await sleep(800); await page.evaluate(() => [...document.querySelectorAll('#main .commit-row[data-hash]')][2]?.click()); await sleep(1500); f.push(...await scan('commit details'))
+      await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(900); await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click()); await sleep(1800); f.push(...await scan('merge request'))
+      await esc()
+      const u = [...new Set(f)]
+      console.log('KINDS ' + JSON.stringify(u))
+      u.length ? say(`R9t-P5-D ${tg}: ${u.slice(0, 12).join(' | ')}${u.length > 12 ? ` (+${u.length - 12})` : ''}`) : ok(`R9t-P5-D ${tg}: every control, chip, icon and date in a kind of the sizes table`)
+    })
     // round 9t, item 5: the first box under the tabs starts at one place in every tab, with no hairline above it of its own
     if (doing('tabstart')) await step('tabstart', async () => {
       const rows = []
       for (const tab of ['Repo Overview', 'Graph', 'Commit', 'MR / PR', 'Pipelines', 'Worktrees', 'Stash', 'Reflog', 'Settings']) {
         await esc(); await clickTab(tab).catch(() => {}); await sleep(1000)
+        if (process.env.SHOT && /MR|Pipe/.test(tab)) { await page.screenshot({ path: path.join(OUT, `tabstart-${tab.replace(/\W+/g, '')}-${tg.replace(/\W+/g, '-')}.png`) }); console.log('CARDHTML', tab, await page.evaluate(() => document.querySelector('#main .view > .card')?.outerHTML.replace(/<svg.*?<\/svg>/g, '').slice(0, 1500))) }
         rows.push(await page.evaluate((tab) => {
           const tabs = document.querySelector('#tabs, .tabs'); const tb = tabs ? tabs.getBoundingClientRect().bottom : 0
           const main = document.querySelector('#main'); const m = main.getBoundingClientRect()

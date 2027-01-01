@@ -1084,6 +1084,8 @@ function parseStatus(raw) {
 }
 
 const STATUS_MAX = 3000
+// Round 9t, part 5, D: the one time formatter of the worker, in the panel's language, the panel's pattern (with seconds)
+function fmtTime(ms) { return new Date(ms || Date.now()).toLocaleTimeString(typeof langTag === 'function' ? langTag() : undefined, { timeStyle: 'medium' }) }
 async function status(repo, { untracked = 'all' } = {}) {
   // One git process: --show-stash adds "# stash <n>" to the header (git 2.35+).
   const run = (u) => git(repo, ['status', '--porcelain=v2', '--branch', '--show-stash', '-z', `--untracked-files=${u}`])
@@ -1121,7 +1123,9 @@ async function status(repo, { untracked = 'all' } = {}) {
     ])
     unborn = { repoCommits: any, upstreamCommits: up }
   }
-  return { ...st, state, stashCount, toplevel: toLocator(toplevel), bisect, refsSig, sides, unborn }
+  // round 9t, part 5, A: a repository with no remote: Fetch, Pull, Push and the forge tabs say so, with Add a remote…
+  const noRemote = st.upstream ? false : await remoteFacts(repo).then((f) => !f.remotes.length, () => false)
+  return { ...st, state, stashCount, toplevel: toLocator(toplevel), bisect, refsSig, sides, unborn, noRemote }
 }
 
 async function diff(repo, { file, staged, untracked, context = 3 }) {
@@ -3030,7 +3034,7 @@ export async function fetchWithLogin(url, init, auth) {
 async function forgeFetch(where, method, apiPath, { body, accept, cwd } = {}) {
   // Bitbucket said "too many requests": every call waits until it lifts instead of making it worse
   const hold = bbHold.get(where.host)
-  if (hold && hold > Date.now()) throw Object.assign(new GitError(say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: 429, time: new Date(hold).toLocaleTimeString() })), { status: 429, resetAt: hold })
+  if (hold && hold > Date.now()) throw Object.assign(new GitError(say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: 429, time: fmtTime(hold) })), { status: 429, resetAt: hold })
   const blocked = await httpBlock(where)
   if (blocked) throw httpError(blocked)
   const cred = await gitCredential(where, cwd)
@@ -3074,7 +3078,7 @@ function forgeError(where, res, text) {
   if ((res.status === 403 || res.status === 429) && (RATE_LIMIT.test(json?.message || '') || res.headers.get('x-ratelimit-remaining') === '0' || (res.status === 429 && where.kind === 'bitbucket'))) {
     let reset = +res.headers.get('x-ratelimit-reset') * 1000 || (+res.headers.get('retry-after') ? Date.now() + +res.headers.get('retry-after') * 1000 : 0)
     if (where.kind === 'bitbucket') bbHold.set(where.host, (reset ||= Date.now() + 60_000))
-    return Object.assign(new GitError(reset ? say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: res.status, time: new Date(reset).toLocaleTimeString() }) : say('{host} rate limit reached (HTTP {status})', { host: where.host, status: res.status })), { status: res.status, resetAt: reset || null })
+    return Object.assign(new GitError(reset ? say('{host} rate limit reached (HTTP {status}); it lifts at {time}', { host: where.host, status: res.status, time: fmtTime(reset) }) : say('{host} rate limit reached (HTTP {status})', { host: where.host, status: res.status })), { status: res.status, resetAt: reset || null })
   }
   if (res.status === 401 || res.status === 403) {
     if (res.status === 401) dropCred(hostKey(`${where.protocol}://${where.host}`))
@@ -4239,7 +4243,7 @@ async function ghSearch(host, key, fn) {
   const until = ghPausedUntil.get(host) || 0
   if (Date.now() < until) {
     if (hit) return hit.value
-    throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: new Date(until).toLocaleTimeString() }))
+    throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: fmtTime(until) }))
   }
   try {
     const value = await fn()
@@ -4249,7 +4253,7 @@ async function ghSearch(host, key, fn) {
     if (RATE_LIMIT.test(e.message)) {
       ghPausedUntil.set(host, Date.now() + (e.resetAt ? Math.max(30_000, e.resetAt - Date.now()) : 90_000))
       if (hit) return hit.value
-      throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: new Date(ghPausedUntil.get(host)).toLocaleTimeString() }))
+      throw new GitError(say('GitHub limits how often it can be searched; trying again at {time}', { time: fmtTime(ghPausedUntil.get(host)) }))
     }
     throw e
   }
@@ -7848,7 +7852,7 @@ ${tr('Click to open Git Control')}`
     } finally {
       clearInterval(spinner)
     }
-    orca.host.has('statusBar.update') && (await orca.host.call('statusBar.update', { id: 'reviews-check', text: '', tooltip: tr('Checked at {time}. Click to check again', { time: new Date().toLocaleTimeString(langTag()) }), tone: 'neutral' }).catch(() => {}))
+    orca.host.has('statusBar.update') && (await orca.host.call('statusBar.update', { id: 'reviews-check', text: '', tooltip: tr('Checked at {time}. Click to check again', { time: fmtTime() }), tone: 'neutral' }).catch(() => {}))
     orca.panels.post?.('reviews.changed', {})
     return tr('Checked merge and pull requests')
   })

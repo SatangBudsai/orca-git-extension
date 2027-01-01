@@ -25,6 +25,13 @@ The fields of a dialog share one look: the same height, font and border (`fields
 | Tag chip | 18 px high, 11 px | the same |
 | Tab count | 11 px, 500, panel font | the same |
 | Hint | 12 px | the same |
+| Toolbar button text | 13 px (the row gives way to icons where it has no room, in every language) | icons |
+| Pane head and sidebar section head button | 30 px | 40 px |
+| Header branch chip and repository button | 30 px high, 13 px | 40 px |
+| Repo Overview branch button | 12 px text; its tag is the graph's tag chip | the same |
+| Task-list tick in a description | 12 px | the same |
+
+Every visible control, chip, icon and date of every view and pane falls in a kind of this table, at 1500 with a mouse in all six languages; a control that fits no kind fails (`kinds`). Every date goes through one formatter in the panel's language, `fmtDate` in the panel and `fmtTime` in the worker, the same pattern with seconds where they help (`r9t-words`).
 
 Icons: 12 px beside text, 14 px in a control, 28 px in an empty state; nothing else, measured by their set width (a spinning icon's box is wider). An icon or a mark on a filled shape keeps 3:1 against it, in light and dark (`looks`, `marks`).
 
@@ -84,3 +91,12 @@ Two controls of one pane never run the same thing at the same time. On purpose, 
 A fold (details) shows the panel's chevron, turned when open (`folds`).
 
 An empty state's button is the only one while the list is empty (Servers: Add server in the empty state, the head's once there is a server); no command twice in any view or sheet, filled or empty (`emptydoors`). A command Git refuses while files are unmerged (Stash, Pull, Switch branch) is refused at every door with one reason, "Resolve the conflicts first" (`unmerged`).
+
+## Round 9t, part 5
+
+- No remote: MR / PR and Pipelines show the one notice "This repository has no remote" with one action, Add a remote…, which opens where a remote is added; Fetch, Pull and Push are refused with that reason in the toolbar, the palette and the menus (Publish asks for a remote itself). No text names a server the repository does not use. Checked with no remote and commits, no remote and no commits, and a remote on another server (`noremote`, NOREMOTE=commits|empty|other).
+- Focus after an action that replaces its own control goes to what took its place or to the next step (after Approve: Merge when it can merge, otherwise Revoke), never to the page, and stays in the same box, row or list (`focusafter`).
+- Touch: every icon-only button is at least 40 × 40 through one shared rule; a menu that scrolls shows a fade at that edge and never scrolls sideways; the point tapped hits the control at 390, 320 and the 360 side panel (`touchsweep`).
+- Conflicts: Accept all current / incoming show only from two blocks; while the conflicts panel or the resolver is open the banner has no Resolve conflicts and stays one line, two at most at 390 (`conflicts5`).
+- The signed-out MR page starts like Pipelines, with no empty divider above its card (`tabstart`, STATE=signedout).
+- A hovered or focused graph row's action icons cover the whole date or none of it (`rowdate`).

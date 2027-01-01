@@ -28,6 +28,8 @@ const need = { states: ['open', 'merged', 'closed', 'draft', 'passed', 'failed',
 for (const [g, names] of Object.entries(need)) for (const n of names) { const c = T.concepts?.[g]?.[n]; if (!c || !c.en?.length || !['es', 'ja', 'ko', 'th', 'zh-CN'].every((lc) => c[lc]?.length)) bad.push(`terms.json has no ${g} concept "${n}" with its word in five languages`) }
 if (!/TERMS\.concepts/.test(readFileSync(path.join(root, 'tools', 'i18n.mjs'), 'utf8'))) bad.push('i18n --check does not read the concepts')
 else { let out = ''; try { out = execFileSync(process.execPath, [path.join(root, 'tools', 'i18n.mjs'), '--check'], { cwd: root, encoding: 'utf8' }) } catch (e) { out = String(e.stdout || '') + 'FAILED' } if (/FAILED|✗/.test(out)) bad.push('i18n --check reports faults: ' + (out.match(/✗[^\n]*/) || [''])[0].slice(0, 160)) }
+// Part 5, D: every date in the code goes through the one formatter (fmtDate in the panel, fmtTime in the worker)
+for (const f of ['panel/app.js', 'worker/main.mjs']) { const src = readFileSync(path.join(root, f), 'utf8').split('\n'); src.forEach((l, i) => { if (/toLocale(Date|Time)String|Intl\.DateTimeFormat|toLocaleString\([^)]*(dateStyle|timeStyle|month|hour)/.test(l) && !/^\s*(return d\.toLocaleString|function fmtTime)/.test(l)) bad.push(`${f}:${i + 1} formats a date outside the one formatter`) }); if (!/function (fmtDate|fmtTime)/.test(src.join('\n'))) bad.push(`${f} has no date formatter`) }
 for (const b of bad) console.log('CHECK FAIL R9t-words ' + b)
 console.log(bad.length ? `R9t words: ${bad.length} failed` : 'R9t words: all passed')
 process.exit(bad.length ? 1 : 0)
