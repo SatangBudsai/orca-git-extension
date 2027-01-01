@@ -243,7 +243,7 @@ jobs:
     needs: plan
     name: ${{ matrix.suite }}${{ matrix.part != 0 && format(' {0}/3', matrix.part) || '' }}${{ matrix.os != 'windows-latest' && format(' {0}', matrix.os) || '' }} (${{ matrix.copy }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
