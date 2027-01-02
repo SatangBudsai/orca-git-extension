@@ -9548,6 +9548,8 @@ async function viewSettings() {
         )
       )
     )
+  // round 9v, part 7: the What's new card again, at the end of Settings
+  if (IN_TAB) root.append(h('div', { class: 'section-head' }, t("What's new")), h('div', { class: 'cfg-row' }, h('div', null, t('What changed in this version, and where things moved')), h('button', { class: 'btn sm', onClick: () => whatsNew(true) }, t("Show what's new"))))
   return root
 }
 /** https://host/owner/repo.git ⇄ git@host:owner/repo.git */
@@ -15200,6 +15202,7 @@ function commandPalette() {
     // round 9n: offered only where it can change the rows (not with touch, where they are 40 px)
     [ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable')], // round 9p, item 2: on touch too
     [t('Keyboard shortcuts…'), 'keyboard', () => shortcutsHelp()],
+    ...(IN_TAB ? [[t("What's new"), 'sparkle', () => whatsNew(true)]] : []),
     [t('Show git commands'), 'history', () => openCmdLog()],
     ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => (setTab(id), setTimeout(() => document.querySelector(`#tabs .tab[data-tab="${id}"]`)?.focus(), 80)), false, label]) // round 9v, part 6, A2: the focus goes to the tab it opened, at every width // round 9s, item 16: its object (c[4]), the tab
   ].filter((c) => !c[3])
@@ -15629,3 +15632,36 @@ a11yFix(document.body)
   }
   new MutationObserver(() => { if (!queued) (queued = true), queueMicrotask(run) }).observe(document.documentElement, { subtree: true, childList: true, characterData: true })
 }
+
+// Round 9v, part 7: the What's new card above the tab's page, once after an update (the worker keeps when it was
+// shown and closed). It is no dialog: it takes no focus and blocks nothing. Asked for (the palette, Settings), it
+// opens again, and the focus goes to it.
+async function whatsNew(asked = false) {
+  const host = $('#whatsNew')
+  if (!IN_TAB || !host) return
+  let r
+  try {
+    r = await request('ui.whatsNew', {}, 10000)
+  } catch {
+    return
+  }
+  if (!r?.show && !asked) return host.replaceChildren()
+  const close = async () => {
+    const had = host.contains(document.activeElement)
+    host.replaceChildren()
+    if (had) ($('#tabs .tab.active') || $('#main'))?.focus()
+    await request('ui.whatsNew', { op: 'close' }, 10000).catch(() => {})
+  }
+  const head = h('h2', { class: 'wn-head', id: 'wnHead', tabindex: '-1' }, icon('sparkle', 14), h('span', null, t("What's new in Git Control {version}", { version: r.version })))
+  const lines = [t('Settings: in the last tab only; the toolbar gear is gone'), t('Repo Overview: now the first tab, no longer a button by the branch'), t('Approve and Merge: in the bottom bar once you scroll down an MR')]
+  const card = h(
+    'section',
+    { class: 'wn-card', 'aria-labelledby': 'wnHead' },
+    head,
+    h('ul', { class: 'wn-list' }, ...lines.map((l) => { const k = l.indexOf(':'); return h('li', null, h('strong', null, l.slice(0, k + 1)), l.slice(k + 1)) })),
+    h('div', { class: 'wn-foot' }, h('button', { class: 'btn sm primary', onClick: close }, t('Got it')), h('a', { class: 'wn-link', href: r.url, onClick: (e) => (e.preventDefault(), openLink(r.url)) }, t('See all changes')))
+  )
+  host.replaceChildren(card)
+  if (asked) head.focus()
+}
+if (IN_TAB) setTimeout(() => whatsNew(false), 1200)

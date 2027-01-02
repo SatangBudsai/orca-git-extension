@@ -300,7 +300,8 @@ try {
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await cdp.send('Page.enable')
   await cdp.send('Page.setWebLifecycleState', { state: 'active' })
-  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+  const [VW, VH] = (process.env.SHOT_SIZE || '1440x900').split('x').map(Number) // round 9v, part 7: the before/after pictures at 1500
+  await page.setViewport({ width: VW, height: VH, deviceScaleFactor: 1 })
   const reqLog = []
   // GITX_SLOW=<seed>: every reply waits 300-2000 ms (seeded), the way a loaded machine answers.
   let slowState = process.env.GITX_SLOW ? Number(process.env.GITX_SLOW) || 1 : null
@@ -362,7 +363,7 @@ try {
   const clickText = (sel, text) => until(() => page.$$eval(sel, (els, t) => { const e = els.find((x) => x.textContent.includes(t)); if (e) e.click(); return !!e }, text), `click ${text}`)
   const settle = async () => {
     await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove()))
-    await page.mouse.move(1430, 890)
+    await page.mouse.move(VW - 10, VH - 10)
     await sleep(500)
   }
   const shot = async (name) => {
@@ -443,6 +444,32 @@ try {
   await sleep(800)
   await shot('tag-many')
   await page.keyboard.press('Escape')
+
+  // 9. find your way around (README): the graph with numbered marks on the places that moved or matter most
+  await clickText('.tab', 'Graph')
+  await until(() => page.$$eval('.commit-row', (r) => r.length > 8), 'graph for the map')
+  await settle()
+  await page.evaluate(() => {
+    const seen = (sel) => [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length)
+    const tabs = seen('#tabs .tab').filter((x) => !x.classList.contains('tab-repos') && x.dataset.tab !== 'settings')
+    const sync = seen('#toolbar button').filter((x) => /^(Fetch|Pull|Push|Stash)/.test(x.textContent.trim()))
+    // each mark: its number and the controls its box goes around
+    const marks = [[1, seen('.tab-repos')], [2, tabs], [3, sync], [4, seen('.branch-chip')], [5, seen('.tb-cmds, .tb-cmds-alt')], [6, seen('#tabs .tab[data-tab="settings"]')]]
+    for (const [n, els] of marks) {
+      if (!els.length) continue
+      const rs = els.map((e) => e.getBoundingClientRect())
+      const l = Math.min(...rs.map((r) => r.left)) - 3, t = Math.min(...rs.map((r) => r.top)) - 3
+      const w = Math.max(...rs.map((r) => r.right)) + 3 - l, hgt = Math.max(...rs.map((r) => r.bottom)) + 3 - t
+      const box = document.createElement('div')
+      Object.assign(box.style, { position: 'fixed', left: `${l}px`, top: `${t}px`, width: `${w}px`, height: `${hgt}px`, border: '2px solid #f5b82e', borderRadius: '6px', zIndex: 99998, pointerEvents: 'none' })
+      const m = document.createElement('div')
+      m.textContent = n
+      Object.assign(m.style, { position: 'fixed', left: `${Math.round(l - 11)}px`, top: `${Math.round(t - 11)}px`, width: '22px', height: '22px', borderRadius: '50%', background: '#f5b82e', color: '#1b1b1b', font: '700 13px/22px system-ui, sans-serif', textAlign: 'center', zIndex: 99999, boxShadow: '0 0 0 2px #1b1b1b' })
+      document.body.append(box, m)
+    }
+  })
+  await page.screenshot({ path: path.join(OUT, 'find-your-way.png') })
+  console.log('saved', 'find-your-way')
 } catch (e) {
   console.log('FAILED', e.stack)
   process.exitCode = 1

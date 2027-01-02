@@ -17,6 +17,17 @@ the Git login you already have (or `gh` / `glab` when they are set up), so there
 Requires Orca 1.4.248 or later and `git` on your PATH (and on your servers, for projects there; see
 [Projects on a server](#projects-on-a-server-ssh)).
 
+## Find your way around
+
+![The Git Control tab with six numbered places: Repo Overview, the repository's tabs, the toolbar, the branch, commands and Settings](assets/screenshots/find-your-way.png)
+
+1. **Repo Overview**, the first tab: every repository at once.
+2. This repository's tabs: **Graph**, **Commit**, **MR / PR**, **Pipelines**, **Worktrees**, **Stash** and **Reflog**.
+3. **Fetch**, **Pull**, **Push** and **Stash**, with what waits to go up or come down.
+4. The checked-out branch: click it to switch or start a branch.
+5. Commands (**Ctrl+.**): everything Git Control does, by name. **What's new** there shows what moved in this version.
+6. **Settings**, the last tab: git config, name and email profiles, and What's new at the end.
+
 ## What you can do
 
 ### See the history
@@ -58,13 +69,14 @@ Click one to read it like on GitHub or GitLab: the description, reviewers and ap
 comments, its commits and changes. Under the description sits the merge box, laid out like GitLab's: the
 pipeline, the approvals with **Approve** on the right (or **Revoke**), then **Merge now** with *Delete source
 branch* and *Squash commits* (or **Merge when pipeline passes**), or the reason it cannot be merged yet.
-**Explain**, **AI review**, **Comment** and **Request changes** are at the bottom.
+**Explain**, **AI review**, **Comment** and **Request changes** are at the bottom; once you scroll the merge box out of
+view, **Approve** and **Merge** join them there.
 The open page refreshes every 15 seconds while visible. Click **Refresh** at the top to check sooner.
 Activity shows the newest comments first. Click **Newest first** to reverse the order.
 On open GitLab merge requests, click **Edit** beside **Reviewers** to add or remove project members.
 On GitLab Community Edition, choosing a different reviewer replaces the current one when you click **Save**.
 
-On a branch that is not the default branch, the branch row has a **Create MR** (**Create PR** on GitHub and Bitbucket) button next to Repo Overview that opens the create dialog for the current branch; once the branch has an open merge request, a pill with its number (and **Draft**) takes its place and opens that merge request's page.
+On a branch that is not the default branch, the branch row has a **Create MR** (**Create PR** on GitHub and Bitbucket) button that opens the create dialog for the current branch; once the branch has an open merge request, a pill with its number (and **Draft**) takes its place and opens that merge request's page.
 
 ![A merge request's detail page with description, reviewers, approvals and activity](assets/screenshots/merge-request.png)
 
@@ -159,7 +171,7 @@ repositories, use Refresh to update the other checkouts. SSH, WSL and paired-ser
 their own repository.
 
 ### All your repos on one page
-Working in several repos at once? **Repo Overview** (the button beside the branch, or **Ctrl+.**) is a dashboard: tiles
+Working in several repos at once? **Repo Overview** (the first tab, or **Ctrl+.**) is a dashboard: tiles
 for what needs you (attention, changes, to pull, to push) that filter the list, a health bar, and the open merge
 requests across every repo. Below, each repo is listed with its branch, how far it is ahead or behind, its changes, CI and its open merge requests. The ones that
 need you come first; a tile on top (*With changes*, *To pull*…) shows only those.

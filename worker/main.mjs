@@ -7299,6 +7299,38 @@ const READ_ONLY_OPS = new Set(['fileStatus', 'pipeline', 'fileImage', 'fileText'
 const NO_REPO_OK = new Set(['configList', 'configSet', 'configUnset', 'init', 'clone'])
 
 let ORCA = null
+// Round 9v, part 7: the "What's new" card in the tab, shown once to someone who used an older version. Stored:
+// { seen: the version last started, closed: the cards closed }. Before this version nothing of it was kept, so an
+// older version is known by what it left in the plugin's storage (servers, scans, the language); with none of that,
+// or no storage at all, it is a new install or cannot be told, and the card is not shown.
+const WHATS_NEW_KEY = 'whatsNew.v1'
+const WHATS_NEW_CARD = 'tab-layout-1' // this card: Settings is a tab, Repo Overview the first tab, the MR bar
+const OLD_KEYS = ['servers.v1', 'serverScans.v1', 'ui.lang']
+let whatsNewReady = null
+function pluginVersion() {
+  if (process.env.GITX_VERSION) return process.env.GITX_VERSION // the tests: "an update" to another version
+  try {
+    return JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')).version || ''
+  } catch {
+    return ''
+  }
+}
+async function whatsNewStart() {
+  if (!ORCA?.host.has('storage.get') || !ORCA.host.has('storage.set')) return { show: false }
+  const version = pluginVersion()
+  const kept = await storageGetToChange(WHATS_NEW_KEY)
+  let upgraded
+  if (kept && typeof kept === 'object') upgraded = !!kept.seen && kept.seen !== version
+  else upgraded = (await Promise.all(OLD_KEYS.map((k) => storageGetToChange(k)))).some((v) => v != null)
+  const closed = Array.isArray(kept?.closed) ? kept.closed.filter((c) => typeof c === 'string').slice(-20) : []
+  if (!kept && !upgraded && !closed.includes(WHATS_NEW_CARD)) closed.push(WHATS_NEW_CARD) // a new install had these changes from the start
+  // a card not yet closed stays due after an update until it is closed, also across restarts
+  const due = Array.isArray(kept?.due) ? kept.due.filter((c) => typeof c === 'string' && !closed.includes(c)) : []
+  if (upgraded && !closed.includes(WHATS_NEW_CARD) && !due.includes(WHATS_NEW_CARD)) due.push(WHATS_NEW_CARD)
+  const next = { seen: version, closed, due }
+  await storageSet(WHATS_NEW_KEY, next)
+  return next
+}
 
 /**
  * The panel names a repository on a remote host by a locator ("ssh://host/path"), in `repo`, `path`
@@ -7387,6 +7419,7 @@ export default function activate(orca) {
   }
   ORCA = orca
   factsReady = loadFacts().catch(() => {})
+  whatsNewReady = whatsNewStart().catch(() => null)
   // The background polls (Repo Overview, reviews) wait a minute or so after Orca starts, when it is busiest. What needs
   // their answers starts them at once: Repo Overview, a status bar command. Any other request from the panel (it is
   // open: its first page is loading) starts them about 10 s later, so they do not slow that first page. MR / PR is one
@@ -7904,6 +7937,18 @@ ${tr('Click to open Git Control')}`
     return forgeFileText(w, via, input.head, input.path)
   })
   orca.panels.handle('reviews.lineComment', async (input = {}) => reviewLineComment(input.item || {}, input))
+  // the What's new card: { show, version, url }; close keeps it closed (op: 'close'); open shows it again, asked for
+  orca.panels.handle('ui.whatsNew', async (input = {}) => {
+    const st = (await whatsNewReady) || { show: false }
+    const version = st.seen || pluginVersion()
+    const url = `https://github.com/SatangBudsai/orca-git-extension/releases/tag/v${version}`
+    if (input.op === 'close' && st.due) {
+      st.due = st.due.filter((c) => c !== WHATS_NEW_CARD)
+      if (!st.closed.includes(WHATS_NEW_CARD)) st.closed.push(WHATS_NEW_CARD)
+      await storageSet(WHATS_NEW_KEY, { seen: st.seen, closed: st.closed, due: st.due }).catch(() => {})
+    }
+    return { show: !!st.due?.includes(WHATS_NEW_CARD), version, url }
+  })
   orca.panels.handle('ui.pending', () => {
     const p = pendingUi
     pendingUi = null

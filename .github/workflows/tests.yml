@@ -331,6 +331,7 @@ jobs:
               run statusbar node statusbar.mjs
               run folder-bar node folder-bar.mjs
               FBAR_LANG=th run folder-bar-th node folder-bar.mjs # round 9v: its notifications in another language
+              run whats-new node whats-new.mjs # round 9v, part 7: when the What's new card shows
               run background-load node background-load.mjs
               run github-ratelimit node github-ratelimit.mjs
               run large-requests node large-requests.mjs
@@ -374,6 +375,8 @@ jobs:
               for th in dark light; do THEME=$th SIZE=360x780 ONLY=tour run "ui-tour-$th-360" node ui-shots.mjs .. "$shots/ui-tour-$th-360"; done
               ONLY=tips run ui-tips node ui-shots.mjs .. "$shots/ui-tips"
               ONLY=langlate run ui-langlate node ui-shots.mjs .. "$shots/ui-langlate"
+              # round 9v, part 7: the What's new card after an update, at 1500, 390 and 320, in three languages
+              for c in 1500x900:en 390x844:ja 320x640:th; do WHATS_NEW=1 SIZE=${c%%:*} LOCALE=${c##*:} ONLY=whatsnew run "ui-whatsnew-${c##*:}" node ui-shots.mjs .. "$shots/ui-whatsnew-${c##*:}"; done
               # round 6, items 24 and 29: the server cannot be reached, or refuses the login
               for st in offline signedout; do STATE=$st ONLY=states run "ui-state-$st" node ui-shots.mjs .. "$shots/ui-state-$st"; done
               # items 26, 27 and 28: focus after dialogs, graph rows and branches with the keyboard, a commit after staging elsewhere

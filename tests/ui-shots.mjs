@@ -33,6 +33,7 @@ const CHROME = process.env.CHROME || { win32: 'C:/Program Files/Google/Chrome/Ap
 
 // a neutral folder at the drive root, so no real user name or temp path shows in a picture
 const fakeStore = {} // round 9u: the fake host's storage (FAKE_SERVER=1)
+if (process.env.WHATS_NEW) fakeStore['serverScans.v1'] = {} // round 9v, part 7: an older version left this, so this start is an update
 const root = mkdtempSync(path.join(process.env.SHOTS_ROOT || path.parse(process.cwd()).root, 'work-'))
 process.env.GIT_CONFIG_GLOBAL = path.join(root, 'global.gitconfig') // never the person's real config
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Kit T.\n\temail = kit@acme.example\n')
@@ -372,7 +373,7 @@ try {
     commands: { register: () => ({ dispose() {} }) },
     events: { on: () => ({ dispose() {} }) },
     host: {
-      has: (m) => m === 'settings.get' || m === 'workspace.list' || (!!process.env.FAKE_SERVER && /^storage\./.test(m)),
+      has: (m) => m === 'settings.get' || m === 'workspace.list' || ((!!process.env.FAKE_SERVER || !!process.env.WHATS_NEW) && /^storage\./.test(m)),
       // acme-web, acme-api and acme-admin are open in Orca; the others are found by scanning the folder
       // round 9u, item 6: FAKE_SERVER=1 keeps one made-up server (never reached) in the plugin's storage, to remove it
       call: async (m, a = {}) =>
@@ -672,7 +673,7 @@ try {
     console.log('saved', name)
   }
 
-  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p', 'r9q', 'r9r'].includes(v)) // the feature pictures change the repository (stash): only when asked
+  const want = (v) => (ONLY ? ONLY.includes(v) : !['features', 'rebase', 'headerfit', 'checks', 'tour', 'states', 'r9o', 'outside', 'focus', 'keys', 'sidekeys', 'tips', 'langlate', 'dialogs', 'panes', 'chipfocus', 'alldialogs', 'r9cb', 'r9f', 'r9hkb', 'r9hsel', 'r9hscale', 'r9hbig', 'r9n', 'r9p', 'r9q', 'r9r', 'whatsnew'].includes(v)) // the feature pictures change the repository (stash): only when asked
   // rows the list can show at this size: its scroll box's height over one row's height
   const capacity = (rowSel) => page.$eval(rowSel, (r) => {
     let box = r.parentElement
@@ -2337,6 +2338,65 @@ try {
   }
   // ---- round 7 (ONLY=langlate): Git Control's stored language differs and its answer comes late, after the person
   // started typing: the panel keeps what was typed (no reload) and offers Reload in a toast instead
+  // ---- round 9v, part 7 (ONLY=whatsnew WHATS_NEW=1): the What's new card after an update: shown without taking the
+  // focus, reached and closed with the keyboard, closed for good (a reload), opened again from the palette and Settings
+  if (want('whatsnew')) {
+    const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
+    const ok = (m) => console.log('CHECK ok', m)
+    const loc = process.env.LOCALE && process.env.LOCALE !== 'en' ? JSON.parse(readFileSync(path.join(PLUGIN, 'panel/locales', process.env.LOCALE + '.json'), 'utf8')) : {}
+    const L = (k) => loc[k] || k
+    const card = () => page.evaluate(() => { const c = document.querySelector('#whatsNew .wn-card'); return c && c.getClientRects().length ? { lines: c.querySelectorAll('li').length, focus: c.contains(document.activeElement), head: c.querySelector('h2')?.textContent, at: document.activeElement === c.querySelector('h2'), label: c.getAttribute('aria-labelledby') && document.getElementById(c.getAttribute('aria-labelledby'))?.textContent } : null })
+    const got = await until(card, 'the card', 8000).then(() => card(), () => null)
+    if (!got) fail('R9v-7: no What\'s new card after an update')
+    else {
+      ok(`R9v-7: the card shows after an update (${got.lines} lines): ${got.head}`)
+      if (got.lines > 4 || got.lines < 1) fail(`R9v-7: ${got.lines} lines (at most four)`)
+      if (got.focus) fail('R9v-7: the card took the focus')
+      if (!got.label) fail('R9v-7: the card has no name for a screen reader')
+      await rulesStop('whats-new card')
+      await shot('whats-new')
+      // the keyboard reaches Got it
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus())
+      let reached = false
+      for (let i = 0; i < 60 && !reached; i++) {
+        await page.keyboard.press('Tab')
+        reached = await page.evaluate(() => !!document.activeElement?.closest('#whatsNew') && document.activeElement.classList.contains('primary'))
+      }
+      if (!reached) fail('R9v-7: Tab does not reach Got it')
+      else {
+        await page.keyboard.press('Enter')
+        await sleep(600)
+        if (await card()) fail('R9v-7: Got it did not close the card')
+        else if (!fakeStore['whatsNew.v1']?.closed?.length) fail('R9v-7: closing was not kept by the worker: ' + JSON.stringify(fakeStore['whatsNew.v1']))
+        else ok('R9v-7: Got it closes it, and the worker keeps that')
+        if (!(await page.evaluate(() => document.activeElement && document.activeElement !== document.body))) fail('R9v-7: the focus was lost after Got it')
+      }
+      await page.goto(page.url(), { waitUntil: 'domcontentloaded' })
+      await until(() => page.$('#tabs .tab').then(Boolean), 'tabs')
+      await sleep(3000)
+      if (await card()) fail('R9v-7: the closed card came back after a reload')
+      else ok('R9v-7: closed, it stays closed after a reload')
+      await page.evaluate(() => document.querySelector('#tabs .tab[aria-selected="true"]')?.focus()); await page.keyboard.down('Control'); await page.keyboard.press('.'); await page.keyboard.up('Control')
+      await until(() => page.$('.palette'), 'palette', 4000).catch(() => {})
+      await page.keyboard.type(L("What's new"))
+      await sleep(300)
+      await page.keyboard.press('Enter')
+      const again = await until(card, 'the card again', 5000).then(() => card(), () => null)
+      if (!again) fail('R9v-7: the palette did not open the card')
+      else if (!again.at) fail('R9v-7: opened from the palette, the focus is not on the card')
+      else ok('R9v-7: the palette opens it again, with the focus on it')
+      await page.evaluate(() => document.querySelector('#whatsNew .btn.primary')?.click())
+      await sleep(400)
+      await page.evaluate(() => document.querySelector('#tabs .tab[data-tab="settings"]')?.click())
+      const btn = await until(() => page.evaluate((w) => { const b = [...document.querySelectorAll('#main button')].find((x) => x.textContent.trim() === w); return b ? (b.scrollIntoView(), true) : false }, L("Show what's new")), 'Settings button', 8000).then(() => true, () => false)
+      if (!btn) fail("R9v-7: no Show what's new at the end of Settings")
+      else {
+        await page.evaluate((w) => [...document.querySelectorAll('#main button')].find((x) => x.textContent.trim() === w).click(), L("Show what's new"))
+        if (!(await until(card, 'the card from Settings', 5000).then(() => true, () => false))) fail('R9v-7: Settings did not open the card')
+        else (ok('R9v-7: Settings opens it again'), await rulesStop('whats-new card in Settings'))
+      }
+    }
+  }
   if (want('langlate')) {
     const fail = (m) => (checkFails.push(m), console.log('CHECK FAIL', m))
     const real = handlers['ui.language']
