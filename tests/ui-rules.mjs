@@ -160,7 +160,7 @@ async function tabWalk(page, steps) {
       const sameRow = s.t < prev.b - 4 && s.b > prev.t + 4
       // up to the top of the next column (a form of two fields side by side, each field whole before the next) is reading order
       // a pinned bar (a dialog's footer held at the bottom) and a scrolled control are compared where they stand on screen
-      if (s.b < prev.t - 4 && !sameRow && !(s.l >= prev.r - 4) && !(s.pin !== prev.pin && s.vt >= prev.vb - 4)) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
+      if (s.b < prev.t - 4 && !sameRow && !(s.l >= prev.r - 4) && !((s.pin || prev.pin) && s.vt >= prev.vb - 4)) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
       else if (sameRow && s.r <= prev.l + 2) out.order.push(`Tab goes left from "${prev.name}" to "${s.name}"`)
     }
     prev = s

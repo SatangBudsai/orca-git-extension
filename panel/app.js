@@ -1157,7 +1157,7 @@ function combo(input, items, { empty = t('No match: type the host or user@host')
     const r = input.getBoundingClientRect()
     const below = innerHeight - r.bottom - 8
     const up = below < 160 && r.top > below
-    Object.assign(list.style, { position: 'fixed', left: zpx(r.left), width: zpx(r.width), right: 'auto', top: up ? 'auto' : zpx(r.bottom + 4), bottom: up ? zpx(innerHeight - r.top + 4) : 'auto', maxHeight: zpx(Math.min(232 * ZOOM, (up ? r.top : below) - 8)) })
+    Object.assign(list.style, { position: 'fixed', left: zpx(r.left), width: zpx(r.width), right: 'auto', top: up ? 'auto' : zpx(r.bottom + 6), bottom: up ? zpx(innerHeight - r.top + 6) : 'auto', maxHeight: zpx(Math.min(232 * ZOOM, (up ? r.top : below) - 8)) })
   }
   const hide = () => {
     list.hidden = true
@@ -2847,7 +2847,7 @@ async function viewRepos() {
     })
     // round 9v, part 1, point 4: the merge request chip's column as wide as the widest chip needs (ja: 3 件オープン・2 件レビュー…),
     // up to 320 px, the same for every row; it is cut only when the row has no room left
-    requestAnimationFrame(() => { if (!list.isConnected) return; const w = Math.max(0, ...[...list.querySelectorAll('.rov-rv .pill')].map((p) => { const was = p.style.maxWidth; p.style.maxWidth = 'none'; const n = p.scrollWidth; p.style.maxWidth = was; return n })); if (w) list.style.setProperty('--rov-rvw', `${Math.min(320, Math.max(180, Math.ceil(w) + 2))}px`) })
+    requestAnimationFrame(() => { if (!list.isConnected) return; const w = Math.max(0, ...[...list.querySelectorAll('.rov-rv .pill')].map((p) => { const was = p.style.maxWidth; p.style.maxWidth = 'none'; const sp = p.querySelector('.ellipsis'); const n = p.getBoundingClientRect().width + (sp ? sp.scrollWidth - sp.clientWidth : 0); p.style.maxWidth = was; return n /* round 9v: the words its ellipsis hides count too */ })); if (w) list.style.setProperty('--rov-rvw', `${Math.min(320, Math.max(180, Math.ceil(w) + 2))}px`) })
     const put = (r) => {
       const row = h('div', { class: 'rov-row', 'data-path': r.path })
       fillRow(row, r)
@@ -10858,7 +10858,11 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
       peopleNote.remove()
       if (!r.via) {
         const msg = h('div', { class: 'dim pp-note' }, t('Sign in to {cli} or Git to pick people here, or choose them on the web page with Open link', { cli: info.tools.cli }))
-        assignees.el.before(msg)
+        // round 9v: the hint is for both fields, so it stands above the two of them (under Assignees it pushed that
+        // field below Reviewers)
+        const box = reviewers.el.closest('.mr-people')
+        if (box) box.prepend(msg)
+        else assignees.el.before(msg)
         return
       }
       assignees.setPeople(r.people, r.me)
