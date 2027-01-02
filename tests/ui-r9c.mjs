@@ -268,7 +268,7 @@ export function r9gTwice() {
       if (!m || txt.length > 40) continue
       // Git's verbs say what a button does, not what is counted (Thai "Commit 1 ไฟล์" beside "เตรียม commit แล้ว 1")
       const words = (m[1] + ' ' + m[3]).toLowerCase().split(/[^\p{L}]+/u).filter((x) => x.length >= 3 && !/^(commit|push|pull|fetch|merge|stash|stage|rebase)$/.test(x))
-      if (words.length) units.push({ n: m[2], words, txt, el })
+      if (words.length && !(pane.matches('.dialog') && el.closest('h1, h2, h3, .dialog-title'))) units.push({ n: m[2], words, txt, el }) // a dialog's heading is a title (as above)
     }
     for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {
       const a = units[i], b = units[j]

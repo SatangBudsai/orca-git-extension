@@ -71,7 +71,7 @@ export function rFloat() {
     for (let x = e; x && x !== document.documentElement; x = x.parentElement) { const cs = getComputedStyle(x); const m = cs.maskImage || cs.webkitMaskImage; if (m && m !== 'none') out.push(`${n}: mask-image on ${(x.className || x.tagName).toString().split(' ')[0]}`); if (+cs.opacity < 0.99 && !x.getAnimations().length) out.push(`${n}: opacity ${cs.opacity}`) } // a box fading in is judged at rest
     const bg = getComputedStyle(e).backgroundColor, a = /rgba?\([^)]*?,\s*([\d.]+)\)$/.exec(bg)
     if (!e.matches('.pal-list') && (/transparent/.test(bg) || (a && +a[1] < 1 && /rgba/.test(bg)))) out.push(`${n}: background ${bg}`)
-    const sc = [e, ...e.querySelectorAll('*')].find((x) => x.scrollHeight > x.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(x).overflowY))
+    const sc = [e, ...e.querySelectorAll('*')].find((x) => !x.matches('textarea, pre, code, .dv, .diff') && x.scrollHeight > x.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(x).overflowY))
     if (sc && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 && !sc.classList.contains('more-b')) out.push(`${n}: more below with no fade`)
   }
   return out

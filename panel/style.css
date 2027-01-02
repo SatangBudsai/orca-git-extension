@@ -4100,12 +4100,6 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 .review-row { align-items: flex-start !important; }
 .review-row > .review-icon { margin-top: -6.5px; }     /* 30 px icon on the title's 17 px first line */
 .review-row > .review-actions { margin-top: -3.5px; }  /* 24 px actions */
-#main .pipe-row { align-items: start !important; }
-#main .pipe-row > .pc-status { margin-top: -0.5px; }
-#main .pipe-row > .pc-ref { margin-top: 1px; }
-#main .pipe-row > .pc-stages { margin-top: 0; }
-#main .pipe-row > .pc-by { margin-top: -3px; }
-#main .pipe-row > span:last-child { margin-top: 2.5px; }
 .stash-meta .stash-when { line-height: 18px; }
 .mrd-comment { align-items: flex-start; }
 .mrd-comment > .mrd-avatar { margin-top: -4px; }
@@ -4246,3 +4240,24 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 .item:has(> .file-name) > .status-letter:not(.changes-split *) { translate: 0 -2px; }
 .item:has(> .file-name) > .stat:not(.changes-split *) { translate: 0 -2px; }
 
+/* Round 9v: a run in the short list (the CI chip's sheet) is one line: its title, then its number, ref and commit, so
+   the state, the age and the chevron stand on that line (R9f-3, the centre rule) */
+.pipe-list > button.pipe-row > .pipe-main { flex-direction: row !important; align-items: center; gap: 8px; }
+.pipe-list > button.pipe-row > .pipe-main > .pipe-title { flex: 1 1 0; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipe-list > button.pipe-row > .pipe-main > .pipe-meta { flex: 0 1 auto; min-width: 0; margin-top: 0 !important; flex-wrap: nowrap !important; overflow: hidden; }
+.pipe-list > button.pipe-row > :first-child { translate: 0 -1.3px; }
+.pipe-list > button.pipe-row:focus-visible { position: relative; z-index: 2; } /* its whole frame over the rows beside it */
+.pl-findrow > .pl-find { order: 0 !important; } /* Round 9v, A2: drawn where the DOM has it, before its buttons */
+.rov-actions > .btn { white-space: nowrap !important; flex: none !important; } .rov-actions > .btn * { white-space: nowrap !important; }
+/* Round 9v: a notice of several lines keeps its icon and its Try again on its first line */
+.banner > .row { align-items: baseline; }
+.banner > .row > svg, .banner > .row > [data-i] { align-self: flex-start; margin-top: calc((1lh - 14px) / 2); flex: none; }
+.banner > .row > .btn { flex: none; }
+/* Round 9v: a run's cells share their first line's baseline, whatever their heights (mouse or touch, one line or two) */
+#main .pipe-row { align-items: first baseline !important; }
+#main .pipe-row > .pc-by { align-items: baseline; }
+#main .pipe-row > .pc-status { translate: 0 0.5px; }
+#main .pipe-row > .pc-ref { translate: 0 1.2px; }
+
+/* round 9v: the banner next-step buttons line up by their words, icon or not */
+.op-actions:has(> .op-open) > .btn:not(.primary):not(.op-ai){translate:0 -1.5px}
