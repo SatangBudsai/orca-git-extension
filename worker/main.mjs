@@ -1,5 +1,6 @@
 // Git Control worker: runs git for the panel. No dependencies, plain Node.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import fsp from 'node:fs/promises'
@@ -7370,6 +7371,38 @@ export default function activate(orca) {
     const { focused, unknown } = await resolveFocused().catch(() => ({}))
     return focused || (unknown ? null : lastRepo)
   }
+  // The left app-navigation button can launch Git Control in an external window. The command is
+  // configured in Settings; after it exits successfully, Orca returns to the previous view.
+  orca.panels.handle('git-control.window', () => new Promise((resolve) => {
+    ;(async () => {
+      const settings = await orca.host.call('settings.get', {}).catch(() => null)
+      const command = String(settings?.settings?.externalWindowLauncher || process.env.GIT_CONTROL_EXTERNAL_LAUNCHER || '').trim()
+      if (!command) {
+        resolve({ ok: false, error: 'Configure "External window launcher" in Git Control settings first.' })
+        return
+      }
+      let child
+      try {
+        child = spawn(command, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
+      } catch (e) {
+        resolve({ ok: false, error: String(e?.message || e) })
+        return
+      }
+      let out = ''
+      let err = ''
+      child.stdout.on('data', (d) => { out += String(d) })
+      child.stderr.on('data', (d) => { err += String(d) })
+      child.once('error', (e) => resolve({ ok: false, error: String(e?.message || e) }))
+      child.once('exit', (code) => {
+        if (code !== 0) orca.log(`git-control window launcher: code ${code} ${err.slice(-500)} ${out.slice(-500)}`)
+        if (code === 0) setTimeout(() => { void orca.host.call('commands.run', { action: 'worktree.history.back' }).catch(() => {}) }, 120)
+        resolve(code === 0
+          ? { ok: true, out: out.trim().slice(-1000), err: err.trim().slice(-1000) }
+          : { ok: false, error: `Launcher exited with code ${code}`, out: out.trim().slice(-1000), err: err.trim().slice(-1000) })
+      })
+    })().catch((e) => resolve({ ok: false, error: String(e?.message || e) }))
+  }))
+
   orca.panels.handle('repo.resolve', (input) => resolveFocused(!input?.focusOnly))
 
   // servers: list, add, change, remove, and the repositories found on them

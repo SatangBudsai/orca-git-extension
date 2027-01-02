@@ -49,7 +49,7 @@
     }
   ],
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.330"
   },
   "pluginApi": 1,
   "main": "worker/main.mjs",
@@ -71,9 +71,25 @@
         "title": "Git Control",
         "icon": "branch",
         "entry": "panel/sidebar.html"
+      },
+      {
+        "id": "git-page",
+        "title": "Git Control",
+        "icon": "branch",
+        "entry": "panel/open.html",
+        "placement": "page"
       }
     ],
     "settings": [
+      {
+        "key": "externalWindowLauncher",
+        "title": "External window launcher",
+        "description": "Command that opens Git Control in an external window when you press the Git Control button in Orca's left app navigation. Leave empty to hide the action.",
+        "type": "string",
+        "default": "",
+        "maxLength": 400,
+        "placeholder": "powershell.exe -File C:\\path\\to\\start-standalone.ps1"
+      },
       {
         "key": "aiAgent",
         "title": "AI agent",
