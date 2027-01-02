@@ -640,11 +640,11 @@ await step('checkout with changes in the way offers stash & switch', async () =>
   // Git Extensions style: asked first, because there are uncommitted changes
   await until(() => page.$('.co-dialog'), 'local-changes dialog')
   const text = await page.$eval('.co-dialog', (d) => d.textContent)
-  for (const want of ['Stash', 'Merge', 'Reset', 'Remember my choice']) if (!text.includes(want)) throw new Error('missing option: ' + want)
+  for (const want of ['Stash', 'Merge', 'Discard changes', 'Remember my choice']) if (!text.includes(want)) throw new Error('missing option: ' + want)
   // Asked before trying ("Don't change" offered), or, if git found the collision first, asked once without it.
-  if (text.includes("Don't change")) {
+  if (text.includes('Bring changes along')) {
     await submitDialog() // "Don't change" collides with main's a.txt, so it asks again
-    await until(() => page.$eval('.co-dialog', (d) => !d.textContent.includes("Don't change")).catch(() => false), 'asked again without the failed option')
+    await until(() => page.$eval('.co-dialog', (d) => !d.textContent.includes('Bring changes along')).catch(() => false), 'asked again without the failed option')
   }
   await submitDialog() // default now: stash, switch, bring back
   await until(() => g('branch', '--show-current') === 'main', 'on main')
@@ -1653,7 +1653,7 @@ await step('conflicts page: one file incoming, one by AI, the rest "accept all c
   if (!/Kept incoming \(many-a\)/.test(resolved) || !/Resolved by AI/.test(resolved) || !/Kept current \(many-b\)/.test(resolved)) throw new Error('resolved list: ' + resolved)
   await new Promise((r) => setTimeout(r, 400))
   await shot('10b-conflicts-done')
-  await clickText('.cf-ready .btn', 'Commit merge')
+  await clickText('.cf-finish', 'Commit merge')
   await until(() => g('rev-list', '--parents', '-1', 'HEAD').split(' ').length === 3, 'merge commit made', 20000)
   delete fakes['ai.resolveFile']
 })
@@ -1689,7 +1689,7 @@ await step('conflicts: "Apply non-conflicting" merges what needs no choice; the 
   await until(() => page.$eval('.cf-hub', (x) => x.textContent.includes('Merged automatically')).catch(() => false), 'listed as merged automatically', 20000)
   await page.evaluate(() => [...document.querySelector('.cf-file[data-path="real.txt"]').querySelectorAll('.btn')].find((b) => b.textContent.trim() === 'Incoming').click())
   await until(() => exists('.cf-ready'), 'ready to commit', 20000)
-  await clickText('.cf-ready .btn', 'Commit merge')
+  await clickText('.cf-finish', 'Commit merge')
   await until(() => g('rev-list', '--parents', '-1', 'HEAD').split(' ').length === 3, 'merge commit made', 20000)
 })
 

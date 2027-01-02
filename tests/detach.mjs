@@ -484,7 +484,7 @@ try {
     co.stub.set('git:checkout', () => '')
     await co.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'Checkout').click())
     await until(() => co.page.evaluate(() => [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Checkout')?.click() || false), 'checkout confirm', 4000).catch(() => {}) // optional: with uncommitted changes the dialog asks what to do instead
-    const asked = await until(() => text(co.page).then((t) => t.includes("Don't change")), 'changes choice', 4000).then(() => true, () => false)
+    const asked = await until(() => text(co.page).then((t) => t.includes('Bring changes along')), 'changes choice', 4000).then(() => true, () => false)
     ok(asked && co.log.includes('git:status') && !co.log.includes('git:checkout'), 'Checkout in a detached tab reads the status and asks about uncommitted changes first', co.log.join(', '))
     await co.page.close()
 

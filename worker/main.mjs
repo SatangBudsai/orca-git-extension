@@ -364,16 +364,48 @@ export function newerGit(err, host) {
 let localGits = 0
 
 const net = { timeout: NET_TIMEOUT }
+// round 9v, part 4, W-7: the field's name is a text too, so it is said in the reader's language ('|field' keeps these
+// keys apart from the same words elsewhere).
+const FIELDS = {
+  'base': () => say('base|field'),
+  'base commit': () => say('base commit|field'),
+  'branch': () => say('branch|field'),
+  'branch name': () => say('branch name|field'),
+  'commit': () => say('commit|field'),
+  'file': () => say('file|field'),
+  'first ref': () => say('first ref|field'),
+  'first revision': () => say('first revision|field'),
+  'folder': () => say('folder|field'),
+  'hash': () => say('hash|field'),
+  'key': () => say('key|field'),
+  'name': () => say('name|field'),
+  'new name': () => say('new name|field'),
+  'path': () => say('path|field'),
+  'ref': () => say('ref|field'),
+  'remote': () => say('remote|field'),
+  'repo': () => say('repo|field'),
+  'revision': () => say('revision|field'),
+  'second ref': () => say('second ref|field'),
+  'second revision': () => say('second revision|field'),
+  'server': () => say('server|field'),
+  'start point': () => say('start point|field'),
+  'tag': () => say('tag|field'),
+  'tag name': () => say('tag name|field'),
+  'target branch': () => say('target branch|field'),
+  'upstream': () => say('upstream|field'),
+  'url': () => say('url|field')
+}
+const field = (name) => (FIELDS[name] ? FIELDS[name]() : name)
 const req = (v, name) => {
   const s = typeof v === 'string' ? v.trim() : ''
-  if (!s) throw new GitError(say('{name} is required', { name }))
-  if (s.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name }))
+  if (!s) throw new GitError(say('{name} is required', { name: field(name) }))
+  if (s.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name: field(name) }))
   return s
 }
 /** A repository or folder path, checked like req but kept exactly: a folder name may end in a space. */
 const reqPath = (v, name) => {
-  if (typeof v !== 'string' || !v.trim()) throw new GitError(say('{name} is required', { name }))
-  if (v.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name }))
+  if (typeof v !== 'string' || !v.trim()) throw new GitError(say('{name} is required', { name: field(name) }))
+  if (v.startsWith('-')) throw new GitError(say('{name} may not start with "-"', { name: field(name) }))
   return v
 }
 const files = (list) => {
@@ -1742,6 +1774,28 @@ async function branchRef(repo, name, remote) {
   return null
 }
 
+// Round 9v, part 6, A1: a commit or push that a hook stopped is told as such. Decided here: it failed, Git printed no
+// "fatal:" or "error:" of its own, and one of the hooks that runs for it exists (core.hooksPath counts, and on a server
+// reached over SSH too: Git itself is asked where the hook is and whether it is there)
+const HOOKS = { commit: ['pre-commit', 'prepare-commit-msg', 'commit-msg'], push: ['pre-push'] }
+async function hookStopped(repo, kind, e) {
+  const m = String(e?.message || '')
+  // our own words about the way there (a dropped or unreachable server) are no hook's doing
+  if (/dropped while the change was being made|may already have been made|^Could not reach |ssh-copy-id/.test(m)) return e
+  // Git's own closing line of a refused push is not an error of Git's: the remote's refusal ([rejected]) is
+  if (/^(fatal|error):(?! failed to push some refs)/m.test(m) || (kind === 'push' && /\[(remote )?rejected\]/.test(m))) return e
+  for (const name of HOOKS[kind]) {
+    const at = (await git(repo, ['rev-parse', '--git-path', `hooks/${name}`]).catch(() => '')).trim()
+    if (!at) continue
+    const there = await git(repo, ['diff', '--no-index', '--quiet', '--', at, at]).then(() => true, () => false)
+    if (!there) continue
+    const words = kind === 'commit' ? say('The {hook} hook stopped the commit. Fix what it reports, then commit again.', { hook: name }) : say('The {hook} hook stopped the push. Fix what it reports, then push again.', { hook: name })
+    const err = new GitError(`${words}\n${m.trim()}`)
+    err.hook = name
+    return err
+  }
+  return e
+}
 async function push(repo, { force = false, tags = false, remote, branch, hash } = {}) {
   const st = parseStatus(await git(repo, ['status', '--porcelain=v2', '--branch', '-z']))
   const b = branch ? await plainName(repo, req(branch, 'branch')) : st.branch
@@ -1757,14 +1811,14 @@ async function push(repo, { force = false, tags = false, remote, branch, hash } 
     const r = await defaultRemote(repo, remote || up)
     if (!r) throw new GitError(say('this repository has no remote; add one in Settings → Remotes'))
     args.push(r, `${hash}:refs/heads/${b}`)
-    return git(repo, args, net)
+    return git(repo, args, net).catch(async (e) => { throw await hookStopped(repo, 'push', e) })
   }
   if (!st.upstream || branch) {
     const r = await defaultRemote(repo, remote)
     if (!r) throw new GitError(say('this repository has no remote; add one in Settings → Remotes'))
     args.push('-u', r, `refs/heads/${b}`) // in full: a tag may have the same name
   } else if (remote) args.push(remote, `refs/heads/${b}`) // the remote asked for, not where a plain push would go; tracking stays
-  return git(repo, args, net)
+  return git(repo, args, net).catch(async (e) => { throw await hookStopped(repo, 'push', e) })
 }
 
 // ---------- worktrees ----------
@@ -6653,7 +6707,7 @@ const ops = {
     if (a.allowEmpty) args.push('--allow-empty')
     const msg = String(a.message || '')
     if (!msg.trim()) throw new GitError(say('commit message is empty'))
-    const out = await git(r, args, { input: msg })
+    const out = await git(r, args, { input: msg }).catch(async (e) => { throw await hookStopped(r, 'commit', e) })
     if (a.push) {
       // the commit is made: a failed push must not look like a failed commit
       try {

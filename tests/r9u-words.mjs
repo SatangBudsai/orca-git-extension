@@ -59,7 +59,7 @@ for (const f of ['tab.html', 'index.html']) {
   const E = JSON.parse(readFileSync(path.join(root, 'panel', 'locales', 'es.json'), 'utf8'))
   const W = { es: E, ja: L('ja'), ko: L('ko'), th: L('th'), zh: L('zh-CN') }
   const is = (lc, k, want) => { const v = W[lc][k]; if (typeof want === 'function' ? !want(v || '') : v !== want) bad.push(`${lc} "${k.slice(0, 50)}" = "${String(v).slice(0, 60)}"${typeof want === 'string' ? `, want "${want}"` : ''}`) }
-  is('es', 'Earlier this month', 'Antes, este mes'); is('ja', 'Earlier this month', '今月 (それ以前)'); is('ko', 'Earlier this month', '이번 달 (그 이전)'); is('th', 'Earlier this month', 'ก่อนหน้านี้ในเดือนนี้')
+  is('es', 'Earlier this month', 'Este mes'); // round 9v, part 4, W-9 is('ja', 'Earlier this month', '今月 (それ以前)'); is('ko', 'Earlier this month', '이번 달 (그 이전)'); is('th', 'Earlier this month', 'ก่อนหน้านี้ในเดือนนี้')
   is('es', 'Nobody is assigned and nobody was asked to review it', 'Sin asignar y sin revisores solicitados')
   is('es', 'the saved Git login is not signed in to {host}', (v) => !/inicio de sesión.*iniciado sesión/.test(v))
   for (const lc of ['es', 'ja', 'ko', 'th', 'zh']) if ('findRepos runs on a remote host' in W[lc]) bad.push(`${lc}: "findRepos runs on a remote host" is never shown: not translated`)
@@ -71,10 +71,11 @@ for (const f of ['tab.html', 'index.html']) {
     if (/global/i.test(k) && /ทั้งเครื่อง/.test(v)) bad.push(`th "${k.slice(0, 40)}": Global, not ทั้งเครื่อง`)
     if (/identit/i.test(k) && /ตัวตน/.test(v)) bad.push(`th "${k.slice(0, 40)}": ข้อมูลผู้ใช้, not ตัวตน`)
     if (/conflict marker/i.test(k) && /เครื่องหมาย Conflict/.test(v)) bad.push(`th "${k.slice(0, 40)}": Conflict marker`)
-    if (/instructions/i.test(k) && /คำสั่ง/.test(v)) bad.push(`th "${k.slice(0, 40)}": instructions are คำแนะนำ, คำสั่ง is Commands`)
+    // round 9v, part 4, W-12: Instructions is คำสั่งเพิ่มเติม (the owner's word); bare คำสั่ง stays Commands, คำแนะนำ stays suggestions
+    if (/instructions/i.test(k) && (!/คำสั่งเพิ่มเติม/.test(v) || /คำแนะนำ/.test(v))) bad.push(`th "${k.slice(0, 40)}": instructions are คำสั่งเพิ่มเติม`)
     if (/Global[\u0e00-\u0e7f]/.test(v)) bad.push(`th "${k.slice(0, 40)}": a space after Global`)
   }
-  is('th', 'Global', 'Global'); is('th', 'Instructions', 'คำแนะนำเพิ่มเติม'); is('th', 'Updated {when}', 'อัปเดต {when}')
+  is('th', 'Global', 'Global'); is('th', 'Instructions', 'คำสั่งเพิ่มเติม'); is('th', 'Updated {when}', 'อัปเดต {when}')
   is('th', 'Requires {n} approvals', 'ต้องได้รับการอนุมัติ {n} คน'); is('th', 'Requires {n} approval', 'ต้องได้รับการอนุมัติ {n} คน')
   for (const [k, v] of Object.entries(W.th)) if (/^See its pipelines here/.test(k) && /ของที่นี่/.test(v)) bad.push(`th "${k.slice(0, 40)}": ของที่นี่`)
   is('th', 'HEAD will be detached at {hash}. Create a branch if you want to keep new commits.', (v) => !/Branchที่/.test(v))

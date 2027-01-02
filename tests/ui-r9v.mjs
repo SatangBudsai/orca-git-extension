@@ -10,7 +10,7 @@
 export function r9vRows() {
   const out = []
   const vis = (e) => { if (!e.getClientRects().length) return false; const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity === 0) return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth }
-  const painted = (e) => { const cs = getComputedStyle(e); return (cs.backgroundColor && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)) || ['Top', 'Bottom'].some((s) => parseFloat(cs['border' + s + 'Width']) > 0 && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs['border' + s + 'Color'])) }
+  const painted = (e) => { const cs = getComputedStyle(e); return (cs.backgroundColor && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)) || ['Top', 'Bottom'].every((s) => parseFloat(cs['border' + s + 'Width']) > 0 && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs['border' + s + 'Color'])) }
   // the x-height's centre of a run of words: its baseline (the line box's bottom less the font's descent) less half the x-height
   const cv = document.createElement('canvas').getContext('2d'), metric = new Map()
   const xMid = (node, q) => { const cs = getComputedStyle(node.parentElement); const f = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; if (!metric.has(f)) { cv.font = f; const m = cv.measureText('x'); metric.set(f, { xh: m.actualBoundingBoxAscent, asc: m.fontBoundingBoxAscent, desc: m.fontBoundingBoxDescent }) } const M = metric.get(f); const scale = q.height / (M.asc + M.desc || q.height); const base = q.bottom - M.desc * scale; return base - (M.xh * scale) / 2 }
@@ -57,13 +57,13 @@ export function r9vFrame() {
   const ow = cs.outlineStyle !== 'none' ? parseFloat(cs.outlineWidth) || 0 : 0
   const ring = /\d+px\s+\d+px\s*$|0px 0px 0px (\d+)px/.exec(cs.boxShadow) ? (parseFloat((/0px 0px 0px (\d+(?:\.\d+)?)px/.exec(cs.boxShadow) || [])[1]) || 0) : 0
   const off = ow ? parseFloat(cs.outlineOffset) || 0 : 0
-  const grow = Math.max(ow ? ow + off : 0, ring)
-  if (grow <= 0) return { name: (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 24), none: true }
+  const grow = ow ? ow + off : ring // the frame's outer edge from the box (at or below 0: drawn inside)
+  if (!ow && !ring) return { name: (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 24), none: true }
   const r = e.getBoundingClientRect()
   const F = { l: r.left - grow, t: r.top - grow, r: r.right + grow, b: r.bottom + grow }
   const faults = []
   // cut: an ancestor that clips (overflow other than visible), its padding box
-  for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+  for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
     const ps = getComputedStyle(p)
     if (ps.overflowX === 'visible' && ps.overflowY === 'visible' && ps.clipPath === 'none' && ps.contain.indexOf('paint') < 0) continue
     const q = p.getBoundingClientRect(), bl = parseFloat(ps.borderLeftWidth), bt = parseFloat(ps.borderTopWidth), br = parseFloat(ps.borderRightWidth), bb = parseFloat(ps.borderBottomWidth)
@@ -75,7 +75,7 @@ export function r9vFrame() {
   }
   if (F.t < -0.5 || F.l < -0.5 || F.b > innerHeight + 0.5 || F.r > innerWidth + 0.5) faults.push('past the window')
   // covered: points on the frame (the middle of its width) that hit something that is neither it, inside it, nor its ancestor
-  const m = grow - (ow ? ow / 2 : ring / 2)
+  const m = ow ? off + ow / 2 : ring / 2 // the middle of the frame's line, from the box outwards
   const pts = []
   for (let i = 1; i < 8; i++) { const x = r.left + (r.width * i) / 8, y = r.top + (r.height * i) / 8; pts.push([x, r.top - m, 'top'], [x, r.bottom + m, 'bottom'], [r.left - m, y, 'left'], [r.right + m, y, 'right']) }
   const cov = new Set()
@@ -84,6 +84,11 @@ export function r9vFrame() {
     const h = document.elementFromPoint(x, y)
     if (!h || h === e || e.contains(h) || h.contains(e)) continue
     if (getComputedStyle(h).pointerEvents === 'none') continue
+    // only a box that paints above the outline covers it: positioned (sticky, fixed, absolute, relative with a z-index)
+    // or a layer of its own, between the hit and the common ancestor; a neighbour in the normal flow paints below outlines
+    let over = false
+    for (let x = h; x && !x.contains(e); x = x.parentElement) { const xs = getComputedStyle(x); if (xs.position !== 'static' || xs.transform !== 'none' || +xs.opacity < 1 || xs.zIndex !== 'auto') { over = true; break } }
+    if (!over) continue
     cov.add(`${side} under ${(h.className || h.tagName).toString().split(' ').slice(0, 2).join('.')}`)
   }
   if (cov.size) faults.push('covered: ' + [...cov].slice(0, 3).join(', '))
@@ -113,9 +118,15 @@ export function r9vCut() {
       const row = (/flex/.test(ps.display) && /^row/.test(ps.flexDirection)) || /grid/.test(ps.display)
       if (!row) continue
       const cr = c.getBoundingClientRect()
-      const next = [...p.children].filter((k) => k !== c && k.getClientRects().length && !/absolute|fixed/.test(getComputedStyle(k).position)).map((k) => k.getBoundingClientRect()).filter((q) => q.top < cr.bottom - 2 && q.bottom > cr.top + 2 && q.left >= cr.right - 1 && q.width > 0.5).sort((a, b) => a.left - b.left)[0]
+      const next = [...p.children].filter((k) => k !== c && k.getClientRects().length && !/absolute|fixed/.test(getComputedStyle(k).position)).map((k) => { const leaves = [...k.querySelectorAll('button, a, input, select, svg, img, span, strong, b')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().width > 0.5); const q = k.getBoundingClientRect(); const l = leaves.length ? Math.min(...leaves.map((x) => x.getBoundingClientRect().left)) : q.left; return { top: q.top, bottom: q.bottom, left: Math.max(q.left, l), width: q.width } }).filter((q) => q.top < cr.bottom - 2 && q.bottom > cr.top + 2 && q.left >= cr.right - 1 && q.width > 0.5).sort((a, b) => a.left - b.left)[0]
       const edge = next ? next.left - (parseFloat(ps.columnGap) || 0) : p.getBoundingClientRect().right - parseFloat(ps.paddingRight) - parseFloat(ps.borderRightWidth)
-      free = Math.max(free, edge - er.right)
+      // what the level's own child draws to the right of the cut thing, on its line, is not free (round 9v, after c5ae207:
+      // a ref chip beside a commit's subject words counted the words' room as free)
+      const drawn = [...c.querySelectorAll('*')].filter((x) => !e.contains(x) && !x.contains(e) && !x.children.length && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden').map((x) => x.getBoundingClientRect()).filter((q) => q.width > 0.5 && q.left >= er.right - 1 && q.top < er.bottom - 2 && q.bottom > er.top + 2)
+      const txt = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); const tr = []
+      for (let n; (n = txt.nextNode());) { if (e.contains(n) || !n.textContent.trim()) continue; const g = document.createRange(); g.selectNodeContents(n); for (const q of g.getClientRects()) if (q.width > 0.5 && q.left >= er.right - 1 && q.top < er.bottom - 2 && q.bottom > er.top + 2) tr.push(q) }
+      const start = Math.max(er.right, ...drawn.map((q) => q.right), ...tr.map((q) => q.right))
+      free = Math.max(free, edge - start)
     }
     if (free > missing + 1) out.push(`"${e.textContent.replace(/\s+/g, ' ').trim().slice(0, 30)}" (${(e.className || e.tagName).toString().split(' ')[0]}) cut by ${missing} px with ${Math.round(free)} px free beside it`)
   }

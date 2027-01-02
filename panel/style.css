@@ -1373,8 +1373,8 @@ body:has(.mrd-bar) #toasts { bottom: 72px; }
 .ai-gen { min-width: 92px; justify-content: center; }
 
 /* right-sidebar panel: no branches drawer button, so the toolbar starts at the edge */
-.side-panel .repo-line .toolbar { margin-left: 0 !important; width: 100% !important; flex-basis: 100% !important; }
-.side-panel .repo-line .toolbar > button { height: 32px; }
+.side-panel header .toolbar { margin-left: 0 !important; width: 100% !important; flex-basis: 100% !important; }
+.side-panel header .toolbar > button { height: 32px; }
 .side-panel header { padding: 8px 12px; }
 
 /* tab counts: small flat tags, each colour says what it counts */
@@ -1416,11 +1416,12 @@ body:has(.mrd-bar) #toasts { bottom: 72px; }
 .side-panel .reviews .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .side-panel .reviews .segmented::-webkit-scrollbar { display: none; }
 
-/* right-sidebar panel at any width: repository, then the toolbar, then the branch, each on its own row */
+/* right-sidebar panel at any width: repository, then the branch, then the toolbar, each on its own row (round 9v, part 6, A2:
+   the screen's order is the DOM's, so Tab goes the same way) */
 .side-panel header { display: block; }
 .side-panel .repo-line { display: flex; flex-wrap: wrap; align-items: center; row-gap: 8px; width: 100%; }
 .side-panel .repo-line .repo-btn { flex: 1 1 auto; max-width: 100%; }
-.side-panel .repo-line .toolbar { order: 3; display: flex; gap: 4px; }
+.side-panel header .toolbar { order: 3; display: flex; gap: 4px; }
 .side-panel #branchLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; width: auto; flex: none; }
 /* every tab visible: they wrap instead of hiding off the edge */
 
@@ -1702,7 +1703,7 @@ body.compact .rb-row, .side-panel .rb-row { flex-wrap: wrap; }
 .pill.rv-label { color: var(--text-muted); background: var(--surface-4); }
 .rv-search-wrap { overflow: hidden; }
 .rv-search { width: 0 !important; flex: 1 1 0 !important; }
-@media (max-width: 620px), (pointer: coarse) { .rv-search { height: 36px !important; min-height: 36px !important; } }
+@media (max-width: 820px), (pointer: coarse) { .rv-search { height: 40px !important; min-height: 40px !important; } }
 
 /* graph search: the box (with its ×) takes the room the input used to */
 .history-bar .graph-search-wrap { flex: 1 1 240px; min-width: 140px; }
@@ -1860,7 +1861,7 @@ body.compact .pc-ref, body.compact .pc-stages, body.compact .pc-by, .side-panel 
 .rov-name { min-width: 0; }
 .rov-title { display: flex; align-items: center; gap: 4px; font-weight: 600; min-width: 0; }
 .rov-path { font-size: var(--text-xs); margin-top: 2px; }
-.rov-cells { display: grid; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 64px 110px 90px 72px minmax(0, 180px); align-items: center; gap: 8px; min-width: 0; }
+.rov-cells { display: grid; grid-template-columns: minmax(120px, var(--rov-bw, 220px)) 64px 110px 90px 72px minmax(0, var(--rov-rvw, 180px)); align-items: center; gap: 8px; min-width: 0; }
 .rov-branch { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--fg); font: inherit; font-size: var(--text-sm); font-family: var(--mono); cursor: pointer; min-width: 0; justify-self: start; }
 .rov-branch:hover { border-color: var(--accent); }
 .rov-sync { display: inline-flex; gap: 8px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -2267,12 +2268,12 @@ html.light .ref.current > span:first-child { background: var(--lane); color: #ff
   #branchLine > * { order: 2; flex: none; }
   #branchLine > .branch-chip { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 40px; }
   #branchLine > .rov-nav-btn { height: 32px; }
-  header .toolbar, .side-panel header .repo-line .toolbar {
+  header .toolbar, .side-panel header .toolbar {
     order: 5; flex: 1 1 100%; width: 100%; margin: 0; display: flex; flex-wrap: nowrap; gap: 4px;
     overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding: 0 32px;
   }
   header .toolbar::-webkit-scrollbar { display: none; }
-  header .toolbar > button, body:not(.side-panel) .repo-line .toolbar > button, .side-panel .repo-line .toolbar > button {
+  header .toolbar > button, body:not(.side-panel) .repo-line .toolbar > button, .side-panel header .toolbar > button {
     flex: none !important; flex-direction: row !important; gap: 4px; min-width: 40px; max-width: none; height: 40px !important; min-height: 40px; padding: 0 8px !important;
   }
   header .toolbar .tb-label, body:not(.side-panel) .repo-line .toolbar .tb-label, body:not(.side-panel) .repo-line .toolbar .tb-label.tb-phone { display: inline !important; font-size: var(--text-sm); color: inherit; line-height: 1; }
@@ -2491,7 +2492,7 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   #toolbar .tb-more { display: inline-flex !important; }
   #toolbar > button { padding: 0 4px !important; min-width: 40px; }
   .history-bar { position: relative; flex-wrap: nowrap !important; }
-  .history-bar .graph-search-btn { display: inline-flex !important; order: 9; }
+  .history-bar .graph-search-btn { display: inline-flex !important; }
   .history-bar:not(.search-open) > .graph-search-wrap { display: none !important; }
   .history-bar.search-open > .graph-search-wrap { position: absolute; inset: 4px 12px; z-index: 5; display: flex; align-items: center; background: var(--surface); }
 }
@@ -2613,7 +2614,7 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
 .sheet-host.docked > #main { container: gmain / inline-size; }
 @container gmain (max-width: 600px) {
   .history-bar:has(> .graph-search-wrap) { position: relative; flex-wrap: nowrap !important; }
-  .history-bar .graph-search-btn { display: inline-flex !important; order: -1; }
+  .history-bar .graph-search-btn { display: inline-flex !important; }
   .history-bar:not(.search-open) > .graph-search-wrap { display: none !important; }
   .history-bar.search-open > .graph-search-wrap { position: absolute; inset: 0 12px 8px; z-index: 5; display: flex; align-items: center; background: var(--surface); }
 }
@@ -2853,7 +2854,7 @@ body:has(.op-banner .cf-route) .res-top > .cf-route { display: none; }
 /* item 3: on a touch screen or up to 820 px every target is a real 40x40 box: no transparent area over a neighbour
    (round 5's ::before areas made the repository and toolbar buttons 40x33). The pills keep their look: the box is
    40 px high, the colour only fills the middle (transparent top and bottom borders) */
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   header button:not(.tab)::before, #branchLine button::before, .history-bar button::before { content: none !important; }
   header button:not(.tab), #branchLine button, .history-bar button, .history-bar .segmented > button { min-height: 40px; min-width: 40px; }
   #branchLine .mr-pill, #branchLine .ci { height: 40px; border-top: 11px solid transparent !important; border-bottom: 11px solid transparent !important; background-clip: padding-box; box-sizing: border-box; }
@@ -2877,7 +2878,7 @@ body:has(.op-banner .cf-route) .res-top > .cf-route { display: none; }
 }
 .md-task { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin: 0 4px 0 0; vertical-align: -2px; border: 1px solid var(--border-input); border-radius: 3px; background: var(--surface-2); color: var(--accent-fg); }
 .md-task.done { background: var(--accent-solid); border-color: var(--accent-solid); }
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .btn, .icon-btn { min-width: 40px !important; }
   .btn.sm, .icon-btn { min-height: 40px; }
 }
@@ -2892,7 +2893,9 @@ body:has(.op-banner .cf-route) .res-top > .cf-route { display: none; }
 .commit-subject > .ref { min-width: 34px; max-width: min(100%, 380px) !important; }
 .commit-row .ref .ref-t { min-width: 0; }
 @media (max-width: 820px) { #branchLine > .sync { flex: 1 1 24px !important; max-width: max-content; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-.commit-subject:has(> .ref + .ref) > .ref { max-width: min(48%, 380px) !important; }
+/* round 9v, part 1, point 4: two refs share the room only when they need it (each shrinks in its own proportion), so
+   neither is cut while the row has room beside them */
+.commit-subject:has(> .ref + .ref) > .ref { max-width: min(100%, 380px) !important; flex: 0 1 auto; }
 /* item 4: line numbers of error lines in a job log reach 4.5:1 in light too; the palette's field shows where the focus is */
 html.light .pl.bad .pl-n { color: color-mix(in srgb, var(--error) 78%, #000); }
 .pal-input:focus-visible, .pal-input:focus { box-shadow: inset 0 -2px 0 var(--focus-color) !important; border-bottom-color: var(--focus-color) !important; }
@@ -2909,16 +2912,16 @@ input[type=text]:not(.pal-input):not(.cell-input), input[type=search], input:not
 .commit-row { font-size: 13px; }
 .field > label, .field-label { font-size: 12px; font-weight: 500; }
 label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 400; }
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .btn, .btn.sm, input[type=text]:not(.pal-input), input[type=search], input:not([type]):not(.pal-input), select { min-height: var(--control-h-phone); }
 }
 .review-row .btn.sm { font-size: var(--text-sm) !important; }
-@media (pointer: coarse) { .item { padding-top: 0 !important; padding-bottom: 0 !important; } }
+@media (max-width: 820px), (pointer: coarse) { .item { padding-top: 0 !important; padding-bottom: 0 !important; } }
 @media (max-width: 560px) { .reflog-acts .btn-words { display: none; } .reflog-acts .btn { padding: 0 !important; } .item .grow.ellipsis { min-width: 0; } }
 .rov-pick-hit { display: contents; }
-@media (pointer: coarse) { .rov-pick-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: -12px -12px -12px -12px; cursor: pointer; } }
+@media (max-width: 820px), (pointer: coarse) { .rov-pick-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: -12px -12px -12px -12px; cursor: pointer; } }
 /* main 0.29.0's Start from list (New branch): the menu's look, 40 px rows and a 40 px caret on touch */
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .combo-item { min-height: 40px; padding: 0 12px; }
   .combo-caret { width: 40px; }
   .combo > input { padding-right: 40px; }
@@ -2927,7 +2930,7 @@ label.check, label:has(> input[type=checkbox]) { font-size: 13px; font-weight: 4
 @media (min-width: 1200px) { .wide-sheet:not(.fill):not(.mr-detail), .wide-sheet.cf-sheet:not(.fill) { width: max(560px, min(800px, calc(100% - 440px))); } }
 /* item 6: beside docked details the graph keeps Author while it has room: the hash goes at 640 px, Author only at 500 */
 /* item 3 (report B's touch probe): the drawer's section heads, and check boxes with their words, 40 px on touch */
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .side-head { min-height: 40px; }
   label.check { min-height: 40px; display: inline-flex; align-items: center; }
 }
@@ -2988,7 +2991,7 @@ html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
 .rb-act:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .rb-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; position: relative; z-index: 1; }
 .rb-list { padding: 3px; margin: 7px -3px; }
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .rb-act { min-height: 40px; min-width: 40px; padding: 0 10px; }
   .rb-move .icon-btn, .rb-move button { min-width: 40px; min-height: 40px; }
 }
@@ -3024,8 +3027,7 @@ html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
    - every text field 16 px (one size in a dialog, and iOS does not zoom in)
    - every row, check box, chip and small button reachable with a 40 px finger
    - a dialog never taller than the window: its body scrolls, its footer stays, a margin all round */
-@media (pointer: coarse) {
-  .overlay :is(input:not([type=checkbox]):not([type=radio]), textarea, select), .palette input, .combo input { font-size: 16px; }
+@media (max-width: 820px), (pointer: coarse) {
   .overlay :is(input:not([type=checkbox]):not([type=radio]), select) { min-height: 40px; }
   .pp-chip { min-height: 40px; padding-right: 0 !important; }
   .pp-chip .pp-x { width: 40px; height: 40px; margin: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
@@ -3067,7 +3069,7 @@ html.light .reviews .rv-filter.rv-tabs button.on { background: var(--surface); }
 
 /* R9c A7: the review box in the same size as every other field of its dialog */
 .overlay textarea.ai-result { font-size: var(--text-md, 13px); }
-@media (pointer: coarse) { .overlay textarea.ai-result { font-size: 16px; } }
+@media (pointer: coarse) { /* a field's 16 px type is for touch (no zoom on focus), not a target size */ .overlay textarea.ai-result { font-size: 16px; } }
 
 /* R9d item 9: on the Stash tab the toolbar's Stash is the tab's own button twice: it and one divider are hidden but keep
    their width, so nothing moves and the space reads as the gap between two groups (phone too) */
@@ -3622,7 +3624,7 @@ input[type='radio']:checked::before { transform: scale(1); }
    Overview's groups and the Commit tab's folds */
 .side-head > .side-fold, .rv-repo-head, .rov-group-head, .fold-head .fold-btn { font-size: var(--text-sm) !important; font-weight: 600 !important; text-transform: none !important; letter-spacing: normal !important; }
 /* the segmented control keeps its size when details open (and in every view) */
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   .segmented { height: 28px !important; min-height: 0 !important; box-sizing: border-box; align-items: stretch; }
   .segmented > button { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0 !important; display: inline-flex; align-items: center;  height: auto !important; } /* round 9p, item 7: a mouse below 820 px kept the phone's 40 px buttons in this 28 px frame */
 }
@@ -3632,7 +3634,7 @@ input[type='radio']:checked::before { transform: scale(1); }
 
 .mrd-bar.acts-min > .mrd-comment-btn { display: none !important; }
 /* round 9n: a short word (Thai คงไว้, ลบ) still gives the finger 40 px in the interactive rebase's choices */
-@media (pointer: coarse) { .rb-acts button, .rb-acts .segmented > button { min-width: 40px; justify-content: center; } }
+@media (max-width: 820px), (pointer: coarse) { .rb-acts button, .rb-acts .segmented > button { min-width: 40px; justify-content: center; } }
 .pill.rv-blocked { gap: 4px; } /* round 9o: the lock keeps the same gap as the other pills' icons */
 
 /* round 9o: the status column is as wide as its longest status and time (th, es), with a gap before the pipeline */
@@ -3660,7 +3662,7 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
    row, none behind "…"; where there is no room Explain and AI review are icons in the page's header, then Comment… is its icon */
 .mrd-hdr-ai { display: none !important; }
 .mr-detail:has(.mrd-bar.acts-hdr) .mrd-hdr-ai { display: inline-flex !important; min-width: 32px; justify-content: center; padding: 0 !important; }
-@media (pointer: coarse) { .mr-detail:has(.mrd-bar.acts-hdr) .mrd-hdr-ai { min-width: 40px; min-height: 40px; } .mrd-bar > .btn { min-height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .mr-detail:has(.mrd-bar.acts-hdr) .mrd-hdr-ai { min-width: 40px; min-height: 40px; } .mrd-bar > .btn { min-height: 40px; } }
 .mrd-bar.acts-hdr > .mrd-ai { display: none !important; }
 .mrd-bar > .mrd-more { display: none !important; }
 .mrd-bar.acts-menu > .mrd-extra, .mrd-bar.acts-menu > .mrd-comment-btn { display: inline-flex !important; }
@@ -3676,7 +3678,7 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 /* round 9o, item 21: Repo Overview's filter has every other field's background */
 .rov-search { background: var(--surface-2) !important; }
 /* round 9o, item 22: on touch the sidebar's fold buttons (Remotes, Tags) fill their 40 px row */
-@media (pointer: coarse) { .side-head:has(> .side-fold) { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 40px; } .side-head > .side-fold { min-height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .side-head:has(> .side-fold) { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 40px; } .side-head > .side-fold { min-height: 40px; } }
 .mrd-bar.acts-ricon > .mrd-changes .btn-words { display: none !important; }
 .mrd-bar.acts-ricon > .mrd-changes { min-width: 40px !important; padding: 0 !important; }
 .mrd-bar.acts-ricon > .mrd-changes svg { display: inline !important; }
@@ -3685,7 +3687,7 @@ header.fit-ci-mark #branchLine .ci { padding: 0 6px; }
 /* round 9p, item 2: on touch the row density stays (compact keeps 40 px targets, comfortable is 48 px); the graph bar
    shows its button where there is room, the palette always */
 /* round 9r, item 21: the row density button stays at every width, as on main */
-@media (pointer: coarse) { .history-bar .density-btn { width: 40px; height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .history-bar .density-btn { width: 40px; height: 40px; } }
 /* round 9p, item 3: every field shows the Graph search's ring when it has the focus; a field inside a frame (the MR and
    Pipelines filters) rings the frame */
 input[type='search']:focus, input[type='number']:focus, input[type='password']:focus, input[type='email']:focus, input[type='url']:focus { border-color: var(--focus-color); box-shadow: var(--focus); outline: none; }
@@ -3711,12 +3713,12 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
 .commit-subject > .ref, .commit-subject > .ref:first-child { flex-shrink: 1 !important; min-width: 34px; overflow: hidden; }
 /* round 9p, item 8: one role, one look. A pane header's or bar's button is 30 px with 13 px words (Commit merge,
    Abort…, Swap, HEAD, Open in browser); a list row's is 24 px with 12 px. Touch keeps its 40 px targets. */
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   .history-bar > .btn, .history-bar > * > .btn, .sheet-head .btn, .op-banner .btn, .cf-finish, .cf-abort, .cmp-swap { height: 30px !important; min-height: 30px !important; font-size: 13px !important; }
   .review-row .btn, .item .btn, .pipe-row .btn, .rov-row .btn { height: 24px !important; min-height: 24px !important; font-size: 12px !important; }
 }
 /* round 9p, item 4: Sign in… on Repo Overview is a 40 px target on touch, like Try again beside it */
-@media (pointer: coarse) { .rov-mr-signin, .rov-mr-again { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; } }
+@media (max-width: 820px), (pointer: coarse) { .rov-mr-signin, .rov-mr-again { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; } }
 /* round 9p, item 24: on a phone the pipeline's and job's Open in browser is its icon (named), so the log keeps its place */
 @media (max-width: 560px) { .pd-open .btn-words { display: none; } }
 /* round 9p, item 1: a lone file's AI slot takes no cell while empty, the whole row when it shows something */
@@ -3754,7 +3756,7 @@ header.fit-ci-mark #branchLine .ci .ci-mark { display: inline; font-weight: 600;
   .history-bar .graph-search-wrap { min-height: 40px; }
   .history-bar .graph-search-wrap .graph-search { margin: 0 !important; }
 }
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   .history-bar .segmented { height: 30px !important; }
   .history-bar .graph-search-wrap { min-height: 30px !important; }
   .history-bar .graph-search-wrap .graph-search { height: 30px !important; min-height: 30px !important; margin: 0 !important; }
@@ -3779,7 +3781,7 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 .graph-search-wrap.rv-search-wrap:focus-within { border-color: var(--focus-color) !important; box-shadow: var(--focus) !important; }
 .history-bar .rv-search-wrap { height: 30px; box-sizing: border-box; }
 @media (max-width: 820px) { .history-bar .rv-search-wrap, .rov-search-wrap { height: 40px; } }
-@media (pointer: fine) { .history-bar .rv-search-wrap, .rov-search-wrap { height: 30px !important; min-height: 0 !important; } }
+@media (min-width: 821px) and (pointer: fine) { .history-bar .rv-search-wrap, .rov-search-wrap { height: 30px !important; min-height: 0 !important; } }
 /* round 9q, item 16: one branch switcher: the header's and Repo Overview rows' chips share text size, weight, corner and icon */
 .branch-chip, .rov-branch { font-size: var(--text-sm) !important; font-weight: 500 !important; border-radius: var(--radius-sm) !important; }
 .branch-chip svg:first-child, .rov-branch svg:first-child { width: 12px !important; height: 12px !important; }
@@ -3799,21 +3801,21 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 .rov-count.rov-mr-unread { white-space: normal; height: auto; min-height: 30px; text-align: left; }
 /* round 9q, items 15-16: with a mouse every segmented control is 30 px (Settings' too), Fetch all is a bar button 30/13,
    and a tag chip in a Repo Overview row has the branch chip's text size */
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   .segmented { height: 30px !important; }
   .rov-selbar .rov-fetch-all, .rov-counts .btn.sm { height: 30px !important; min-height: 30px !important; font-size: 13px !important; }
 }
 /* round 9q, item 16: the one filter field is one height wherever it stands (MR, Pipelines, Repo Overview, Graph) */
 .rv-search-wrap { box-sizing: border-box; }
 .rv-search-wrap > .rv-search { height: 100% !important; min-height: 0 !important; }
-@media (pointer: fine) { .rv-search-wrap { height: 30px !important; min-height: 0 !important; } }
-@media (pointer: coarse) { .rv-search-wrap { min-height: 40px; } }
+@media (min-width: 821px) and (pointer: fine) { .rv-search-wrap { height: 30px !important; min-height: 0 !important; } }
+@media (max-width: 820px), (pointer: coarse) { .rv-search-wrap { min-height: 40px; } }
 :is(.item, .cmp-file-main, .cmp-file) > :is(.file-dir, .cmp-dir).fit-keep { min-width: 7ch !important; flex: 0 1 auto !important; max-width: 40% !important; }
 /* round 9r, item 5: the people picker is the dialogs' one text field: the same edge, corner, height and text size */
 .pp-box, .mr-people .pp-box { box-sizing: border-box; min-height: 30px; padding: 0 8px; border: 1px solid var(--field-edge) !important; border-radius: var(--radius-sm) !important; }
 .pp-box .pp-input { font: inherit; font-size: var(--text-md); min-height: 0; height: 26px; padding: 0; border: 0 !important; background: transparent; box-shadow: none !important; }
 @media (max-width: 820px), (pointer: coarse) { .pp-box, .mr-people .pp-box { min-height: 40px; } .pp-box .pp-input { height: 36px; } }
-@media (pointer: fine) { .pp-box, .mr-people .pp-box { min-height: 30px; } .pp-box .pp-input { height: 26px; } }
+@media (min-width: 821px) and (pointer: fine) { .pp-box, .mr-people .pp-box { min-height: 30px; } .pp-box .pp-input { height: 26px; } }
 /* the inner input fills the box, so its touch target is the field's own height (40 on touch, 30 with a mouse) */
 .pp-box .pp-input { min-height: 0 !important; height: 28px !important; line-height: 28px; }
 @media (max-width: 820px), (pointer: coarse) { .pp-box .pp-input { height: 38px !important; line-height: 38px; } }
@@ -3877,10 +3879,10 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* icons: 12 in text, 14 in a control, 28 in an empty state */
 .mrd-route [data-i] > svg, .ci [data-i] > svg { width: 12px !important; height: 12px !important; }
 /* one segmented switch height on touch: 40 px outside, as the Graph's */
-@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg, .dv-bar .segmented { box-sizing: border-box; height: 40px !important; border-width: 0 !important; box-shadow: inset 0 0 0 1px var(--border); } .segmented.set-scope-seg > button, .dv-bar .segmented > button { min-height: 40px !important; height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg, .dv-bar .segmented { box-sizing: border-box; height: 42px !important; } /* round 9v: the 3:1 edge (control-edge) kept, as everywhere: 40 inside, 1 px edge */ .segmented.set-scope-seg > button, .dv-bar .segmented > button { min-height: 40px !important; height: 40px; } }
 /* the Tag dialog's fields look like every other field: the panel's font, 13 px, regular */
 :is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel { font-family: inherit !important; font-size: var(--text-md) !important; font-weight: 400 !important; }
-@media (max-width: 820px), (pointer: coarse) { .overlay :is(:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel) { font-size: 16px !important; } }
+@media (pointer: coarse) { /* a field's 16 px type is for touch (no zoom on focus), not a target size */ .overlay :is(:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel) { font-size: 16px !important; } }
 /* round 9s, item 2: every fold the panel draws has the same chevron, turned down when open; the native marker is off so
    it never shows twice (and a flex summary, which has none, still has the chevron) */
 summary.fold-sum { list-style: none; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -3923,12 +3925,12 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 @media (max-width: 820px), (pointer: coarse) { .rv-filters:has(> .rv-search-wrap) { padding-bottom: 12px !important; margin-bottom: 0 !important; } .rov-sel-hint + *, .rov-pick-all + .rov-sel-hint + * { margin-left: 12px !important; } .rov-filterbar .rv-search-wrap { margin-left: 12px; } }
 @media (max-width: 820px), (pointer: coarse) { .rov-filterbar { row-gap: 12px !important; } }
 /* round 9s, item 13: every text field is 16 px on touch (a phone zooms the page on a smaller one): search, Stash, Settings */
-@media (pointer: coarse) { input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=color]), textarea, select { font-size: 16px !important; } }
+@media (pointer: coarse) { /* a field's 16 px type is for touch (no zoom on focus), not a target size */ input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=color]), textarea, select { font-size: 16px !important; } }
 /* round 9s, item 14: Settings' save bar reached 16 px past each side, more than the pane's padding on a phone and in the
    side panel, so the page scrolled sideways by 4-11 px: there it stays inside the pane */
 @media (max-width: 820px) { .cfg-save { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; max-width: 100%; box-sizing: border-box; flex-wrap: wrap; } }
 /* the placeholder stays 13 px on touch: the phone's zoom looks at the field's own size, and the hint fits its box */
-@media (pointer: coarse) { input::placeholder, textarea::placeholder { font-size: 13px; } }
+@media (max-width: 820px), (pointer: coarse) { input::placeholder, textarea::placeholder { font-size: 13px; } }
 
 /* round 9t, item 1: on the phone the server's notice has its own line above the counts, and Fetch every repository is
    an icon beside Select all; the filter field fills the rest of the row to its right edge */
@@ -3959,12 +3961,12 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 .btn[hidden], .icon-btn[hidden], button[hidden] { display: none !important; } /* round 9t: a hidden button takes no room */
 /* round 9t, part 5, C: every icon-only button is at least 40x40 on touch (one shared rule); a menu that scrolls fades at the
    edge where more follows, and never scrolls sideways */
-@media (pointer: coarse) {
+@media (max-width: 820px), (pointer: coarse) {
   .icon-btn, button:not([role="tab"]):not([role="menuitem"]):not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i]:only-child) { min-width: 40px !important; min-height: 40px !important; }
 }
 .menu { overflow-x: hidden !important; }
-@media (pointer: coarse) { button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .btn-words), button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .tb-label) { min-width: 40px !important; min-height: 40px !important; } } /* round 9t, part 5, C: an icon whose words are hidden is an icon-only button too */
-@media (pointer: coarse) { button:has(> [data-i] + .btn-words) { flex-shrink: 0 !important; } }
+@media (max-width: 820px), (pointer: coarse) { button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .btn-words), button:not(:is(.ci, .pill, .count, .ref, .rk, .rv-n)):has(> [data-i] + .tb-label) { min-width: 40px !important; min-height: 40px !important; } } /* round 9t, part 5, C: an icon whose words are hidden is an icon-only button too */
+@media (max-width: 820px), (pointer: coarse) { button:has(> [data-i] + .btn-words) { flex-shrink: 0 !important; } }
 
 /* round 9t, part 5, D: one look per kind at 1500 with a mouse: the toolbar's words 13 px as the other bars; the header row's
    branch chip and repository button 30 high as the rest of that row; buttons in a pane head and the sidebar's section heads
@@ -3974,14 +3976,14 @@ html.light .ref.current > span:first-child { background: color-mix(in srgb, var(
 .rov-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rov-tag > .ref.tag { min-width: 0; }
 @media (pointer: coarse) and (min-width: 821px) { .rov-tag { min-height: 40px !important; min-width: 40px !important; } }
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   #toolbar button, #toolbar .tb-label { font-size: 13px !important; }
   #repoBtn, header .branch-chip, #branchLine .branch-chip { height: 30px !important; min-height: 30px !important; box-sizing: border-box; }
   .section-head .actions > button, .section-head .actions > .icon-btn, .side-head button, .side-head .icon-btn, .sheet-head .sheet-actions button { height: 30px !important; min-height: 30px !important; }
   .section-head .actions > .icon-btn, .side-head .icon-btn { width: 30px !important; min-width: 30px !important; }
 }
 .md-task svg { width: 12px; height: 12px; }
-@media (pointer: fine) {
+@media (min-width: 821px) and (pointer: fine) {
   .icon-btn:not(:is(.item, .commit-row, .review-row, .pipe-row, .rov-row, .wt-row, .stash-row, .reflog-row, .job-row, .side-item, .branch-row, .ref-row, .mrd-commit, .note, .cf-file, .srv-row, .idp-card, .tm-row, tr, .menu, .cfg-field, header, .toolbar, #toolbar) .icon-btn) { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; }
   .fold-btn { min-height: 30px !important; }
   header .lang-pick { font-size: 13px !important; }
@@ -4076,3 +4078,107 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 .mr-steps .mr-step-login > .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* round 9u: the AI review's Start review / Review again keeps its words on one line beside the status and the verdict */
 .overlay .dialog .ai-review-btn, .overlay .dialog .ai-gen { white-space: nowrap; flex: none; }
+
+/* Round 9v, part 1, points 1 and 2: everything in one row has one centre line. One line: the same centre. Two lines and
+   more: the icons, dots, avatars, chips and buttons stay with the first line (R9v-2) */
+.repo-btn > span:not(.ellipsis) { display: inline-flex; align-items: center; align-self: center; }
+.rov-row { align-items: start !important; }
+.rov-row > .rov-name { margin-top: 3.5px; }            /* its first line on the cells' centre (24 px cells, 17 px line) */
+.rov-row > .rov-dot { align-self: start !important; margin-top: 7.5px; }
+.rov-row > .rov-check, .rov-row > label { align-self: start !important; }
+.rov-tag > .ref.tag, .rov-cells .ref.tag { line-height: 17px !important; }
+.rov-cells .ci, .rov-cells .pill { line-height: 18px !important; }
+/* a cell with a second line (merging) makes the row taller: every cell keeps its first line on the 24 px line's centre */
+@media (min-width: 821px) {
+  .rov-cells { align-items: start !important; }
+  .rov-cells > * { align-self: start !important; min-height: 24px; display: flex; align-items: center; }
+  .rov-cells > .rov-changes { align-items: flex-start; flex-direction: column; justify-content: flex-start; padding-top: 4px; }
+  .rov-row > .rov-actions { align-self: start !important; }
+}
+.review-row { align-items: flex-start !important; }
+.review-row > .review-icon { margin-top: -6.5px; }     /* 30 px icon on the title's 17 px first line */
+.review-row > .review-actions { margin-top: -3.5px; }  /* 24 px actions */
+.pipe-row { align-items: start !important; }
+.pipe-row > .pc-status, .pipe-row > .pc-ref { margin-top: 1px; }
+.pipe-row > .pc-stages { margin-top: 0; }
+.pipe-row > .pc-by { margin-top: -3px; }
+.pipe-row > span:last-child { margin-top: 2.5px; }
+.stash-meta .stash-when { line-height: 18px; }
+.mrd-comment { align-items: flex-start; }
+.mrd-comment > .mrd-avatar { margin-top: -4px; }
+.idp { align-items: flex-start !important; }
+.idp > .idp-av { margin-top: -8.5px; }
+.mrw-row[class*='ci-'] > .mrw-ic { position: relative; top: -1.2px; } /* its words' line box stands 1.2 px high in the row */
+.stash-view .item { align-items: flex-start !important; }
+.stash-view .item > span:first-child { margin-top: 2.5px; }
+.toast > span:first-child:has(> svg) { margin-top: 2px; }
+
+/* Round 9v, part 6, A4: touch sizes have one query, (max-width: 820px), (pointer: coarse): a window of 820 px or less
+   gets the 40 px targets with a mouse too, so the switch, HEAD, density, search and the MR list's Approve agree.
+   Part 4, point 6: every link button is at least 40 x 40 there. */
+@media (max-width: 820px), (pointer: coarse) {
+  .link-btn, .linkish, .pp-me { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+}
+
+/* Round 9v, part 3, item 3: the words of a choice hold their bold width (app.js wraps them in .bw) */
+.bw { display: inline-flex; flex-direction: column; align-items: center; }
+.bw::after { content: attr(data-t); font-weight: 600; height: 0; visibility: hidden; overflow: hidden; pointer-events: none; user-select: none; speak: never; }
+/* Round 9v, part 3, item 1: the Identity actions wrap in a narrow pane (es at 320: "Usar en este repositorio", edit,
+   delete, + made the column 324 px); the words of the wide button stay whole, the icons go to the next line */
+.idp-held-acts { flex-wrap: wrap; max-width: 100%; min-width: 0; justify-content: flex-end; }
+.idp-held-acts > .btn { white-space: nowrap; max-width: 100%; }
+/* Round 9v, part 1, point 3 (and part 6's focus-frame rule): a focus frame is whole wherever the thing sits. It is drawn
+   inside the thing's own box, so no scroller, sheet, menu, palette list or the window's edge can cut it, and a focused
+   thing stands above its neighbours. Scrolling to a focused thing leaves room for a sticky heading above and a bar below. */
+:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .rov-nav-btn:focus-visible, .branch-chip:focus-visible,
+.segmented button:focus-visible, .rov-tag:focus-visible, .btn.ai-gen:focus-visible, .menu button:focus-visible, .pal-item:focus-visible,
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline-offset: -2px !important; }
+.menu, .sheet-body, .pal-list, #main, #side, .dialog, .overlay, .rov-counts, .mrd-pane, .cmp-panes { scroll-padding-block: 48px 56px; scroll-padding-inline: 8px; }
+.menu { scroll-padding-block: 44px 8px; }
+/* Round 9v, part 6, A3: the "+61" refs button and "Git's message" in a notice are 40 x 40 targets on touch, without
+   covering a neighbour: the summary grows to 40 high in its own line, the refs button's reach is a 40 px box around it */
+@media (max-width: 820px), (pointer: coarse) {
+  .toast .git-raw > summary, .git-next .git-raw > summary { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; box-sizing: border-box; }
+  .ref.ref-more { position: relative; min-width: 40px; justify-content: center; }
+  .ref.ref-more::before { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 40px); height: 40px; transform: translate(-50%, -50%); }
+  .ref-more-wrap { margin-inline: 4px; }
+}
+/* Round 9v, part 6, contrast rule: the conflict letter U reads at 4.5:1 on its tint in the light theme too; a segmented
+   control's edge keeps its 3:1 control edge on touch too; a menu item's sub-menu arrow is text at 4.5:1 */
+html.light .s-U { color: color-mix(in srgb, var(--danger) 78%, #000); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.menu button .sub-arrow { color: var(--text-muted); }
+/* part 6, button-words rule: a link's words stay on one line (es "Cambiar carpetas…" at 320) */
+.linkish, .link-btn { white-space: nowrap; }
+/* part 6, targets rule: the palette's items and a menu item that opens a sub-menu are 40 high on touch */
+@media (max-width: 820px), (pointer: coarse) { .pal-item { min-height: 40px; box-sizing: border-box; } .menu button.has-sub { min-height: 40px; } }
+/* Round 9v, part 6, focus-frame rule: the resize grips lie outside the box they resize, over the neighbour's own padding,
+   so they never cover the edge (and focus frame) of a row at that box's edge */
+.side-grip { left: var(--side-w, 260px); width: 6px; }
+.sheet-grip { left: -6px; width: 6px; }
+/* part 1, point 2: the tag chip's words on the line of the ahead count beside it (it stood 1.2 px lower) */
+.rov-tag > .ref.tag, .rov-cells .ref.tag { transform: translateY(-0.6px); }
+
+@media (min-width: 821px) { .side-panel header > .toolbar { margin-top: 8px; } }
+/* Round 9v, part 1, point 2: the commit card's title and its buttons share the centre of the title's first line; when the
+   title wraps, the buttons stay with its first line */
+.inline-head { --ih-btn: 30px; align-items: flex-start; }
+.inline-head > strong.grow { padding-block-start: max(0px, calc((var(--ih-btn) - 1lh) / 2)); }
+@media (max-width: 820px), (pointer: coarse) { .inline-head { --ih-btn: 40px; } }
+/* a file row of two lines (name, then folder) keeps its letter and its counts on the name's line */
+@media (max-width: 820px) {
+  .inline-files .item { align-items: start; }
+  .inline-files .item > .status-letter { align-self: start; margin-top: 2px; }
+  .inline-files .item > .stat { align-self: start; margin-top: 4px; }
+}
+/* Repo Overview on a phone: the Open button's word in the middle of its 40 px, on the icons' line */
+.rov-actions > .btn { display: inline-flex; align-items: center; justify-content: center; }
+@media (pointer: coarse) { .overlay :is(input:not([type=checkbox]):not([type=radio]), textarea, select), .palette input, .combo input { font-size: 16px; } } /* round 9v: the 16 px type is for touch only */
+/* Round 9v, part 1, point 5: a Settings label is one line (its full words in the tooltip), so the fields of one grid row share their top in every language */
+.cfg-field > .cfg-label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cfg-field { min-width: 0; }
+
+/* Round 9v: phone rows keep one centre line */
+@media (max-width: 820px) {
+  .reflog-row > .hover-actions { align-self: start; margin-top: -11.5px; }
+  .rov-actions > .btn { align-items: center !important; padding-block: 0 !important; height: 40px; }
+}

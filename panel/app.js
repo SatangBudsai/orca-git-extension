@@ -1225,6 +1225,23 @@ let menuPoint = null
 const KBD = { on: false }
 addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) KBD.on = true }, true)
 addEventListener('pointerdown', () => (KBD.on = false), true)
+// round 9v, part 1, point 3: what the keyboard focuses is wholly in view, its frame too, inside every scroller and clear
+// of a sticky heading or bar (the scrollers' scroll-padding), also where the browser itself leaves it at an edge
+addEventListener('focusin', (e) => {
+  if (!KBD.on || !(e.target instanceof Element) || e.target === document.body) return
+  requestAnimationFrame(() => {
+    if (document.activeElement !== e.target) return
+    e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // a notice over what the keyboard reached steps to the other end of the window
+    const box = document.getElementById('toasts'), r = e.target.getBoundingClientRect()
+    if (!box || e.target.closest('#toasts')) return
+    const over = [...box.children].some((x) => { const q = x.getBoundingClientRect(); return q.width && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top })
+    if (!over) return
+    const upper = (r.top + r.bottom) / 2 < innerHeight / 2
+    box.style.setProperty('top', upper ? 'auto' : '8px', 'important'); box.style.setProperty('bottom', upper ? '8px' : 'auto', 'important')
+  })
+}, true)
+addEventListener('pointerdown', () => { const box = document.getElementById('toasts'); if (box) box.style.removeProperty('top'), box.style.removeProperty('bottom') }, true)
 /** After a choice the focus goes back to the opener, or to the control drawn in its place (same first class). */
 // round 9n, F2: the row a menu opened from, found again if the list redrew it while the menu was open
 const ROW_KEYS = ['data-hash', 'data-url', 'data-path', 'data-wt', 'data-stash', 'data-name', 'data-ref', 'data-id']
@@ -1479,6 +1496,11 @@ function gitUnwrap(msg) {
 }
 const GIT_SAID = /^(fatal|error|hint|warning):|\n(fatal|error|hint):|! \[rejected\]|CONFLICT \(|Please tell me who you are|nothing to commit|nothing added to commit|index\.lock/m
 function gitNextStep(msg) {
+  // round 9v, part 6, A1: a hook stopped it (the worker decided): our sentence, and the hook's own words folded open below
+  const hk = typeof msg === 'string' && /^The (pre-commit|prepare-commit-msg|commit-msg|pre-push) hook stopped the (commit|push)\. Fix what it reports, then (?:commit|push) again\.(?:\n([^]*))?$/.exec(msg)
+  if (hk) return h('div', { class: 'git-next' },
+    h('div', null, hk[2] === 'commit' ? t('The {hook} hook stopped the commit. Fix what it reports, then commit again.', { hook: hk[1] }) : t('The {hook} hook stopped the push. Fix what it reports, then push again.', { hook: hk[1] })),
+    (hk[3] || '').trim() && h('details', { class: 'git-raw', open: true, onClick: (e) => e.stopPropagation() }, foldSummary(t("The hook's message")), h('pre', null, gitUnwrap(maskLogin(hk[3].trim())))))
   const host = (msg.match(/(?:resolve host|unable to access 'https?:\/\/)([^/':]+)/) || [])[1]
   const next = /Unable to create '[^']*\.lock': File exists|index\.lock': File exists|Another git process seems to be running/i.test(msg) // round 9o, item 26; round 9u
     ? t('Another Git process is using this repository. Wait for it to finish, then try again. If nothing is running, delete .git/index.lock.')
@@ -2669,14 +2691,16 @@ async function viewRepos() {
     // round 9u, part 5, B: the MR tab's own box, in the same words and with the same ways out (no second wording)
     if (out) return [tagged('rov-mr-out', signInCard(out, { onCheck: () => loadReviews(true).then(again, again) }))]
     if (!open.length && (d.errors || []).length && !(d.items || []).length) return unread(runtimeWords(wt(d.errors[0]))) // round 9q, item 7: the MR tab's words
-    const go = (filter) => () => ((state.reviewFilter = filter), store.set('reviewsAllRepos', true), setTab('reviews'))
-    const item = (label, n, tone, title) => n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go('todo') }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null
+    // round 9v, part 5, item 3: a count opens exactly what it counted: the MR list with the same rows ("to review" in
+    // For me, "opened by me" in By me, the others in Everyone), narrowed by the count's own test until another filter is chosen
+    const go = (who, label, fn) => () => ((state.reviewFilter = 'todo'), store.set('rvWho', who), (state.rvOnly = { label, fn }), store.set('reviewsAllRepos', true), setTab('reviews'))
+    const item = (label, fn, tone, title, who = 'all') => { const n = open.filter(fn).length; return n ? h('button', { class: `rov-count rov-mr-i ${tone ? 'tone-' + tone : ''}`, title, onClick: go(who, label, (it) => isOpenMr(it) && fn(it)) }, tone && h('span', { class: 'rov-dot' }), h('b', null, String(n)), ' ', label) : null }
     return [
-      item(t('to review'), open.filter(needsMe).length, 'warn', t('Waiting for your approval')),
-      item(t('opened by me', { n: open.filter(isMine).length }), open.filter(isMine).length, '', t('Your open merge requests')),
-      item(t('approved, not merged'), open.filter((it) => it.myApproved && !isMine(it)).length, '', t('You approved them; waiting to be merged')),
-      item(t('pipeline running'), open.filter(ciBusy).length, '', t('Their pipeline is still running')),
-      item(t('with conflicts'), open.filter((it) => it.conflicts).length, 'bad', t('Need their conflicts resolved'))
+      item(t('to review'), needsMe, 'warn', t('Waiting for your approval'), 'me'),
+      item(t('opened by me', { n: open.filter(isMine).length }), isMine, '', t('Your open merge requests'), 'mine'),
+      item(t('approved, not merged'), (it) => it.myApproved && !isMine(it), '', t('You approved them; waiting to be merged')),
+      item(t('pipeline running'), ciBusy, '', t('Their pipeline is still running')),
+      item(t('with conflicts'), (it) => it.conflicts, 'bad', t('Need their conflicts resolved'))
     ]
   }
   // selected repos: what can be done to all of them at once
@@ -2787,7 +2811,22 @@ async function viewRepos() {
     // one branch column for every row: as wide as the longest name shown (140–320 px), so names show
     // in full when there is room and the columns line up
     const longest = Math.max(4, ...rows.map((r) => (r.branch || `detached ${r.oid || ''}`).length))
-    list.style.setProperty('--rov-bw', `${Math.min(320, Math.max(140, Math.round(longest * 7.6 + 52)))}px`)
+    const want = Math.max(140, Math.round(longest * 7.6 + 52))
+    list.style.setProperty('--rov-bw', `${Math.min(320, want)}px`)
+    // round 9v, part 1, point 4: past 320 px when the rows have the room (the name column keeps its 150 px): a long
+    // branch is cut only when nothing is left beside it
+    if (want > 320) requestAnimationFrame(() => {
+      const row = list.querySelector('.rov-row'), cells = row?.querySelector('.rov-cells'), br = cells?.firstElementChild
+      if (!row || !br || getComputedStyle(cells).display !== 'grid') return
+      // the name column takes what is left (1fr, at least 150 px): what it holds beyond its own words is room to spare
+      const nm = row.querySelector('.rov-name'); if (!nm) return
+      const need = Math.max(150, ...[...list.querySelectorAll('.rov-row > .rov-name')].map((n) => Math.min(n.scrollWidth, 260)))
+      const gap = Math.max(0, Math.floor(nm.getBoundingClientRect().width - need - 4))
+      if (gap > 0) list.style.setProperty('--rov-bw', `${Math.min(want, Math.round(br.getBoundingClientRect().width + gap))}px`)
+    })
+    // round 9v, part 1, point 4: the merge request chip's column as wide as the widest chip needs (ja: 3 件オープン・2 件レビュー…),
+    // up to 320 px, the same for every row; it is cut only when the row has no room left
+    requestAnimationFrame(() => { if (!list.isConnected) return; const w = Math.max(0, ...[...list.querySelectorAll('.rov-rv .pill')].map((p) => { const was = p.style.maxWidth; p.style.maxWidth = 'none'; const n = p.scrollWidth; p.style.maxWidth = was; return n })); if (w) list.style.setProperty('--rov-rvw', `${Math.min(320, Math.max(180, Math.ceil(w) + 2))}px`) })
     const put = (r) => {
       const row = h('div', { class: 'rov-row', 'data-path': r.path })
       fillRow(row, r)
@@ -3158,7 +3197,7 @@ function serversHint() {
 }
 function openServers() {
   openSheet(t('Servers'), h('div', { class: 'servers-sheet' }), [
-    h('button', { class: 'btn sm', title: t('Look for projects on every server again'), onClick: async () => (await loadServerRepos({ refresh: true }), renderServers()) }, icon('refresh', 13), h('span', null, t('Rescan'))),
+    h('button', { class: 'btn sm', title: t('Look for projects on every server again'), onClick: async () => (await loadServerRepos({ refresh: true }), renderServers()) }, icon('refresh', 13), h('span', null, t('Search again'))), // round 9v, part 4, W-5: one word for both
     h('button', { class: 'btn sm primary srv-add-head', onClick: addServer }, icon('plus', 13), h('span', null, t('Add server')))
   ])
   renderServers()
@@ -3170,7 +3209,7 @@ function renderServers() {
   const intro = h('p', { class: 'servers-intro' }, t('Projects on these servers show up in the repository menu.'))
   // round 9t, part 4, item 1: one Add server: the empty state's while there is no server, the head's once there is one (Rescan too)
   for (const b of document.querySelectorAll('.srv-add-head')) b.hidden = !state.servers.length
-  for (const b of [...document.querySelectorAll('.sheet-head button, .sheet .sheet-actions button')].filter((x) => /Rescan|\u21bb/.test(x.textContent) || x.title === t('Look for projects on every server again'))) b.hidden = !state.servers.length
+  for (const b of [...document.querySelectorAll('.sheet-head button, .sheet .sheet-actions button')].filter((x) => /Rescan|Search again|\u21bb/.test(x.textContent) || x.title === t('Look for projects on every server again'))) b.hidden = !state.servers.length
   if (!state.servers.length)
     return clear(root).append(intro, h('div', { class: 'empty' }, icon('server', 28), h('div', null, t('No servers yet')), h('div', { class: 'empty-actions' }, h('button', { class: 'btn primary', onClick: addServer }, icon('plus', 13), h('span', null, t('Add server'))))))
   const row = (x) => {
@@ -3683,6 +3722,7 @@ function renderTabs() {
   sideScroll(nav)
 }
 function setTab(id) {
+  if (id !== 'reviews') state.rvOnly = null // round 9v, part 5, item 3: a count's narrowing lasts while its list is open
   if (DETACHED) return // the tab shows its one view; the panel's saved view stays as it is
   state.tab = id
   document.querySelector('.tab-repos')?.classList.toggle('on', id === 'repos'), document.querySelector('.tab-repos')?.classList.toggle('active', id === 'repos')
@@ -4798,7 +4838,7 @@ function renderDiff(text, hunkActions, { onLine, images, keep, whole, openIn, fi
     // round 9p, item 15: a line takes a comment by keyboard too: one tab stop per file (the first line), ↑/↓ move
     // between its lines, Enter or Space opens the comment box
     el.setAttribute('role', 'button')
-    el.setAttribute('aria-label', t('Comment on line {n}', { n: side === 'old' ? ln.o : ln.n }))
+    el.setAttribute('aria-label', side === 'old' ? t('Comment on removed line {n}', { n: ln.o }) : t('Comment on line {n}', { n: ln.n })) // round 9v, part 4, W-1
     el.tabIndex = -1
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); return open() }
@@ -6431,7 +6471,12 @@ function fitPaths(root = document) {
   const setHdr = () => { const hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hdr-b', `${Math.max(0, hd.getBoundingClientRect().bottom)}px`) }
   addEventListener('resize', setHdr)
   addEventListener('DOMContentLoaded', setHdr)
-  new ResizeObserver(setHdr).observe(document.documentElement)
+  const ro = new ResizeObserver(setHdr)
+  ro.observe(document.documentElement)
+  // round 9v, part 6 (focus-frame rule): the header itself grows (its rows wrap, a chip comes): the toasts stay under it
+  const watchHdr = () => { const hd = document.querySelector('header'); if (hd) ro.observe(hd); else requestAnimationFrame(watchHdr) }
+  watchHdr()
+  addEventListener('scroll', setHdr, { passive: true, capture: true })
 }
 let fitPathsQueued = 0
 const fitPathsSoon = () => fitPathsQueued || (fitPathsQueued = requestAnimationFrame(() => ((fitPathsQueued = 0), fitPaths())))
@@ -7837,7 +7882,7 @@ async function viewHistory() {
   const bar = h('div', { class: `history-bar ${H.search ? 'search-open' : ''}` })
   const searchBtn = iconBtn('search', t('Search commits'), () => { bar.classList.add('search-open'); search.focus() }, { class: 'icon-btn graph-search-btn' })
   search.onblur = () => { if (!search.value.trim()) bar.classList.remove('search-open') }
-  root.append(append(bar, [searchWrap, seg, headBtn, dense, searchBtn]))
+  root.append(append(bar, [searchBtn, searchWrap, seg, headBtn, dense])) // round 9v, part 6, A2: the magnifier first, in the DOM
   if (IN_TAB) root.append(h('div', { class: 'date-float-wrap' }, h('div', { class: 'date-float', id: 'dateFloat' })))
 
   if (!H.commits.length) {
@@ -8365,10 +8410,10 @@ function checkoutChangesDialog(label, count, { collided = false } = {}) {
   closeOverlays()
   return new Promise((resolve) => {
     const options = [
-      ['keep', t("Don't change"), t('Take the changes along. If they collide with the other branch you are asked again.')],
+      ['keep', t('Bring changes along'), t('Take the changes along. If they collide with the other branch you are asked again.')],
       ['stash', t('Stash'), t('Put them aside, switch, then bring them back.')],
       ['merge', t('Merge'), t('Merge them into the other branch (may leave conflicts to resolve).')],
-      ['reset', t('Reset'), t('Discard them. This cannot be undone.')]
+      ['reset', t('Discard changes'), t('Discard them. This cannot be undone.')]
     ]
     if (collided) options.shift() // "Don't change" is what just failed
     let mode = collided ? 'stash' : 'keep'
@@ -9198,7 +9243,7 @@ async function identityProfiles(globalP, localP, scope = 'global') {
       title: p ? t('Edit profile') : t('New profile'),
       fields: [
         { key: 'label', label: t('Profile name (optional)'), value: p?.label || '', placeholder: t('Work, Personal, Client…') },
-        { key: 'name', label: t('Name (user.name)'), value: p?.name || '' },
+        { key: 'name', label: `${t('Name|person')} (user.name)`, value: p?.name || '' }, // round 9v, part 4, W-2: a person's name, one key
         { key: 'email', label: t('Email (user.email)'), value: p?.email || '' },
         { key: 'signingKey', label: t('Signing key (optional, user.signingkey)'), value: p?.signingKey || '' }
       ],
@@ -9362,7 +9407,7 @@ async function viewSettings() {
     inputs[f.key] = { el, cur }
     // one-line label (full text in its tooltip), the field, and the Git key as a small hint under it
     el.id ||= 'cfg-' + f.key.replace(/\W+/g, '-')
-    form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'cfg-label', for: el.id }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
+    form.append(h('div', { class: 'field cfg-field' }, h('label', { class: 'cfg-label', for: el.id, title: f.label }, f.label), el, h('div', { class: 'hint mono cfg-key' }, f.key)))
   }
   if (!profiles.isConnected) form.append(profiles)
   form.append(
@@ -9452,7 +9497,7 @@ async function viewSettings() {
       h(
         'div',
         { class: 'cfg-row' },
-        h('div', null, h('div', null, t('With uncommitted changes, checkout always does: '), h('strong', null, { keep: t("Don't change"), stash: t('Stash'), merge: t('Merge') }[remembered.mode] || remembered.mode)), h('div', { class: 'cfg-key' }, t('Saved from the checkout dialog'))),
+        h('div', null, h('div', null, t('With uncommitted changes, checkout always does: '), h('strong', null, { keep: t('Bring changes along'), reset: t('Discard changes'), stash: t('Stash'), merge: t('Merge') }[remembered.mode] || remembered.mode)), h('div', { class: 'cfg-key' }, t('Saved from the checkout dialog'))),
         h('button', { class: 'btn sm', onClick: () => (store.set('checkoutChanges', null), toast(t('Checkout will ask again')), renderView({ force: true })) }, t('Ask every time'))
       )
     )
@@ -10072,7 +10117,7 @@ const interactiveRebase = repoAction(async (base) => {
     'div',
     { class: 'dialog wide-dialog rb-dialog', role: 'dialog' },
     h('h3', null, todo.length > 1 ? t('Edit {n} commits on {branch}', { n: todo.length, branch: cur }) : t('Edit {n} commit on {branch}', { n: todo.length, branch: cur })),
-    h('p', { class: 'dim' }, t('After {base}, oldest first. Drag to reorder; choose what happens to each.', { base: base.slice(0, 7) }), ' ', h('span', { class: 'kbd-hint' }, t('Keys: p r s f d, Alt+↑ ↓ to move.'))),
+    h('p', { class: 'dim' }, t('After {base}, oldest first. Drag to reorder; choose what happens to each.', { base: base.slice(0, 7) }), ' ', !matchMedia('(pointer: coarse)').matches && h('span', { class: 'kbd-hint' }, [...ACTS.map(([, l, k]) => `${k} ${l.replace(/\s*↑$/, '')}`), t('Alt+↑↓ move')].join(', '))), // round 9v, part 4, W-13: the buttons' own words
     list,
     summary,
     h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { class: 'btn', onClick: close }, t('Cancel')), start)
@@ -10824,7 +10869,7 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
     if (can)
       note.append(
         icon('check', 13),
-        h('span', null, h('b', null, t('Create now')), ' ', info.tools.via === 'git' ? t('makes the {noun} on {service} directly, with the login Git already uses.', { noun, service }) : t('makes the {noun} on {service} directly with {cli}.', { noun, service, cli: info.tools.cli }), ' ', h('b', null, t('Open link')), ' ', t('opens it in your browser instead.'))
+        h('span', null, h('b', { class: 'btn-name' }, t('Create now')), ' ', info.tools.via === 'git' ? t('makes the {noun} on {service} directly, with the login Git already uses.', { noun, service }) : t('makes the {noun} on {service} directly with {cli}.', { noun, service, cli: info.tools.cli }), ' ', h('b', { class: 'btn-name' }, t('Open link')), ' ', t('opens it in your browser instead.'))
       )
     else
       note.append(
@@ -10832,8 +10877,8 @@ async function mergeRequestDialog(target, source, swapped, { fromButton = false 
         h(
           'div',
           { class: 'grow' },
-          h('div', null, h('b', null, t('Open link')), ' ', t('works right away: {service} opens with this filled in, press Create there.', { service })),
-          h('div', { class: 'dim' }, h('b', null, t('Create now')), ' ', isBb ? t('needs your Bitbucket user name and an API token saved in Git. Set it up once:') : info.tools.installed ? t('needs {cli} signed in. Set it up once:', { cli: info.tools.cli }) : t('needs {cli}. Set it up once:', { cli: info.tools.cli })),
+          h('div', null, h('b', { class: 'btn-name' }, t('Open link')), ' ', t('works right away: {service} opens with this filled in, press Create there.', { service })),
+          h('div', { class: 'dim' }, h('b', { class: 'btn-name' }, t('Create now')), ' ', isBb ? t('needs your Bitbucket user name and an API token saved in Git. Set it up once:') : info.tools.installed ? t('needs {cli} signed in. Set it up once:', { cli: info.tools.cli }) : t('needs {cli}. Set it up once:', { cli: info.tools.cli })),
           h(
             'div',
             { class: 'mr-steps' },
@@ -11273,7 +11318,9 @@ async function viewReviews() {
     RV_TABS.map(([k, l, fn]) => {
       // each tab counts in its own scope (All: this repository only)
       const pool = allItems // round 9n, F1: a tab's count is its total; the search narrows the list, not the count
-      let n = pool.filter(fn).length
+      // round 9v, part 5, item 3: the number pressed equals the rows shown: Review counts with the chosen who
+      const whoNow = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it) }[store.get('rvWho', 'all')] || (() => true)
+      let n = pool.filter((it) => fn(it) && (k !== 'todo' || (whoNow(it) && (!state.rvOnly || state.rvOnly.fn(it))))).length
       // All: every one this repository has, when GitLab told how many were merged (fetched when opened)
 
       const hot = k === 'todo' && pool.some(needsMe)
@@ -11291,7 +11338,7 @@ async function viewReviews() {
         h(
           'div',
           { class: `segmented rv-who${noList ? ' off' : ''}`, inert: noList ? '' : null, 'aria-disabled': noList ? 'true' : null },
-          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by me, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && allItems.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(allItems.filter(needsMe).length)) : null))
+          [['all', t('Everyone'), t('Every open one')], ['me', t('For me'), t('Asked to review or assigned to me')], ['can', t('Can merge'), t('The ones you may merge, assigned to you or not')], ['mine', t('By me'), t('Opened by me, until merged'), t('Opened by me')]].map(([k, l, tip, full]) => h('button', { class: who === k ? 'on' : '', title: tip, 'aria-label': full || null, onClick: () => (store.set('rvWho', k), (state.rvOnly = null), state.rvSel.clear(), renderView({ force: true })) }, l, k === 'me' && allItems.some(needsMe) ? h('span', { class: 'rv-n hot' }, String(allItems.filter(needsMe).length)) : null))
         ),
       h('span', { class: 'grow' }),
       // round 9k, item 9: nothing loaded: no time of an update that did not happen, no filters over a list that is not there
@@ -11361,7 +11408,9 @@ async function viewReviews() {
 
   const whoFn = { me: (it) => forMe(it) || mergedStillRunning(it), can: (it) => it.canMerge === true && isOpenMr(it), mine: (it) => isMine(it), all: () => true }[who] || (() => true)
   const fn0 = RV_TABS.find(([k]) => k === filter)[2]
-  const fn = (it) => fn0(it) && whoFn(it)
+  const only = filter === 'todo' ? state.rvOnly : null
+  const fn = (it) => fn0(it) && whoFn(it) && (!only || only.fn(it))
+  if (only) root.append(h('div', { class: 'row rv-only' }, h('span', { class: 'pill on' }, only.label), h('button', { class: 'btn sm', onClick: () => ((state.rvOnly = null), renderView({ force: true })) }, icon('x', 12), t('Show all'))))
   // waiting for my approval first, then others asked of me (approved, waiting merge), then my own
   const rank = (it) => (!isOpenMr(it) ? 0 : needsMe(it) ? 3 : forMe(it) ? 2 : 1)
   const items = scoped.filter(fn).sort((a, b) => rank(b) - rank(a))
@@ -12861,6 +12910,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const cs = getComputedStyle(title)
       const rg = document.createRange(); rg.selectNodeContents(title)
       if (title.scrollWidth > title.clientWidth + 1 || rg.getBoundingClientRect().width > title.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + 0.25) title.textContent = mrRef(it)
+      // round 9v, part 5 (one door): the number once: when the head shows it, the heading's own copy steps aside
+      for (const r of sheet.el.querySelectorAll('.mrd-title > .mrd-ref')) r.hidden = title.textContent === mrRef(it)
     }
     title.__fit = fitTitle
     requestAnimationFrame(fitTitle)
@@ -12903,7 +12954,11 @@ async function reviewDetailSheet(it, tab = 'overview') {
       if (!r || r.bottom - 1.5 > bottom + 2 || r.top + 1.5 < top - 2) return false
       return [r.top + 1.5, (r.top + r.bottom) / 2, r.bottom - 1.5].every((y) => { if (y < 0 || y > innerHeight) return false; const e = document.elementFromPoint(r.x, y); return !!e && (e === b || b.contains(e)) })
     }
+    const boxBtns = () => [...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')]
     const sync = () => {
+      // round 9v, part 5, item 1: measured as drawn by itself (a button hidden below is not hit by elementFromPoint)
+      const had = document.activeElement
+      for (const b of boxBtns()) b.style.visibility = ''
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
       const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
@@ -12915,6 +12970,16 @@ async function reviewDetailSheet(it, tab = 'overview') {
       state.querySelector('.mrd-bar-t')?.classList.toggle('mrd-t-off', boxSeen)
       state.hidden = !state.querySelector('button[data-of]:not([hidden])') && (boxSeen || !state.querySelector('button[data-of]'))
       bar.classList.toggle('with-state', !state.hidden)
+      // round 9v, part 5, item 1: exactly one of each drawn. While the bar holds a button, the box's own is hidden, in
+      // the same frame; the focus goes with it, to the bar's copy and back
+      const copies = state.hidden ? [] : [...state.querySelectorAll('button[data-of]')].filter((c) => !c.hidden)
+      for (const b of boxBtns()) {
+        const copy = copies.find((c) => c.textContent.trim() === b.textContent.trim())
+        b.style.visibility = copy ? 'hidden' : ''
+        if (copy && had === b) copy.focus({ preventScroll: true })
+      }
+      if (had && had.matches?.('button[data-of]') && !had.isConnected) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim()); back?.focus({ preventScroll: true }) }
+      else if (had && had.matches?.('button[data-of]') && (had.hidden || state.hidden)) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim() && b.style.visibility !== 'hidden'); back?.focus({ preventScroll: true }) }
     }
     const syncOnce = () => {
       if (!bar.isConnected) return false
@@ -14190,7 +14255,7 @@ function openConflicts() {
     body.append(list)
   }
   if (!files.length && !done.length) body.append(h('div', { class: 'empty cf-done' }, icon('check', 28), h('div', null, t('All conflicts resolved'))))
-  else if (!files.length) body.append(h('div', { class: 'cf-ready' }, icon('check', 16), h('span', null, t('All conflicts resolved')), h('span', { class: 'grow' }), h('button', { class: 'btn primary', onClick: () => finish() }, icon('check', 12), finishLabel)))
+  else if (!files.length) body.append(h('div', { class: 'cf-ready' }, icon('check', 16), h('span', null, t('All conflicts resolved')))) // round 9v, part 5, item 2: the one finish button is the head's
   function finish() {
     closeSheet()
     cfLog.clear()
@@ -15096,7 +15161,7 @@ function commandPalette() {
     [ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? t('Compact rows') : t('Comfortable rows'), 'rows', () => setDensity(ROW_H > (TOUCH_MQ.matches ? 40 : 28) ? 'compact' : 'comfortable')], // round 9p, item 2: on touch too
     [t('Keyboard shortcuts…'), 'keyboard', () => shortcutsHelp()],
     [t('Show git commands'), 'history', () => openCmdLog()],
-    ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => setTab(id), false, label]) // round 9s, item 16: its object (c[4]), the tab
+    ...TABS.map(([id, label, ic]) => [t('Go to {tab}', { tab: label }), ic, () => (setTab(id), setTimeout(() => document.querySelector(`#tabs .tab[data-tab="${id}"]`)?.focus(), 80)), false, label]) // round 9v, part 6, A2: the focus goes to the tab it opened, at every width // round 9s, item 16: its object (c[4]), the tab
   ].filter((c) => !c[3])
   const input = h('input', { type: 'text', class: 'pal-input', placeholder: t('Type a command…'), spellcheck: 'false' })
   const list = h('div', { class: 'pal-list', role: 'listbox' })
@@ -15497,4 +15562,30 @@ a11yFix(document.body)
   let raf = 0
   new MutationObserver(() => { if (!last) return; cancelAnimationFrame(raf); raf = requestAnimationFrame(restore) }).observe(document.documentElement, { childList: true, subtree: true })
   document.addEventListener('focusout', () => last && setTimeout(restore, 0), true)
+}
+
+// Round 9v, part 3, item 3: a choice turns bold when chosen, so its words are held at their bold width: each word of a
+// tab, segment or MR sub-tab is a .bw whose hidden bold copy (data-t, ::after) sets the width. Choosing another one
+// then moves no neighbour. Done for every such control the page draws, whenever it draws one.
+{
+  const SEL = 'nav.tabs .tab, .mrd-tab, .segmented > button, .rv-filter button, .folder-tab, .rov-chip, .density-btn, .rov-nav-btn, .tm-chip'
+  const hold = (b) => {
+    for (const n of [...b.childNodes]) {
+      if (n.nodeType === 3 && n.textContent.trim()) {
+        const w = document.createElement('span')
+        w.className = 'bw'
+        w.dataset.t = n.textContent
+        n.replaceWith(w)
+        w.append(n)
+      } else if (n.nodeType === 1 && n.tagName === 'SPAN' && !n.classList.contains('bw') && !n.querySelector('*') && n.textContent.trim()) {
+        if (n.dataset.t !== n.textContent) (n.dataset.t = n.textContent), n.classList.add('bw')
+      } else if (n.nodeType === 1 && n.classList?.contains('bw') && n.dataset.t !== n.textContent) n.dataset.t = n.textContent
+    }
+  }
+  let queued = false
+  const run = () => {
+    queued = false
+    for (const b of document.querySelectorAll(SEL)) hold(b)
+  }
+  new MutationObserver(() => { if (!queued) (queued = true), queueMicrotask(run) }).observe(document.documentElement, { subtree: true, childList: true, characterData: true })
 }

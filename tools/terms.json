@@ -1,4 +1,19 @@
 {
+  "_decisions_9v": {
+    "about": "Round 9v, part 4: the one-word decisions, kept here so later translations follow them.",
+    "W-1": "A comment on a removed line has its own key, 'Comment on removed line {n}'; 'Comment on line {n}' is the new side. No 'new' or 'old' in the words.",
+    "W-2": "A person's name is 'Name|person' (zh-CN 姓名), also in New and Edit profile; a remote, branch, tag or worktree name is 'Name' (zh-CN 名称).",
+    "W-3": "es: 'log' is the word for a job's or Git's log, everywhere (no 'registro').",
+    "W-5": "Servers: 'Search again' for the head button and the row menu; a server not yet searched is 'Not searched'.",
+    "W-6": "Checkout with changes, and the remembered choice in Settings: 'Bring changes along' (value keep) and 'Discard changes' (value reset).",
+    "W-7": "The worker's '{name} is required' says the field's name in the reader's language: keys '<field>|field'.",
+    "W-8": "th: Log and Job are written with a capital, the way Thai writes these English words elsewhere (Commit, Push).",
+    "W-9": "es: 'Earlier this month' is 'Este mes'.",
+    "W-10": "es: 'Everyone' is 'Todos'; the status 'All' stays 'Todos' too, and the two are told apart by their titles ('Every open one').",
+    "W-11": "ko: Swap is '맞바꾸기'.",
+    "W-12": "th: Instructions is 'คำสั่งเพิ่มเติม'; Show suggestions stays 'แสดงคำแนะนำ'.",
+    "W-13": "The rebase editor's key hint is built from the buttons' own words, and not shown on touch."
+  },
   "_about": "One word for one thing. Per language: the one translation of each English term, taken from the official translations of Git, GitLab, GitHub and VS Code where they agree (GitLab's own wording wins for GitLab things such as the merge request), and words not to use. tools/i18n.mjs --check reads this file: a value may not contain an 'avoid' word (as a whole word for Latin scripts), a value whose English key holds the term must use the term's translation ('use') unless the key is listed in 'except', and a value with no letter of its own language is allowed only when it is on 'english_ok'. 'source' says where the choice comes from.",
   "es": {
     "terms": [
@@ -2834,7 +2849,7 @@
           "지시 사항"
         ],
         "th": [
-          "คำแนะนำ"
+          "คำสั่งเพิ่มเติม"
         ],
         "zh-CN": [
           "指令"

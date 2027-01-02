@@ -88,6 +88,11 @@ Two controls of one pane never run the same thing at the same time. On purpose, 
 - a Repo Overview row's merge request chip and the row menu's "Merge requests" (the menu lists every way in, the chip only shows when there are some);
 - Approve or Merge in the merge request's bottom bar only while the box's own button cannot be read: its words (their whole height, as `Range.getClientRects` gives them) are hit at their top, middle and bottom by `elementFromPoint`, so below the sticky heading and above the bar's top. Exactly one readable Approve and one readable Merge at every 4 px, down, up and with jumps, after a resize, a theme and a language change, with no copy coming and going while nothing moves, at 1500, 1024, 700, 390 and 320 (`approvescroll`; `R9j-1` and `R9o-19` count the same way). Round 9u replaces the 9t "whole button" rule.
 - Explain in the merge request's header only when the bar's actions have moved into the header (never both).
+- Round 9v, part 5: exactly one Approve, one "Merge now…" and one Merge **drawn** at any time, not only readable: while the bar holds a button, the box's own is `visibility: hidden` in the same frame, and the focus moves with it, to the bar's copy and back. A button counts when any pixel of it is drawn (its boxes clipped by every clipping parent, less the sticky heading and the bar over it, with visibility and opacity) at every 2 px on !42, !39 and !41, before and after approving (`onedraw`).
+- The New MR dialog's note names its two buttons ("Create now", "Open link") to say what each does: a name quoted in a sentence (`.btn-name`) is no second door.
+- The Commit tab's "Push N commits" stays beside the toolbar's Push, on purpose (round 9v, part 5, item 4): it is the next step right where the commit was made (VS Code's Sync Changes does the same), it saves a click, and a toolbar button must not come and go with the tab.
+- Conflicts all resolved: "Commit merge" (or Continue for rebase, cherry-pick and revert) is only in the conflicts sheet's head; the box says "All conflicts resolved" and has no button of its own. With the sheet closed, the banner has it.
+- A count opens exactly what it counted (round 9v, part 5, item 3): Repo Overview's "to review" opens For me, "opened by me" opens By me, the others open Everyone narrowed by the count's own test (a "Show all" button removes it); the Review tab's count is counted with the chosen For me, Can merge or By me. The number pressed is the number of rows shown.
 
 A fold (details) shows the panel's chevron, turned when open (`folds`).
 
@@ -128,3 +133,39 @@ Every visible text element of every view, dialog and menu on the tour (`tourAll`
 - One number of changed files everywhere: files, as `git status --porcelain -uall` counts them (Repo Overview, the tab's count, the Commit headings, the status bar) (`counts`, with the bulk data). With 20,000 new files `-uall` takes about 0.05 s more than a folder per line.
 - The repository menu leaves out a heading with the same name as its only item (`repomenu`).
 - A refused Bitbucket login says so once, in one sentence that names what it cannot read there (pipelines or pull requests), with Create an API token, Replace the saved login (which asks for the Atlassian email the API needs and stores it in `gitcontrol.bitbucketEmail`), Open <server> and Check again; the server's own answer is folded; Repo Overview shows the same box. In every failure state (signed out, offline, timeout, http, empty) with GitLab, GitHub and Bitbucket, each failure of MR / PR, Pipelines, Repo Overview, Settings and the merge request page says what happened in one sentence, holds no shell command, and offers at least one thing to press (`failnotes`; `states` runs with `FORGE` too).
+
+## Round 9v
+
+- One centre per row: in every row the centres of icons, chips, badges, buttons and the words (by `Range.getClientRects`) differ by at most 1 px. A row of one line has one centre; when the words take two lines or more, the buttons stay with the first line (the commit card, a Repo Overview row, an MR row, a pipeline row).
+- The sideways rule (`wider-than-box`) allows only these, as the rules table says: Repo Overview's count chips and cells (they scroll as one strip), the diff and the log (a code line keeps its shape). Every other pane, dialog, menu or notice fits its box in six languages at 320, 360 side and 390.
+- The words of a button never break, in every view and language.
+- A choice (tab, segment, MR sub-tab) holds its bold width: its words are a `.bw` whose hidden bold copy sets the width, so choosing another moves no neighbour more than 0.5 px (`boldw`).
+- Touch sizes have one media query, `(max-width: 820px), (pointer: coarse)`: a window of 820 px or less with a mouse has the 40 px targets too (the switch, HEAD, density, search and the MR list's Approve agree). The layout rules for narrow windows stay on `(max-width: 820px)`.
+- Every link button is at least 40 x 40 on touch (part 4, point 6), as are the "+N" refs button and "Git's message" in a notice (part 6, A3).
+- The header's DOM is in screen order at every width: the repository, the branch and its chips, then the toolbar (the graph page; part 6, A2). In the Graph bar the magnifier comes first in the DOM. After "Go to …" in the palette the focus goes to the tab it opened.
+- A commit or push that a hook stopped says so in one sentence, with the hook's words folded open below (part 6, A1). The worker decides: the command failed, Git printed no "fatal:" or "error:" of its own (its closing "failed to push some refs" aside, and no remote refusal), and the hook exists where Git itself says (`git rev-parse --git-path hooks/<name>`, so core.hooksPath and a server over SSH count).
+
+## Rules, as the check reads them
+
+tests/ui-rules.mjs reads this table: `rules(page, context)` runs each rule named here, where the "on" column says (always, touch or mouse), with the value given. A rule that is wrong is changed here, with its reason, not in the check.
+
+| rule | on | value | what it checks, and why |
+|---|---|---|---|
+| `targets` | touch | 40 | Every pressable thing is at least 40 x 40 and overlaps no other one: a finger needs it. |
+| `bar-height` | always | 1 | The graph's bar is one row, one height. |
+| `centre-line` | always | 1 | In one row the centres of icons, chips, badges, buttons and the words (by Range.getClientRects) differ by at most 1 px. Two lines or more: the buttons stay with the first line. |
+| `kinds` | always | — | Sizes, weights, heights and corners per kind of control come from the Sizes table above. |
+| `contrast` | always | 4.5 | Text 4.5:1, edges of controls 3:1. |
+| `cut-with-room` | always | 1 | An element is not cut while the free space beside it in its row exceeds what is missing. Free is what nothing is drawn on: words or chips of the same cell to its right count as used (changed in round 9v after c5ae207, where a commit's subject words were counted as room for the ref chip beside them). |
+| `button-words` | always | — | The words of a button, tab, chip or menu item never break onto a second line. |
+| `wider-than-box` | always | `.rov-counts, .rov-cells, .diff, .log, pre` | No pane, dialog, menu or notice scrolls sideways. Allowed: the Repo Overview count chips and cells (they scroll as one strip by design), the diff and the log (code lines keep their shape). |
+| `lone-button` | always | — | No header row holds a single icon button by itself. |
+| `field-top` | always | 1 | Fields of one grid row share their top. |
+| `opaque-fade` | always | — | A floating box is opaque; where more follows, a fade shows it. Judged at rest: a box fading in (an animation running, opacity 0.99 or more) is not a see-through box. Changed in round 9v after c5ae207, which caught a dialog at opacity 0.9998 mid-fade. |
+| `focus-frame` | always | — | A focus frame reached by keyboard is whole: not cut by a scroller, not covered by a sticky heading, not past the window. |
+| `names` | always | — | Every control has a name and a role. |
+| `tab-order` | always | 14 | Tab goes in screen order within a region (the value is how many Tab presses are walked); no CSS order that differs from the DOM, no positive tabindex. A dialog's focus trap going round to its first control again ends the walk: that is no step back (changed in round 9v after c5ae207, where the wrap from OK to Cancel was counted). |
+| `hidden-focus` | always | — | Nothing focusable is hidden or off screen. |
+| `one-door` | always | — | Controls drawn at the same time with one name or action are listed under "One door per thing" with their reason; a new pair fails. |
+| `english` | always | — | No English words in the other five languages, beyond the terms in tools/terms.json. Data is not judged: commit subjects (also in the reflog, its titles, and a menu heading that starts with a commit's hash). Changed in round 9v after c5ae207: the reflog's subjects were read as the panel's words. |
+| `counts` | step | — | A pressable number opens exactly what it counted: the number equals the rows shown. It presses things, so it runs as its own step (`counts9v`: Repo Overview's merge request counts, the MR tab's tabs and For me / By me) and not at every picture. |

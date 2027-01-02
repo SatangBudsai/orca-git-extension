@@ -10,6 +10,7 @@ import { r6Scan, r6Scrollers, r6ScrollTo, r6Untranslated } from './ui-r6.mjs'
 import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
 import { r9oFit } from './ui-r9o.mjs'
+import { rules as uiRules, rEnglish } from './ui-rules.mjs'
 import { r9cDialog, r9rUnnamed, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
 import { r9vRows, r9vFrame, r9vCut, r9vFields } from './ui-r9v.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
@@ -129,6 +130,16 @@ try {
   // round 9k, item 10: a commit whose title is far too long for one line (and a body), to read in full on a phone
   if (process.env.LONG_TITLE) { write('src/search/long.ts', 'export const long = 1\n'); commit('feat(search): ' + 'keep every chosen filter, the sort order and the page in the address so that a shared link opens exactly the same results '.repeat(2).slice(0, 276) + '\n\nThe body says why, in a few lines that also must be readable on a phone.', 1, 1800) }
   if (process.env.MANY_REFS) for (let i = 1; i <= 13; i++) g('branch', 'release/2026-' + String(i).padStart(2, '0'))
+  // round 9v, part 6, B3: the pairwise states of the repository itself. conflict: a merge stopped on one file; rebase: a
+  // rebase stopped on one file; hook: a pre-commit hook that refuses; gitfail: another Git holds the index lock
+  if (['conflict', 'rebase'].includes(process.env.STATE)) {
+    const cur = g('branch', '--show-current').trim()
+    g('switch', '-qc', 'fix/hero-copy'); write('src/home/hero.tsx', 'export const Hero = () => <h1>Spring sale: 40% off everything</h1>\n'); commit('copy(home): a shorter sale line', 1, 1700)
+    g('switch', '-q', cur); write('src/home/hero.tsx', 'export const Hero = () => <h1>Spring sale: up to 40% off, today only</h1>\n'); commit('copy(home): today only', 1, 1600)
+    try { execFileSync('git', ['-c', 'user.name=Kit T.', '-c', 'user.email=kit@acme.example', ...(process.env.STATE === 'conflict' ? ['merge', '-q', 'fix/hero-copy'] : ['rebase', '-q', 'fix/hero-copy'])], { cwd: repo, stdio: 'ignore' }) } catch {}
+  }
+  if (process.env.STATE === 'hook') { const h = path.join(repo, '.git', 'hooks'); mkdirSync(h, { recursive: true }); writeFileSync(path.join(h, 'pre-commit'), '#!/bin/sh\necho "lint: src/search/filters.ts: 3 problems"\nexit 1\n', { mode: 0o755 }) }
+  if (process.env.STATE === 'gitfail') writeFileSync(path.join(repo, '.git', 'index.lock'), '')
   // round 6, item 23: the big state (a 120-character branch, 60 branches, 120 changed files, a very long path)
   const STATE = process.env.STATE || ''
   if (STATE === 'bulk') {
@@ -391,8 +402,36 @@ try {
     } catch {}
     // the checks above may scroll the list (which shows the date hint for a moment): the picture waits until it rests
     if (await page.evaluate(() => !!document.querySelector('.date-float.on')).catch(() => false)) await new Promise((r) => setTimeout(r, 1500))
-    return shotRaw(o)
+    const out = await shotRaw(o)
+    // Round 9v, part 6, B2: the rules of docs/ui-rules.md on every picture, after it is taken (the Tab walk moves focus)
+    await rulesStop(path.basename(o.path || 'shot'))
+    return out
   }
+  const ruleSeen = new Set(), ruleFound = {}, ruleSigs = new Set()
+  // the words the english rule looks for, once per run (the same as the R9u-P2 step's)
+  let englishCache = null
+  const englishPats = (process.env.LOCALE || 'en') !== 'en' && (() => englishCache || (englishCache = (() => {
+    const L = process.env.LOCALE
+    const loc = JSON.parse(readFileSync(path.join(PLUGIN, 'panel', 'locales', `${L}.json`), 'utf8'))
+    const terms = JSON.parse(readFileSync(path.join(PLUGIN, 'tools', 'terms.json'), 'utf8'))[L] || {}
+    const keep = new Set([...(terms.english_ok || []), ...(terms.terms || []).filter((x) => x.use === x.en || (x.avoid || []).length === 0).map((x) => x.en)].map((s) => s.toLowerCase()))
+    const pats = Object.entries(loc).filter(([k, v]) => v && v !== k && /[A-Za-z]{4}/.test(k.replace(/\{[^}]+\}/g, '')) && !keep.has(k.toLowerCase()) && !/^[A-Z0-9_.-]+$/.test(k)).map(([k]) => k)
+    const mine = Object.values(loc).filter((v) => v && /\{/.test(v))
+    const mineAll = Object.values(loc).filter(Boolean).map((v) => v.replace(/\s+/g, ' ').trim())
+    return [pats, mine, mineAll]
+  })()))
+  const rulesStop = async (name) => {
+    if (process.env.NO_RULES) return
+    try {
+      // one screen is judged once: the same view with the same layers open is not walked again (keeps each run short)
+      const sig = await page.evaluate(() => [document.querySelector('#tabs [aria-selected=true], #tabs .on')?.textContent, ...[...document.querySelectorAll('.overlay, .menu, .sheet, .toast, .banner, .mrd-tabs [aria-selected=true], .seg .on')].filter((x) => x.getClientRects().length).map((x) => x.className.toString().split(' ')[0] + ':' + (x.querySelector('h2, h3, [role=heading]')?.textContent || x.textContent).trim().slice(0, 16)), innerWidth, document.documentElement.scrollHeight > 0 && document.querySelector('#main')?.scrollTop > 40].join('|')).catch(() => name)
+      if (ruleSigs.has(sig)) return
+      ruleSigs.add(sig)
+      const got = await uiRules(page, { contrast, english: englishPats && (() => page.evaluate(rEnglish, ...englishPats())), touch: !process.env.MOUSE && VW <= 820, walk: !(await page.evaluate(() => !!document.querySelector('.menu')).catch(() => true)) })
+      for (const [rule, list] of Object.entries(got)) for (const g of list) { const k = `${rule}|${g}`; if (ruleSeen.has(k)) continue; ruleSeen.add(k); (ruleFound[rule] ||= []).push(`${name}: ${g}`); if (!process.env.RULES_NOTE) checkFails.push(`RULE ${rule} ${name}: ${g}`); console.log(process.env.RULES_NOTE ? 'RULE' : 'CHECK FAIL RULE', rule, '|', name, '|', g) }
+    } catch (e) { console.log('RULES stopped', String(e.message).split('\n')[0]) }
+  }
+  atCleanup(() => { const ks = Object.keys(ruleFound); if (ks.length) { console.log('RULES SUMMARY'); for (const k of ks) console.log(`RULES ${k}: ${ruleFound[k].length}`) } else console.log('RULES SUMMARY none') })
   page.on('pageerror', (e) => pageErrors.push(String(e.message)) && console.log('PAGEERROR', String(e.message).slice(0, 300), String(e.stack || '').split('\n').slice(1, 5).join(' / ').slice(0, 500)))
   if (process.env.DEBUG_CONSOLE) page.on('console', (m) => console.log('CONSOLE', m.text().slice(0, 300)))
   // The page acts as the tab in front: focused, visible and running, also if Chrome would hide or freeze it.
@@ -1900,7 +1939,7 @@ try {
     const touch = VW <= 820
     const tag = `${VW}x${VH}`
     const cancelWords = await page.evaluate(() => [window.__t?.('Cancel'), window.__t?.('Close')].filter(Boolean)).catch(() => [])
-    const CANCEL = cancelWords.length ? cancelWords : ['Cancel', 'Close', 'Don’t change', "Don't change", 'Go back']
+    const CANCEL = cancelWords.length ? cancelWords : ['Cancel', 'Close', 'Don’t change', "Don't change", 'Bring changes along', 'Go back']
     // acts at once and changes the repository or a server, with no dialog by design: not pressed
     const SKIP = /^(Fetch|Pull|Push( tag| \{|$)|Stage|Unstage|Refresh|Copy|Cherry-pick|Revert without|Cherry-pick without|Pop$|Apply$|Apply and|Approve$|Approve \{|Merge now|Retry|Load more|Stop|Wrap|Unified|Split|Previous|Next|Back|Select|Clear|Swap|Show (only|all|the|with|base|more)|Hide|Mark (good|bad|as resolved|resolved)|Lock|Unlock|Accept|Use this|Keep|Save|Generate|Regenerate|Start review|Review again|Write with AI|Explain|Open( in| link| file|$)|View here|Switch Orca|Set global|Use for|Assign to me|Add me|Check again|Try again|Undo$|Prune$|Fetch & prune|Garbage collect|Update all|Clean untracked|Abort$|Continue$|Skip$|Commit|Amend|Empty commit|Stage all|Unstage all|Rescan|Search again|Show in the menu|Hide from the menu|English|ไทย|Español|日本語|한국어|中文)/
     const seen = new Map() // title -> where
@@ -4617,6 +4656,52 @@ try {
     // (Range.getClientRects of its text) are readable when elementFromPoint at their centre, top and bottom hits the button
     // itself. Every 4 px down, then up, then jumps; after a resize, a theme change and a language change; no flip-flop
     // (the bar's copy never comes and goes while nothing moves)
+    // round 9v, part 5, item 1: exactly one Approve, one "Merge now…" and one Merge drawn at any time: a button counts
+    // when any pixel of it is drawn (its boxes, clipped by every scrolling or clipping parent, less the sticky heading
+    // and the bar that lie over it; visibility and opacity too). Every 2 px down and up, with jumps, on !42, !39 and
+    // !41, before and after approving
+    if (doing('onedraw')) await step('onedraw', async () => {
+      const f = []
+      const drawn = () => page.evaluate(() => {
+        const sc = window.__sc
+        const vis = (b) => { for (let x = b; x; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.display === 'none' || +cs.opacity === 0) return false } return getComputedStyle(b).visibility === 'visible' && !b.closest('[hidden]') }
+        const area = (b) => {
+          let rs = [...b.getClientRects()].map((q) => ({ l: q.left, t: q.top, r: q.right, b: q.bottom }))
+          const cut = (q, c) => ({ l: Math.max(q.l, c.left), t: Math.max(q.t, c.top), r: Math.min(q.r, c.right), b: Math.min(q.b, c.bottom) })
+          for (let x = b.parentElement; x && x !== document.documentElement; x = x.parentElement) { const cs = getComputedStyle(x); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') rs = rs.map((q) => cut(q, x.getBoundingClientRect())) }
+          rs = rs.map((q) => cut(q, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })).filter((q) => q.r - q.l > 0.5 && q.b - q.t > 0.5)
+          // what lies over it: the bar (for a box button) and the sticky parts of the page (for both)
+          const over = [...document.querySelectorAll('.mrd-bar, .mr-detail *')].filter((e) => !e.contains(b) && !b.contains(e) && e.getClientRects().length && (e.matches('.mrd-bar') || (getComputedStyle(e).position === 'sticky' && !e.closest('.mrd-bar'))))
+          for (const o of over) { const c = o.getBoundingClientRect(); rs = rs.filter((q) => !(c.left <= q.l && c.right >= q.r && c.top <= q.t && c.bottom >= q.b)).map((q) => (c.left <= q.l && c.right >= q.r ? (c.top <= q.t && c.bottom > q.t ? { ...q, t: c.bottom } : c.bottom >= q.b && c.top < q.b ? { ...q, b: c.top } : q) : q)).filter((q) => q.b - q.t > 0.5) }
+          return rs.length > 0
+        }
+        const out = {}
+        for (const b of document.querySelectorAll('.mr-detail button, .mrd-bar button')) {
+          const w = b.textContent.replace(/\s+/g, ' ').trim()
+          const k = /^(Approve|Merge now…|Merge)$/.test(w) ? w : b.matches('.mrw-approve, [data-of="approve"]') ? 'Approve' : b.matches('.mrw-merge-btn, [data-of="merge"]') ? 'Merge' : null
+          if (!k || b.disabled || b.getAttribute('aria-disabled') === 'true') continue
+          out[k] = out[k] || 0
+          if (vis(b) && area(b)) out[k]++
+        }
+        return { y: Math.round(sc?.scrollTop || 0), out }
+      })
+      const at = async (y) => { await page.evaluate(async (y) => { window.__sc.scrollTop = y; for (let i = 0; i < 2; i++) await new Promise((k) => requestAnimationFrame(k)) }, y); return drawn() }
+      const judge = (r, how) => { for (const [k, n] of Object.entries(r.out)) if (n !== 1) f.push(`${how} at ${r.y} px: ${n} ${k} drawn`) }
+      for (const mr of ['price, brand and stock', 'order history', 'round the total']) for (const when of ['before', 'after']) {
+        await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1000)
+        const found = await page.evaluate((mr) => { const r = [...document.querySelectorAll('#main .review-row')].find((x) => x.textContent.includes(mr)); r?.click(); return !!r }, mr)
+        if (!found) { f.push(`${mr}: not in the list`); continue }
+        await until(() => page.$('.mr-detail .mrw'), 'merge box', 12000).catch(() => {}); await sleep(1200)
+        if (when === 'after') { const did = await page.evaluate(() => { const b = document.querySelector('.mr-detail .mrw .mrw-approve'); if (!b || b.disabled) return false; b.click(); return true }); if (!did) continue; await sleep(1500) }
+        const max = await page.evaluate(() => { const b = document.querySelector('.mr-detail .mrw') || document.querySelector('.mr-detail'); let sc = b?.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; window.__sc = sc || document.scrollingElement; return window.__sc.scrollHeight - window.__sc.clientHeight })
+        const how = `!${mr} ${when} approving`
+        for (let y = 0; y <= max + 2; y += 2) judge(await at(y), `${how}, down`)
+        for (let y = max; y >= 0; y -= 2) judge(await at(y), `${how}, up`)
+        for (const y of [0, max, Math.round(max / 2), 0, Math.round(max * 0.8), Math.round(max * 0.2), max]) judge(await at(y), `${how}, jump`)
+      }
+      console.log('LIST R9v-P5-1', tg, f.length, '\n  ' + f.join('\n  '))
+      f.length ? say(`R9v-P5-1 ${tg}: ${f.length} places without exactly one: ${f.slice(0, 10).join('; ')}`) : ok(`R9v-P5-1 ${tg}: exactly one Approve, Merge now… and Merge drawn at every 2 px`)
+    })
     if (doing('approvescroll')) await step('approvescroll', async () => {
       await esc(); await clickTab('MR / PR').catch(() => {}); await sleep(1200)
       await page.evaluate(() => [...document.querySelectorAll('#main .review-row')].find((x) => /price, brand and stock/.test(x.textContent))?.click())
@@ -5028,7 +5113,8 @@ try {
     // round 9u: one tour of the views, their row menus, the toolbar's dialogs and menus, the palette, Settings' panes, a commit,
     // a commit row's menu, the merge request page and its tabs, a pipeline, the branches, the repository menu and Servers,
     // reached by language-neutral selectors; scan(where) runs at each stop
-    const tourAll = async (scan) => {
+    const tourAll = async (scan0) => {
+      const scan = async (w) => { await rulesStop(w); await scan0(w) }
       const escAll = async () => { for (let i = 0; i < 4 && (await page.$('.overlay, .menu, .sheet')); i++) { await page.keyboard.press('Escape'); await sleep(250) } }
         const clickAll = async (where, sel, n = 12) => {
           const count = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((b) => b.getClientRects().length).length, sel)
@@ -5061,6 +5147,11 @@ try {
     }
     // round 9v, part 1, points 2, 4 and 5 on the shared tour: one centre line in a row (R9v-2), a text cut only when its
     // row has no room (R9v-4, at 1024 and wider), the fields of one row with one top (R9v-5, at 1024 and wider)
+    // round 9v, part 6, B3: the pairwise runs: the whole tour, the rules of docs/ui-rules.md at every stop (through tourAll)
+    if (doing('rules')) await step('rules', async () => {
+      await tourAll(async () => {})
+      ok(`rules ${tg}: the tour ran; each rule that found something failed above`)
+    })
     if (doing('align9v')) await step('align9v', async () => {
       const F = { rows: new Map(), cut: new Map(), fields: new Map() }
       const add = (m, where, list) => { for (const x of list) if (!m.has(x)) m.set(x, where) }
@@ -5077,6 +5168,90 @@ try {
         console.log(`LIST ${id} ${tg} ${L} ${u.length}\n  ` + u.join('\n  '))
         u.length ? say(`${id} ${tg} ${L}: ${u.length}: ${u.slice(0, 10).join(' | ')}${u.length > 10 ? ` (+${u.length - 10})` : ''}`) : ok(`${id} ${tg} ${L}: ${what}`)
       }
+    })
+    // a probe for the row fixes (env-gated): where each row's first line of words stands and how high its side items are
+    // round 9v, part 3, item 3: choosing a tab, a segment or an MR sub-tab moves no neighbour (the bold width is held)
+    if (doing('boldw')) await step('boldw', async () => {
+      const f = []
+      const groups = async (where) => {
+        const n = await page.evaluate(() => (window.__bw = [...document.querySelectorAll('nav.tabs, .segmented, .mrd-tabs, .rv-filter')].filter((g) => g.getClientRects().length && g.querySelectorAll(':scope > button, :scope > [role=tab]').length > 1)).length)
+        for (let gi = 0; gi < n; gi++) {
+          const res = await page.evaluate(async (gi) => {
+            const g = window.__bw[gi]; if (!g || !g.isConnected) return null
+            const btns = () => [...g.querySelectorAll(':scope > button, :scope > [role=tab]')].filter((b) => b.getClientRects().length)
+            const lefts = () => btns().map((b) => [b.textContent.trim().slice(0, 16), b.getBoundingClientRect().left, b.getBoundingClientRect().width])
+            const was = btns().findIndex((b) => b.classList.contains('on') || b.classList.contains('active') || b.getAttribute('aria-selected') === 'true')
+            const out = []
+            const base = lefts()
+            for (let i = 0; i < btns().length && i < 8; i++) {
+              const b = btns()[i]; if (!b || b.disabled) continue
+              // the look of the choice only: the class a chosen one has, not its action (which could redraw the view)
+              for (const x of btns()) { x.classList.remove('on', 'active'); x.removeAttribute('aria-selected') }
+              b.classList.add(g.matches('nav.tabs') ? 'active' : 'on')
+              await new Promise((k) => requestAnimationFrame(() => requestAnimationFrame(k)))
+              const now = lefts()
+              for (let j = 0; j < now.length; j++) if (j !== i && base[j] && Math.abs(now[j][1] - base[j][1]) > 0.5) out.push(`choosing "${now[i][0]}" moves "${now[j][0]}" by ${(now[j][1] - base[j][1]).toFixed(1)} px`)
+            }
+            for (const x of btns()) { x.classList.remove('on', 'active') }
+            if (was >= 0) btns()[was].classList.add(g.matches('nav.tabs') ? 'active' : 'on')
+            return { name: g.className.toString().split(' ')[0] || g.tagName, out }
+          }, gi)
+          if (res) for (const x of res.out) f.push(`${where}, ${res.name}: ${x}`)
+        }
+      }
+      await tourAll(groups)
+      const u = [...new Set(f)]
+      console.log('LIST R9v-P3-3', tg, u.length, '\n  ' + u.join('\n  '))
+      u.length ? say(`R9v-P3-3 ${tg}: ${u.length} moves: ${u.slice(0, 10).join('; ')}`) : ok(`R9v-P3-3 ${tg}: no neighbour moves when another tab, segment or MR sub-tab is chosen`)
+    })
+    // round 9v, part 5, item 3 (the counts rule): a count opens exactly what it counted. Repo Overview's merge request
+    // counts and the MR tab's own counts: the number pressed equals the rows then shown
+    if (doing('counts9v')) await step('counts9v', async () => {
+      const f = []
+      const rows = () => page.evaluate(() => [...document.querySelectorAll('#main .review-row')].filter((r) => r.getClientRects().length).length)
+      await esc(); await clickTab('Repo Overview').catch(() => {}); await until(() => page.$('.rov-row'), 'overview', 15000).catch(() => {}); await sleep(2500)
+      const n = await page.evaluate(() => document.querySelectorAll('.rov-mr-i').length)
+      for (let i = 0; i < n; i++) {
+        await clickTab('Repo Overview').catch(() => {}); await sleep(1500)
+        const c = await page.evaluate((i) => { const b = document.querySelectorAll('.rov-mr-i')[i]; if (!b) return null; const v = { n: +b.querySelector('b').textContent, label: b.textContent.trim() }; b.click(); return v }, i)
+        if (!c) continue
+        await until(() => page.$('#main .review-row'), 'MR list', 12000).catch(() => {}); await sleep(1200)
+        const got = await rows()
+        if (got !== c.n) f.push(`Repo Overview "${c.label}": pressed ${c.n}, the list shows ${got}`)
+      }
+      await clickTab('MR / PR').catch(() => {}); await sleep(1500)
+      const segs = await page.evaluate(() => [...document.querySelectorAll('.rv-tabs > button, .rv-who > button')].map((b) => b.textContent.trim()))
+      for (const label of segs) {
+        const v = await page.evaluate((label) => { const b = [...document.querySelectorAll('.rv-tabs > button, .rv-who > button')].find((x) => x.textContent.trim() === label); if (!b) return null; const m = b.textContent.match(/(\d+)\s*$/); b.click(); return m ? +m[1] : null }, label)
+        await sleep(1200)
+        if (v == null) continue
+        const got = await rows()
+        if (got !== v) f.push(`MR / PR "${label}": pressed ${v}, the list shows ${got}`)
+      }
+      console.log('LIST R9v-P5-3', tg, f.length, '\n  ' + f.join('\n  '))
+      f.length ? say(`R9v-P5-3 ${tg}: ${f.join('; ')}`) : ok(`R9v-P5-3 ${tg}: every count opens as many rows as it says`)
+    })
+    if (doing('sz9v')) await step('sz9v', async () => {
+      await sleep(1200); await clickTab('Pipelines').catch(() => {}); await sleep(1500)
+      await page.evaluate(() => document.querySelector('#main .pipe-row')?.click()); await sleep(2000)
+      console.log('SZ', await page.evaluate(() => ['html', 'body', '.wide-body', '.wide-main', '.sheet-host', '.sheet', '.sheet-body', '#main'].map((q) => { const e = document.querySelector(q); if (!e) return q + ':-'; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return `${q}:${Math.round(r.top)}+${Math.round(r.height)} ov=${cs.overflowY} sh=${e.scrollHeight}` }).join(' | ')))
+    })
+    if (doing('hdr9v')) await step('hdr9v', async () => {
+      await sleep(1500)
+      const l = await page.evaluate(() => [...document.querySelectorAll('header button, header a[href], header [tabindex="0"]')].filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map((b) => { const r = b.getBoundingClientRect(); return `${(b.getAttribute('aria-label') || b.textContent).trim().slice(0, 18)}@${Math.round(r.left)},${Math.round(r.top)}` }))
+      console.log('HDR', tg, l.join(' | '))
+    })
+    if (doing('probe9v')) await step('probe9v', async () => {
+      const probe = (where) => page.evaluate((where, process_sel) => {
+        const sels = (process_sel || '.review-row, .pipe-row, .rov-row, .stash-row, .item, .idp, .mrd-comment, .reflog-row, .inline-head, .toast, .repo-btn, .rov-cells, .stash-meta, .mrw-row, .mrd-tabs, .history-bar').split(', ')
+        const out = []
+        for (const sel of sels) { const row = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length && x.getBoundingClientRect().top >= 0 && x.getBoundingClientRect().bottom <= innerHeight); if (!row) continue
+          const rr = row.getBoundingClientRect(), cs = getComputedStyle(row)
+          const kids = [...row.children].filter((k) => k.getClientRects().length).map((k) => { const r = k.getBoundingClientRect(); const w = document.createTreeWalker(k, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent.trim() ? 1 : 2) }); const n = w.nextNode(); let L = ''; if (n) { const g = document.createRange(); g.selectNodeContents(n); const q = g.getClientRects()[0]; if (q) L = ` line@${(q.top - rr.top).toFixed(1)}+${q.height.toFixed(1)}(c${((q.top + q.bottom) / 2 - rr.top).toFixed(1)})` } const sv = k.matches('svg') ? k : k.querySelector(':scope > svg, :scope > span > svg'); const S = sv ? ` svg@${(sv.getBoundingClientRect().top - rr.top).toFixed(1)}h${sv.getBoundingClientRect().height.toFixed(1)}` : ''; return `${k.tagName}.${(k.className || '').toString().split(' ')[0]} @${(r.top - rr.top).toFixed(1)} h${r.height.toFixed(1)} c${((r.top + r.bottom) / 2 - rr.top).toFixed(1)} as${getComputedStyle(k).alignSelf}${L}${S}` })
+          out.push(`${where} ${sel} [${cs.display} ai=${cs.alignItems} pt=${cs.paddingTop} h=${rr.height.toFixed(1)}] ` + kids.join(' | ')) }
+        return out
+      }, where, process.env.PROBESEL || '')
+      await tourAll(async (where) => { if (/^(commit row menu|Repo Overview|Graph|Commit|MR \/ PR|Pipelines|Stash|Reflog|Settings pane|commit details|merge request)$/.test(where)) for (const l of await probe(where)) console.log('PROBE', l) })
     })
     // round 9v, part 1, point 3: every focusable thing in every menu, dialog and view, focused by the keyboard, shows its
     // frame whole: not cut by what clips it, not covered (a sticky heading), the first and the last item and after the
@@ -5296,28 +5471,7 @@ try {
       const mineAll = Object.values(loc).filter(Boolean).map((v) => v.replace(/\s+/g, ' ').trim())
       const f = new Map()
       const scan = async (where) => {
-        const got = await page.evaluate((pats, mine, mineAll) => {
-          const same = new Set(mineAll)
-          const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')
-          const rx = (k) => new RegExp('^' + esc(k.replace(/\s+/g, ' ').trim()).replace(/\\?\{[^}]+\\?\}|\{[^}]+\}/g, '.+?') + '$')
-          const res = pats.map((k) => [k, rx(k)])
-          const ours = mine.map(rx) // a text this language says with a placeholder (Fetch de {repo}) is its own
-          const DATA = '.commit-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, [data-path], [data-hash] .c-subj'
-          const strs = new Set()
-          const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
-          const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body
-          for (const e of root.querySelectorAll('*')) {
-            if (!vis(e) || e.closest('svg, script, style')) continue
-            for (const a of e.closest('.commit-row, .subject, .mr-title, .note-body') ? ['aria-label', 'aria-description', 'placeholder', 'alt'] : ['title', 'aria-label', 'aria-description', 'placeholder', 'alt']) { const v = e.getAttribute(a); if (v) for (const line of v.split('\n')) strs.add(line) }
-            if (e.closest(DATA)) continue
-            const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ')
-            if (own.trim()) strs.add(own)
-          }
-          for (const m of document.querySelectorAll('.menu')) if (vis(m)) for (const e of m.querySelectorAll('*')) { const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '); if (own.trim()) strs.add(own); for (const a of ['title', 'aria-label']) if (e.getAttribute(a)) strs.add(e.getAttribute(a)) }
-          const out = []
-          for (const s0 of strs) { const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
-          return out
-        }, pats, mine, mineAll)
+        const got = await page.evaluate(rEnglish, pats, mine, mineAll)
         for (const s of got) if (!f.has(s)) f.set(s, where)
       }
       await tourAll(scan)
