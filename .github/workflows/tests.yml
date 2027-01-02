@@ -328,6 +328,7 @@ jobs:
               run bitbucket-login node bitbucket-login.mjs
               run merge-queue node merge-queue.mjs
               run statusbar node statusbar.mjs
+              run folder-bar node folder-bar.mjs
               run background-load node background-load.mjs
               run github-ratelimit node github-ratelimit.mjs
               run large-requests node large-requests.mjs
