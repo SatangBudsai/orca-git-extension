@@ -11,6 +11,7 @@ import { r7Scan } from './ui-r7.mjs'
 import { r8Scan } from './ui-r8.mjs'
 import { r9oFit } from './ui-r9o.mjs'
 import { r9cDialog, r9rUnnamed, r9cRing, r9eFit, r9gTwice, r9iBare, r9iGraph, r9iAxis, r9jLook, r9kLook } from './ui-r9c.mjs'
+import { r9vRows, r9vFrame, r9vCut, r9vFields } from './ui-r9v.mjs'
 import { r9Taps, r9TabRows, r9Graph, r9Sizes, r9SizeFaults, r9Env, r9Bar, r9MrPage, r9Gaps } from './ui-r9.mjs'
 const sizesSeen = {}
 import { execFileSync } from 'node:child_process'
@@ -5058,6 +5059,54 @@ try {
         await page.evaluate(() => document.querySelector('.menu [data-i="server"]')?.closest('button, [role=menuitem]')?.click()); await sleep(900); await scan('servers')
         await escAll()
     }
+    // round 9v, part 1, points 2, 4 and 5 on the shared tour: one centre line in a row (R9v-2), a text cut only when its
+    // row has no room (R9v-4, at 1024 and wider), the fields of one row with one top (R9v-5, at 1024 and wider)
+    if (doing('align9v')) await step('align9v', async () => {
+      const F = { rows: new Map(), cut: new Map(), fields: new Map() }
+      const add = (m, where, list) => { for (const x of list) if (!m.has(x)) m.set(x, where) }
+      const scan = async (where) => {
+        add(F.rows, where, await page.evaluate(r9vRows))
+        if (VW >= 1024) { add(F.cut, where, await page.evaluate(r9vCut)); add(F.fields, where, await page.evaluate(r9vFields)) }
+      }
+      await tourAll(scan)
+      const show = (m) => [...m].map(([x, w]) => `${w}: ${x}`)
+      const L = process.env.LOCALE || 'en'
+      for (const [id, key, what] of [['R9v-2', 'rows', 'one centre line in every row'], ['R9v-4', 'cut', 'no text cut while its row has room'], ['R9v-5', 'fields', 'the fields of one row have one top']]) {
+        if (key !== 'rows' && VW < 1024) continue
+        const u = show(F[key])
+        console.log(`LIST ${id} ${tg} ${L} ${u.length}\n  ` + u.join('\n  '))
+        u.length ? say(`${id} ${tg} ${L}: ${u.length}: ${u.slice(0, 10).join(' | ')}${u.length > 10 ? ` (+${u.length - 10})` : ''}`) : ok(`${id} ${tg} ${L}: ${what}`)
+      }
+    })
+    // round 9v, part 1, point 3: every focusable thing in every menu, dialog and view, focused by the keyboard, shows its
+    // frame whole: not cut by what clips it, not covered (a sticky heading), the first and the last item and after the
+    // arrows scrolled the list both ways
+    if (doing('frames9v')) await step('frames9v', async () => {
+      const bad = new Map()
+      const judge = async (where) => { const r = await page.evaluate(r9vFrame); if (r && r.faults?.length) for (const f of r.faults) { const k = `"${r.name}" ${f}`; if (!bad.has(k)) bad.set(k, where) } }
+      const scan = async (where) => {
+        await page.keyboard.press('Shift')
+        if (await page.$('.menu')) {
+          const n = await page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].filter((x) => x.getClientRects().length).at(-1); const it = [...m.querySelectorAll('button:not([disabled]), [role=menuitem], [role=menuitemradio], [role=option], a[href]')].filter((x) => x.getClientRects().length); it[0]?.focus(); return it.length })
+          await judge(where)
+          for (let i = 1; i < Math.min(n, 40); i++) { await page.keyboard.press('ArrowDown'); await sleep(40); await judge(`${where} (down ${i})`) }
+          for (let i = 1; i < Math.min(n, 40); i++) { await page.keyboard.press('ArrowUp'); await sleep(40); await judge(`${where} (up ${i})`) }
+          return
+        }
+        const inDlg = !!(await page.$('.overlay .dialog, .sheet'))
+        await page.evaluate((d) => { const root = d ? [...document.querySelectorAll('.overlay .dialog, .sheet')].at(-1) : document.querySelector('#main'); const f = root && [...root.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex="0"], summary')].find((x) => x.getClientRects().length); f?.focus() }, inDlg)
+        for (let i = 0; i < (inDlg ? 30 : 40); i++) {
+          const inside = await page.evaluate((d) => { const a = document.activeElement; return !!a && !!a.closest(d ? '.overlay, .sheet' : '#main') }, inDlg)
+          if (!inside) break
+          await judge(where); await page.keyboard.press('Tab'); await sleep(30)
+        }
+      }
+      await tourAll(scan)
+      const u = [...bad].map(([k, w]) => `${w}: ${k}`)
+      const L = process.env.LOCALE || 'en'
+      console.log(`LIST R9v-3 ${tg} ${L} ${u.length}\n  ` + u.join('\n  '))
+      u.length ? say(`R9v-3 ${tg} ${L}: ${u.length} frames cut or covered: ${u.slice(0, 10).join(' | ')}${u.length > 10 ? ` (+${u.length - 10})` : ''}`) : ok(`R9v-3 ${tg} ${L}: every focus frame whole, in menus (both ways), dialogs and views`)
+    })
     // round 9u, part 5, C and D: the kinds check closes the list. Every visible text element of every view, dialog and menu on
     // the tour belongs to one kind of the table in docs/ui-rules.md (Text kinds) and has that kind's size, weight, height and
     // corners; what belongs to no kind fails. A badge (a short text on its own filled or framed shape, not a control) is a pill:
