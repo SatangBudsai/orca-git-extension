@@ -4315,6 +4315,30 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
   .sheet-head:has(> .btn) > :is(.btn, .sheet-sep) { order: 3; }
   .sheet-head:has(> .btn) > .sheet-sep { display: none; }
 }
+/* round 9v: in a short window the operation banner keeps its title and its buttons only (the hint and the two sides are
+   in the conflicts panel), so the view under it keeps room to read and to reach by keyboard */
+@media (max-height: 500px) {
+  .op-banner .op-hint, .op-banner .cf-route { display: none !important; }
+  .op-banner { padding-top: 6px !important; padding-bottom: 6px !important; row-gap: 4px !important; }
+  .op-banner > .row:first-child { flex-wrap: nowrap; }
+  .op-banner:has(> .op-actions) { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+  .op-banner > .op-actions { margin-top: 0 !important; }
+}
+@media (max-height: 500px) {
+  .op-banner:has(> .op-actions) { justify-content: flex-start; text-align: start; }
+  .op-banner > .row:first-child { flex: 0 1 auto; justify-content: flex-start; }
+  /* a merge request's tabs and action bar scroll with it: pinned, the two took all of a short sheet */
+  .mr-detail .mrd-tabs, .mr-detail .mrd-bar { position: static !important; }
+}
+@media (max-height: 500px) {
+  .op-banner:has(> .op-actions) { display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; justify-content: flex-start !important; align-items: center !important; }
+  .op-banner > .op-actions { translate: 0 1.2px; }
+  .op-banner > * { margin-left: 0 !important; margin-right: 0 !important; }
+}
+/* round 9v: with a mouse, a side list row keeps the height of its kind when its buttons show (a narrow window gave them touch size) */
+@media (max-width: 820px) and (pointer: fine) { #side .item .hover-actions :is(.icon-btn, button) { min-height: 0 !important; height: 24px !important; } }
+/* round 9v: with repositories selected, the bar's actions wrap onto more rows instead of running 400 px past a phone's page */
+@media (max-width: 820px) { .rov-filterbar { flex-wrap: wrap !important; row-gap: 4px; } .rov-filterbar > .rov-selbar { flex: 0 1 auto !important; flex-wrap: wrap !important; max-width: 100%; row-gap: 4px; } .rov-filterbar > .rov-search { flex: 1 1 160px; } }
 
 </style>
   </head>

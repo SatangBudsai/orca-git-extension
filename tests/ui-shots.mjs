@@ -422,6 +422,7 @@ try {
   })()))
   const rulesStop = async (name) => {
     if (process.env.NO_RULES) return
+    if (process.env.RULESHOT && !rulesStop.shooting) { rulesStop.shooting = true; await page.screenshot({ path: path.join(OUT, `rules-${String(name).replace(/[^\w]+/g, '-').slice(0, 60)}.png`) }).catch(() => {}); rulesStop.shooting = false } // a picture of each stop, to look at
     try {
       // one screen is judged once: the same view with the same layers open is not walked again (keeps each run short)
       const sig = await page.evaluate(() => [document.querySelector('#tabs [aria-selected=true], #tabs .on')?.textContent, ...[...document.querySelectorAll('.overlay, .menu, .sheet, .toast, .banner, .mrd-tabs [aria-selected=true], .seg .on')].filter((x) => x.getClientRects().length).map((x) => x.className.toString().split(' ')[0] + ':' + (x.querySelector('h2, h3, [role=heading]')?.textContent || x.textContent).trim().slice(0, 16)), innerWidth, document.documentElement.scrollHeight > 0 && document.querySelector('#main')?.scrollTop > 40].join('|')).catch(() => name)

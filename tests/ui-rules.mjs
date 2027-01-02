@@ -57,6 +57,8 @@ export function rWider(allow) {
     if (cs.overflowX === 'hidden' && (cs.textOverflow === 'ellipsis' || e.matches('header, #toolbar, #tabs'))) continue
     if (ok && (e.matches(ok) || e.closest(ok))) continue
     if (e.matches('input, textarea, select, pre, code') || e.closest('pre, .diff, .cmp-panes, .log')) continue
+    // code shown unwrapped (Wrap off) scrolls sideways by the person's choice: a box wide only because of it is fine (round 9v)
+    { const R = e.getBoundingClientRect().left + e.clientWidth; const wide = [...e.querySelectorAll('*')].filter((d) => d.getClientRects().length && d.getBoundingClientRect().right > R + 1 && !d.closest('.dv') && !d.querySelector('.dv')); if (e.querySelector('.dv') && !wide.length) continue }
     out.push(`${(e.className || e.tagName).toString().split(' ').slice(0, 2).join('.')} is ${e.scrollWidth - e.clientWidth} px wider than its box`)
   }
   return out
