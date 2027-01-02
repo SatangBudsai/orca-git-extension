@@ -565,7 +565,8 @@ const httpLocalText = (host, name) => t('{host} is an http address on the server
  * An http address on an SSH server that means the server itself has no button: it is never sent.
  */
 function httpAllowBtn(n, after, extra = {}) {
-  return h('button', { type: 'button', class: 'btn sm', ...extra, onClick: async (e) => {
+  // a long host ends in … on a narrow card, the whole words in its title (round 9v: 320 px, a host with a port)
+  return h('button', { type: 'button', class: 'btn sm http-allow', title: t('Allow http for {host}', { host: n.host }), ...extra, onClick: async (e) => {
     e.currentTarget.disabled = true
     try {
       await request('forge.httpAllow', { host: n.host, allow: true })
@@ -575,7 +576,7 @@ function httpAllowBtn(n, after, extra = {}) {
       e.currentTarget.disabled = false
       toast(err.message, 'error')
     }
-  } }, icon('lock', 12), t('Allow http for {host}', { host: n.host }))
+  } }, icon('lock', 12), h('span', { class: 'ellipsis' }, t('Allow http for {host}', { host: n.host })))
 }
 function httpNotice(n, after) {
   if (n.kind === 'http-server-local') return h('div', { class: 'setup-problem http-notice' }, icon('alert', 12), h('span', null, httpLocalText(n.host, String(n.host).replace(/:\d+$/, ''))))

@@ -192,6 +192,8 @@ tests/ui-rules.mjs reads this table: `rules(page, context)` runs each rule named
 - english: a pipeline's log (.pipe-log) is data like a job's log: "ERROR: Job failed: exit code 1" is the runner's own line.
 - english: a way back is judged a part at a time: "Pipelines › Pipeline #318" is two of the language's own texts (Spanish keeps Pipelines), and the whole matched "Pipelines {ref}".
 - cut-with-room: in a grid, the next cell is its own column, empty or not. The stash list at 1500 counted the empty left part of the stash detail pane beside it as room for a long branch name.
+- cut-with-room: at a grid's level the room starts at the cell's own edge (a cell keeps to its column): the commit list at 320 counted the inside of its own cell, beside its files' buttons, as room. And a control's own box is its target, not room: a 40 px icon button's clear part before its icon was counted as room beside a file name.
+- touch targets (R9r-25/26): a field passing under Settings' sticky Save bar is a matter of scrolling, as under a dialog's sticky footer (the email field at 320 in Spanish).
 - lone-button: a status chip on the row (not published, CI, a merge request) keeps a button company. The rule is about an icon standing alone, and at 320 with a long branch the Language button shares its row with the not-published chip (pairs-24).
 - centre-line: a row with a part in motion (a toolbar icon animating while its action works) is skipped. The measure caught the icon at a random frame of its up and down movement (r9v-f, 1.9 px); the same row is judged at rest on the other stops.
 - one-door: a merge request's commit rows (.mrd-commit) are list rows like the graph's: each shows its own id and author, and a list of commits by one person repeats the name (r9v-j).

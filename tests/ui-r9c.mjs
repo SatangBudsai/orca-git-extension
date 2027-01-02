@@ -47,7 +47,7 @@ export function r9cDialog({ touch, cancelWords, root }) {
       const hgt = (r.height >= 39.5 && free(0, r.height / 2 - 1.5)) || free(0, 19.75)
       if (!hits(cx, cy)) continue // covered by something else: not this rule's business
       // passing under the dialog's own sticky footer while the body scrolls: a matter of scrolling, not of size
-      const sticky = [...d.querySelectorAll('.buttons')].find((f) => getComputedStyle(f).position === 'sticky' && !f.contains(e))
+      const sticky = [...d.querySelectorAll('.buttons, .cfg-save')] /* and Settings' own sticky Save bar (round 9v) */.find((f) => getComputedStyle(f).position === 'sticky' && !f.contains(e))
       if (sticky && R(sticky).top < r.bottom && R(sticky).bottom > r.top) continue
       // round 9s: cut by the edge of the list it scrolls in (a menu ending above a toast): a matter of scrolling too
       { let cut = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll)/.test(ps.overflowY) && p.scrollHeight > p.clientHeight + 1) { const q = R(p); if (r.top < q.top - 0.5 || r.bottom > q.bottom + 0.5) cut = true; break } } if (cut) continue }

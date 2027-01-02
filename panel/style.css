@@ -3880,7 +3880,7 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* icons: 12 in text, 14 in a control, 28 in an empty state */
 .mrd-route [data-i] > svg, .ci [data-i] > svg { width: 12px !important; height: 12px !important; }
 /* one segmented switch height on touch: 40 px outside, as the Graph's */
-@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg, .dv-bar .segmented { box-sizing: border-box; height: 42px !important; } /* round 9v: the 3:1 edge (control-edge) kept, as everywhere: 40 inside, 1 px edge */ .segmented.set-scope-seg > button, .dv-bar .segmented > button { min-height: 40px !important; height: 40px; } }
+@media (max-width: 820px), (pointer: coarse) { .segmented.set-scope-seg, .dv-bar .segmented { box-sizing: border-box; height: 40px !important; align-items: stretch; overflow: visible !important; } .segmented.set-scope-seg > button:first-child, .dv-bar .segmented > button:first-child { border-top-left-radius: inherit; border-bottom-left-radius: inherit; } .segmented.set-scope-seg > button:last-child, .dv-bar .segmented > button:last-child { border-top-right-radius: inherit; border-bottom-right-radius: inherit; } /* round 9v: 40 px outside with its 3:1 edge, as the Graph's (R9r-27: one look); the buttons reach 40 px through their hit area, as the Graph's */ .segmented.set-scope-seg > button, .dv-bar .segmented > button { min-height: 0 !important; height: auto; position: relative; } .segmented.set-scope-seg > button::before, .dv-bar .segmented > button::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 40px; min-height: 100%; transform: translateY(-50%); z-index: 3; } }
 /* the Tag dialog's fields look like every other field: the panel's font, 13 px, regular */
 :is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel { font-family: inherit !important; font-size: var(--text-md) !important; font-weight: 400 !important; }
 @media (pointer: coarse) { /* a field's 16 px type is for touch (no zoom on focus), not a target size */ .overlay :is(:is(.tm-sentence, .tm-line, .tm-inline, .tm-row) :is(input, select, textarea), .tm-sel, .tm-name, .tm-base-sel) { font-size: 16px !important; } }
@@ -4390,4 +4390,7 @@ body:has(.wide-main :focus-visible) .side-grip { left: calc(var(--side-w, 260px)
    need (the actions' targets clear the chips' by 23 px, as at 350 px and less); the checkbox now centres on the name
    alone, so the path is a line of its own */
 @media (min-width: 351px) and (max-width: 600px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 15px; } #main .rov-row .rov-cells { margin-top: 12px !important; row-gap: 20px !important; } }
-@media (max-width: 350px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 16px; } #main .rov-row > .rov-actions { margin-top: 3px !important; } #main .rov-row .rov-cells { margin-top: 14px !important; } }
+@media (max-width: 350px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 19px; } #main .rov-row > .rov-actions { margin-top: 9px !important; } #main .rov-row .rov-cells { margin-top: 17px !important; } }
+/* round 9v: the http notice's Allow button keeps to its card; a long host ends in … (its title has the whole words) */
+.btn.http-allow { max-width: 100%; min-width: 0; }
+.btn.http-allow > .ellipsis { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 3px; margin-block: -3px; translate: 0 1.5px; }
