@@ -180,9 +180,9 @@ try {
     ok(!r.thrown && r.notes.length === 1 && !/no Git repository/.test(r.notes[0]) && !r.opened.length && !r.local.length && !tabIn(dirs['srv-broken']), `${name}: a damaged repository on a server is an error`, show(r))
   }
   // a focused workspace Orca names but Git Control cannot tell: Git says what to do
-  {
-    const r = await press('openGraph', 'no-such-workspace')
-    ok(!r.thrown && r.notes.length === 1 && /Focus a workspace/.test(r.notes[0]), 'openGraph: no repository known for the focus', show(r))
+  for (const name of ['openGraph', 'openReviews', 'openRepos']) {
+    const r = await press(name, 'no-such-workspace')
+    ok(!r.thrown && r.notes.length === 1 && /No Git repository is known/.test(r.notes[0]) && !r.opened.length && !r.local.length, `${name}: an unknown focus opens nothing`, show(r))
   }
   // Check now never throws either
   {

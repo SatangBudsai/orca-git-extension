@@ -7396,6 +7396,7 @@ export default function activate(orca) {
     if (orca.host.has('notifications.show')) await orca.host.call('notifications.show', { title: 'Git Control', body: text }).catch(() => {})
     return text
   }
+  const NO_FOCUS = 'No Git repository is known for the focused workspace. Focus a repository workspace, then try again.'
   const NO_REPO_OPEN = 'No Git repository is open in Orca. Add one as a workspace, then try again.'
   /** What a status bar command says when it failed: short, and what to do. */
   const commandError = (e, target) => {
@@ -7442,17 +7443,16 @@ export default function activate(orca) {
   /** The folder a cross-repository view (MR / PR, Repo Overview) opens in. */
   async function viewRepo(setTarget) {
     const repo = await barRepo()
-    if (repo) {
-      setTarget(repo)
-      if ((await folderKind(repo)) !== 'plain') return repo
-    }
+    if (!repo) return null // Orca names a workspace Git Control cannot see: nothing opens elsewhere
+    setTarget(repo)
+    if ((await folderKind(repo)) !== 'plain') return repo
     const other = await fallbackRepo()
     if (other) setTarget(other)
     return other
   }
   barCommand('openGraph', async (setTarget) => {
     const repo = await barRepo()
-    if (!repo) return tell('Focus a workspace that is a Git repository, then click Git again.')
+    if (!repo) return tell(NO_FOCUS)
     setTarget(repo)
     if ((await folderKind(repo)) === 'plain') return tell('This folder holds no Git repository. Focus a repository workspace, then click Git again.')
     await openTabRetry(repo)
@@ -7851,7 +7851,7 @@ Click to open Git Control`
   })
   barCommand('openReviews', async (setTarget) => {
     const repo = await viewRepo(setTarget)
-    if (!repo) return tell(NO_REPO_OPEN)
+    if (!repo) return tell((await barRepo()) ? NO_REPO_OPEN : NO_FOCUS)
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
     await openTabRetry(repo)
@@ -7891,7 +7891,7 @@ Click to open Git Control`
   startPoll(pollRepos, firstPoll(60_000), 2 * 60_000)
   barCommand('openRepos', async (setTarget) => {
     const repo = await viewRepo(setTarget)
-    if (!repo) return tell(NO_REPO_OPEN)
+    if (!repo) return tell((await barRepo()) ? NO_REPO_OPEN : NO_FOCUS)
     pendingUi = { overview: true }
     orca.panels.post?.('ui.show', { overview: true })
     await openTabRetry(repo)
