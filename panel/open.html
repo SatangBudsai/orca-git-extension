@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Git Control</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: var(--orca-background, #10141c);
+        color: var(--orca-foreground, #bfbdb6);
+        font: 14px/1.4 var(--orca-font-sans, system-ui, sans-serif);
+      }
+      .box { max-width: 560px; opacity: .85; text-align: center; }
+      .spin { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="box"><span class="spin"></span>Opening Git Control in an external window…</div>
+    <script>
+      (async () => {
+        const box = document.querySelector('.box');
+        try {
+          const r = await window.orca.plugin.request('git-control.window', {}, { timeoutMs: 20000 });
+          if (!r || !r.ok) throw new Error((r && r.error) || 'Could not open the external window');
+        } catch (e) {
+          box.textContent = 'Could not open the external Git Control window: ' + (e && e.message ? e.message : e);
+          box.querySelector('.spin')?.remove();
+        }
+      })();
+    </script>
+  </body>
+</html>

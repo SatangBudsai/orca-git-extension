@@ -14,8 +14,22 @@ the Git login you already have (or `gh` / `glab` when they are set up), so there
 3. Click **Git** in the status bar (or run **Git: Open Git Control**) for the full tab, or open the
    **Git Control** panel (branch icon, like **Git** in the status bar) in the right sidebar.
 
-Requires Orca 1.4.248 or later and `git` on your PATH (and on your servers, for projects there; see
+Requires Orca 1.4.330 or later and `git` on your PATH (and on your servers, for projects there; see
 [Projects on a server](#projects-on-a-server-ssh)).
+
+### Open Git Control in an external window
+
+The plugin adds a **Git Control** button to Orca's left app navigation. Configure **Settings → Plugins →
+Git Control → External window launcher** with the command that opens your external Git Control window:
+
+```powershell
+powershell.exe -NoProfile -File C:\path\to\start-standalone.ps1
+```
+
+On macOS or Linux, use any executable command, for example `/path/to/start-standalone.sh`. Pressing the
+left app-navigation button runs the command and returns Orca to the previous view when it succeeds. Leave
+the setting empty to show a message explaining that the launcher is not configured. When the setting is
+empty, the plugin also checks the `GIT_CONTROL_EXTERNAL_LAUNCHER` environment variable as a fallback.
 
 ## What you can do
 
