@@ -82,6 +82,7 @@
   "A branch with this name exists already. Choose another name, or switch to that branch.": "มี Branch ชื่อนี้อยู่แล้ว เลือกชื่ออื่น หรือสลับไปที่ Branch นั้น",
   "A tag with this name exists already. Choose another name.": "มี Tag ชื่อนี้อยู่แล้ว เลือกชื่ออื่น",
   "This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.": "Branch นี้มี Commit ที่ไม่อยู่ใน Branch อื่นเลย Merge ก่อน หรือลบไปเลยถ้ายอมเสีย Commit เหล่านั้น",
+  "This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.": "การเปลี่ยนแปลงของ Commit นี้อยู่ใน Branch นี้แล้ว การ Cherry-pick จึงไม่เปลี่ยนอะไร ข้ามไป หรือหยุดและย้อนกลับ",
   "Git's message": "ข้อความจาก Git",
   "The saved Git login for {host} cannot read pipelines.": "ล็อกอิน Git ที่บันทึกไว้ของ {host} อ่าน Pipeline ไม่ได้",
   "The saved Git login for {host} cannot read pull requests.": "ล็อกอิน Git ที่บันทึกไว้ของ {host} อ่าน Pull request ไม่ได้",

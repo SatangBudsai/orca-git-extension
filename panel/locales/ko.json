@@ -82,6 +82,7 @@
   "A branch with this name exists already. Choose another name, or switch to that branch.": "이 이름의 브랜치가 이미 있습니다. 다른 이름을 고르거나 그 브랜치로 전환하세요.",
   "A tag with this name exists already. Choose another name.": "이 이름의 태그가 이미 있습니다. 다른 이름을 고르세요.",
   "This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.": "이 브랜치에는 다른 어떤 브랜치에도 없는 커밋이 있습니다. 먼저 병합하거나, 잃어도 된다면 그대로 삭제하세요.",
+  "This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.": "이 커밋의 변경 사항이 이미 이 브랜치에 있어 체리픽해도 바뀌는 것이 없습니다. 건너뛰거나 중단하세요.",
   "Git's message": "Git 메시지",
   "The saved Git login for {host} cannot read pipelines.": "{host}에 저장된 Git 로그인으로는 파이프라인을 읽을 수 없습니다.",
   "The saved Git login for {host} cannot read pull requests.": "{host}에 저장된 Git 로그인으로는 풀 리퀘스트를 읽을 수 없습니다.",

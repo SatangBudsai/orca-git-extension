@@ -82,6 +82,7 @@
   "A branch with this name exists already. Choose another name, or switch to that branch.": "Ya existe una rama con este nombre. Elige otro nombre o cambia a esa rama.",
   "A tag with this name exists already. Choose another name.": "Ya existe una etiqueta con este nombre. Elige otro nombre.",
   "This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.": "Esta rama tiene commits que no están en ninguna otra rama. Fusiónala primero, o elimínala de todos modos y piérdelos.",
+  "This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.": "Los cambios de este commit ya están en esta rama, así que hacer el cherry-pick no cambia nada. Omítelo o abórtalo.",
   "Git's message": "Mensaje de Git",
   "The saved Git login for {host} cannot read pipelines.": "El inicio de sesión de Git guardado para {host} no puede leer los pipelines.",
   "The saved Git login for {host} cannot read pull requests.": "El inicio de sesión de Git guardado para {host} no puede leer las pull requests.",

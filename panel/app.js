@@ -1235,6 +1235,21 @@ addEventListener('focusin', (e) => {
   requestAnimationFrame(() => {
     if (document.activeElement !== e.target) return
     e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // a pinned heading or bar (sticky, not the notices) still over it after that: scroll its list on by the overlap
+    {
+      const el = e.target, r = el.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 24)
+      let sc = el.parentElement; while (sc && sc !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 1)) sc = sc.parentElement
+      if (sc && sc !== document.body) for (const [y, dir] of [[r.top - 3, -1], [r.bottom + 3, 1]]) {
+        if (y < 0 || y >= innerHeight) continue
+        const hit = document.elementFromPoint(x, y)
+        if (!hit || el.contains(hit) || hit.contains(el) || hit.closest('#toasts')) continue
+        let pin = hit; while (pin && pin !== sc && !/sticky|fixed/.test(getComputedStyle(pin).position)) pin = pin.parentElement
+        if (!pin || pin === sc || pin.contains(el) || !sc.contains(pin)) continue
+        const q = pin.getBoundingClientRect()
+        sc.scrollTop += dir < 0 ? -(q.bottom - r.top + 6) : r.bottom - q.top + 6
+        break
+      }
+    }
     // a notice over what the keyboard reached steps to the other end of the window
     const box = document.getElementById('toasts'), r = e.target.getBoundingClientRect()
     if (!box || e.target.closest('#toasts')) return
@@ -1528,7 +1543,9 @@ function gitNextStep(msg) {
                       ? t('A tag with this name exists already. Choose another name.')
                       : /is not fully merged/i.test(msg)
                         ? t('This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.')
-                        : ''
+                        : /previous cherry-pick is now empty|cherry-pick is now empty/i.test(msg)
+                          ? t("This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.")
+                          : ''
   if (!next) return GIT_SAID.test(msg) ? gitUnwrap(maskLogin(msg)) : msg
   // round 9h, item 8: our words, once; Git's own text only on request (it says the same thing in Git's words)
   const raw = gitUnwrap(maskLogin(msg.trim()))
@@ -7887,6 +7904,8 @@ async function viewHistory() {
   const searchBtn = iconBtn('search', t('Search commits'), () => { bar.classList.add('search-open'); search.focus() }, { class: 'icon-btn graph-search-btn' })
   search.onblur = () => { if (!search.value.trim()) bar.classList.remove('search-open') }
   root.append(append(bar, [searchBtn, searchWrap, seg, headBtn, dense])) // round 9v, part 6, A2: the magnifier first, in the DOM
+  // at 820 px and under the open search field takes a row of its own below the bar (order: 3): the DOM follows it there
+  { const mq = matchMedia('(max-width: 820px)'); const place = () => { if (!bar.isConnected && place.n++ > 0) return mq.removeEventListener('change', place); if (mq.matches) bar.append(searchWrap); else searchBtn.after(searchWrap) }; place.n = 0; place(); mq.addEventListener('change', place) }
   if (IN_TAB) root.append(h('div', { class: 'date-float-wrap' }, h('div', { class: 'date-float', id: 'dateFloat' })))
 
   if (!H.commits.length) {
@@ -13019,6 +13038,8 @@ async function reviewDetailSheet(it, tab = 'overview') {
     }
     if (!scroller._mrdSync) { scroller._mrdSync = true; scroller.addEventListener('scroll', () => scroller._mrdSyncFn?.(), { passive: true }); addEventListener('resize', () => scroller._mrdSyncFn?.()) }
     scroller._mrdSyncFn = sync
+    // round 9v: the keyboard reaching a box button the bar holds for now: it is drawn again at once, the bar's copy steps aside
+    body.addEventListener('focusin', (e) => { const b = e.target; if (!(b instanceof Element) || !b.matches('.mrw .mrw-approve, .mrw .mrw-merge-btn') || b.style.opacity !== '0') return; b.scrollIntoView({ block: 'nearest' }); sync() })
     // round 9n: the bar's height settles a moment later (its fit): look again then
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => scroller._mrdSyncFn === sync && sync()) }).observe(bar) }
     requestAnimationFrame(sync)
@@ -14272,6 +14293,13 @@ function openConflicts() {
   ])
   const sheet = state.sheets[state.sheets.length - 1]
   sheet.el.classList.add('wide-sheet', 'cf-sheet')
+  // round 9v, part 6, A2: at 820 px and under the close cross shares the title's row and the actions take the next one:
+  // the DOM follows, so Tab goes title row first (above 820 all are one row, the cross last)
+  {
+    const mq = matchMedia('(max-width: 820px)')
+    const place = () => { const head = sheet.el.querySelector('.sheet-head'), x = head?.querySelector(':scope > .sheet-close'), tl = head?.querySelector(':scope > .sheet-title'); if (!x || !tl) return; if (mq.matches) tl.after(x); else head.append(x) }
+    place(); mq.addEventListener('change', place)
+  }
   sheet.el.querySelector('.sheet-title').title = t('Conflicts · {incoming} → {current}', { incoming: sides.incoming, current: sides.current })
   placeSheet(sheet.el)
 }

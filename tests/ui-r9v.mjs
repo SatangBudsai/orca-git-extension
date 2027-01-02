@@ -18,6 +18,8 @@ export function r9vRows() {
   const name = (e) => ((e.getAttribute('aria-label') || e.textContent || e.className || e.tagName) + '').replace(/\s+/g, ' ').trim().slice(0, 24)
   // the centre of one item: a control, a painted shape or an icon by its box; the rest by its first line of words
   const centre = (e) => {
+    // a wrapper with one thing in it and no words of its own (the +N refs' wrap) stands where that thing stands
+    { const kids = [...e.children].filter(vis); if (kids.length === 1 && ![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !e.matches('button, [role=button], a, input, select, textarea') && !painted(e)) return centre(kids[0]) }
     // a control without a shape of its own (a ghost button) stands where its icon or words stand
     if (e.matches('button, [role=button], a') && !painted(e)) { const s = [...e.querySelectorAll('svg, img')].find(vis); if (s) { const r = s.getBoundingClientRect(); return { y: (r.top + r.bottom) / 2, kind: 'icon' } } const t = firstText(e); if (t) return { y: t.y, kind: 'words' } }
     if (e.matches('svg, img, button, [role=button], input, select, textarea, .pill, .chip, .ref, .badge, .count, .ci, .kbd') || painted(e)) { const r = e.getBoundingClientRect(); return { y: (r.top + r.bottom) / 2, kind: 'box' } }

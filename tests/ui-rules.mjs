@@ -135,17 +135,21 @@ async function tabWalk(page, steps) {
       if (back) return null
       const reg = a.closest('header, #side, #main, .menu, .overlay .dialog, .sheet, .palette, .toast, .banner')
       const r = a.getBoundingClientRect()
-      return { t: r.top, b: r.bottom, l: r.left, r: r.right, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
+      // where it stands in the scrolled content (a dialog that scrolls to the focus moves everything by the same amount)
+      let oy = 0, ox = 0; for (let x = a.parentElement; x; x = x.parentElement) { oy += x.scrollTop || 0; ox += x.scrollLeft || 0 }
+      return { t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
     }, layerSel())
     if (!s) break
     // Tab wraps round to the first again (a dialog's focus trap): the walk is over, that is no step back
     if (first0 && s.t === first0.t && s.l === first0.l && s.name === first0.name) break
     if (!first0) first0 = s
     const fr = await page.evaluate(r9vFrame)
+    if (process.env.FFDBG && fr?.faults?.some((f) => /past the window/.test(f))) console.log('FFDBG', await page.evaluate(() => { const a = document.activeElement; const o = []; for (let p = a; p && p !== document.body; p = p.parentElement) { const r = p.getBoundingClientRect(), cs = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(cs.overflowY) || p === a || cs.position !== 'static') o.push(`${p.tagName}.${String(p.className).split(' ')[0]} ${cs.position} ov${cs.overflowY} t${Math.round(r.top)} b${Math.round(r.bottom)} sh${p.scrollHeight} ch${p.clientHeight} st${Math.round(p.scrollTop)}`) } return innerHeight + ' | ' + o.join(' < ') }))
     if (fr?.faults?.length) for (const f of fr.faults) out.frame.push(`"${fr.name}" ${f}`)
     if (prev && prev.reg === s.reg && !s.sc && !prev.sc) {
       const sameRow = s.t < prev.b - 4 && s.b > prev.t + 4
-      if (s.b < prev.t - 4 && !sameRow) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
+      // up to the top of the next column (a form of two fields side by side, each field whole before the next) is reading order
+      if (s.b < prev.t - 4 && !sameRow && !(s.l >= prev.r - 4)) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
       else if (sameRow && s.r <= prev.l + 2) out.order.push(`Tab goes left from "${prev.name}" to "${s.name}"`)
     }
     prev = s

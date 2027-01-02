@@ -4231,3 +4231,17 @@ html.light .menu button.lang-on { color: color-mix(in srgb, var(--accent) 80%, #
 html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 80%, #fff); }
 .stash-view .item > .stash-actions { margin-top: -3.5px; } /* 24 px actions on the message's line (the row keeps 8 px at its top) */
 @media (max-width: 820px), (pointer: coarse) { .stash-view .item > .stash-actions { margin-top: 0; } }
+/* Round 9v: in a short window (a phone on its side) a sheet's scroll area can be lower than its pinned bar: the bar then
+   scrolls with the rest, so what the keyboard reaches can be shown whole */
+@media (max-height: 500px) {
+  .sheet-body .history-bar, .sheet-body .pd-bar, .sheet-body .pipe-crumbs { position: static !important; }
+  .sheet-body { scroll-padding-block: 4px !important; }
+}
+/* the radio of a two-line choice keeps 40 px of its choice around its middle (R9c), its name on that line */
+@media (max-width: 820px), (pointer: coarse) { .dialog label:is(.co-option, .choice) { padding-top: 12px; } }
+.pill, .chip { white-space: nowrap; } /* a pill's words never break */
+.pc-item > span:first-child:has(svg) { translate: 0 1.5px; }
+/* Round 9v: in a commit's file list the 11 px status letter stands 2 px low against the 13 px name: lifted onto its line */
+.item:has(> .file-name) > .status-letter:not(.changes-split *) { translate: 0 -2px; }
+.item:has(> .file-name) > .stat:not(.changes-split *) { translate: 0 -2px; }
+

@@ -82,6 +82,7 @@
   "A branch with this name exists already. Choose another name, or switch to that branch.": "この名前のブランチはすでにあります。別の名前を選ぶか、そのブランチに切り替えてください。",
   "A tag with this name exists already. Choose another name.": "この名前のタグはすでにあります。別の名前を選んでください。",
   "This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.": "このブランチには、ほかのどのブランチにもないコミットがあります。先にマージするか、それらを失ってもよければそのまま削除してください。",
+  "This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.": "このコミットの変更はすでにこのブランチにあるため、チェリーピックしても何も変わりません。スキップするか中止してください。",
   "Git's message": "Git のメッセージ",
   "The saved Git login for {host} cannot read pipelines.": "{host} の保存された Git ログインではパイプラインを読めません。",
   "The saved Git login for {host} cannot read pull requests.": "{host} の保存された Git ログインではプルリクエストを読めません。",

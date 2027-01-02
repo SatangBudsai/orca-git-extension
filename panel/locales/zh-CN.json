@@ -82,6 +82,7 @@
   "A branch with this name exists already. Choose another name, or switch to that branch.": "已存在同名分支。请换一个名称，或切换到该分支。",
   "A tag with this name exists already. Choose another name.": "已存在同名标签。请换一个名称。",
   "This branch has commits that are on no other branch. Merge it first, or delete it anyway to lose them.": "此分支有不在任何其他分支上的提交。请先合并它，或者不惜丢失这些提交直接删除。",
+  "This commit's changes are on this branch already, so picking it changes nothing. Skip it, or abort.": "此提交的更改已在此分支上，拣选它不会有任何改变。请跳过或中止。",
   "Git's message": "Git 的消息",
   "The saved Git login for {host} cannot read pipelines.": "为 {host} 保存的 Git 登录无法读取流水线。",
   "The saved Git login for {host} cannot read pull requests.": "为 {host} 保存的 Git 登录无法读取拉取请求。",
