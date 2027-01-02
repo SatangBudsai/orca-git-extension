@@ -42,6 +42,7 @@ export const NOT_SHOWN = {
   'new Error(`cannot pass ${JSON.stringify(s)} to a .cmd or .bat program`)': 'a guard (code EINVAL) for an argument Git Control never builds; it would mean a bug, and stays as the log line',
   'Auto stash before switching to ${ref}': 'a stash message written into the repository, where every Git tool and every person reads it: it stays in one language',
   "text: 'Git'": 'the name of the program',
+  "title: 'Git Control'": 'the name of the program, as the title of its notifications',
   "reason: 'git'": 'a code the caller reads (why a state is unknown), never shown',
   'text: `MR/PR ${openNow.length}': 'the name of the item, MR/PR, as the panel keeps "MR / PR" in every language; its words (for you) go through tr()',
   "description: 'Answers from its input only, with no tools'": "an OpenCode agent definition that OpenCode reads, not a person"
@@ -53,7 +54,10 @@ const SHOWN = [
   [/\b(?:title|body|tooltip|text|note|reason|blocked|description|problem|hint)\s*:\s*[`'"][^`'"]*[A-Za-z]{2}/, 'a text in an answer, a notification or the status bar'],
   [/\breturn\s+[`'"][A-Z][a-z]/, "a command's answer"],
   [/\b(?:stop|set)\(\s*(?:'\w+',\s*)?[`'"][A-Za-z]+ [a-z]/, 'a note or a reason'],
-  [/\|\|\s*[`'"][A-Za-z][a-z]+ [a-z][^`'"]*[`'"]\s*\)/, "an error's fallback text"]
+  [/\|\|\s*[`'"][A-Za-z][a-z]+ [a-z][^`'"]*[`'"]\s*\)/, "an error's fallback text"],
+  // round 9v (0.29.8): a notification the status bar commands tell, and such a text kept in a constant
+  [/\btell\(\s*[`'"]/, 'a notification'],
+  [/\bconst\s+[A-Z][A-Z0-9_]+\s*=\s*[`'"][A-Z][a-z]+ [a-z]/, 'a text kept in a constant']
 ]
 export function unwrapped() {
   const out = []

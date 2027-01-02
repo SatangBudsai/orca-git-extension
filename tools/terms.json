@@ -2857,7 +2857,7 @@
       },
       "global": {
         "en": [
-          "\\bglobal\\b"
+          "(?<!-)\\bglobal\\b"
         ],
         "es": [
           "global"
