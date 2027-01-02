@@ -1496,7 +1496,6 @@
   "Overview": "概要",
   "Commits": "コミット",
   "This {noun} could not be loaded": "この{noun}を読み込めませんでした",
-  "Open in the browser": "ブラウザーで開く",
   "This GitLab server allows one reviewer. Choosing another replaces the current reviewer.": "この GitLab サーバーで指定できるレビュアーは 1 人です。別の人を選ぶと、現在のレビュアーが置き換わります。",
   "Edit reviewers": "レビュアーを編集",
   "GitLab skipped some reviewers. Check the saved list.": "一部のレビュアーは GitLab に保存されませんでした。保存された一覧を確認してください。",

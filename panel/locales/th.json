@@ -1496,7 +1496,6 @@
   "Overview": "ภาพรวม",
   "Commits": "Commit",
   "This {noun} could not be loaded": "ไม่สามารถโหลด {noun} นี้ได้",
-  "Open in the browser": "เปิดในเบราว์เซอร์",
   "This GitLab server allows one reviewer. Choosing another replaces the current reviewer.": "เซิร์ฟเวอร์ GitLab นี้อนุญาตให้มีผู้รีวิวได้หนึ่งคน การเลือกคนใหม่จะแทนที่ผู้รีวิวคนปัจจุบัน",
   "Edit reviewers": "แก้ไขผู้รีวิว",
   "GitLab skipped some reviewers. Check the saved list.": "GitLab ข้ามผู้รีวิวบางคน โปรดตรวจสอบรายชื่อที่บันทึกไว้",

@@ -1496,7 +1496,6 @@
   "Overview": "개요",
   "Commits": "커밋",
   "This {noun} could not be loaded": "이 {noun}을(를) 불러오지 못했습니다",
-  "Open in the browser": "브라우저에서 열기",
   "This GitLab server allows one reviewer. Choosing another replaces the current reviewer.": "이 GitLab 서버는 리뷰어를 한 명만 허용합니다. 다른 사람을 고르면 현재 리뷰어가 바뀝니다.",
   "Edit reviewers": "리뷰어 편집",
   "GitLab skipped some reviewers. Check the saved list.": "GitLab이 일부 리뷰어를 저장하지 않았습니다. 저장된 목록을 확인하세요.",

@@ -552,7 +552,7 @@ async function request(name, input, timeoutMs = 30000) {
 }
 // The requests that only read (the ones made while a pointer is on its way): any other request is taken to change something
 const AHEAD_KEEPS = new Set([
-  'answer.part', 'ai.models', 'ui.language', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
+  'answer.part', 'ai.models', 'ui.language', 'ui.whatsNew', 'ui.changesDiffInTab', 'ui.pending', 'graph.visible', 'tab.touch', 'tab.verify', 'changes.layout', 'changes.select', 'servers.repos', 'repos.overview',
   'repo.resolve', 'repo.inside', 'repo.task', 'mr.branch', 'reviews.list', 'reviews.queueState', 'reviews.detail', 'reviews.diff', 'reviews.checkout', 'reviews.moreMerged', 'reviews.members',
   ...['status', 'refs', 'log', 'ciStatus', 'pipelines', 'pipeline', 'pipelineJobs', 'jobLog', 'commitShow', 'commitFileDiff', 'fileImage',
     'fileStatus', 'diff', 'fileText', 'conflictText', 'worktrees', 'stashList', 'reflog', 'configList', 'remotes', 'submodules'].map((op) => `git:${op}`)
@@ -1388,6 +1388,9 @@ function menu(anchor, items, parent = null) {
     top = r.bottom + 4
     if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4)
   }
+  // round 9v: whatever the anchor (a row half below the fold), the menu stays in the window; taller than it, it scrolls inside
+  top = Math.max(8, Math.min(top, window.innerHeight - mh - 8))
+  if (mh > window.innerHeight - 16) { el.style.setProperty('max-height', zpx(window.innerHeight - 16), 'important'); el.style.overflowY = 'auto' }
   el.style.left = zpx(left)
   el.style.top = zpx(top)
   // round 9s: a menu ends above the toasts showing at the bottom (a taller toast covered its last entries); it scrolls inside
@@ -9106,9 +9109,10 @@ async function viewStash() {
         h(
           'div',
           { class: 'grow', style: { minWidth: 0 } },
-          h('div', { class: 'ellipsis', style: { color: 'var(--text)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref),
-          h('div', { class: 'stash-meta' }, nameChip((s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?', 'branch', 'stash-branch'), h('span', { class: 'stash-when' }, `· ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref)))
+          h('div', { class: 'ellipsis', style: { color: 'var(--text)' } }, s.subject.replace(/^(WIP on|On) [^:]+: /, '') || s.ref)
         ),
+        // round 9v: the branch and time line is the row's own last line, under the buttons too (a long branch has the row's width)
+        h('div', { class: 'stash-meta' }, nameChip((s.subject.match(/^(?:WIP on|On) ([^:]+):/) || [])[1] || '?', 'branch', 'stash-branch'), h('span', { class: 'stash-when' }, `· ${ago(s.time)} · `, h('span', { class: 'mono' }, s.ref))),
         h(
           'div',
           { class: 'stash-actions', onClick: (e) => e.stopPropagation() },
@@ -9491,7 +9495,7 @@ async function viewSettings() {
       root.append(
         h(
           'div',
-          { class: 'cfg-row' },
+          { class: 'cfg-row cfg-remote' },
           h('div', { style: { minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, r.name), h('div', { class: 'cfg-key', style: { wordBreak: 'break-all' }, title: r.push && r.push !== r.fetch ? `push: ${maskLogin(r.push)}` : null }, maskLogin(r.fetch))),
           h(
             'div',
@@ -9549,7 +9553,7 @@ async function viewSettings() {
       )
     )
   // round 9v, part 7: the What's new card again, at the end of Settings
-  if (IN_TAB) root.append(h('div', { class: 'section-head' }, t("What's new")), h('div', { class: 'cfg-row' }, h('div', null, t('What changed in this version, and where things moved')), h('button', { class: 'btn sm', onClick: () => whatsNew(true) }, t("Show what's new"))))
+  if (IN_TAB) root.append(h('div', { class: 'section-head' }, t("What's new")), h('div', { class: 'cfg-row wn-row' }, h('div', null, t('What changed in this version, and where things moved')), h('button', { class: 'btn sm', onClick: () => whatsNew(true) }, t("Show what's new"))))
   return root
 }
 /** https://host/owner/repo.git ⇄ git@host:owner/repo.git */
@@ -12663,7 +12667,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
         d = null
       }
       if (!d && sheet.base) return notLoaded('mr', t('This {noun} could not be loaded', { noun: mrNoun(it) }))
-      if (!d) append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message), h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', onClick: () => openLink(it.url) }, icon('open', 12), t('Open in the browser'))))])
+      if (!d) append(clear(body), [h('div', { class: 'empty' }, icon('alert', 28), h('div', null, e.message), h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', onClick: () => reread('action') }, icon('refresh', 12), t('Try again'))) /* round 9v: the head keeps Open in browser: one door */)])
       else if (reason !== 'poll') toast(e.message, 'error')
     } finally {
       if (seq === revision) {
@@ -15638,7 +15642,7 @@ a11yFix(document.body)
 // opens again, and the focus goes to it.
 async function whatsNew(asked = false) {
   const host = $('#whatsNew')
-  if (!IN_TAB || !host) return
+  if (!IN_TAB || !host || DETACHED) return // the main tab only: a detached view asks for its own view and nothing else
   let r
   try {
     r = await request('ui.whatsNew', {}, 10000)
@@ -15665,3 +15669,21 @@ async function whatsNew(asked = false) {
   if (asked) head.focus()
 }
 if (IN_TAB) setTimeout(() => whatsNew(false), 1200)
+
+// Round 9v: a merge request's pinned bar and tabs never cover what the keyboard reaches: the page keeps scroll padding of
+// their real height (the bar takes two rows on a phone; in a short window the tabs scroll with the page)
+{
+  const fit = () => {
+    for (const body of document.querySelectorAll('.mr-detail .sheet-body')) {
+      const bar = body.querySelector('.mrd-bar') || body.parentElement?.querySelector('.mrd-bar')
+      const tabs = body.querySelector('.mrd-tabs')
+      const pinned = (e) => e && e.getClientRects().length && /sticky|fixed/.test(getComputedStyle(e).position)
+      body.style.setProperty('scroll-padding-bottom', `${pinned(bar) ? Math.ceil(bar.getBoundingClientRect().height) + 8 : 8}px`, 'important')
+      body.style.setProperty('scroll-padding-top', `${pinned(tabs) ? Math.ceil(tabs.getBoundingClientRect().height) + 8 : 8}px`, 'important')
+    }
+  }
+  let queued = false
+  const soon = () => { if (!queued) (queued = true), requestAnimationFrame(() => ((queued = false), fit())) }
+  new MutationObserver(soon).observe(document.documentElement, { subtree: true, childList: true })
+  addEventListener('resize', soon)
+}

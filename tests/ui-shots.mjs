@@ -4485,7 +4485,7 @@ try {
       const state = () => page.evaluate(() => JSON.stringify({ ticked: [...document.querySelectorAll('#main input[type=checkbox]')].filter((c) => c.checked).length, sheets: document.querySelectorAll('.sheet, .overlay, .menu').length, sel: [...document.querySelectorAll('#main .rv-selbar, #main .rov-selbar')].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim().slice(0, 30)), tab: document.querySelector('#tabs .tab.on, .tab.active')?.textContent.trim() }))
       const f = []
       for (const tab of ['MR / PR', 'Repo Overview', 'Graph', 'Pipelines']) {
-        await esc(); await clickTab(tab).catch(() => {}); await sleep(1200)
+        await esc(); await clickTab(tab).catch(() => {}); await page.evaluate(() => { scrollTo(0, 0); for (const e of document.querySelectorAll('#main, .wide-main, .wide-body')) e.scrollTop = 0 }); await sleep(1200)
         const frames = await page.evaluate(() => [...document.querySelectorAll('#main .rv-search-wrap, #main .graph-search-wrap, #main .pp-box')].filter((e) => e.getClientRects().length && e.querySelector('input')).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cls: e.className.split(' ')[0] } }).filter((r) => r.y > 0 && r.y + r.h < innerHeight))
         for (const fr of frames) {
           const pts = []

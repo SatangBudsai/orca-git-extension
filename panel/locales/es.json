@@ -1496,7 +1496,6 @@
   "Overview": "Resumen",
   "Commits": "Commits",
   "This {noun} could not be loaded": "No se pudo cargar esta {noun}",
-  "Open in the browser": "Abrir en el navegador",
   "This GitLab server allows one reviewer. Choosing another replaces the current reviewer.": "Este servidor de GitLab permite un solo revisor. Si eliges a otra persona, reemplazará al revisor actual.",
   "Edit reviewers": "Editar revisores",
   "GitLab skipped some reviewers. Check the saved list.": "GitLab omitió algunos revisores. Revisa la lista guardada.",

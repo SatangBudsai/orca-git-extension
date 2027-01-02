@@ -2567,7 +2567,7 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   .pipe-list .pipe-row { grid-template-columns: auto minmax(0, 1fr) 16px !important; row-gap: 8px !important; column-gap: 8px !important; }
   .pipe-list .pipe-row > .pc-status { grid-column: 1; grid-row: 1; }
   .pipe-list .pipe-row > .pc-main { grid-column: 2; grid-row: 1; }
-  .pipe-list .pipe-row > :is(svg, [data-i]) { grid-column: 3; grid-row: 1; }
+  .pipe-list .pipe-row > svg, .pipe-list:not(.sheet *) .pipe-row > [data-i] { grid-column: 3; grid-row: 1; }
   .pipe-list .pipe-row > .pc-line { display: flex; grid-column: 1 / -1; grid-row: 2; }
   .pipe-list .pipe-row > .pc-stages { grid-column: 1 / -1; grid-row: 3; }
   .pipe-list .pipe-row .pc-time, .pipe-list .pipe-row .pc-sub, .pipe-list .pipe-row > .pc-ref, .pipe-list .pipe-row > .pc-by { display: none; }
@@ -4320,8 +4320,8 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 @media (max-height: 500px) {
   .op-banner:has(> .op-actions) { justify-content: flex-start; text-align: start; }
   .op-banner > .row:first-child { flex: 0 1 auto; justify-content: flex-start; }
-  /* a merge request's tabs and action bar scroll with it: pinned, the two took all of a short sheet */
-  .mr-detail .mrd-tabs, .mr-detail .mrd-bar { position: static !important; }
+  /* a merge request's tabs scroll with it: pinned with the bar, the two took all of a short sheet */
+  .mr-detail .mrd-tabs { position: static !important; } /* the action bar stays pinned: Approve and Merge always in reach */
 }
 @media (max-height: 500px) {
   .op-banner:has(> .op-actions) { display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; justify-content: flex-start !important; align-items: center !important; }
@@ -4357,3 +4357,32 @@ body:has(.wide-main :focus-visible) .side-grip { left: calc(var(--side-w, 260px)
 .side-panel #toolbar { flex-wrap: nowrap !important; }
 /* round 9v: a repository's name is not cut for its chips: the chips go to the next line */
 .rov-title { flex-wrap: wrap; row-gap: 2px; }
+/* round 9v: a stash's message takes two lines before it is cut (the list pane is narrow beside its buttons at every width) */
+.view .item:has(.stash-actions) > .grow > .ellipsis { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.view .item:has(.stash-actions) > .stash-meta { flex: 1 1 100%; order: 3; margin-left: 21px; margin-top: -4px; min-width: 0; }
+@media (max-width: 820px) { .view .item:has(.stash-actions) > .stash-meta { order: 0; margin-top: -6px; } }
+@media (min-width: 821px) { .view .item:has(.stash-actions) > .grow { flex: 1 1 0 !important; } }
+@media (min-width: 461px) and (max-width: 600px) { .rov-cells .rov-tag > .ref.tag { translate: 0 1.5px; } }
+/* round 9v: a failed pipeline's words stay on one line: without room beside them, the button goes to the next line */
+.pipe-failed { flex-wrap: wrap; row-gap: 8px; }
+.pipe-failed > .grow { flex: 1 0 auto; max-width: calc(100% - 27px); }
+.pipe-failed > .btn { margin-left: auto; }
+/* round 9v: a long job name wraps; its state pill stands on the first line */
+.pipe-jobhead > .pj-name { align-items: flex-start; }
+.pipe-jobhead > .pj-name > .pill, .pipe-jobhead > .pj-name > .badge { margin-top: -1px; flex: none; }
+/* round 9v: the error arrows are whole 40 px targets on a phone */
+@media (max-width: 820px), (pointer: coarse) { .pl-errnav .icon-btn { width: 40px !important; min-width: 40px !important; height: 40px !important; flex: none; } }
+@media (max-width: 820px), (pointer: coarse) { .pl-errnav .check { margin-left: 10px !important; } }
+/* round 9v: Settings' What's new row: its words on one line; without room, the button goes under them */
+.cfg-row.wn-row { display: flex; align-items: center; flex-wrap: wrap; row-gap: 8px; }
+.cfg-row.wn-row > div { flex: 1 0 auto; max-width: 100%; }
+.cfg-row.wn-row > .btn { margin-left: auto; }
+/* round 9v: a focused row's frame is drawn over its neighbours (the next row's 40 px checkbox area, the next commit) */
+.rov-row:focus-visible, .mrd-commit:focus-visible { position: relative; z-index: 3; }
+/* round 9v: a remote's buttons stand on its name's line (its address can take several lines on a phone) */
+.cfg-row.cfg-remote { align-items: start; }
+.cfg-row.cfg-remote > .row { translate: 0 calc(8.5px - 50%); }
+/* round 9v: a Repo Overview row's lines stand one distance apart on a phone (R9u-2): the 40 px actions row's words centre
+   lower than the old top-aligned ones, so the row comes up by the difference; the path keeps 6 px under the name */
+@media (min-width: 351px) and (max-width: 600px) { .rov-row > .rov-actions { margin-top: -11px !important; } .rov-row .rov-path, .rov-row .rov-fail { margin-top: 3px; } }
+@media (max-width: 350px) { .rov-row > .rov-actions { margin-top: 5px !important; } .rov-row .rov-path, .rov-row .rov-fail { margin-top: -4px; } }

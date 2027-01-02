@@ -37,6 +37,7 @@ export function r9vRows() {
     if (!(/flex/.test(cs.display) && /^row/.test(cs.flexDirection)) && !/grid/.test(cs.display)) continue
     const kids = [...row.children].filter((k) => vis(k) && !/absolute|fixed/.test(getComputedStyle(k).position) && !k.matches('.sr-only, .grow:empty, .spacer, .divider, hr, .col-graph, .commit-row > svg') && k.getBoundingClientRect().height < 90)
     if (kids.length < 2) continue
+    if (kids.some((k) => k.getAnimations?.({ subtree: true }).some((an) => an.playState === 'running' && an.effect?.getKeyframes?.().some((f) => f.transform || f.translate)))) continue // a part in motion (a working toolbar icon) is judged at rest, not mid-move
     // the lines of the row (a grid or a wrapping row has several): items whose boxes overlap in height
     const lines = []
     for (const k of kids.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)) { const r = k.getBoundingClientRect(); const l = lines.find((L) => r.top < L.b - 2 && r.bottom > L.t + 2 && !L.k.some((o) => { const q = o.getBoundingClientRect(); return q.right > r.left + 1 && r.right > q.left + 1 })); if (l) { l.k.push(k); l.t = Math.min(l.t, r.top); l.b = Math.max(l.b, r.bottom) } else lines.push({ t: r.top, b: r.bottom, k: [k] }) }

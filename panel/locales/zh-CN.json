@@ -1496,7 +1496,6 @@
   "Overview": "概览",
   "Commits": "提交",
   "This {noun} could not be loaded": "无法加载此{noun}",
-  "Open in the browser": "在浏览器中打开",
   "This GitLab server allows one reviewer. Choosing another replaces the current reviewer.": "此 GitLab 服务器仅允许一名审查者。选择其他人将替换当前审查者。",
   "Edit reviewers": "编辑审查者",
   "GitLab skipped some reviewers. Check the saved list.": "GitLab 跳过了部分审查者，请检查已保存的列表。",

@@ -114,7 +114,10 @@ export function rLone() {
   const out = []
   const rows = new Map()
   for (const e of document.querySelectorAll('header button, header .branch-chip, header #repoBtn')) { if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue; const r = e.getBoundingClientRect(); const k = Math.round((r.top + r.bottom) / 2 / 8); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(e) }
-  for (const [, list] of rows) if (list.length === 1 && !list[0].innerText.trim()) out.push(`"${list[0].getAttribute('aria-label') || list[0].title}" alone on a header row`)
+  // a status chip (not published, CI, a merge request) on the row keeps the button company: it is no lone icon
+  const mates = new Set()
+  for (const e of document.querySelectorAll('header .sync, header .ci, header .pill, header .chip')) { if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden' || e.closest('button')) continue; const r = e.getBoundingClientRect(); mates.add(Math.round((r.top + r.bottom) / 2 / 8)) }
+  for (const [k, list] of rows) if (list.length === 1 && !list[0].innerText.trim() && !mates.has(k)) out.push(`"${list[0].getAttribute('aria-label') || list[0].title}" alone on a header row`)
   return out
 }
 
@@ -142,14 +145,18 @@ async function tabWalk(page, steps) {
       if (!a || a === document.body || !root.contains(a)) return null
       // Tab only goes back in the DOM when a focus trap wraps round to its start: the walk ends there
       const back = window.__twPrev && window.__twPrev.isConnected && window.__twPrev !== a && (a.compareDocumentPosition(window.__twPrev) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const prevEl = window.__twPrev
       window.__twPrev = a
       if (back) return null
       const reg = a.closest('header, #side, #main, .menu, .overlay .dialog, .sheet, .palette, .toast, .banner')
       const r = a.getBoundingClientRect()
       // where it stands in the scrolled content (a dialog that scrolls to the focus moves everything by the same amount)
       // (a pinned bar does not move with the list it is pinned in: that list's scroll is left out for it)
-      let oy = 0, ox = 0, pin = false, anyPin = false; for (let x = a; x; x = x.parentElement) { if (/sticky|fixed/.test(getComputedStyle(x).position)) pin = anyPin = true; const p = x.parentElement; if (p && (p.scrollTop || p.scrollLeft)) { if (!pin) { oy += p.scrollTop; ox += p.scrollLeft } pin = false } }
-      return { pin: anyPin, vt: r.top, vb: r.bottom, t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
+      const at = (el) => { const r = el.getBoundingClientRect(); let oy = 0, ox = 0, pin = false, anyPin = false; for (let x = el; x; x = x.parentElement) { if (/sticky|fixed/.test(getComputedStyle(x).position)) pin = anyPin = true; const p = x.parentElement; if (p && (p.scrollTop || p.scrollLeft)) { if (!pin) { oy += p.scrollTop; ox += p.scrollLeft } pin = false } } return { was, pin: anyPin, vt: r.top, vb: r.bottom, t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox } }
+      // the one before, measured again now: leaving it can change the layout (a message box that shrinks when it loses the focus)
+      const was = prevEl && prevEl.isConnected && prevEl !== a ? at(prevEl) : null
+      const q = at(a), anyPin = q.pin, oy = q.t - r.top, ox = q.l - r.left
+      return { was, pin: anyPin, vt: r.top, vb: r.bottom, t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
     }, layerSel())
     if (!s) break
     // Tab wraps round to the first again (a dialog's focus trap): the walk is over, that is no step back
@@ -159,6 +166,7 @@ async function tabWalk(page, steps) {
     if (process.env.FFDBG && fr?.faults?.some((f) => /past the window/.test(f))) console.log('FFDBG', await page.evaluate(() => { const a = document.activeElement; const o = []; for (let p = a; p && p !== document.body; p = p.parentElement) { const r = p.getBoundingClientRect(), cs = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(cs.overflowY) || p === a || cs.position !== 'static') o.push(`${p.tagName}.${String(p.className).split(' ')[0]} ${cs.position} ov${cs.overflowY} t${Math.round(r.top)} b${Math.round(r.bottom)} sh${p.scrollHeight} ch${p.clientHeight} st${Math.round(p.scrollTop)}`) } return innerHeight + ' | ' + o.join(' < ') }))
     if (fr?.faults?.length) for (const f of fr.faults) out.frame.push(`"${fr.name}" ${f}`)
     if (prev && prev.reg === s.reg && !s.sc && !prev.sc) {
+      if (s.was) prev = { ...prev, ...s.was }
       const sameRow = s.t < prev.b - 4 && s.b > prev.t + 4
       // up to the top of the next column (a form of two fields side by side, each field whole before the next) is reading order
       // a pinned bar (a dialog's footer held at the bottom) and a scrolled control are compared where they stand on screen
@@ -221,7 +229,7 @@ export const rEnglish = (pats, mine, mineAll) => {
           const rx = (k) => new RegExp('^' + esc(k.replace(/\s+/g, ' ').trim()).replace(/\\?\{[^}]+\\?\}|\{[^}]+\}/g, '.+?') + '$')
           const res = pats.map((k) => [k, rx(k)])
           const ours = mine.map(rx) // a text this language says with a placeholder (Fetch de {repo}) is its own
-          const DATA = '.commit-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, .reflog-row, .rf-msg, [data-path], [data-hash] .c-subj'
+          const DATA = '.commit-row, .reflog-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, .reflog-row, .rf-msg, [data-path], [data-hash] .c-subj'
           const strs = new Set()
           const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
           const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body

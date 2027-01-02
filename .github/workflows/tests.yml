@@ -72,12 +72,12 @@ jobs:
           INPUT_REPEAT: ${{ github.event.inputs.repeat }}
           INPUT_MACHINES: ${{ github.event.inputs.machines }}
           # suite:count pairs used when nothing was chosen by hand
-          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500-a:1 ui-r9c-1500-b:1 ui-r9c-390-a:1 ui-r9c-390-b:1 ui-r9c-320-a:1 ui-r9c-320-b:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9m-dlg-ko-base-0:1 ui-r9m-dlg-ko-base-1:1 ui-r9m-dlg-ko-base-2:1 ui-r9m-dlg-ko-base-3:1 ui-r9m-dlg-ko-scenes-0:1 ui-r9m-dlg-ko-scenes-1:1 ui-r9m-dlg-es-base-0:1 ui-r9m-dlg-es-base-1:1 ui-r9m-dlg-es-base-2:1 ui-r9m-dlg-es-base-3:1 ui-r9m-dlg-es-scenes-0:1 ui-r9m-dlg-es-scenes-1:1 ui-r9m-1024:1 ui-r9n:1 ui-r9n-tour1500:1 ui-r9n-states-en:1 ui-r9n-states-es:1 ui-r9n-states-ja:1 ui-r9n-states-ko:1 ui-r9n-states-th:1 ui-r9n-states-zh-CN:1 ui-r9m-dlg-ja-base-0:1 ui-r9m-dlg-ja-base-1:1 ui-r9m-dlg-ja-base-2:1 ui-r9m-dlg-ja-base-3:1 ui-r9m-dlg-ja-scenes-0:1 ui-r9m-dlg-ja-scenes-1:1 ui-r9m-dlg-th-base-0:1 ui-r9m-dlg-th-base-1:1 ui-r9m-dlg-th-base-2:1 ui-r9m-dlg-th-base-3:1 ui-r9m-dlg-th-scenes-0:1 ui-r9m-dlg-th-scenes-1:1 ui-r9m-dlg-zh-CN-base-0:1 ui-r9m-dlg-zh-CN-base-1:1 ui-r9m-dlg-zh-CN-base-2:1 ui-r9m-dlg-zh-CN-base-3:1 ui-r9m-dlg-zh-CN-scenes-0:1 ui-r9m-dlg-zh-CN-scenes-1:1 ui-r9o-en:1 ui-r9o-es:1 ui-r9o-ja:1 ui-r9o-ko:1 ui-r9o-th:1 ui-r9o-zh-CN:1 ui-r9p-en:1 ui-r9p-es:1 ui-r9p-ja:1 ui-r9p-ko:1 ui-r9p-th:1 ui-r9p-zh-CN:1 ui-r9p-sweep:1 ui-r9p-light390:1 ui-r9q-en:1 ui-r9q-es:1 ui-r9q-ja:1 ui-r9q-ko:1 ui-r9q-th:1 ui-r9q-zh-CN:1 ui-r9q-sweep:1 ui-r9q-states:1 ui-r9r:1 ui-r9t:1 ui-r9t-b:1 ui-r9t-c:1 ui-r9u:1 ui-r9u-b:1 ui-r9u-c:1 ui-r9u-forge:1 ui-pairs-0:1 ui-pairs-1:1 ui-pairs-2:1 ui-pairs-3:1 ui-pairs-4:1 ui-pairs-5:1 ui-pairs-6:1 ui-pairs-7:1 ui-pairs-8:1 ui-pairs-9:1 ui-pairs-10:1 ui-pairs-11:1 ui-pairs-12:1 ui-pairs-13:1 ui-pairs-14:1 ui-pairs-15:1 ui-pairs-16:1 ui-pairs-17:1 ui-pairs-18:1 ui-pairs-19:1 ui-pairs-20:1 ui-pairs-21:1 ui-pairs-22:1 ui-pairs-23:1 ui-pairs-24:1 ui-pairs-25:1 ui-pairs-26:1 ui-pairs-27:1 ui-r9v-a:1 ui-r9v-b:1 ui-r9v-c:1 ui-r9v-d:1 ui-r9v-e:1 ui-r9v-f:1 ui-r9v-g:1 ui-r9v-h:1 ui-r9v-i:1 ui-r9v-j:1 worker-texts:1'
+          DEFAULT_SPEC: 'quick:1 build:1 e2e:1 zoom:1 mobile:1 sidebar:1 detach:1 diff-tabs:1 bitbucket:1 compare:1 servers-ui:1 branch-start:1 screenshots:1 ui-checks:1 ui-r9:1 ui-r9c-1500-a:1 ui-r9c-1500-b:1 ui-r9c-390-a:1 ui-r9c-390-b:1 ui-r9c-320-a:1 ui-r9c-320-b:1 ui-r9d-gh:1 ui-r9d-scenes:1 ui-r9e-fit:1 ui-r9h:1 ui-r9i:1 ui-r9j:1 ui-r9k:1 ui-r9k-lang:1 ui-r9m-dlg-ko-base-0:1 ui-r9m-dlg-ko-base-1:1 ui-r9m-dlg-ko-base-2:1 ui-r9m-dlg-ko-base-3:1 ui-r9m-dlg-ko-scenes-0:1 ui-r9m-dlg-ko-scenes-1:1 ui-r9m-dlg-es-base-0:1 ui-r9m-dlg-es-base-1:1 ui-r9m-dlg-es-base-2:1 ui-r9m-dlg-es-base-3:1 ui-r9m-dlg-es-scenes-0:1 ui-r9m-dlg-es-scenes-1:1 ui-r9m-1024:1 ui-r9n:1 ui-r9n-tour1500:1 ui-r9n-states-en:1 ui-r9n-states-es:1 ui-r9n-states-ja:1 ui-r9n-states-ko:1 ui-r9n-states-th:1 ui-r9n-states-zh-CN:1 ui-r9m-dlg-ja-base-0:1 ui-r9m-dlg-ja-base-1:1 ui-r9m-dlg-ja-base-2:1 ui-r9m-dlg-ja-base-3:1 ui-r9m-dlg-ja-scenes-0:1 ui-r9m-dlg-ja-scenes-1:1 ui-r9m-dlg-th-base-0:1 ui-r9m-dlg-th-base-1:1 ui-r9m-dlg-th-base-2:1 ui-r9m-dlg-th-base-3:1 ui-r9m-dlg-th-scenes-0:1 ui-r9m-dlg-th-scenes-1:1 ui-r9m-dlg-zh-CN-base-0:1 ui-r9m-dlg-zh-CN-base-1:1 ui-r9m-dlg-zh-CN-base-2:1 ui-r9m-dlg-zh-CN-base-3:1 ui-r9m-dlg-zh-CN-scenes-0:1 ui-r9m-dlg-zh-CN-scenes-1:1 ui-r9o-en:1 ui-r9o-es:1 ui-r9o-ja:1 ui-r9o-ko:1 ui-r9o-th:1 ui-r9o-zh-CN:1 ui-r9p-en:1 ui-r9p-es:1 ui-r9p-ja:1 ui-r9p-ko:1 ui-r9p-th:1 ui-r9p-zh-CN:1 ui-r9p-sweep:1 ui-r9p-light390:1 ui-r9q-en:1 ui-r9q-es:1 ui-r9q-ja:1 ui-r9q-ko:1 ui-r9q-th:1 ui-r9q-zh-CN:1 ui-r9q-sweep:1 ui-r9q-states:1 ui-r9r-a:1 ui-r9r-b:1 ui-r9r-c:1 ui-r9r-d:1 ui-r9r-e:1 ui-r9t:1 ui-r9t-b:1 ui-r9t-c:1 ui-r9u:1 ui-r9u-b:1 ui-r9u-c:1 ui-r9u-forge:1 ui-pairs-0:1 ui-pairs-1:1 ui-pairs-2:1 ui-pairs-3:1 ui-pairs-4:1 ui-pairs-5:1 ui-pairs-6:1 ui-pairs-7:1 ui-pairs-8:1 ui-pairs-9:1 ui-pairs-10:1 ui-pairs-11:1 ui-pairs-12:1 ui-pairs-13:1 ui-pairs-14:1 ui-pairs-15:1 ui-pairs-16:1 ui-pairs-17:1 ui-pairs-18:1 ui-pairs-19:1 ui-pairs-20:1 ui-pairs-21:1 ui-pairs-22:1 ui-pairs-23:1 ui-pairs-24:1 ui-pairs-25:1 ui-pairs-26:1 ui-pairs-27:1 ui-r9v-a:1 ui-r9v-b:1 ui-r9v-c:1 ui-r9v-d:1 ui-r9v-e:1 ui-r9v-f:1 ui-r9v-g:1 ui-r9v-h:1 ui-r9v-i:1 ui-r9v-j:1 worker-texts:1'
           # suite:machine pairs that run on that machine too, besides Windows (with the same repeat count)
           OTHER_OS: 'quick:linux quick:macos build:linux build:macos e2e:linux'
         run: |
           set -euo pipefail
-          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500-a ui-r9c-1500-b ui-r9c-390-a ui-r9c-390-b ui-r9c-320-a ui-r9c-320-b ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9m-dlg-ko-base-0 ui-r9m-dlg-ko-base-1 ui-r9m-dlg-ko-base-2 ui-r9m-dlg-ko-base-3 ui-r9m-dlg-ko-scenes-0 ui-r9m-dlg-ko-scenes-1 ui-r9m-dlg-es-base-0 ui-r9m-dlg-es-base-1 ui-r9m-dlg-es-base-2 ui-r9m-dlg-es-base-3 ui-r9m-dlg-es-scenes-0 ui-r9m-dlg-es-scenes-1 ui-r9m-1024 ui-r9n ui-r9n-tour1500 ui-r9n-states-en ui-r9n-states-es ui-r9n-states-ja ui-r9n-states-ko ui-r9n-states-th ui-r9n-states-zh-CN ui-r9m-dlg-ja-base-0 ui-r9m-dlg-ja-base-1 ui-r9m-dlg-ja-base-2 ui-r9m-dlg-ja-base-3 ui-r9m-dlg-ja-scenes-0 ui-r9m-dlg-ja-scenes-1 ui-r9m-dlg-th-base-0 ui-r9m-dlg-th-base-1 ui-r9m-dlg-th-base-2 ui-r9m-dlg-th-base-3 ui-r9m-dlg-th-scenes-0 ui-r9m-dlg-th-scenes-1 ui-r9m-dlg-zh-CN-base-0 ui-r9m-dlg-zh-CN-base-1 ui-r9m-dlg-zh-CN-base-2 ui-r9m-dlg-zh-CN-base-3 ui-r9m-dlg-zh-CN-scenes-0 ui-r9m-dlg-zh-CN-scenes-1 ui-r9o-en ui-r9o-es ui-r9o-ja ui-r9o-ko ui-r9o-th ui-r9o-zh-CN ui-r9p-en ui-r9p-es ui-r9p-ja ui-r9p-ko ui-r9p-th ui-r9p-zh-CN ui-r9p-sweep ui-r9p-light390 ui-r9q-en ui-r9q-es ui-r9q-ja ui-r9q-ko ui-r9q-th ui-r9q-zh-CN ui-r9q-sweep ui-r9q-states ui-r9r ui-r9t ui-r9t-b ui-r9t-c ui-r9u ui-r9u-b ui-r9u-c ui-r9u-forge ui-pairs-0 ui-pairs-1 ui-pairs-2 ui-pairs-3 ui-pairs-4 ui-pairs-5 ui-pairs-6 ui-pairs-7 ui-pairs-8 ui-pairs-9 ui-pairs-10 ui-pairs-11 ui-pairs-12 ui-pairs-13 ui-pairs-14 ui-pairs-15 ui-pairs-16 ui-pairs-17 ui-pairs-18 ui-pairs-19 ui-pairs-20 ui-pairs-21 ui-pairs-22 ui-pairs-23 ui-pairs-24 ui-pairs-25 ui-pairs-26 ui-pairs-27 ui-r9v-a ui-r9v-b ui-r9v-c ui-r9v-d ui-r9v-e ui-r9v-f ui-r9v-g ui-r9v-h ui-r9v-i ui-r9v-j worker-texts "
+          KNOWN=" quick build e2e zoom mobile sidebar detach diff-tabs bitbucket compare servers-ui branch-start screenshots ui-checks ui-r9 ui-r9c-1500-a ui-r9c-1500-b ui-r9c-390-a ui-r9c-390-b ui-r9c-320-a ui-r9c-320-b ui-r9d-gh ui-r9d-scenes ui-r9e-fit ui-r9h ui-r9i ui-r9j ui-r9k ui-r9k-lang ui-r9m-dlg-ko-base-0 ui-r9m-dlg-ko-base-1 ui-r9m-dlg-ko-base-2 ui-r9m-dlg-ko-base-3 ui-r9m-dlg-ko-scenes-0 ui-r9m-dlg-ko-scenes-1 ui-r9m-dlg-es-base-0 ui-r9m-dlg-es-base-1 ui-r9m-dlg-es-base-2 ui-r9m-dlg-es-base-3 ui-r9m-dlg-es-scenes-0 ui-r9m-dlg-es-scenes-1 ui-r9m-1024 ui-r9n ui-r9n-tour1500 ui-r9n-states-en ui-r9n-states-es ui-r9n-states-ja ui-r9n-states-ko ui-r9n-states-th ui-r9n-states-zh-CN ui-r9m-dlg-ja-base-0 ui-r9m-dlg-ja-base-1 ui-r9m-dlg-ja-base-2 ui-r9m-dlg-ja-base-3 ui-r9m-dlg-ja-scenes-0 ui-r9m-dlg-ja-scenes-1 ui-r9m-dlg-th-base-0 ui-r9m-dlg-th-base-1 ui-r9m-dlg-th-base-2 ui-r9m-dlg-th-base-3 ui-r9m-dlg-th-scenes-0 ui-r9m-dlg-th-scenes-1 ui-r9m-dlg-zh-CN-base-0 ui-r9m-dlg-zh-CN-base-1 ui-r9m-dlg-zh-CN-base-2 ui-r9m-dlg-zh-CN-base-3 ui-r9m-dlg-zh-CN-scenes-0 ui-r9m-dlg-zh-CN-scenes-1 ui-r9o-en ui-r9o-es ui-r9o-ja ui-r9o-ko ui-r9o-th ui-r9o-zh-CN ui-r9p-en ui-r9p-es ui-r9p-ja ui-r9p-ko ui-r9p-th ui-r9p-zh-CN ui-r9p-sweep ui-r9p-light390 ui-r9q-en ui-r9q-es ui-r9q-ja ui-r9q-ko ui-r9q-th ui-r9q-zh-CN ui-r9q-sweep ui-r9q-states ui-r9r ui-r9r-a ui-r9r-b ui-r9r-c ui-r9r-d ui-r9r-e ui-r9t ui-r9t-b ui-r9t-c ui-r9u ui-r9u-b ui-r9u-c ui-r9u-forge ui-pairs-0 ui-pairs-1 ui-pairs-2 ui-pairs-3 ui-pairs-4 ui-pairs-5 ui-pairs-6 ui-pairs-7 ui-pairs-8 ui-pairs-9 ui-pairs-10 ui-pairs-11 ui-pairs-12 ui-pairs-13 ui-pairs-14 ui-pairs-15 ui-pairs-16 ui-pairs-17 ui-pairs-18 ui-pairs-19 ui-pairs-20 ui-pairs-21 ui-pairs-22 ui-pairs-23 ui-pairs-24 ui-pairs-25 ui-pairs-26 ui-pairs-27 ui-r9v-a ui-r9v-b ui-r9v-c ui-r9v-d ui-r9v-e ui-r9v-f ui-r9v-g ui-r9v-h ui-r9v-i ui-r9v-j worker-texts "
           repeat="${INPUT_REPEAT:-1}"
           if ! [[ "$repeat" =~ ^([1-9]|10)$ ]]; then echo "::error::repeat must be a whole number from 1 to 10"; exit 1; fi
           case "${GITHUB_EVENT_NAME}:${INPUT_MACHINES:-windows+linux}" in
@@ -474,43 +474,58 @@ jobs:
                 LOCALE=$lc SIZE=$sz ONLY=r9n run "ui-r9n-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9n-$lc-$sz"
               done
               ;;
-            ui-r9r)
+            ui-r9r|ui-r9r-?)
+              # split in five jobs (ui-r9r-a to -e); ui-r9r alone runs them all
+              P=${SUITE#ui-r9r}; P=${P#-}
+              on() { [ -z "$P" ] || [ "$P" = "$1" ]; }
               # round 9r: one notice in MR / PR and Pipelines per state; whole words or icons for the parts of names, the
               # branch first (six languages, 320 to 1024, unpublished); one field in the MR dialog; the twins words check
-              run r9r-words node r9r-words.mjs ..
-              run r9r-unborn node r9r-unborn.mjs ..
-              for st in offline timeout signedout http; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz R9R=notice ONLY=r9r run "ui-r9r-notice-$st-$sz" node ui-shots.mjs .. "$shots/ui-r9r-notice-$st-$sz"; done; done
-              for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 1024x700; do LOCALE=$lc NOPUB=1 SIZE=$sz R9R=parts ONLY=r9r run "ui-r9r-parts-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-$lc-$sz"; done; done
-              for sz in 390x844 1500x900; do SIZE=$sz MOUSE=1 R9R=parts ONLY=r9r run "ui-r9r-parts-normal-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-normal-$sz"; done
-              for sz in 390x844 1500x900; do SIZE=$sz R9R=parts ONLY=r9r run "ui-r9r-parts-touch-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-touch-$sz"; done
-              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=sheet ONLY=r9r run "ui-r9r-sheet-$lc" node ui-shots.mjs .. "$shots/ui-r9r-sheet-$lc"; done
-              for sz in 1024x700 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=split ONLY=r9r run "ui-r9r-split-$sz" node ui-shots.mjs .. "$shots/ui-r9r-split-$sz"; done
-              for sz in 390x844 320x700; do SIZE=$sz R9R=opened ONLY=r9r run "ui-r9r-opened-$sz" node ui-shots.mjs .. "$shots/ui-r9r-opened-$sz"; done
-              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=pipeopen ONLY=r9r run "ui-r9r-pipeopen-$lc" node ui-shots.mjs .. "$shots/ui-r9r-pipeopen-$lc"; done
-              for tf in "" 1; do TWO_FAILED=$tf SIZE=1500x900 R9R=retry ONLY=r9r run "ui-r9r-retry-$tf" node ui-shots.mjs .. "$shots/ui-r9r-retry-$tf"; done
-              for sz in 1500x900 390x844; do SIZE=$sz R9R=approvals ONLY=r9r run "ui-r9r-approvals-$sz" node ui-shots.mjs .. "$shots/ui-r9r-approvals-$sz"; done
-              for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 500x800; do LOCALE=$lc SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-$lc-$sz"; done; done
-              for sz in 320x700 420x800 1500x900; do SIDE=1 SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-side-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-side-$sz"; done
-              for sz in 1500x900 390x844; do ROV_MR=1 SIZE=$sz R9R=rovmr ONLY=r9r run "ui-r9r-rovmr-$sz" node ui-shots.mjs .. "$shots/ui-r9r-rovmr-$sz"; done
-              for lc in en es th; do LOCALE=$lc SIZE=1500x900 R9R=palrank ONLY=r9r run "ui-r9r-palrank-$lc" node ui-shots.mjs .. "$shots/ui-r9r-palrank-$lc"; done
-              for sz in 1500x900 390x844; do SIZE=$sz R9R=pipex ONLY=r9r run "ui-r9r-pipex-$sz" node ui-shots.mjs .. "$shots/ui-r9r-pipex-$sz"; done
-              for lc in en es; do for sz in 390x844 320x700; do LOCALE=$lc SIZE=$sz R9R=audit ONLY=r9r run "ui-r9r-audit-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-audit-$lc-$sz"; done; done
-              for sz in 390x844 320x700; do STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9r-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9r-samerows-$sz"; done
-              for sz in 1500x900 390x844; do SIZE=$sz R9R=rovcounts,folds ONLY=r9r run "ui-r9s-$sz" node ui-shots.mjs .. "$shots/ui-r9s-$sz"; done
-              run ui-r9s-words node r9s-words.mjs ..
-              for th in light dark; do for sz in 1500x900 390x844; do THEME=$th SIZE=$sz R9R=marks,barlook ONLY=r9r run "ui-r9s-marks-$th-$sz" node ui-shots.mjs .. "$shots/ui-r9s-marks-$th-$sz"; done; done
-              for sz in 1024x700 1280x800 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=langcode ONLY=r9r run "ui-r9s-lang-$sz" node ui-shots.mjs .. "$shots/ui-r9s-lang-$sz"; done
-              for sz in 1500x900 800x900 420x900; do SIDE=1 MOUSE=1 SIZE=$sz R9R=tbwords ONLY=r9r run "ui-r9s-tbwords-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-tbwords-side-$sz"; done
-              for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=rovfirst ONLY=r9r run "ui-r9s-rovfirst-$lc" node ui-shots.mjs .. "$shots/ui-r9s-rovfirst-$lc"; done
-              for sz in 390x844 320x700; do SIZE=$sz R9R=frametap,dangergap ONLY=r9r run "ui-r9s-taps-$sz" node ui-shots.mjs .. "$shots/ui-r9s-taps-$sz"; done
-              for sz in 1500x900 1024x700; do MOUSE=1 STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9s-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9s-samerows-$sz"; done
-              for sz in 390x844 320x700 1024x700; do SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-$sz"; done
-              for sz in 420x900 360x900; do SIDE=1 SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-side-$sz"; done
-              for lc in ko zh-CN; do LOCALE=$lc SIZE=1500x900 R9R=palrank ONLY=r9r run "ui-r9s-palrank-$lc" node ui-shots.mjs .. "$shots/ui-r9s-palrank-$lc"; done
-              for lc in ja ko; do for sz in 320x700 390x844 1024x700 1500x900; do LOCALE=$lc SIZE=$sz R9R=explain ONLY=r9r run "ui-r9s-explain-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9s-explain-$lc-$sz"; done; done
-              MOUSE=1 SIZE=1500x900 R9R=looks ONLY=r9r run "ui-r9r-looks-mouse" node ui-shots.mjs .. "$shots/ui-r9r-looks-mouse"
-              for sz in 390x844 320x700; do SIZE=$sz R9R=looks ONLY=r9r run "ui-r9r-looks-$sz" node ui-shots.mjs .. "$shots/ui-r9r-looks-$sz"; done
-              for sz in 390x844 1500x900; do STATE=empty SIZE=$sz R9R=fields ONLY=r9r run "ui-r9r-fields-$sz" node ui-shots.mjs .. "$shots/ui-r9r-fields-$sz"; done
+              if on a; then
+                run r9r-words node r9r-words.mjs ..
+                run r9r-unborn node r9r-unborn.mjs ..
+                for st in offline timeout signedout http; do for sz in 1500x900 390x844; do STATE=$st SIZE=$sz R9R=notice ONLY=r9r run "ui-r9r-notice-$st-$sz" node ui-shots.mjs .. "$shots/ui-r9r-notice-$st-$sz"; done; done
+              fi
+              if on b; then
+                for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 1024x700; do LOCALE=$lc NOPUB=1 SIZE=$sz R9R=parts ONLY=r9r run "ui-r9r-parts-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-$lc-$sz"; done; done
+              fi
+              if on a; then
+                for sz in 390x844 1500x900; do SIZE=$sz MOUSE=1 R9R=parts ONLY=r9r run "ui-r9r-parts-normal-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-normal-$sz"; done
+                for sz in 390x844 1500x900; do SIZE=$sz R9R=parts ONLY=r9r run "ui-r9r-parts-touch-$sz" node ui-shots.mjs .. "$shots/ui-r9r-parts-touch-$sz"; done
+              fi
+              if on c; then
+                for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=sheet ONLY=r9r run "ui-r9r-sheet-$lc" node ui-shots.mjs .. "$shots/ui-r9r-sheet-$lc"; done
+                for sz in 1024x700 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=split ONLY=r9r run "ui-r9r-split-$sz" node ui-shots.mjs .. "$shots/ui-r9r-split-$sz"; done
+                for sz in 390x844 320x700; do SIZE=$sz R9R=opened ONLY=r9r run "ui-r9r-opened-$sz" node ui-shots.mjs .. "$shots/ui-r9r-opened-$sz"; done
+                for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=pipeopen ONLY=r9r run "ui-r9r-pipeopen-$lc" node ui-shots.mjs .. "$shots/ui-r9r-pipeopen-$lc"; done
+                for tf in "" 1; do TWO_FAILED=$tf SIZE=1500x900 R9R=retry ONLY=r9r run "ui-r9r-retry-$tf" node ui-shots.mjs .. "$shots/ui-r9r-retry-$tf"; done
+                for sz in 1500x900 390x844; do SIZE=$sz R9R=approvals ONLY=r9r run "ui-r9r-approvals-$sz" node ui-shots.mjs .. "$shots/ui-r9r-approvals-$sz"; done
+              fi
+              if on d; then
+                for lc in en es ja ko th zh-CN; do for sz in 320x700 390x844 500x800; do LOCALE=$lc SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-$lc-$sz"; done; done
+                for sz in 320x700 420x800 1500x900; do SIDE=1 SIZE=$sz R9R=gbar ONLY=r9r run "ui-r9r-gbar-side-$sz" node ui-shots.mjs .. "$shots/ui-r9r-gbar-side-$sz"; done
+                for sz in 1500x900 390x844; do ROV_MR=1 SIZE=$sz R9R=rovmr ONLY=r9r run "ui-r9r-rovmr-$sz" node ui-shots.mjs .. "$shots/ui-r9r-rovmr-$sz"; done
+                for lc in en es th; do LOCALE=$lc SIZE=1500x900 R9R=palrank ONLY=r9r run "ui-r9r-palrank-$lc" node ui-shots.mjs .. "$shots/ui-r9r-palrank-$lc"; done
+                for sz in 1500x900 390x844; do SIZE=$sz R9R=pipex ONLY=r9r run "ui-r9r-pipex-$sz" node ui-shots.mjs .. "$shots/ui-r9r-pipex-$sz"; done
+                for lc in en es; do for sz in 390x844 320x700; do LOCALE=$lc SIZE=$sz R9R=audit ONLY=r9r run "ui-r9r-audit-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9r-audit-$lc-$sz"; done; done
+                for sz in 390x844 320x700; do STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9r-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9r-samerows-$sz"; done
+                for sz in 1500x900 390x844; do SIZE=$sz R9R=rovcounts,folds ONLY=r9r run "ui-r9s-$sz" node ui-shots.mjs .. "$shots/ui-r9s-$sz"; done
+                run ui-r9s-words node r9s-words.mjs ..
+                for th in light dark; do for sz in 1500x900 390x844; do THEME=$th SIZE=$sz R9R=marks,barlook ONLY=r9r run "ui-r9s-marks-$th-$sz" node ui-shots.mjs .. "$shots/ui-r9s-marks-$th-$sz"; done; done
+                for sz in 1024x700 1280x800 1500x900 390x844; do MOUSE=1 SIZE=$sz R9R=langcode ONLY=r9r run "ui-r9s-lang-$sz" node ui-shots.mjs .. "$shots/ui-r9s-lang-$sz"; done
+                for sz in 1500x900 800x900 420x900; do SIDE=1 MOUSE=1 SIZE=$sz R9R=tbwords ONLY=r9r run "ui-r9s-tbwords-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-tbwords-side-$sz"; done
+              fi
+              if on e; then
+                for lc in en es ja ko th zh-CN; do LOCALE=$lc SIZE=320x700 R9R=rovfirst ONLY=r9r run "ui-r9s-rovfirst-$lc" node ui-shots.mjs .. "$shots/ui-r9s-rovfirst-$lc"; done
+                for sz in 390x844 320x700; do SIZE=$sz R9R=frametap,dangergap ONLY=r9r run "ui-r9s-taps-$sz" node ui-shots.mjs .. "$shots/ui-r9s-taps-$sz"; done
+                for sz in 1500x900 1024x700; do MOUSE=1 STATE=bulk SIZE=$sz R9R=samerows ONLY=r9r run "ui-r9s-samerows-$sz" node ui-shots.mjs .. "$shots/ui-r9s-samerows-$sz"; done
+                for sz in 390x844 320x700 1024x700; do SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-$sz"; done
+                for sz in 420x900 360x900; do SIDE=1 SIZE=$sz R9R=hscroll ONLY=r9r run "ui-r9s-hscroll-side-$sz" node ui-shots.mjs .. "$shots/ui-r9s-hscroll-side-$sz"; done
+                for lc in ko zh-CN; do LOCALE=$lc SIZE=1500x900 R9R=palrank ONLY=r9r run "ui-r9s-palrank-$lc" node ui-shots.mjs .. "$shots/ui-r9s-palrank-$lc"; done
+                for lc in ja ko; do for sz in 320x700 390x844 1024x700 1500x900; do LOCALE=$lc SIZE=$sz R9R=explain ONLY=r9r run "ui-r9s-explain-$lc-$sz" node ui-shots.mjs .. "$shots/ui-r9s-explain-$lc-$sz"; done; done
+                MOUSE=1 SIZE=1500x900 R9R=looks ONLY=r9r run "ui-r9r-looks-mouse" node ui-shots.mjs .. "$shots/ui-r9r-looks-mouse"
+                for sz in 390x844 320x700; do SIZE=$sz R9R=looks ONLY=r9r run "ui-r9r-looks-$sz" node ui-shots.mjs .. "$shots/ui-r9r-looks-$sz"; done
+                for sz in 390x844 1500x900; do STATE=empty SIZE=$sz R9R=fields ONLY=r9r run "ui-r9r-fields-$sz" node ui-shots.mjs .. "$shots/ui-r9r-fields-$sz"; done
+              fi
               ;;
             ui-r9q-sweep)
               # round 9q, item 2: every listed shortcut at 1500, 512, 390, 320 and in the side panel; item 3: Tab and
