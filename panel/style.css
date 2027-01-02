@@ -2382,6 +2382,7 @@ html.light .ref:not(.current) { border-color: color-mix(in srgb, var(--lane) 60%
 /* Repo Overview is the first tab, set apart from this repository's tabs by a thin divider */
 nav.tabs .tab-div { flex: none; width: 1px; align-self: center; height: 18px; margin: 0 6px; background: var(--border-strong); }
 nav.tabs .tab.tab-repos .rov-nav-t { display: inline; }
+nav.tabs .tab.tab-repos .rov-nav-t.bw { display: inline-flex; }
 nav.tabs .tab.tab-repos { background: none; border: 0; }
 /* conflicts panel open: the banner is one line without buttons (Abort and Commit merge are in the panel head),
    and the route INCOMING → CURRENT is shown once, in that line */
@@ -2566,7 +2567,7 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
   .pipe-list .pipe-row { grid-template-columns: auto minmax(0, 1fr) 16px !important; row-gap: 8px !important; column-gap: 8px !important; }
   .pipe-list .pipe-row > .pc-status { grid-column: 1; grid-row: 1; }
   .pipe-list .pipe-row > .pc-main { grid-column: 2; grid-row: 1; }
-  .pipe-list .pipe-row > svg { grid-column: 3; grid-row: 1; }
+  .pipe-list .pipe-row > :is(svg, [data-i]) { grid-column: 3; grid-row: 1; }
   .pipe-list .pipe-row > .pc-line { display: flex; grid-column: 1 / -1; grid-row: 2; }
   .pipe-list .pipe-row > .pc-stages { grid-column: 1 / -1; grid-row: 3; }
   .pipe-list .pipe-row .pc-time, .pipe-list .pipe-row .pc-sub, .pipe-list .pipe-row > .pc-ref, .pipe-list .pipe-row > .pc-by { display: none; }
@@ -3836,11 +3837,11 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
 /* round 9r, item 28: in the three-line rows (a phone, or beside an opened pipeline) the rows share their columns, so every
    title starts at one x whatever the width of its state pill */
 @media (max-width: 820px) {
-  .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+  .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 28px; column-gap: 8px; }
   .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
   .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 }
-.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 8px; }
+.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 28px; column-gap: 8px; }
 .sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
 .sheet-host.covered .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 
@@ -4286,14 +4287,14 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 @media (min-width: 601px) and (max-width: 820px) { .item:has(> .file-name) > .status-letter:not(.changes-split *), .item:has(> .file-name) > .stat:not(.changes-split *) { translate: 0 -2.5px; } }
 @media (min-width: 601px) and (max-width: 820px) { .rov-cells .rov-tag > .ref.tag { translate: 0 1.5px; } }
 @media (min-width: 821px) and (pointer: fine) { .tm-sentence .tm-sel { height: 30px; } }
-/* round 9v: the Tag dialog's row lines up at the top, each cell on the branch field's line (the commit line under the
-   branch field took the rest of the row down by half its height) */
+/* round 9v: in the Tag dialog the commit line under a branch field takes a row of its own, so the cells of the first
+   row share one centre line and the fields one top */
 @media (min-width: 701px) {
-  .tm-row:not(.tm-head) { align-items: start; --tm-h: 40px; }
-  .tm-row:not(.tm-head) > :is(.tm-repo, .tm-latest, .tm-new) { min-height: var(--tm-h); display: flex; align-items: center; }
-  .tm-row:not(.tm-head) > input[type=checkbox]:first-child { align-self: start; margin-top: calc((var(--tm-h) - 16px) / 2); }
+  .tm-row:not(.tm-head) > .tm-branch { display: contents; }
+  .tm-row:not(.tm-head) > :not(.tm-branch) { grid-row: 1; }
+  .tm-row:not(.tm-head) > .tm-branch > :first-child { grid-column: 3; grid-row: 1; }
+  .tm-row:not(.tm-head) > .tm-branch > :not(:first-child) { grid-column: 3 / -1; grid-row: 2; margin-top: -4px; }
 }
-@media (min-width: 821px) and (pointer: fine) { .tm-row:not(.tm-head) { --tm-h: 30px; } }
 /* round 9v, part 3: button words never break: on a narrow phone the bar's buttons keep one line each and wrap as whole buttons */
 @media (max-width: 460px) { .mr-detail .mrd-bar > .btn { flex: 1 1 auto !important; white-space: nowrap !important; } }
 .sheet-head > .btn { white-space: nowrap !important; flex: none; }
@@ -4331,3 +4332,4 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 @media (max-width: 820px) and (pointer: fine) { #side .item .hover-actions :is(.icon-btn, button) { min-height: 0 !important; height: 24px !important; } }
 /* round 9v: with repositories selected, the bar's actions wrap onto more rows instead of running 400 px past a phone's page */
 @media (max-width: 820px) { .rov-filterbar { flex-wrap: wrap !important; row-gap: 4px; } .rov-filterbar > .rov-selbar { flex: 0 1 auto !important; flex-wrap: wrap !important; max-width: 100%; row-gap: 4px; } .rov-filterbar > .rov-search { flex: 1 1 160px; } }
+@media (max-width: 820px) { .pipe-list:not(.sheet *) > .pipe-row > [data-i] { grid-column: 3; grid-row: 1; align-self: center; justify-self: end; } }
