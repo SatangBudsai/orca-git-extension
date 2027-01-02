@@ -4,6 +4,9 @@
 import { frozenActivate } from './frozen-orca.mjs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 process.env.GIT_CONTROL_ORCA_BIN = process.env.GIT_CONTROL_GH_BIN = process.env.GIT_CONTROL_GLAB_BIN = path.join(ROOT, 'fake-orca.mjs')
@@ -77,6 +80,39 @@ async function start(store, version = '0.30.0') {
   ok(a.show === false, 'the same version again: no card', JSON.stringify(a))
   const b = await (await start(store, '0.30.1')).ask()
   ok(b.show === true, 'a newer version after one that had not shown it: the card shows', JSON.stringify(b))
+}
+// round 9w: an older install is told by any key 0.29.8 left, made by running 0.29.8's own worker against the fake
+// host (tabSecret.v1 once a tab was signed, reviews.known.v1 after one reviews poll): English, no server, no language
+{
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'gitx-0298-'))
+  const git = (...a) => execFileSync('git', a, { cwd: path.join(ROOT, '..'), stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 })
+  try { git('rev-parse', '--verify', '-q', 'v0.29.8^{commit}') } catch { git('fetch', '--depth=1', 'origin', 'tag', 'v0.29.8') }
+  execFileSync('tar', ['-x', '-C', dir], { input: git('archive', 'v0.29.8', 'worker', 'orca-plugin.json') })
+  const old = (what) => JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'whats-new-old.mjs'), dir, what], { encoding: 'utf8', timeout: 60000 }).trim().split('\n').pop())
+  for (const [what, key] of [['tab', 'tabSecret.v1'], ['reviews', 'reviews.known.v1']]) {
+    const store = old(what)
+    ok(Object.keys(store).length === 1 && store[key] != null, `0.29.8 kept only ${key}`, JSON.stringify(Object.keys(store)))
+    const a = await (await start(store)).ask()
+    ok(a.show === true, `an update from 0.29.8 that kept only ${key} shows the card`, JSON.stringify(a))
+  }
+  rmSync(dir, { recursive: true, force: true })
+}
+// a new install that keeps something of its own before the panel asks, and starts again: still new
+{
+  const store = {}
+  await start(store)
+  ok(Object.keys(store).length === 0, 'starting alone writes nothing', JSON.stringify(store))
+  await worker.signTab({ repo: '/tmp/fake-repo', sheet: 'graph', key: 'k' })
+  ok(store['whatsNew.v1'] && store['tabSecret.v1'], 'the first other key is kept after whatsNew.v1', JSON.stringify(Object.keys(store)))
+  const b = await (await start(store)).ask()
+  ok(b.show === false, 'and the restart shows no card', JSON.stringify(b))
+}
+// the card names the version it is about, not the one that runs (updated again without closing it)
+{
+  const store = { 'servers.v1': { manual: [], prefs: {} } }
+  await (await start(store, '0.30.0')).ask()
+  const a = await (await start(store, '0.31.2')).ask()
+  ok(a.show === true && a.version === '0.30.0' && a.url === 'https://github.com/SatangBudsai/orca-git-extension/releases/tag/v0.30.0', 'in 0.31.2 the card not closed yet is still about 0.30.0, its link too', JSON.stringify(a))
 }
 console.log(fails ? `${fails} failed` : 'all passed')
 process.exit(fails ? 1 : 0)

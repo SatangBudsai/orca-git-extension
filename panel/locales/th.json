@@ -1064,7 +1064,7 @@
   "Removes it from the repository config.": "ลบออกจาก config ของ Repository",
   "What's new": "มีอะไรใหม่",
   "What changed in this version, and where things moved": "สิ่งที่เปลี่ยนในเวอร์ชันนี้ และสิ่งที่ย้ายที่",
-  "Show what's new": "ดูสิ่งที่ใหม่",
+  "What changed in Git Control {version}, and where things moved": "สิ่งที่เปลี่ยนใน Git Control {version} และสิ่งที่ย้ายที่",  "Show what's new": "ดูสิ่งที่ใหม่",
   "Edit {key}": "แก้ไข {key}",
   "Add config entry": "เพิ่มรายการ config",
   "Key": "คีย์",

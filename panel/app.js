@@ -9554,7 +9554,7 @@ async function viewSettings() {
       )
     )
   // round 9v, part 7: the What's new card again, at the end of Settings
-  if (IN_TAB) root.append(h('div', { class: 'section-head' }, t("What's new")), h('div', { class: 'cfg-row wn-row' }, h('div', null, t('What changed in this version, and where things moved')), h('button', { class: 'btn sm', onClick: () => whatsNew(true) }, t("Show what's new"))))
+  if (IN_TAB) root.append(h('div', { class: 'section-head' }, t("What's new")), h('div', { class: 'cfg-row wn-row' }, wnAbout(), h('button', { class: 'btn sm', onClick: () => whatsNew(true) }, t("Show what's new"))))
   return root
 }
 /** https://host/owner/repo.git ⇄ git@host:owner/repo.git */
@@ -15641,6 +15641,12 @@ a11yFix(document.body)
 // Round 9v, part 7: the What's new card above the tab's page, once after an update (the worker keeps when it was
 // shown and closed). It is no dialog: it takes no focus and blocks nothing. Asked for (the palette, Settings), it
 // opens again, and the focus goes to it.
+// Settings' line names the version the card is about (the worker keeps it with the card), not the one running
+function wnAbout() {
+  const el = h('div', null, t('What changed in this version, and where things moved'))
+  request('ui.whatsNew', {}, 10000).then((r) => { if (r?.version) el.textContent = t('What changed in Git Control {version}, and where things moved', { version: r.version }) }).catch(() => {})
+  return el
+}
 async function whatsNew(asked = false) {
   const host = $('#whatsNew')
   if (!IN_TAB || !host || DETACHED) return // the main tab only: a detached view asks for its own view and nothing else

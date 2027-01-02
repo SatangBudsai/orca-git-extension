@@ -1064,7 +1064,7 @@
   "Removes it from the repository config.": "저장소 설정에서 제거합니다.",
   "What's new": "새로운 기능",
   "What changed in this version, and where things moved": "이 버전에서 바뀐 점과 옮겨진 위치",
-  "Show what's new": "새로운 기능 보기",
+  "What changed in Git Control {version}, and where things moved": "Git Control {version}에서 바뀐 점과 옮겨진 위치",  "Show what's new": "새로운 기능 보기",
   "Edit {key}": "{key} 편집",
   "Add config entry": "설정 항목 추가",
   "Key": "키",

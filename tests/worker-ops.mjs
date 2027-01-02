@@ -670,7 +670,7 @@ try {
     const made = await w1.hs['tab.detach']({ repo: tr, sheet: { kind: 'commit', hash, title: 'kept' }, label: 'Kept secret' })
     const madeDoc = JSON.parse(fs.readFileSync(made.file, 'utf8'))
     const w2 = await freshWorker(2, mem)
-    ok(w1.sets.length === 1 && (await w1.hs['tab.verify']({ desc: madeDoc })).ok && (await w2.hs['tab.verify']({ desc: madeDoc })).ok && w2.sets.length === 0, 'a worker started later opens the tab an earlier one signed, with the one stored secret', JSON.stringify({ sets1: w1.sets, sets2: w2.sets }))
+    ok(w1.sets.filter((k) => k === 'tabSecret.v1').length === 1 && (await w1.hs['tab.verify']({ desc: madeDoc })).ok && (await w2.hs['tab.verify']({ desc: madeDoc })).ok && !w2.sets.includes('tabSecret.v1'), /* round 9w: whatsNew.v1 is written before the first other key */ 'a worker started later opens the tab an earlier one signed, with the one stored secret', JSON.stringify({ sets1: w1.sets, sets2: w2.sets }))
     ok(!(await verify(madeDoc)), 'a tab signed with another secret fails the check')
     const w3 = await freshWorker(3, { get: async () => ({ value: null }), set: async () => { throw new Error('storage is full') } })
     // the full tab's file is signed too; with a secret that cannot be kept nothing is written or opened, for a new

@@ -859,6 +859,7 @@ async function storageGet(key) {
   }
 }
 async function storageSet(key, value) {
+  if (key !== WHATS_NEW_KEY) await whatsNewSave() // before anything else is kept, what this start knows of the card is
   if (ORCA?.host.has('storage.set')) await ORCA.host.call('storage.set', { key, value })
 }
 /** A stored value to change and write back: a read that fails is an error, never "nothing saved yet". */
@@ -7301,11 +7302,14 @@ const NO_REPO_OK = new Set(['configList', 'configSet', 'configUnset', 'init', 'c
 let ORCA = null
 // Round 9v, part 7: the "What's new" card in the tab, shown once to someone who used an older version. Stored:
 // { seen: the version last started, closed: the cards closed }. Before this version nothing of it was kept, so an
-// older version is known by what it left in the plugin's storage (servers, scans, the language); with none of that,
-// or no storage at all, it is a new install or cannot be told, and the card is not shown.
+// older version is known by what it left in the plugin's storage (any key 0.29.8 and before wrote); with none of that,
+// or no storage at all, it is a new install or cannot be told, and the card is not shown. Starting writes nothing, but
+// whatsNew.v1 is written before any other key, so a new install that keeps something and starts again stays new.
 const WHATS_NEW_KEY = 'whatsNew.v1'
 const WHATS_NEW_CARD = 'tab-layout-1' // this card: Settings is a tab, Repo Overview the first tab, the MR bar
-const OLD_KEYS = ['servers.v1', 'serverScans.v1', 'ui.lang']
+const WHATS_NEW_VERSION = '0.30.0' // the version this card is about: its title and its release link, whatever runs later
+// every key main's worker (0.29.8) can leave
+const OLD_KEYS = ['servers.v1', 'serverScans.v1', 'ui.lang', 'tabSecret.v1', 'reviews.known.v1', 'forge.facts', 'httpLogin.v1', 'ai.models']
 let whatsNewReady = null
 function pluginVersion() {
   if (process.env.GITX_VERSION) return process.env.GITX_VERSION // the tests: "an update" to another version
@@ -7327,7 +7331,13 @@ async function whatsNewStart() {
   // a card not yet closed stays due after an update until it is closed, also across restarts
   const due = Array.isArray(kept?.due) ? kept.due.filter((c) => typeof c === 'string' && !closed.includes(c)) : []
   if (upgraded && !closed.includes(WHATS_NEW_CARD) && !due.includes(WHATS_NEW_CARD)) due.push(WHATS_NEW_CARD)
-  return { seen: version, closed, due, unsaved: true } // written when the panel first asks: starting writes nothing
+  return { seen: version, closed, due, unsaved: true } // written when the panel first asks or before another key
+}
+async function whatsNewSave() {
+  const st = whatsNewReady && (await whatsNewReady)
+  if (!st?.unsaved) return
+  st.unsaved = false
+  await ORCA?.host.call('storage.set', { key: WHATS_NEW_KEY, value: { seen: st.seen, closed: st.closed, due: st.due } }).catch(() => {})
 }
 
 /**
@@ -7938,9 +7948,9 @@ ${tr('Click to open Git Control')}`
   // the What's new card: { show, version, url }; close keeps it closed (op: 'close'); open shows it again, asked for
   orca.panels.handle('ui.whatsNew', async (input = {}) => {
     const st = (await whatsNewReady) || { show: false }
-    const version = st.seen || pluginVersion()
+    const version = WHATS_NEW_VERSION
     const url = `https://github.com/SatangBudsai/orca-git-extension/releases/tag/v${version}`
-    if (st.unsaved && st.due) (st.unsaved = false), await storageSet(WHATS_NEW_KEY, { seen: st.seen, closed: st.closed, due: st.due }).catch(() => {})
+    await whatsNewSave()
     if (input.op === 'close' && st.due) {
       st.due = st.due.filter((c) => c !== WHATS_NEW_CARD)
       if (!st.closed.includes(WHATS_NEW_CARD)) st.closed.push(WHATS_NEW_CARD)

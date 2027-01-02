@@ -93,7 +93,7 @@ jobs:
             if [[ "$KNOWN" != *" $INPUT_SUITE "* ]] || ! [[ "$INPUT_SUITE" =~ ^[a-zA-Z0-9-]+$ ]]; then echo "::error::unknown suite; use one of:$KNOWN"; exit 1; fi
             spec="$INPUT_SUITE:$repeat"
           elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            spec=""; for s in $KNOWN; do spec="$spec $s:$repeat"; done
+            spec=""; for s in $KNOWN; do [ "$s" = ui-r9r ] && continue; spec="$spec $s:$repeat"; done # ui-r9r whole: its five parts run instead
           else
             spec="$DEFAULT_SPEC"
           fi

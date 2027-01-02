@@ -1064,7 +1064,7 @@
   "Removes it from the repository config.": "Lo quita de la configuración del repositorio.",
   "What's new": "Novedades",
   "What changed in this version, and where things moved": "Qué cambió en esta versión y dónde están ahora las cosas",
-  "Show what's new": "Ver novedades",
+  "What changed in Git Control {version}, and where things moved": "Qué cambió en Git Control {version} y dónde están ahora las cosas",  "Show what's new": "Ver novedades",
   "Edit {key}": "Editar {key}",
   "Add config entry": "Añadir entrada de configuración",
   "Key": "Clave",

@@ -1064,7 +1064,7 @@
   "Removes it from the repository config.": "从仓库配置中移除。",
   "What's new": "新功能",
   "What changed in this version, and where things moved": "此版本的变化，以及各项移到了哪里",
-  "Show what's new": "查看新功能",
+  "What changed in Git Control {version}, and where things moved": "Git Control {version} 的变化，以及各项移到了哪里",  "Show what's new": "查看新功能",
   "Edit {key}": "编辑 {key}",
   "Add config entry": "添加配置条目",
   "Key": "键",

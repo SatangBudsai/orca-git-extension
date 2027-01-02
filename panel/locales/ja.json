@@ -1064,7 +1064,7 @@
   "Removes it from the repository config.": "リポジトリ設定から削除します。",
   "What's new": "新機能",
   "What changed in this version, and where things moved": "このバージョンで変わったことと、移動した場所",
-  "Show what's new": "新機能を表示",
+  "What changed in Git Control {version}, and where things moved": "Git Control {version} で変わったことと、移動した場所",  "Show what's new": "新機能を表示",
   "Edit {key}": "{key} を編集",
   "Add config entry": "設定エントリを追加",
   "Key": "キー",
