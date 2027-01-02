@@ -4386,12 +4386,8 @@ body:has(.wide-main :focus-visible) .side-grip { left: calc(var(--side-w, 260px)
    lower than the old top-aligned ones, so the row comes up by the difference; the path keeps 6 px under the name */
 
 
-/* round 9v: a Repo Overview row's actions on a phone are drawn 24 px tall, centred in what is drawn, with the 40 px hit
-   area below them (never over the tag line above), so the row's lines keep one distance (R9u-2) and no target is covered */
-@media (max-width: 600px) {
-  #main .rov-row > .rov-actions > :is(.btn, .icon-btn):not(#\9):not(#\9) { height: 24px !important; min-height: 24px !important; position: relative; }
-  #main .rov-row > .rov-actions > :is(.btn, .icon-btn)::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 40px; }
-}
-/* and its path stands one line distance under its name (the checkbox now centres on the name, not across both lines) */
-@media (min-width: 351px) and (max-width: 600px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 5px; } #main .rov-row > .rov-actions { margin-top: -3px !important; } }
-@media (max-width: 350px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 16px; } #main .rov-row > .rov-actions { translate: 0 -3px; } }
+/* round 9v: a Repo Overview row's lines on a phone stand one distance apart (R9u-2) at the distance its 40 px targets
+   need (the actions' targets clear the chips' by 23 px, as at 350 px and less); the checkbox now centres on the name
+   alone, so the path is a line of its own */
+@media (min-width: 351px) and (max-width: 600px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 15px; } #main .rov-row .rov-cells { margin-top: 12px !important; row-gap: 20px !important; } }
+@media (max-width: 350px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 16px; } #main .rov-row > .rov-actions { margin-top: 3px !important; } #main .rov-row .rov-cells { margin-top: 14px !important; } }

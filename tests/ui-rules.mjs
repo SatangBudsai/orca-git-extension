@@ -242,6 +242,6 @@ export const rEnglish = (pats, mine, mineAll) => {
           }
           for (const m of document.querySelectorAll('.menu')) if (vis(m)) for (const e of m.querySelectorAll('*')) { const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '); if (own.trim()) strs.add(own); for (const a of ['title', 'aria-label']) if (e.getAttribute(a)) strs.add(e.getAttribute(a)) }
           const out = []
-          for (const s0 of [...strs].flatMap((x) => x.split(' › '))) { // a way back (Pipelines › Pipeline #318) is judged a part at a time const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[0-9a-f]{7,} · /.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
+          for (const s0 of [...strs].flatMap((x) => x.split(' › '))) { /* a way back (Pipelines › Pipeline #318) is judged a part at a time */ const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[0-9a-f]{7,} · /.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
           return out
         }

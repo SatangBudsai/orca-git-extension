@@ -118,6 +118,8 @@ jobs:
   # DefaultShell is set here, on the throwaway runner, never by the test. Part of every run; no secrets.
   windows-servers:
     name: windows server over ssh (cmd, powershell, git bash)
+    # a run of one named suite leaves these out (they run in every full run)
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.suite == ''
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -162,6 +164,8 @@ jobs:
   # Part of every run; it needs no browser and takes about two minutes.
   old-git:
     name: old git (ubuntu 20.04, git 2.25)
+    # a run of one named suite leaves these out (they run in every full run)
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.suite == ''
     runs-on: ubuntu-latest
     container: ubuntu:20.04
     timeout-minutes: 10
