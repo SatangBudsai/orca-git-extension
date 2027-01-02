@@ -2051,8 +2051,10 @@ async function openGraphTab(repo, { focus = true } = {}) {
   try {
     top = (await paths(repo)).toplevel
   } catch (e) {
-    if (currentHost() || !(await reposInside(repo)).children.length) throw e
-    top = path.resolve(repo)
+    // on a server as here: reposInside asks there, and a server that does not answer, a damaged repository or a
+    // folder Git refuses (its owner) is its error, never a plain folder
+    if (!(await reposInside(repo)).children.length) throw e
+    top = P.resolve(repo) // a server's path by that server's rules
   }
   // signed, so the tab takes the repository from it. Signed first: when that fails nothing is written or opened,
   // and a file signed earlier stays as it is
@@ -7321,6 +7323,7 @@ export default function activate(orca) {
   // The repository the status bar last showed: what the person sees when they press it, used when
   // the focused workspace cannot be told apart at that moment (no terminal yet, same name and branch).
   let lastRepo = null
+  let lastGitRepo = null // the last focused workspace that was a repository (its status read): where MR / PR opens from a plain folder
   async function resolveFocused(withNames = false) {
     const { rows, scanFailed } = await listWorkspaces(orca)
     let workspaces = rows
@@ -7385,9 +7388,73 @@ export default function activate(orca) {
   orca.panels.handle('servers.sshAliases', () => sshAliasChoices())
 
   // Status bar: "⎇ branch ↑1 ↓2 • 3" for the focused worktree; pressing it opens Git Control in a tab.
-  orca.commands.register('openGraph', async () => {
+  // A status bar command's answer is not shown by Orca (stablyai/orca PluginStatusBarItems.tsx ignores it), and one
+  // that throws shows only "Could not run the plugin command.". So what the person must know goes in a
+  // notification, and a command never throws: the text it returns is the same, for the log and the tests.
+  const tell = async (text) => {
+    orca.log(`status bar: ${text}`)
+    if (orca.host.has('notifications.show')) await orca.host.call('notifications.show', { title: 'Git Control', body: text }).catch(() => {})
+    return text
+  }
+  const NO_REPO_OPEN = 'No Git repository is open in Orca. Add one as a workspace, then try again.'
+  /** What a status bar command says when it failed: short, and what to do. */
+  const commandError = (e, target) => {
+    const msg = String(e?.message || e || '')
+    const host = target && isLocator(target) ? parseLocator(target).host : null
+    if (msg === WORKSPACES_UNAVAILABLE) return msg
+    if (e instanceof HostError || /timed out|Could not reach/i.test(msg))
+      return `The server${host ? ` ${host}` : ''} did not answer. Check that it is on and that ssh reaches it, then try again.`
+    if (/dubious ownership|safe\.directory/i.test(msg)) return 'Git refuses this folder because another user owns it. Open Git Control to see how to allow it.'
+    if (/not a git repository|must be run in a work tree/i.test(msg)) return 'Git cannot read this folder as a repository. Open it in Git Control to see why.'
+    return `Git Control did not open: ${msg.split('\n')[0].slice(0, 200)}`
+  }
+  const barCommand = (name, fn) =>
+    orca.commands.register(name, async () => {
+      let target = null
+      try {
+        return await fn((t) => (target = t))
+      } catch (e) {
+        orca.log(`${name}: ${e?.message || e}`)
+        return tell(commandError(e, target))
+      }
+    })
+  /** The focused folder as a status bar command sees it: a repository, a folder with repositories inside, or plain. */
+  const folderKind = (p) => inRepo(p, async (d) => {
+    const inside = await reposInside(d)
+    // plain only when Git said just "no repository" and nothing is inside: its owner, a damaged .git or a folder
+    // gone is 'other', and opening it then says what Git said
+    return inside.isRepo ? 'repo' : inside.children.length ? 'parent' : inside.plain ? 'plain' : 'other'
+  }).then((kind) => (kind === 'repo' && (lastGitRepo = p), kind))
+  /**
+   * Where MR / PR and Repo Overview open when the focused folder holds no repository (they show every repository
+   * anyway): the repository used last, else the first workspace that is one. Each opens in its own host.
+   */
+  async function fallbackRepo() {
+    if (lastGitRepo) return lastGitRepo
+    const { rows } = await listWorkspaces(orca)
+    for (const w of rows) {
+      if (!w.path || (await quickPlain([w]))[0].plain) continue
+      const top = await inRepo(w.path, (d) => paths(d)).then(() => w.path, () => null)
+      if (top) return top
+    }
+    return null
+  }
+  /** The folder a cross-repository view (MR / PR, Repo Overview) opens in. */
+  async function viewRepo(setTarget) {
     const repo = await barRepo()
-    if (!repo) return 'No Git repository for the focused workspace'
+    if (repo) {
+      setTarget(repo)
+      if ((await folderKind(repo)) !== 'plain') return repo
+    }
+    const other = await fallbackRepo()
+    if (other) setTarget(other)
+    return other
+  }
+  barCommand('openGraph', async (setTarget) => {
+    const repo = await barRepo()
+    if (!repo) return tell('Focus a workspace that is a Git repository, then click Git again.')
+    setTarget(repo)
+    if ((await folderKind(repo)) === 'plain') return tell('This folder holds no Git repository. Focus a repository workspace, then click Git again.')
     await openTabRetry(repo)
     return 'Opened Git Control'
   })
@@ -7427,6 +7494,7 @@ export default function activate(orca) {
     if (focused) {
       try {
         const st = await inRepo(focused, (p) => status(p, { untracked: 'normal' })) // a count is enough: no walk into new folders
+        lastGitRepo = focused
         const parts = [st.branch || `detached ${(st.oid || '').slice(0, 7)}`]
         if (st.ahead) parts.push(`↑${st.ahead}`)
         if (st.behind) parts.push(`↓${st.behind}`)
@@ -7763,7 +7831,7 @@ Click to open Git Control`
   const pollEvery = +process.env.GITX_REVIEWS_POLL || 3 * 60_000
   startPoll(pollReviews, process.env.GITX_REVIEWS_POLL ? 50 : firstPoll(70_000), pollEvery)
   // the status bar's ↻ beside MR/PR: ask GitHub and GitLab now, not at the next poll
-  orca.commands.register('checkReviews', async () => {
+  barCommand('checkReviews', async () => {
     listShared.clear()
     forgetRemotes()
     // Orca's status bar has no spinning icon: a spinner drawn with characters while it checks
@@ -7781,9 +7849,9 @@ Click to open Git Control`
     orca.panels.post?.('reviews.changed', {})
     return 'Checked merge and pull requests'
   })
-  orca.commands.register('openReviews', async () => {
-    const repo = await barRepo()
-    if (!repo) return 'No Git repository for the focused workspace'
+  barCommand('openReviews', async (setTarget) => {
+    const repo = await viewRepo(setTarget)
+    if (!repo) return tell(NO_REPO_OPEN)
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
     await openTabRetry(repo)
@@ -7821,11 +7889,12 @@ Click to open Git Control`
     }
   }
   startPoll(pollRepos, firstPoll(60_000), 2 * 60_000)
-  orca.commands.register('openRepos', async () => {
+  barCommand('openRepos', async (setTarget) => {
+    const repo = await viewRepo(setTarget)
+    if (!repo) return tell(NO_REPO_OPEN)
     pendingUi = { overview: true }
     orca.panels.post?.('ui.show', { overview: true })
-    const { focused } = await resolveFocused().catch(() => ({}))
-    if (focused || lastRepo) await openTabRetry(focused || lastRepo)
+    await openTabRetry(repo)
     return 'Opened Repos overview'
   })
   // open a repository file as an Orca editor tab (in its worktree)
@@ -7837,6 +7906,7 @@ Click to open Git Control`
     return { opened: true }
   })
   orca.panels.handle('shell.open', async ({ url } = {}) => ({ opened: await openInBrowser(String(url || '')) }))
+  // by the repository's own host: a server's folder is looked at there, by that server's path rules
   orca.panels.handle('tab.open', async ({ repo } = {}) => openGraphTab(reqPath(repo, 'repo')))
   // A detached local diff follows the layout of the Changes surface that opened it. The status itself is read live.
   const changesLayouts = new Map()
