@@ -4392,8 +4392,17 @@ body:has(.wide-main :focus-visible) .side-grip { left: calc(var(--side-w, 260px)
 .cfg-row.cfg-remote > .row { translate: 0 calc(8.5px - 50%); }
 /* round 9v: a Repo Overview row's lines stand one distance apart on a phone (R9u-2): the 40 px actions row's words centre
    lower than the old top-aligned ones, so the row comes up by the difference; the path keeps 6 px under the name */
-@media (min-width: 351px) and (max-width: 600px) { .rov-row > .rov-actions { margin-top: -11px !important; } .rov-row .rov-path, .rov-row .rov-fail { margin-top: 3px; } }
-@media (max-width: 350px) { .rov-row > .rov-actions { margin-top: 5px !important; } .rov-row .rov-path, .rov-row .rov-fail { margin-top: -4px; } }
+
+
+/* round 9v: a Repo Overview row's actions on a phone are drawn 24 px tall, centred in what is drawn, with the 40 px hit
+   area below them (never over the tag line above), so the row's lines keep one distance (R9u-2) and no target is covered */
+@media (max-width: 600px) {
+  #main .rov-row > .rov-actions > :is(.btn, .icon-btn):not(#\9):not(#\9) { height: 24px !important; min-height: 24px !important; position: relative; }
+  #main .rov-row > .rov-actions > :is(.btn, .icon-btn)::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 40px; }
+}
+/* and its path stands one line distance under its name (the checkbox now centres on the name, not across both lines) */
+@media (min-width: 351px) and (max-width: 600px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 5px; } #main .rov-row > .rov-actions { margin-top: -3px !important; } }
+@media (max-width: 350px) { #main .rov-row .rov-path, #main .rov-row .rov-fail { margin-top: 16px; } #main .rov-row > .rov-actions { translate: 0 -3px; } }
 
 </style>
   </head>

@@ -226,10 +226,10 @@ export { r9rUnnamed }
 export const rEnglish = (pats, mine, mineAll) => {
           const same = new Set(mineAll)
           const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')
-          const rx = (k) => new RegExp('^' + esc(k.replace(/\s+/g, ' ').trim()).replace(/\\?\{[^}]+\\?\}|\{[^}]+\}/g, '.+?') + '$')
+          const rx = (k) => new RegExp('^' + esc(k.replace(/\s+/g, ' ').trim()).replace(/\\?\{[^}]+\\?\}|\{[^}]+\}/g, (m) => /\{(n|count|total|done)\\?\}$/.test(m) ? '[\\d.,+]+' : '.+?') + '$') // a count is a number: {n} line is not any text ending in line
           const res = pats.map((k) => [k, rx(k)])
           const ours = mine.map(rx) // a text this language says with a placeholder (Fetch de {repo}) is its own
-          const DATA = '.commit-row, .reflog-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, .reflog-row, .rf-msg, [data-path], [data-hash] .c-subj'
+          const DATA = '.commit-row, .reflog-row, .subject, .msg, .commit-msg, .dv, .diff, .md, code, pre, .path, .file-name, .fname, .cf-name, .branch-name, .ref, .rov-name, .rov-path, .repo-name, #repoName, .server-name, .author, .who, .sha, .mr-title, .mrd-title, .note-body, .pj-log, .pipe-log, .log, .pal-input, input, textarea, .dim-path, .wt-path, .stash-msg, .reflog-msg, .reflog-row, .rf-msg, [data-path], [data-hash] .c-subj'
           const strs = new Set()
           const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
           const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body
@@ -242,6 +242,6 @@ export const rEnglish = (pats, mine, mineAll) => {
           }
           for (const m of document.querySelectorAll('.menu')) if (vis(m)) for (const e of m.querySelectorAll('*')) { const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '); if (own.trim()) strs.add(own); for (const a of ['title', 'aria-label']) if (e.getAttribute(a)) strs.add(e.getAttribute(a)) }
           const out = []
-          for (const s0 of strs) { const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[0-9a-f]{7,} · /.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
+          for (const s0 of [...strs].flatMap((x) => x.split(' › '))) { // a way back (Pipelines › Pipeline #318) is judged a part at a time const s = s0.replace(/\s+/g, ' ').trim(); if (s.length < 3 || !/[A-Za-z]{3}/.test(s) || /^[0-9a-f]{7,} · /.test(s) || /^[a-z0-9][\w./-]*$/.test(s) || /^Merge (branch|pull request|remote-tracking) /.test(s) || same.has(s)) continue; const hit = !ours.some((r) => r.test(s)) && res.find(([, r]) => r.test(s)); if (hit) out.push(`"${s.slice(0, 60)}"`) }
           return out
         }
