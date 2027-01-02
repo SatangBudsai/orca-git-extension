@@ -114,7 +114,12 @@ const layerSel = () => `(() => { const m = [...document.querySelectorAll('.menu,
 // region), and every focus frame is whole. The focus is put back where it was.
 async function tabWalk(page, steps) {
   const out = { order: [], frame: [] }
-  const start = await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? true : false })
+  // the walk leaves the page as it found it: the focus (and whether its ring showed) and every scroll position,
+  // so the checks after it see the screen the tour drew
+  await page.evaluate(() => {
+    const a = document.activeElement
+    window.__twSaved = { el: a && a !== document.body ? a : null, ring: !!a?.matches?.(':focus-visible'), sc: [document.scrollingElement, ...document.querySelectorAll('*')].filter((e) => e && (e.scrollTop || e.scrollLeft)).map((e) => [e, e.scrollTop, e.scrollLeft]) }
+  })
   await page.keyboard.press('Shift')
   const first = await page.evaluate((L) => { const root = eval(L); const f = [...root.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]):not([type=hidden]), select, textarea, [tabindex="0"], summary')].find((x) => x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden' && x.tabIndex >= 0); f?.focus(); return !!f }, layerSel())
   if (!first) return out
@@ -148,7 +153,15 @@ async function tabWalk(page, steps) {
     // judged at rest: two frames for the page's own scrolling into view
     await page.evaluate(() => new Promise((k) => requestAnimationFrame(() => requestAnimationFrame(k)))).catch(() => {})
   }
-  if (!start) await page.evaluate(() => document.activeElement?.blur())
+  await page.evaluate(() => {
+    const v = window.__twSaved; delete window.__twSaved
+    if (!v) return
+    document.activeElement?.blur()
+    if (v.el && v.el.isConnected) v.el.focus({ preventScroll: true, focusVisible: v.ring }) // back where it was, its ring drawn only if it was before
+    for (const [e, t, l] of v.sc) if (e.isConnected) { e.scrollTop = t; e.scrollLeft = l }
+    for (const e of [document.scrollingElement, ...document.querySelectorAll('*')]) if (e && (e.scrollTop || e.scrollLeft) && !v.sc.some((x) => x[0] === e)) { e.scrollTop = 0; e.scrollLeft = 0 }
+  })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   return out
 }
 
@@ -197,7 +210,7 @@ export const rEnglish = (pats, mine, mineAll) => {
           const root = [...document.querySelectorAll('.overlay')].at(-1) || document.body
           for (const e of root.querySelectorAll('*')) {
             if (!vis(e) || e.closest('svg, script, style')) continue
-            for (const a of e.closest('.commit-row, .subject, .mr-title, .note-body') ? ['aria-label', 'aria-description', 'placeholder', 'alt'] : ['title', 'aria-label', 'aria-description', 'placeholder', 'alt']) { const v = e.getAttribute(a); if (v) for (const line of v.split('\n')) strs.add(line) }
+            for (const a of e.closest(DATA + ', .rov-row') ? ['aria-label', 'aria-description', 'placeholder', 'alt'] : ['title', 'aria-label', 'aria-description', 'placeholder', 'alt']) { const v = e.getAttribute(a); if (v) for (const line of v.split('\n')) strs.add(line) }
             if (e.closest(DATA)) continue
             const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ')
             if (own.trim()) strs.add(own)

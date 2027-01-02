@@ -3522,7 +3522,8 @@ try {
       await esc()
     })
     // 8: one role, one look (mouse): a pane header's or bar's button is 30 px with 13 px words, a list row's 24 px with 12 px
-    if (!TOUCH) await step('roles', async () => {
+    // round 9v, part 6, A4: at 820 px and under a mouse window has the touch sizes too (one touch query), so 30/24 is for wider mouse windows
+    if (!TOUCH && VW > 820) await step('roles', async () => {
       const off = []
       for (const v of process.env.SIDE ? ['MR / PR'] : ['Graph', 'Changes', 'MR / PR', 'Pipelines']) {
         await esc(); await clickTab(v).catch(() => {}); await sleep(1000)

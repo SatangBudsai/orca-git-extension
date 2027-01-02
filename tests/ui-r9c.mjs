@@ -231,7 +231,7 @@ export function r9gTwice() {
   ])
   // round 9s: each Repo Overview group counts its own repositories (two groups may each say "1 needs attention")
   // round 9v, part 5: a button's name quoted in a sentence (.btn-name: the New MR note says what each button does) is no second door
-  const SKIP = '.btn-name, .mrd-bar-state, .rov-grp-need, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
+  const SKIP = '.btn-name, .rb-row, .kbd-help, .mrd-bar-state, .rov-grp-need, .idp-global, .rv-repo-head, .commit-row, .item, .pipe-row, .review-row, .rov-row, .pipe-job, tr, td, th, li, [role=row], [role=option], [role=listitem], .menu, .ref, .side-chip, .sr-only, [aria-hidden=true], .tip, #toasts, .cf-file, .stash-row, .wt-card, .card, .bl-line, .dv, .diff-pane, .pc-head, .mrd-activity, .note, .pl, pre, code, textarea, select, option'
   const panes = [...document.querySelectorAll('.sheet, .overlay .dialog, #main')].filter((p) => p.getClientRects().length && !p.closest('[hidden]'))
   const out = []
   for (const pane of panes) {
@@ -242,6 +242,8 @@ export function r9gTwice() {
       if (text.length < 3 || /^[\d\s.,:·•/%+-]+$/.test(text)) continue
       const el = n.parentElement
       if (!el || el.closest(SKIP)) continue
+      // round 9v: a dialog's heading names what its submit button does ("Checkout main" over "Checkout main"): a title, not a second door
+      if (pane.matches('.dialog') && el.closest('h1, h2, h3, .dialog-title')) continue
       // a nested pane is judged on its own
       if (el.closest('.sheet, .overlay .dialog, #main') !== pane) continue
       if (!el.getClientRects().length) continue

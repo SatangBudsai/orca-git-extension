@@ -643,7 +643,7 @@ await step('checkout with changes in the way offers stash & switch', async () =>
   for (const want of ['Stash', 'Merge', 'Discard changes', 'Remember my choice']) if (!text.includes(want)) throw new Error('missing option: ' + want)
   // Asked before trying ("Don't change" offered), or, if git found the collision first, asked once without it.
   if (text.includes('Bring changes along')) {
-    await submitDialog() // "Don't change" collides with main's a.txt, so it asks again
+    await clickSel('.overlay .dialog button[type=submit]') // "Bring changes along" collides with main's a.txt, so it asks again (the next dialog may open before the wait for a closed one)
     await until(() => page.$eval('.co-dialog', (d) => !d.textContent.includes('Bring changes along')).catch(() => false), 'asked again without the failed option')
   }
   await submitDialog() // default now: stash, switch, bring back

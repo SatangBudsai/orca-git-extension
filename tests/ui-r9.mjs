@@ -15,8 +15,11 @@ export function r9Taps() {
     // a control inside a row control (a row's buttons): the inner one counts, the row is what is left around them
     // content that scrolls under a pinned bar (sticky or fixed) is cut there like at the screen edge
     const pinned = (px, py) => { for (let t = document.elementFromPoint(px, py); t && t !== document.body; t = t.parentElement) { const p = getComputedStyle(t).position; if (p === 'sticky' || p === 'fixed') return !t.contains(e) } return false }
+    // round 9v: past the edge of the list it scrolls in (a palette item half under the list's end) is cut there too, as in R9c
+    const scs = []; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden)/.test(ps.overflowY + ps.overflowX) && (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1)) scs.push(p.getBoundingClientRect()) }
+    const past = (px, py) => scs.some((q) => px < q.left || px >= q.right || py < q.top || py >= q.bottom)
     let cut = { x: false, y: false }
-    const go = (dx, dy) => { let n = 0; while (n < 200 && mine(x + dx * (n + 1), y + dy * (n + 1))) n++; const px = x + dx * (n + 1), py = y + dy * (n + 1); if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight || pinned(px, py)) cut[dx ? 'x' : 'y'] = true; return n }
+    const go = (dx, dy) => { let n = 0; while (n < 200 && mine(x + dx * (n + 1), y + dy * (n + 1))) n++; const px = x + dx * (n + 1), py = y + dy * (n + 1); if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight || pinned(px, py) || past(px, py)) cut[dx ? 'x' : 'y'] = true; return n }
     const w = go(-1, 0) + go(1, 0) + 1, h = go(0, -1) + go(0, 1) + 1
     // what the screen edge cuts is not the control's fault
     const maxW = Math.min(r.right, innerWidth) - Math.max(r.left, 0), maxH = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)

@@ -978,6 +978,9 @@ function watchToolbar() {
   tb.dataset.fitWatched = '1'
   new ResizeObserver(() => fitToolbar()).observe(tb)
   new MutationObserver(() => requestAnimationFrame(fitToolbar)).observe(tb, { childList: true, subtree: true, characterData: true })
+  // round 9v: the branch line's chips come and go (a merge request found, another tab): the lone-language test runs again then
+  const line = document.getElementById('branchLine')
+  if (line) { new ResizeObserver(() => requestAnimationFrame(fitToolbar)).observe(line); new MutationObserver((ms) => ms.some((m) => m.target !== line) && requestAnimationFrame(fitToolbar)).observe(line, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] }) } // its own lang-row1 class is fitToolbar's answer, no new question
   fitToolbar()
 }
 if (typeof document !== 'undefined') document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', watchToolbar) : watchToolbar()
@@ -1238,7 +1241,8 @@ addEventListener('focusin', (e) => {
     const over = [...box.children].some((x) => { const q = x.getBoundingClientRect(); return q.width && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top })
     if (!over) return
     const upper = (r.top + r.bottom) / 2 < innerHeight / 2
-    box.style.setProperty('top', upper ? 'auto' : '8px', 'important'); box.style.setProperty('bottom', upper ? '8px' : 'auto', 'important')
+    const below = Math.round((document.querySelector('body > header, header')?.getBoundingClientRect().bottom || 0) + 8) // under the header, never over the repository or branch picker (R9k-16)
+    box.style.setProperty('top', upper ? 'auto' : below + 'px', 'important'); box.style.setProperty('bottom', upper ? '8px' : 'auto', 'important')
   })
 }, true)
 addEventListener('pointerdown', () => { const box = document.getElementById('toasts'); if (box) box.style.removeProperty('top'), box.style.removeProperty('bottom') }, true)
@@ -12958,7 +12962,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     const sync = () => {
       // round 9v, part 5, item 1: measured as drawn by itself (a button hidden below is not hit by elementFromPoint)
       const had = document.activeElement
-      for (const b of boxBtns()) b.style.visibility = ''
+      for (const b of boxBtns()) b.style.removeProperty('opacity'), b.style.removeProperty('pointer-events')
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
       const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
@@ -12975,11 +12979,12 @@ async function reviewDetailSheet(it, tab = 'overview') {
       const copies = state.hidden ? [] : [...state.querySelectorAll('button[data-of]')].filter((c) => !c.hidden)
       for (const b of boxBtns()) {
         const copy = copies.find((c) => c.textContent.trim() === b.textContent.trim())
-        b.style.visibility = copy ? 'hidden' : ''
+        // not drawn, yet still in the Tab order (visibility would take it out): reaching it scrolls it into sight, and then it is drawn again
+        if (copy) b.style.setProperty('opacity', '0'), b.style.setProperty('pointer-events', 'none'); else b.style.removeProperty('opacity'), b.style.removeProperty('pointer-events')
         if (copy && had === b) copy.focus({ preventScroll: true })
       }
       if (had && had.matches?.('button[data-of]') && !had.isConnected) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim()); back?.focus({ preventScroll: true }) }
-      else if (had && had.matches?.('button[data-of]') && (had.hidden || state.hidden)) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim() && b.style.visibility !== 'hidden'); back?.focus({ preventScroll: true }) }
+      else if (had && had.matches?.('button[data-of]') && (had.hidden || state.hidden)) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim() && b.style.opacity !== '0'); back?.focus({ preventScroll: true }) }
     }
     const syncOnce = () => {
       if (!bar.isConnected) return false
@@ -15577,7 +15582,7 @@ a11yFix(document.body)
         w.dataset.t = n.textContent
         n.replaceWith(w)
         w.append(n)
-      } else if (n.nodeType === 1 && n.tagName === 'SPAN' && !n.classList.contains('bw') && !n.querySelector('*') && n.textContent.trim()) {
+      } else if (n.nodeType === 1 && n.tagName === 'SPAN' && !n.classList.contains('bw') && !/count|badge|pill|rv-n|kbd|\bci\b/.test(n.className) && !n.querySelector('*') && n.textContent.trim()) { // a count keeps its own box
         if (n.dataset.t !== n.textContent) (n.dataset.t = n.textContent), n.classList.add('bw')
       } else if (n.nodeType === 1 && n.classList?.contains('bw') && n.dataset.t !== n.textContent) n.dataset.t = n.textContent
     }

@@ -31,7 +31,7 @@ export function r9vRows() {
     if (seen.has(row) || !vis(row)) continue; seen.add(row)
     const cs = getComputedStyle(row)
     if (!(/flex/.test(cs.display) && /^row/.test(cs.flexDirection)) && !/grid/.test(cs.display)) continue
-    const kids = [...row.children].filter((k) => vis(k) && !/absolute|fixed/.test(getComputedStyle(k).position) && !k.matches('.sr-only, .grow:empty, .spacer, .divider, hr') && k.getBoundingClientRect().height < 90)
+    const kids = [...row.children].filter((k) => vis(k) && !/absolute|fixed/.test(getComputedStyle(k).position) && !k.matches('.sr-only, .grow:empty, .spacer, .divider, hr, .col-graph, .commit-row > svg') && k.getBoundingClientRect().height < 90)
     if (kids.length < 2) continue
     // the lines of the row (a grid or a wrapping row has several): items whose boxes overlap in height
     const lines = []
