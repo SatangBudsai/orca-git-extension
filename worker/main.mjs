@@ -7327,9 +7327,7 @@ async function whatsNewStart() {
   // a card not yet closed stays due after an update until it is closed, also across restarts
   const due = Array.isArray(kept?.due) ? kept.due.filter((c) => typeof c === 'string' && !closed.includes(c)) : []
   if (upgraded && !closed.includes(WHATS_NEW_CARD) && !due.includes(WHATS_NEW_CARD)) due.push(WHATS_NEW_CARD)
-  const next = { seen: version, closed, due }
-  await storageSet(WHATS_NEW_KEY, next)
-  return next
+  return { seen: version, closed, due, unsaved: true } // written when the panel first asks: starting writes nothing
 }
 
 /**
@@ -7942,6 +7940,7 @@ ${tr('Click to open Git Control')}`
     const st = (await whatsNewReady) || { show: false }
     const version = st.seen || pluginVersion()
     const url = `https://github.com/SatangBudsai/orca-git-extension/releases/tag/v${version}`
+    if (st.unsaved && st.due) (st.unsaved = false), await storageSet(WHATS_NEW_KEY, { seen: st.seen, closed: st.closed, due: st.due }).catch(() => {})
     if (input.op === 'close' && st.due) {
       st.due = st.due.filter((c) => c !== WHATS_NEW_CARD)
       if (!st.closed.includes(WHATS_NEW_CARD)) st.closed.push(WHATS_NEW_CARD)

@@ -2505,9 +2505,9 @@ nav.tabs, .side-panel nav.tabs, body nav.tabs { flex-wrap: wrap !important; over
 @media (max-width: 400px) { #toolbar :is([data-op="fetch"], [data-op="pull"], [data-op="push"], [data-op="stash"]) > span[style]:has(> svg) { display: none !important; } }
 /* Round 6, item 21: at 320 the repository and the branch share one row and shorten */
 @media (max-width: 359px) {
-  header #repoBtn { flex: 0 1 auto !important; min-width: 0; max-width: 36vw; }
+  header #repoBtn { flex: 0 1 auto !important; min-width: 0; max-width: none; }
   header #repoBtn .ellipsis, header #repoBtn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header .branch-chip { flex: 0 1 auto !important; min-width: 0 !important; max-width: calc(100vw - 36vw - 64px) !important; }
+  header .branch-chip { flex: 0 1 auto !important; min-width: 0 !important; max-width: 100% !important; }
 }
 @media (max-width: 359px) {
   .history-bar { gap: 4px !important; padding-left: 8px !important; padding-right: 8px !important; }
@@ -4351,3 +4351,5 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 .stash-meta > .stash-branch { flex: 0 1 auto !important; max-width: 100%; }
 /* round 9v: a title that starts with its repository's chip sits 1 px lower; the row's buttons follow it */
 .review-row:has(.rv-repo-chip) > .review-actions { translate: 0 1.1px; }
+/* round 9v: while the keyboard is in the main pane, the side grip stays on the sidebar's side and covers no focus frame */
+body:has(.wide-main :focus-visible) .side-grip { left: calc(var(--side-w, 260px) - 5px); width: 5px; }

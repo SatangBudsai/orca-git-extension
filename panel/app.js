@@ -8288,7 +8288,7 @@ function commitMenu(anchor, c, clicked, { noRevert = false, noCheckout = false, 
       label: t('Checkout'),
       icon: 'commit', // round 9q, item 18: its own icon (an arrow beside the submenu's arrow read as two)
       items: [
-        ...local.filter((b) => !isCur(b)).map((b) => ({ label: t('Branch {branch}', { branch: b }), icon: 'branch', onClick: () => checkout(b) })),
+        ...local.filter((b) => !isCur(b)).map((b) => ({ label: t('Branch {branch}', { branch: b }) + (state.status?.files?.length && !store.get('checkoutChanges', null) ? '…' : ''), icon: 'branch', onClick: () => checkout(b) })), // round 9v: with changes, checkout asks first
         ...remote.map((b) => ({ label: state.localNames?.has(remoteBranch(b)) ? t('Remote {branch}…', { branch: b }) : t('Remote {branch}', { branch: b }), icon: 'globe', onClick: () => checkout(b, { track: true }) })),
         { label: t('This commit (detached HEAD)…'), icon: 'commit', onClick: () => checkoutCommit(c.hash) }
       ]
