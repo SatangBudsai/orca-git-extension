@@ -55,7 +55,20 @@ process.env.GITX_NO_BROWSER = '1'
 // a paired Orca server deployed over the SSH target tgt-1, and one behind a loopback tunnel only
 process.env.FAKE_ORCA_ENVS = JSON.stringify([
   { id: 'env-1', name: 'paired', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.1:55059/' }], orcadDeployment: { sshTargetId: 'tgt-1' } },
-  { id: 'env-2', name: 'tunnel', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.9:6768' }] }
+  { id: 'env-2', name: 'tunnel', endpoints: [{ id: 'e', endpoint: 'ws://127.0.0.9:6768' }] },
+  // linked under Settings > Remote Orca Servers through an SSH route (issue 75): Orca reaches it over a
+  // tunnel on this machine, and names the SSH target in sshAccess, never with orcadDeployment
+  {
+    id: 'env-3',
+    name: 'access',
+    endpoints: [
+      { id: 'direct', kind: 'websocket', endpoint: 'ws://server.example:6768' },
+      { id: 'tunnel', kind: 'ssh', endpoint: 'ws://127.0.0.1:41234/' }
+    ],
+    preferredEndpointId: 'tunnel',
+    connectionDependency: 'ssh-tunnel',
+    sshAccess: { sshTargetId: 'tgt-1', endpointId: 'tunnel' }
+  }
 ])
 // each time a paired server is asked for its workspaces; while ORCA_SLOW exists, it answers that late
 const orcaLog = path.join(W, 'orca.log')
@@ -109,7 +122,8 @@ process.env.FAKE_ORCA_WORKTREES = JSON.stringify({
   'env-1': [
     { id: 'ws-paired', displayName: 'paired', path: sp(repo), branch: 'refs/heads/main' },
     { id: 'ws-old', displayName: 'old', path: '/gone', isArchived: true }
-  ]
+  ],
+  'env-3': [{ id: 'ws-access', displayName: 'access', path: sp(path.join(W, 'home', 'github', 'team', 'proj')), branch: 'refs/heads/main' }]
 })
 const loc = (p) => `ssh://${HOST}${sp(p)}`
 const R = loc(repo)
@@ -188,10 +202,18 @@ try {
   const { workspaces, focused } = resolved
   ok(workspaceReads === 1 && concurrent.focused === focused, 'simultaneous lookups share a workspace scan')
   ok(focused === R && workspaces[1].branch === 'main', 'the focused paired-server workspace is found by its id', `${focused} ${workspaces[1]?.branch}`)
-  ok(workspaces.length === 2 && workspaces.every((w) => w.path === R && w.host === HOST), 'remote and paired-server workspaces listed by locator', JSON.stringify(workspaces))
+  const ACCESS = loc(path.join(W, 'home', 'github', 'team', 'proj'))
+  ok(workspaces.length === 3 && workspaces.every((w) => w.path === (w.id === 'ws-access' ? ACCESS : R) && w.host === HOST), 'remote and paired-server workspaces listed by locator', JSON.stringify(workspaces))
+  const access = workspaces.find((w) => w.id === 'ws-access')
+  ok(access?.hostId === 'runtime:env-3' && access.repoName === 'proj', 'a server reached through an SSH route (sshAccess, loopback tunnel) is listed by its SSH target', JSON.stringify(access))
   ok(workspaces[1].id === 'ws-paired' && workspaces[1].repoName === path.basename(repo), 'paired-server workspace read over ssh', JSON.stringify(workspaces[1]))
   ok(workspaces[0].repoName === path.basename(repo), 'remote workspace repo name read over ssh', workspaces[0].repoName)
   ok(dests().every((d) => d === HOST), 'ssh reaches the host by the name Orca shows', dests().join(','))
+  focusedId = 'ws-access'
+  await events['workspace.changed']({ context: { workspaceId: focusedId } })
+  ok((await handlers['repo.resolve']({ focusOnly: true })).focused === ACCESS, 'the focused workspace of a server reached through an SSH route is followed')
+  const accessStatus = await op('status', {}, ACCESS).catch((e) => ({ error: e.message }))
+  ok(!accessStatus.error && dests().at(-1) === HOST, 'its git status is read over ssh', JSON.stringify(accessStatus).slice(0, 300))
   const probes = dests().length
   const reads = workspaceReads
   focusedId = 'ws-remote'

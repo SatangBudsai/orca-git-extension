@@ -690,7 +690,7 @@ function lasting(ms, ask) {
 }
 /**
  * Paired Orca servers that ssh can reach, { [environment id]: host }: the SSH target Orca deployed the
- * server over, else the address it is paired at. The worker runs on the desktop for these too, and the
+ * server over, or the one it reaches the server through (sshAccess), else the address it is paired at. The worker runs on the desktop for these too, and the
  * plugin API cannot run a command there, so git goes over ssh as for any other server.
  */
 // Asked once a minute by someone with a paired server; with none, every ten minutes and when a workspace event says
@@ -705,8 +705,9 @@ const pairedServers = lasting((v) => (v === undefined || (v && (Object.keys(v.ma
     try {
       addr = new URL(ep.endpoint).hostname
     } catch {}
-    // a loopback address is a tunnel on this machine, not where the server is
-    const host = e.orcadDeployment?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
+    // a loopback address is a tunnel on this machine, not where the server is; a server linked through an
+    // SSH route (Settings > Remote Orca Servers) names its SSH target in sshAccess, and its address is that tunnel
+    const host = e.orcadDeployment?.sshTargetId || e.sshAccess?.sshTargetId || (/^(localhost$|127\.|\[?::1)/.test(addr) ? '' : addr)
     if (e.id && host) map[e.id] = String(host)
     else if (addr && e.id?.startsWith('wsl:')) wsl.add(e.id)
   }
