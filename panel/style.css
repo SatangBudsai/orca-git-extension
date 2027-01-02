@@ -3315,7 +3315,7 @@ span.pill.on { font-weight: 500; box-shadow: none; }
   .mr-dialog .mr-route > .mr-target-ref { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
   .mr-dialog .mr-route > .mr-target-ref > :last-child { flex: 1 1 auto; min-width: 0; width: 100%; }
   .mr-dialog .mr-route > .mr-target-ref input { width: 100% !important; min-width: 0 !important; }
-  .mr-dialog .mr-route > :last-child:not(.mr-target-ref) { grid-column: 2; grid-row: 1 / span 2; }
+  .mr-dialog .mr-route > :last-child:not(.mr-target-ref) { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 700px) {
   .tm-branch .ellipsis, .tm-at .ellipsis { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
@@ -3618,7 +3618,7 @@ input[type='radio']:checked::before { transform: scale(1); }
 .rov-branch { border-radius: var(--radius-xs); }
 .rv-route { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; max-width: 100%; min-width: 0; }
 .rv-route .ref { max-width: 160px; }
-.stash-meta .ref { max-width: 220px; }
+.stash-meta .ref { max-width: 100%; min-width: 0; }
 .ref, .ref.current, .ref.laned.current, .ref-name, .rov-branch, .folder-tab-branch, .tm-chip, .side-chip .side-n { font-weight: 500 !important; }
 /* one heading style for every group that folds: the sidebar's Branches / Remotes, MR / PR's project groups, Repo
    Overview's groups and the Commit tab's folds */
@@ -3840,7 +3840,7 @@ html.light .btn.primary:disabled, html.light .btn.danger.solid:disabled { backgr
   .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
   .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 }
-.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) 16px; column-gap: 8px; }
+.sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 8px; }
 .sheet-host.covered .pipe-list:not(.sheet *):has(> .pipe-row) > * { grid-column: 1 / -1; min-width: 0; }
 .sheet-host.covered .pipe-list:not(.sheet *) > .pipe-row { grid-template-columns: subgrid !important; }
 
@@ -4237,8 +4237,8 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 .pill, .chip { white-space: nowrap; } /* a pill's words never break */
 .pc-item > span:first-child:has(svg) { translate: 0 1.5px; }
 /* Round 9v: in a commit's file list the 11 px status letter stands 2 px low against the 13 px name: lifted onto its line */
-.item:has(> .file-name) > .status-letter:not(.changes-split *) { translate: 0 -2px; }
-.item:has(> .file-name) > .stat:not(.changes-split *) { translate: 0 -2px; }
+.item:has(> .file-name) > .status-letter:not(.changes-split *) { translate: 0 -0.7px; }
+.item:has(> .file-name) > .stat:not(.changes-split *) { translate: 0 -0.7px; }
 
 /* Round 9v: a run in the short list (the CI chip's sheet) is one line: its title, then its number, ref and commit, so
    the state, the age and the chevron stand on that line (R9f-3, the centre rule) */
@@ -4261,3 +4261,13 @@ html:not(.light) .menu button.lang-on { color: color-mix(in srgb, var(--accent) 
 
 /* round 9v: the banner next-step buttons line up by their words, icon or not */
 .op-actions:has(> .op-open) > .btn:not(.primary):not(.op-ai){translate:0 -1.5px}
+
+/* round 9v: the AI heading row (label, verdict, button) wraps on a narrow phone instead of running past the dialog */
+.ai-msg-head { flex-wrap: wrap; row-gap: 6px; }
+.ai-msg-head > label { min-width: 0; }
+
+/* round 9v: the Repo Overview footer wraps on a narrow phone (its line ran 5 px past the page) */
+.rov-foot { flex-wrap: wrap; min-width: 0; }
+
+/* round 9v: the chevron is a span round its svg: it takes its own column again (the title was cut with its column empty) */
+.sheet-host.covered .pipe-list:not(.sheet *) > .pipe-row > [data-i] { grid-column: 3; grid-row: 1; align-self: center; justify-self: end; }

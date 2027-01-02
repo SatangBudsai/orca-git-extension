@@ -146,8 +146,8 @@ async function tabWalk(page, steps) {
       const r = a.getBoundingClientRect()
       // where it stands in the scrolled content (a dialog that scrolls to the focus moves everything by the same amount)
       // (a pinned bar does not move with the list it is pinned in: that list's scroll is left out for it)
-      let oy = 0, ox = 0, pin = false; for (let x = a; x; x = x.parentElement) { if (/sticky|fixed/.test(getComputedStyle(x).position)) pin = true; const p = x.parentElement; if (p && (p.scrollTop || p.scrollLeft)) { if (!pin) { oy += p.scrollTop; ox += p.scrollLeft } pin = false } }
-      return { t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
+      let oy = 0, ox = 0, pin = false, anyPin = false; for (let x = a; x; x = x.parentElement) { if (/sticky|fixed/.test(getComputedStyle(x).position)) pin = anyPin = true; const p = x.parentElement; if (p && (p.scrollTop || p.scrollLeft)) { if (!pin) { oy += p.scrollTop; ox += p.scrollLeft } pin = false } }
+      return { pin: anyPin, vt: r.top, vb: r.bottom, t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
     }, layerSel())
     if (!s) break
     // Tab wraps round to the first again (a dialog's focus trap): the walk is over, that is no step back
@@ -159,7 +159,8 @@ async function tabWalk(page, steps) {
     if (prev && prev.reg === s.reg && !s.sc && !prev.sc) {
       const sameRow = s.t < prev.b - 4 && s.b > prev.t + 4
       // up to the top of the next column (a form of two fields side by side, each field whole before the next) is reading order
-      if (s.b < prev.t - 4 && !sameRow && !(s.l >= prev.r - 4)) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
+      // a pinned bar (a dialog's footer held at the bottom) and a scrolled control are compared where they stand on screen
+      if (s.b < prev.t - 4 && !sameRow && !(s.l >= prev.r - 4) && !(s.pin !== prev.pin && s.vt >= prev.vb - 4)) out.order.push(`Tab goes up from "${prev.name}" to "${s.name}"`)
       else if (sameRow && s.r <= prev.l + 2) out.order.push(`Tab goes left from "${prev.name}" to "${s.name}"`)
     }
     prev = s
