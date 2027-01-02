@@ -12985,7 +12985,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
       for (let i = 0; i < 4 && syncOnce(); i++);
       // round 9n: the bar's height can go back and forth with what it holds; then a copy whose button is in sight above it steps aside
       const top = Math.min(scroller.getBoundingClientRect().bottom, bar.getBoundingClientRect().top), st = scroller.getBoundingClientRect().top
-      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => whole(b, top)).map((b) => b.textContent.trim()))
+      const seen = new Set([...body.querySelectorAll('.mrw .mrw-approve, .mrw .mrw-merge-btn')].filter((b) => whole(b, top) || b === document.activeElement).map((b) => b.textContent.trim())) // the one the keyboard is on is the one drawn
       for (const c of state.querySelectorAll('button[data-of]')) c.hidden = seen.has(c.textContent.trim())
       // round 9o, item 19: the bar's words never stand beside the box's own state line
       const tEdge = topEdge() // round 9u, item 1: a row under the sticky heading is not in sight
@@ -12999,7 +12999,9 @@ async function reviewDetailSheet(it, tab = 'overview') {
       for (const b of boxBtns()) {
         const copy = copies.find((c) => c.textContent.trim() === b.textContent.trim())
         // not drawn, yet still in the Tab order (visibility would take it out): reaching it scrolls it into sight, and then it is drawn again
-        if (copy) b.style.setProperty('opacity', '0'), b.style.setProperty('pointer-events', 'none'); else b.style.removeProperty('opacity'), b.style.removeProperty('pointer-events')
+        // not drawn and out of the Tab order while the bar's copy (drawn, in the Tab order) stands for it
+        // not drawn while the bar's copy stands for it, yet in the Tab order: the keyboard reaching it draws it (and steps the copy aside)
+        if (copy && had !== b) b.style.setProperty('opacity', '0'), b.style.setProperty('pointer-events', 'none'); else b.style.removeProperty('opacity'), b.style.removeProperty('pointer-events')
         if (copy && had === b) copy.focus({ preventScroll: true })
       }
       if (had && had.matches?.('button[data-of]') && !had.isConnected) { const back = boxBtns().find((b) => b.textContent.trim() === had.textContent.trim()); back?.focus({ preventScroll: true }) }
@@ -13040,6 +13042,7 @@ async function reviewDetailSheet(it, tab = 'overview') {
     scroller._mrdSyncFn = sync
     // round 9v: the keyboard reaching a box button the bar holds for now: it is drawn again at once, the bar's copy steps aside
     body.addEventListener('focusin', (e) => { const b = e.target; if (!(b instanceof Element) || !b.matches('.mrw .mrw-approve, .mrw .mrw-merge-btn') || b.style.opacity !== '0') return; b.scrollIntoView({ block: 'nearest' }); sync() })
+    body.addEventListener('focusout', (e) => { if (e.target instanceof Element && e.target.matches('.mrw .mrw-approve, .mrw .mrw-merge-btn')) requestAnimationFrame(sync) })
     // round 9n: the bar's height settles a moment later (its fit): look again then
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => scroller._mrdSyncFn === sync && sync()) }).observe(bar) }
     requestAnimationFrame(sync)

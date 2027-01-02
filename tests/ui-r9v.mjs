@@ -115,13 +115,13 @@ export function r9vCut() {
     // at each of its row ancestors up to the view's row (a cell of a grid, a flex item, the grid itself)
     let free = 0
     const er = e.getBoundingClientRect()
-    for (let c = e, p = e.parentElement, i = 0; p && i < 6 && !p.matches('#main, header, .overlay, .menu, .sheet, body'); c = p, p = p.parentElement, i++) {
+    for (let c = e, p = e.parentElement, i = 0; p && i < 6 && !p.matches('#main, #side, header, .overlay, .menu, .sheet, body') && !c.matches('#side, #main'); c = p, p = p.parentElement, i++) {
       const ps = getComputedStyle(p)
       const row = (/flex/.test(ps.display) && /^row/.test(ps.flexDirection)) || /grid/.test(ps.display)
       if (!row) continue
       const cr = c.getBoundingClientRect()
       const next = [...p.children].filter((k) => k !== c && k.getClientRects().length && !/absolute|fixed/.test(getComputedStyle(k).position)).map((k) => { const leaves = [...k.querySelectorAll('button, a, input, select, svg, img, span, strong, b')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().width > 0.5); const q = k.getBoundingClientRect(); const l = leaves.length ? Math.min(...leaves.map((x) => x.getBoundingClientRect().left)) : q.left; return { top: q.top, bottom: q.bottom, left: Math.max(q.left, l), width: q.width } }).filter((q) => q.top < cr.bottom - 2 && q.bottom > cr.top + 2 && q.left >= cr.right - 1 && q.width > 0.5).sort((a, b) => a.left - b.left)[0]
-      const edge = next ? next.left - (parseFloat(ps.columnGap) || 0) : p.getBoundingClientRect().right - parseFloat(ps.paddingRight) - parseFloat(ps.borderRightWidth)
+      const edge = next ? next.left - (parseFloat(ps.columnGap) || 0) : (p.getBoundingClientRect().left + p.clientLeft + (p.clientWidth || p.getBoundingClientRect().width)) - parseFloat(ps.paddingRight)
       // what the level's own child draws to the right of the cut thing, on its line, is not free (round 9v, after c5ae207:
       // a ref chip beside a commit's subject words counted the words' room as free)
       const drawn = [...c.querySelectorAll('*')].filter((x) => !e.contains(x) && !x.contains(e) && !x.children.length && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden').map((x) => x.getBoundingClientRect()).filter((q) => q.width > 0.5 && q.left >= er.right - 1 && q.top < er.bottom - 2 && q.bottom > er.top + 2)

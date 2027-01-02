@@ -4101,7 +4101,8 @@ body:has(.cf-hub, .resolver) .op-banner { padding-top: 4px; padding-bottom: 4px;
 .review-row > .review-icon { margin-top: -6.5px; }     /* 30 px icon on the title's 17 px first line */
 .review-row > .review-actions { margin-top: -3.5px; }  /* 24 px actions */
 #main .pipe-row { align-items: start !important; }
-#main .pipe-row > .pc-status, #main .pipe-row > .pc-ref { margin-top: 1px; }
+#main .pipe-row > .pc-status { margin-top: -0.5px; }
+#main .pipe-row > .pc-ref { margin-top: 1px; }
 #main .pipe-row > .pc-stages { margin-top: 0; }
 #main .pipe-row > .pc-by { margin-top: -3px; }
 #main .pipe-row > span:last-child { margin-top: 2.5px; }

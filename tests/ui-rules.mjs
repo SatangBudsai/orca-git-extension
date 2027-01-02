@@ -88,6 +88,15 @@ export function rHidden() {
     let why = ''
     if (e.closest('[aria-hidden=true]')) why = 'inside aria-hidden'
     for (let x = e; x && !why; x = x.parentElement) if (+getComputedStyle(x).opacity === 0) why = 'drawn at opacity 0'
+    // one the keyboard reaching it draws (the box's Approve while the bar shows its copy) is not hidden: tried, then put back
+    if (why === 'drawn at opacity 0') {
+      const was = document.activeElement, sc = [...document.querySelectorAll('*')].filter((x) => x.scrollTop || x.scrollLeft).map((x) => [x, x.scrollTop, x.scrollLeft])
+      e.focus({ preventScroll: true, focusVisible: true })
+      let shown = document.activeElement === e; for (let x = e; x && shown; x = x.parentElement) if (+getComputedStyle(x).opacity === 0) shown = false
+      e.blur(); if (was && was !== document.body) was.focus({ preventScroll: true, focusVisible: !!was.matches?.(':focus-visible') })
+      for (const [x, t, l] of sc) { x.scrollTop = t; x.scrollLeft = l }
+      if (shown) why = ''
+    }
     if (!why && (r.width < 1 || r.height < 1) && !e.matches('input[type=checkbox], input[type=radio]') && !e.closest('label')) why = 'no size'
     if (!why && (r.right < 0 || r.left > innerWidth || r.bottom < 0 || r.top > innerHeight)) {
       let sc = false; for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY)) { sc = true; break } }
@@ -136,7 +145,8 @@ async function tabWalk(page, steps) {
       const reg = a.closest('header, #side, #main, .menu, .overlay .dialog, .sheet, .palette, .toast, .banner')
       const r = a.getBoundingClientRect()
       // where it stands in the scrolled content (a dialog that scrolls to the focus moves everything by the same amount)
-      let oy = 0, ox = 0; for (let x = a.parentElement; x; x = x.parentElement) { oy += x.scrollTop || 0; ox += x.scrollLeft || 0 }
+      // (a pinned bar does not move with the list it is pinned in: that list's scroll is left out for it)
+      let oy = 0, ox = 0, pin = false; for (let x = a; x; x = x.parentElement) { if (/sticky|fixed/.test(getComputedStyle(x).position)) pin = true; const p = x.parentElement; if (p && (p.scrollTop || p.scrollLeft)) { if (!pin) { oy += p.scrollTop; ox += p.scrollLeft } pin = false } }
       return { t: r.top + oy, b: r.bottom + oy, l: r.left + ox, r: r.right + ox, reg: reg ? (reg.id || reg.className.toString().split(' ')[0]) : '', name: (a.getAttribute('aria-label') || a.textContent || a.className).toString().replace(/\s+/g, ' ').trim().slice(0, 24), sc: (() => { for (let x = a.parentElement; x && x !== reg; x = x.parentElement) { const xs = getComputedStyle(x); if (/(auto|scroll)/.test(xs.overflowX + xs.overflowY) && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)) return true } return false })() }
     }, layerSel())
     if (!s) break
