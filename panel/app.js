@@ -181,6 +181,7 @@ const hasOrca = typeof window.orca !== 'undefined'
 // Opened as a full editor tab (custom editor for .gitgraph files) rather than the sidebar panel.
 const IN_TAB = hasOrca && !!window.orca.document
 let docRepo = null
+let tabFollowsFocus = false
 let docTrust = null
 /**
  * The tab file's content, and whether this plugin wrote it. A file is text anyone can put in a folder (a
@@ -1109,7 +1110,7 @@ async function applyChoice(choice, seq) {
         if (!applyPin(choice.path, choice.tab)) return
         break
       }
-      const resolved = await resolveRepo(seq, choice.pinned, allowAhead)
+      const resolved = await resolveRepo(seq, choice.pinned, allowAhead, choice.pinned === null ? true : undefined)
       if (seq !== pickSeq) return
       if (pick.recheck && !fixedRepo()) continue // never make a superseded startup result live
       if (!focusBlocked()) {
@@ -1135,8 +1136,22 @@ async function applyChoice(choice, seq) {
   return generation === repoGeneration && !!state.status
 }
 
+/** Restore whether this tab chose Follow, kept per document in sessionStorage. */
+function restoreTabFollow() {
+  if (!IN_TAB || !docRepo) return
+  try {
+    tabFollowsFocus = sessionStorage.getItem(`gitx.followTab:${docRepo}`) === 'true'
+  } catch {}
+}
 function savePin(p) {
   state.pinned = p
+  if (IN_TAB) {
+    tabFollowsFocus = p === null
+    // Keep this choice through a frame reload, without changing other windows' tabs.
+    try {
+      if (docRepo) sessionStorage.setItem(`gitx.followTab:${docRepo}`, String(tabFollowsFocus))
+    } catch {}
+  }
   if (!IN_TAB || p === null) store.set('pinnedRepo', p)
 }
 function pinRepo(path, tab) {
@@ -1244,17 +1259,19 @@ async function lookUpTask(target) {
 }
 
 /** Resolve against a proposed pin without changing the displayed or remembered repository. */
-async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
+async function resolveRepo(seq, pinned = state.pinned, allowAhead = true, followTab) {
   if (IN_TAB && !docRepo) {
     // The tab's file names the repository it was opened from: a fallback when focus is unknown.
     const named = await trustedRepo()
     if (seq !== pickSeq || DETACHED) return // the file turned out to be a detached view: no repository to choose
     docRepo = named
   }
+  restoreTabFollow()
+  const boundRepo = IN_TAB && !(followTab ?? tabFollowsFocus) && docRepo
   let res = { focused: null, workspaces: state.workspaces }
   // A tab whose file names its project (or that the person pointed elsewhere) has nothing to look up:
   // asking Orca which workspace is focused costs a process launch, so only follow focus otherwise.
-  if (!(IN_TAB && (pinned || docRepo))) {
+  if (!(IN_TAB && (pinned || boundRepo))) {
     try {
       // This lookup covers every wakeup so far, including visibility and tab reporting.
       if (pendingPick?.startup) pendingPick.recheck = false
@@ -1268,7 +1285,7 @@ async function resolveRepo(seq, pinned = state.pinned, allowAhead = true) {
     if (!pinned && (!res || res.unresolved)) return { error: res?.error || t('Could not read this repository') }
     if (!res) throw new Error(t('Could not read this repository'))
   }
-  let target = pinned || (IN_TAB && docRepo) || res.focused
+  let target = pinned || boundRepo || res.focused
   // a folder that is not a repository but holds some (ABC with A, B, C): show the one used there last
   let folder = null
   if (target) {
@@ -1521,7 +1538,7 @@ repoMenu.draw = (anchor, rows) => {
     { header: t('Repository') },
     {
       label: t('Follow focused workspace'),
-      icon: state.pinned ? null : 'check',
+      icon: fixedRepo() ? null : 'check',
       onClick: () => chooseRepo({ pinned: null })
     },
     '-',
@@ -12834,7 +12851,7 @@ if (hasOrca) fullTab(() => {
     window.orca.on('workspace.changed', () => followFocus())
   } catch {}
 })
-const fixedRepo = () => state.pinned || (IN_TAB && docRepo)
+const fixedRepo = () => state.pinned || (IN_TAB && !tabFollowsFocus && docRepo)
 const repoBlocked = () => !isShown() || repoActions || state.busy
 const overlayOpen = () => document.querySelector('.overlay, .menu')
 const focusBlocked = () => repoBlocked() || overlayOpen()
@@ -13289,6 +13306,7 @@ async function startup(seq) {
   if (IN_TAB) {
     const [named, ui] = await Promise.all([trustedRepo(), hasOrca ? request('ui.pending', {}, 3000).catch(() => null) : null])
     docRepo ||= named
+    restoreTabFollow()
     // ui.pending is consumed once, independently of which repository wins.
     if (seq !== pickSeq) {
       if (ui) queuedUi ??= ui
