@@ -47,6 +47,12 @@ if (dest === 'changedkey-host') {
   process.stderr.write('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key for changedkey-host has changed and you have requested strict checking.\r\nHost key verification failed.\r\n')
   process.exit(255)
 }
+// a server that is off behind a firewall: no answer until ssh gives up (FAKE_SSH_HANG_MS, else 60 s)
+if (dest === 'hang-host') {
+  await new Promise((r) => setTimeout(r, +process.env.FAKE_SSH_HANG_MS || 60_000))
+  process.stderr.write('ssh: connect to host hang-host port 22: Connection timed out\n')
+  process.exit(255)
+}
 if (dest === 'down-host') {
   process.stderr.write('ssh: connect to host down-host port 22: Connection refused\n')
   process.exit(255)

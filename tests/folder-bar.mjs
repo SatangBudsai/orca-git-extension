@@ -21,6 +21,10 @@ process.env.FAKE_SSH_HOME = path.join(W, 'home')
 fs.mkdirSync(process.env.FAKE_SSH_HOME)
 process.env.GIT_CONTROL_SSH = path.join(ROOT, 'fake-ssh.mjs')
 process.env.GIT_CONTROL_SSH_NO_MUX = '1'
+const sshLog = path.join(W, 'ssh.log')
+fs.writeFileSync(sshLog, '')
+process.env.FAKE_SSH_LOG = sshLog
+process.env.FAKE_SSH_HANG_MS = '20000' // hang-host: no answer for 20 s
 const orcaLog = path.join(W, 'orca.log')
 fs.writeFileSync(orcaLog, '')
 process.env.FAKE_ORCA_LOG = orcaLog
@@ -73,9 +77,11 @@ const handlers = {}
 const notes = []
 const opened = [] // editor.open on a server
 const storage = new Map()
+const posted = []
+const events = {}
 let focusedId = 'local-plain'
 const orca = {
-  panels: { handle: (n, f) => (handlers[n] = f), post() {} },
+  panels: { handle: (n, f) => (handlers[n] = f), post: (n) => posted.push(n) },
   host: {
     has: (m) => ['workspace.list', 'editor.open', 'workspace.readContext', 'storage.get', 'storage.set', 'notifications.show'].includes(m),
     call: async (m, p) => {
@@ -89,7 +95,7 @@ const orca = {
     }
   },
   commands: { register: (n, f) => (commands[n] = f) },
-  events: { on() {} },
+  events: { on: (n, f) => (events[n] = f) },
   log() {}
 }
 const worker = await import(pathToFileURL(path.resolve(ROOT, '../worker/main.mjs')).href)
@@ -106,12 +112,13 @@ async function press(name, id) {
   const l = localOpens().length
   let answer
   let thrown = null
+  const t0 = Date.now()
   try {
     answer = await commands[name]()
   } catch (e) {
     thrown = e.message
   }
-  return { answer, thrown, notes: notes.slice(n), opened: opened.slice(o), local: localOpens().slice(l) }
+  return { answer, thrown, ms: Date.now() - t0, notes: notes.slice(n), opened: opened.slice(o), local: localOpens().slice(l) }
 }
 const tabIn = (dir) => {
   try {
@@ -153,9 +160,11 @@ try {
     const r = await press('openGraph', id)
     ok(!r.thrown && r.notes.length === 1 && /no Git repository/.test(r.notes[0]) && !r.opened.length && !r.local.length, `openGraph: a folder with no repository (${where}) says so`, show(r))
     ok(!tabIn(dirs[id]), `no tab file is written in it (${where})`)
+    // its own host first: this computer's repository from a local folder, the server's from a server's folder
     for (const name of ['openReviews', 'openRepos']) {
       const r = await press(name, id)
-      ok(!r.thrown && !r.notes.length && r.opened.some((o) => o.workspaceId === 'srv-repo'), `${name}: a folder with no repository (${where}) opens in the first repository workspace, on its server`, show(r))
+      const good = where === 'srv' ? r.opened.some((o) => o.workspaceId === 'srv-repo') && !r.local.length : r.local.some((l) => l.includes(path.join(dirs['local-repo'], 'Git.control'))) && !r.opened.length
+      ok(!r.thrown && !r.notes.length && good, `${name}: a folder with no repository (${where}) opens in the first repository workspace of its own host`, show(r))
     }
   }
   // the repository used last wins: here one on this computer
@@ -180,9 +189,49 @@ try {
     ok(!r.thrown && r.notes.length === 1 && !/no Git repository/.test(r.notes[0]) && !r.opened.length && !r.local.length && !tabIn(dirs['srv-broken']), `${name}: a damaged repository on a server is an error`, show(r))
   }
   // a focused workspace Orca names but Git Control cannot tell: Git says what to do
-  for (const name of ['openGraph', 'openReviews', 'openRepos']) {
+  for (const name of ['openGraph', 'openReviews']) {
     const r = await press(name, 'no-such-workspace')
     ok(!r.thrown && r.notes.length === 1 && /No Git repository is known/.test(r.notes[0]) && !r.opened.length && !r.local.length, `${name}: an unknown focus opens nothing`, show(r))
+  }
+  // Overview does not depend on the focus: an unknown one opens in the repository used last, and an open panel turns to it
+  {
+    posted.length = 0
+    const r = await press('openRepos', 'no-such-workspace')
+    ok(!r.thrown && !r.notes.length && posted.includes('ui.show') && r.local.some((l) => l.includes(path.join(dirs['local-repo'], 'Git.control'))), 'openRepos: an unknown focus opens in the repository used last', show(r))
+  }
+  // the repository used last is gone (its workspace closed in Orca): forgotten, and the next one is taken
+  const drop = (id) => rows.splice(rows.findIndex((w) => w.id === id), 1)
+  const listChanged = () => events['workspace.changed']?.({ context: { workspaceId: 'changed' } })
+  {
+    fs.rmSync(dirs['local-repo'], { recursive: true, force: true })
+    drop('local-repo')
+    listChanged()
+    const r = await press('openRepos', 'local-plain')
+    ok(!r.thrown && !r.notes.length && r.opened.some((o) => o.workspaceId === 'srv-repo'), 'openRepos: a remembered repository that is gone is forgotten, the next one opens', show(r))
+  }
+  const asked = (h) => fs.readFileSync(sshLog, 'utf8').split('\n').filter((d) => d === h).length
+  // servers that are off before the good one: each host asked once in the walk, and the good one still opens
+  {
+    rows.unshift(
+      { id: 'down-a', kind: 'folder', name: 'down-a', path: '/srv/a', hostId: 'ssh:down-host' },
+      { id: 'down-b', kind: 'folder', name: 'down-b', path: '/srv/b', hostId: 'ssh:down-host' }
+    )
+    listChanged()
+    const before = asked('down-host')
+    const r = await press('openReviews', 'local-plain')
+    ok(!r.thrown && !r.notes.length && r.opened.some((o) => o.workspaceId === 'srv-repo') && asked('down-host') - before <= 1, `openReviews: a refused server before the good one is asked at most once (${r.ms} ms, ${asked('down-host') - before} ssh)`, show(r))
+  }
+  // a server that gives no answer at all, first in the list: the click ends after about 5 s with the sentence
+  {
+    rows.unshift(
+      { id: 'hang-a', kind: 'folder', name: 'hang-a', path: '/srv/a', hostId: 'ssh:hang-host' },
+      { id: 'hang-b', kind: 'folder', name: 'hang-b', path: '/srv/b', hostId: 'ssh:hang-host' }
+    )
+    listChanged()
+    const before = asked('hang-host')
+    const r = await press('openRepos', 'local-plain')
+    const n = asked('hang-host') - before
+    ok(!r.thrown && r.ms < 7000 && n === 1 && ((r.notes.length === 1 && /No repository answered in time/.test(r.notes[0])) || r.opened.some((o) => o.workspaceId === 'srv-repo')), `openRepos: a server with no answer holds the click at most about 5 s (${r.ms} ms, ${n} ssh, ${r.notes[0] || 'opened'})`, show(r))
   }
   // Check now never throws either
   {

@@ -7397,6 +7397,8 @@ export default function activate(orca) {
     return text
   }
   const NO_FOCUS = 'No Git repository is known for the focused workspace. Focus a repository workspace, then try again.'
+  const NO_REPO_IN_TIME = 'No repository answered in time. Focus a repository workspace, then try again.'
+  let walkCut = false // the last fallback walk stopped because a server gave no answer, not because there is no repository
   const NO_REPO_OPEN = 'No Git repository is open in Orca. Add one as a workspace, then try again.'
   /** What a status bar command says when it failed: short, and what to do. */
   const commandError = (e, target) => {
@@ -7405,8 +7407,12 @@ export default function activate(orca) {
     if (msg === WORKSPACES_UNAVAILABLE) return msg
     if (e instanceof HostError || /timed out|Could not reach/i.test(msg))
       return `The server${host ? ` ${host}` : ''} did not answer. Check that it is on and that ssh reaches it, then try again.`
-    if (/dubious ownership|safe\.directory/i.test(msg)) return 'Git refuses this folder because another user owns it. Open Git Control to see how to allow it.'
-    if (/not a git repository|must be run in a work tree/i.test(msg)) return 'Git cannot read this folder as a repository. Open it in Git Control to see why.'
+    // the panel shows Git's own words for such a folder, no advice of its own: the command to run is said here
+    if (/dubious ownership|safe\.directory/i.test(msg)) {
+      const cmd = msg.match(/git config --global --add safe\.directory \S.*$/m)?.[0].trim()
+      return `Git refuses this folder because another user owns it. If you trust it, run ${cmd ? `"${cmd}"` : 'git config --global --add safe.directory with its path'}${host ? ` on ${host}` : ''}, then try again.`
+    }
+    if (/not a git repository|must be run in a work tree/i.test(msg)) return `Git cannot read this folder as a repository. Run "git status" in it${host ? ` on ${host}` : ''} to see why.`
     return `Git Control did not open: ${msg.split('\n')[0].slice(0, 200)}`
   }
   const barCommand = (name, fn) =>
@@ -7430,23 +7436,55 @@ export default function activate(orca) {
    * Where MR / PR and Repo Overview open when the focused folder holds no repository (they show every repository
    * anyway): the repository used last, else the first workspace that is one. Each opens in its own host.
    */
-  async function fallbackRepo() {
-    if (lastGitRepo) return lastGitRepo
+  const FALLBACK_MS = +process.env.GITX_FALLBACK_MS || 5000
+  async function fallbackRepo(near) {
     const { rows } = await listWorkspaces(orca)
-    for (const w of rows) {
-      if (!w.path || (await quickPlain([w]))[0].plain) continue
-      const top = await inRepo(w.path, (d) => paths(d)).then(() => w.path, () => null)
-      if (top) return top
+    // the repository used last, while Orca still lists its workspace (a removed worktree or closed workspace is forgotten)
+    if (lastGitRepo && rows.some((w) => w.path === lastGitRepo)) return lastGitRepo
+    lastGitRepo = null
+    // the focused folder's host first (it has just answered), then this computer, then the other servers
+    const hostOf = (p) => (isLocator(p) ? parseLocator(p).host : null)
+    const here = near ? hostOf(near) : null
+    const rank = (w) => (hostOf(w.path) === here ? 0 : hostOf(w.path) === null ? 1 : 2)
+    const order = rows.filter((w) => w.path && w.path !== near).map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map((x) => x.w)
+    walkCut = false
+    const failed = new Set() // a host that failed once in this walk is not asked again
+    const end = Date.now() + FALLBACK_MS // at most about 5 s in all: a server that is off must not hold the click
+    for (const w of order) {
+      const host = hostOf(w.path)
+      if (failed.has(host)) continue
+      if (!host && (await quickPlain([w]))[0].plain) continue
+      const left = end - Date.now()
+      if (left <= 0) {
+        walkCut = true
+        break
+      }
+      let timer
+      const verdict = await Promise.race([
+        inRepo(w.path, (d) => paths(d)).then(
+          () => 'repo',
+          (e) => (host && (e instanceof HostError || /timed out|Could not reach/i.test(e.message)) ? 'down' : 'no')
+        ),
+        new Promise((r) => (timer = setTimeout(() => r('down'), left)))
+      ])
+      clearTimeout(timer)
+      if (verdict === 'repo') return w.path
+      if (verdict === 'down') failed.add(host)
     }
+    walkCut ||= failed.size > 0
     return null
   }
   /** The folder a cross-repository view (MR / PR, Repo Overview) opens in. */
-  async function viewRepo(setTarget) {
+  // anyFocus: Repo Overview does not depend on the focus, so a workspace Orca names but Git Control cannot see
+  // falls back too; MR / PR then opens nothing (wsl-focus)
+  async function viewRepo(setTarget, { anyFocus = false } = {}) {
     const repo = await barRepo()
-    if (!repo) return null // Orca names a workspace Git Control cannot see: nothing opens elsewhere
-    setTarget(repo)
-    if ((await folderKind(repo)) !== 'plain') return repo
-    const other = await fallbackRepo()
+    if (!repo && !anyFocus) return null
+    if (repo) {
+      setTarget(repo)
+      if ((await folderKind(repo)) !== 'plain') return repo
+    }
+    const other = await fallbackRepo(repo)
     if (other) setTarget(other)
     return other
   }
@@ -7851,7 +7889,7 @@ Click to open Git Control`
   })
   barCommand('openReviews', async (setTarget) => {
     const repo = await viewRepo(setTarget)
-    if (!repo) return tell((await barRepo()) ? NO_REPO_OPEN : NO_FOCUS)
+    if (!repo) return tell(!(await barRepo()) ? NO_FOCUS : walkCut ? NO_REPO_IN_TIME : NO_REPO_OPEN)
     pendingUi = { tab: 'reviews' }
     orca.panels.post?.('ui.show', { tab: 'reviews' })
     await openTabRetry(repo)
@@ -7890,10 +7928,11 @@ Click to open Git Control`
   }
   startPoll(pollRepos, firstPoll(60_000), 2 * 60_000)
   barCommand('openRepos', async (setTarget) => {
-    const repo = await viewRepo(setTarget)
-    if (!repo) return tell((await barRepo()) ? NO_REPO_OPEN : NO_FOCUS)
+    // as before: an open panel turns to the overview at once, also when no tab can be opened
     pendingUi = { overview: true }
     orca.panels.post?.('ui.show', { overview: true })
+    const repo = await viewRepo(setTarget, { anyFocus: true })
+    if (!repo) return tell(walkCut ? NO_REPO_IN_TIME : NO_REPO_OPEN)
     await openTabRetry(repo)
     return 'Opened Repos overview'
   })
